@@ -1,0 +1,557 @@
+import AppKit
+import SwiftUI
+import Darwin
+import Combine
+import ImageIO
+import ServiceManagement
+import QuartzCore
+import CoreAudio
+import Carbon.HIToolbox
+import SceneKit
+import IOKit.ps
+
+
+@main struct AlyaApp {
+    @MainActor static func main() {
+        if CommandLine.arguments.contains("--login-item-status") {
+            switch SMAppService.mainApp.status {
+            case .enabled: print("enabled")
+            case .notRegistered: print("not_registered")
+            case .requiresApproval: print("requires_approval")
+            case .notFound: print("not_found")
+            @unknown default: print("unknown")
+            }
+            return
+        }
+        if CommandLine.arguments.contains("--self-test") {
+            let testDomain="guru.shd.alya.companion.self-test."+UUID().uuidString
+            let defaults=UserDefaults(suiteName:testDomain)!
+            defer {defaults.removePersistentDomain(forName:testDomain)}
+            let delegate=CompanionDelegate()
+            let emptyRecent=delegate.lastCardMenuItem()
+            precondition(emptyRecent.title=="Последняя карточка" && !delegate.validateMenuItem(emptyRecent))
+            delegate.reopenLastCard()
+            precondition(delegate.figure.card==nil)
+            delegate.lastPresentedCard = .init(text:"Файл готов",style:.result,filename:"Fixture.png")
+            let readyRecent=delegate.lastCardMenuItem()
+            precondition(delegate.validateMenuItem(readyRecent) && readyRecent.target === delegate)
+            precondition(NSApplication.shared.sendAction(readyRecent.action!,to:readyRecent.target,from:readyRecent))
+            precondition(delegate.figure.card=="Файл готов" && delegate.figure.cardStyle == .result)
+            precondition(delegate.figure.resultFile=="Fixture.png")
+            delegate.figure.card=nil
+            delegate.reopenLastCard()
+            precondition(delegate.figure.card=="Файл готов" && delegate.figure.resultFile=="Fixture.png")
+            precondition(CardChime.selected(in:defaults) == .silent)
+            for choice in CardChime.allCases {
+                defaults.set(choice.rawValue,forKey:CardChime.key)
+                let item=delegate.cardChimeMenuItem(defaults:defaults)
+                precondition(item.title=="Звук карточки")
+                let entries=item.submenu!.items.filter {!$0.isSeparatorItem}
+                precondition(entries.map(\.title)==CardChime.allCases.map(\.title))
+                precondition(entries.filter {$0.state == .on}.map(\.title)==[choice.title])
+                precondition(entries.allSatisfy {$0.target === delegate && $0.action != nil})
+                if choice != .silent {
+                    let sound=NSSound(contentsOf:choice.url!,byReference:true)
+                    precondition(sound != nil && sound!.duration>0)
+                }
+            }
+            defaults.set("invalid",forKey:CardChime.key)
+            precondition(CardChime.selected(in:defaults) == .silent)
+            let now = Date().timeIntervalSince1970
+            let uuid = UUID()
+            precondition(Command(id: uuid, kind: .wink, text: nil, expiresAt: now + 10).valid)
+            precondition(Command(id: uuid, kind: .confetti, text: nil, expiresAt: now + 10).valid)
+            precondition(Command(id: uuid, kind: .card, text: "Проверка", expiresAt: now + 10).valid)
+            precondition(!Command(id: uuid, kind: .card, text: String(repeating: "x", count: 241), expiresAt: now + 10).valid)
+            precondition(!Command(id: uuid, kind: .wink, text: "illegal", expiresAt: now + 10).valid)
+            precondition(!Command(id: uuid, kind: .confetti, text: nil, expiresAt: now - 1).valid)
+            precondition(!Command(id: uuid, kind: .confetti, text: nil, expiresAt: now + 121).valid)
+            let unknown = "{\"id\":\"" + uuid.uuidString + "\",\"kind\":\"shell\",\"expiresAt\":0}"
+            precondition((try? JSONDecoder().decode(Command.self, from: Data(unknown.utf8))) == nil)
+            let display=CGRect(x:-900,y:20,width:900,height:700)
+            for point in [CGPoint(x:-899,y:715),CGPoint(x:-2,y:715),CGPoint(x:-899,y:22),CGPoint(x:-1,y:22)] {
+                let rect=bubbleFrame(avatar:CGRect(origin:point,size:CGSize(width:60,height:60)),bounds:display,size:CGSize(width:254,height:143))
+                precondition(display.contains(rect))
+            }
+            precondition(InboxStamp(inode:1,second:2,nanosecond:3) != InboxStamp(inode:1,second:2,nanosecond:4))
+            precondition(Command(id:uuid,kind:.card,text:"Текст",expiresAt:now+8,style:.important).valid)
+            precondition(!Command(id:uuid,kind:.wink,text:nil,expiresAt:now+8,style:.important).valid)
+            precondition(Command(id:uuid,kind:.painting,text:nil,expiresAt:now+8).valid)
+            for k in ["wink","inspect","typing","painting","thinking","wave","nod","hop","bow","double_blink","tilt","eye_smile","pirouette","backflip"] {
+                guard let eff = Effect(rawValue: k), MotionClip.supports(eff) else { fatalError("missing motion " + k) }
+                let clip = MotionClip(kind: eff)
+                precondition(clip.duration > 0.5 && clip.duration < 3.0)
+            }
+            precondition(BotAssets.body?.width == 512 && BotAssets.body?.height == 512)
+            precondition(BotAssets.neutral?.width == 512 && BotAssets.neutral?.height == 512)
+            precondition(OriginalNeutralFace.picture?.width == 512)
+            // 300-frame live gaze performance guard + multi-entry cache verification
+            let poseA = Bot3DPose(mood: .neutral(blink: 0, lookX: 0, lookY: 0, sly: 0.35), skin: .ceramic, eyeColor: .mint)
+            let poseB = Bot3DPose(mood: .neutral(blink: 0, lookX: 0.5, lookY: -0.3, sly: 0.35), skin: .copper, eyeColor: .amber, yaw: 9.0, pitch: -3.3)
+            _ = Bot3DSnapshot.render(pose: poseA, side: 192)
+            _ = Bot3DSnapshot.render(pose: poseB, side: 192)
+            let hitsBefore = Bot3DSnapshot.cacheHitCount
+            _ = Bot3DSnapshot.render(pose: poseA, side: 192)
+            _ = Bot3DSnapshot.render(pose: poseB, side: 192)
+            precondition(Bot3DSnapshot.cacheHitCount >= hitsBefore + 2, "Bot3DSnapshot multi-entry cache failed")
+            let benchStart = ProcessInfo.processInfo.systemUptime
+            for step in 0..<300 {
+                let lx = sin(Double(step) * 0.27)
+                let ly = cos(Double(step) * 0.19) * 0.65
+                _ = Bot3DSnapshot.render(
+                    pose: Bot3DPose(mood: .neutral(blink: 0, lookX: lx, lookY: ly, sly: 0.35), yaw: lx * 18.0, pitch: ly * 11.0),
+                    side: 192
+                )
+            }
+            let avgMs = (ProcessInfo.processInfo.systemUptime - benchStart) * 1000.0 / 300.0
+            precondition(avgMs < 2.0, "3D gaze render too slow: \(String(format: "%.2f", avgMs)) ms/frame")
+            print("Native 60fps LED visor check: 14 motions + 512x512 BotAssets + 300-frame gaze OK (\(String(format: "%.2f", avgMs)) ms/frame)")
+            if let gIdx = CommandLine.arguments.firstIndex(of: "--gaze-check"), gIdx + 1 < CommandLine.arguments.count {
+                let poses: [(Double, Double)] = [(-1, 0), (1, 0), (0, -1), (0, 1), (-1, -1), (1, 1), (0, 0)]
+                let strip = HStack(spacing: 8) {
+                    ForEach(Array(poses.enumerated()), id: \.offset) { _, p in
+                        BotBodyFace(size: 96, mood: .neutral(blink: 0, lookX: p.0, lookY: p.1, sly: 0.35), skin: .ceramic, eyeColor: .ice, yaw: p.0 * 18.0, pitch: p.1 * 11.0)
+                            .background(Color.black.opacity(0.85))
+                    }
+                }.padding(8).background(Color.gray.opacity(0.3))
+                let ren = ImageRenderer(content: strip)
+                ren.scale = 2
+                if let cg = ren.cgImage, let png = NSBitmapImageRep(cgImage: cg).representation(using: .png, properties: [:]) {
+                    try? png.write(to: URL(fileURLWithPath: CommandLine.arguments[gIdx + 1]))
+                }
+            }
+            if let a=CommandLine.arguments.firstIndex(of:"--retina-preview"), a+1<CommandLine.arguments.count {
+                let scale=NSScreen.main?.backingScaleFactor ?? 2
+                let preview=ImageRenderer(content:OriginalNeutralFace(size:126).frame(width:196,height:196))
+                preview.scale=scale
+                guard let image=preview.cgImage,let png=NSBitmapImageRep(cgImage:image).representation(using:.png,properties:[:]) else {fatalError("Retina preview missing")}
+                try! png.write(to:URL(fileURLWithPath:CommandLine.arguments[a+1]))
+                print("Maximum mode 126 pt; backing scale \(scale); preview \(image.width)x\(image.height)")
+            }
+            for motion in SignatureMotion.allCases {
+                precondition(Effect(rawValue:motion.rawValue) != nil)
+                let a=SignatureFrame(motion,elapsed:0), b=SignatureFrame(motion,elapsed:motion.duration/2), c=SignatureFrame(motion,elapsed:motion.duration)
+                precondition(a.amount==0 && b.amount>0 && c.amount==0)
+                precondition(b.angle.isFinite && b.rise.isFinite && b.scale>0)
+                precondition(SignatureFrame(motion,elapsed:motion.duration+1).amount==0)
+                let view=SignatureFace(run:SignatureRun(motion:motion),size:85,elapsedOverride:motion.duration * (motion == .skillet ? 0.43 : 0.55)).frame(width:210,height:170)
+                let rendered=ImageRenderer(content:view)
+                rendered.scale=2
+                guard let image=rendered.cgImage else { fatalError("preview failed") }
+                if let i=CommandLine.arguments.firstIndex(of:"--preview-directory"),i+1<CommandLine.arguments.count {
+                    let dest=URL(fileURLWithPath:CommandLine.arguments[i+1]).appendingPathComponent(motion.rawValue+".png")
+                    try! NSBitmapImageRep(cgImage:image).representation(using:.png,properties:[:])!.write(to:dest)
+                }
+            }
+            let defaultLink = companionChatURL(defaults: defaults).flatMap { URLComponents(url:$0, resolvingAgainstBaseURL:false) }
+            precondition(defaultLink?.scheme=="https" && defaultLink?.host=="chatgpt.com")
+            defaults.set("https://chatgpt.com/dots?id=sample-test-id", forKey: companionChatURLKey)
+            let customLink = companionChatURL(defaults: defaults).flatMap { URLComponents(url:$0, resolvingAgainstBaseURL:false) }
+            precondition(customLink?.scheme=="https" && customLink?.host=="chatgpt.com" && customLink?.path=="/dots" &&
+                         customLink?.queryItems?.first?.name=="id" && customLink?.queryItems?.first?.value=="sample-test-id")
+            defaults.set("javascript:alert(1)", forKey: companionChatURLKey)
+            precondition(companionChatURL(defaults: defaults)?.absoluteString == defaultCompanionChatURL)
+            precondition(opensChat(clickCount:2,dragged:false,releasedOnFace:true))
+            precondition(!opensChat(clickCount:1,dragged:false,releasedOnFace:true))
+            precondition(opensChat(clickCount:1,dragged:false,releasedOnFace:true,docked:true))
+            precondition(!opensChat(clickCount:1,dragged:true,releasedOnFace:true,docked:true))
+            precondition(!opensChat(clickCount:2,dragged:true,releasedOnFace:true))
+            precondition(!opensChat(clickCount:2,dragged:false,releasedOnFace:false))
+            precondition(validDownloadName("Аля — 66 фото на правку.zip"))
+            precondition(!validDownloadName("../archive.zip") && !validDownloadName("/tmp/a") &&
+                         !validDownloadName("..") && !validDownloadName("x\\y"))
+            precondition(Command(id:uuid,kind:.card,text:"Готово",expiresAt:now+10,style:.result,filename:"test.zip").valid)
+            precondition(!Command(id:uuid,kind:.card,text:"Готово",expiresAt:now+10,style:.note,filename:"test.zip").valid)
+            precondition(!Command(id:uuid,kind:.card,text:"Готово",expiresAt:now+10,style:.result,filename:"../../test.zip").valid)
+            precondition(Command(id:uuid,kind:.card,text:"Готово",expiresAt:now+10,style:.result).valid)
+            _ = NSApplication.shared
+            let samples=["Собрала 66 фото в архив.\nЗамечания внутри.","Сверка закончена. Итог уже в чате."]
+            for sample in samples {
+                let opensFinder=sample==samples.first
+                let name=opensFinder ? "Аля — 66 фото на правку.zip" : nil
+                let bubble=Bubble(text:sample,width:270,style:.result,targetName:name)
+                precondition(bubble.actionTitle == (opensFinder ? "Показать в Finder" : "Открыть чат"))
+                let host=CardHost(rootView:bubble)
+                host.frame=NSRect(x:0,y:0,width:270,height:154)
+                let footer=resultFooterRect(host.bounds,flipped:host.isFlipped,tail:bubble.motion.tail)
+                let center=NSPoint(x:footer.midX,y:footer.midY)
+                precondition(host.bounds.contains(footer) && footer.height==resultButtonHeight)
+                precondition(!host.targetsResult(center))
+                host.showResult={}
+                precondition(host.targetsResult(center))
+                let outer=resultCardBounds(host.bounds,flipped:host.isFlipped,tail:bubble.motion.tail)
+                let x=outer.maxX-resultInset-11
+                let y=host.isFlipped ? outer.minY+resultInset+11 : outer.maxY-resultInset-11
+                precondition(host.targetsClose(NSPoint(x:x,y:y)))
+                precondition(!host.targetsClose(center))
+                precondition(host.targetsResult(NSPoint(x:footer.minX+1,y:footer.midY)))
+                precondition(!host.targetsResult(NSPoint(x:host.bounds.maxX-20,y:footer.midY)))
+                precondition(!host.targetsResult(NSPoint(x:footer.midX,y:footer.maxY+1)))
+                let fileLineY=host.isFlipped ? footer.minY-9 : footer.maxY+9
+                precondition(!host.targetsResult(NSPoint(x:footer.midX,y:fileLineY)))
+                precondition(!host.targetsResult(NSPoint(x:2,y:2)))
+                precondition(bubble.messageLines.primary==(opensFinder ? "Собрала 66 фото в архив." : sample))
+                precondition(bubble.messageLines.secondary==(opensFinder ? "Замечания внутри." : nil))
+                let testMonitor=CGRect(x:-500,y:0,width:1000,height:750)
+                for y in [20.0,660.0] {
+                    for x in [-465.0,0.0,440.0] {
+                        let face=CGRect(x:x,y:y,width:42,height:42)
+                        let layout=speechPlacement(avatar:face,bounds:testMonitor,size:host.bounds.size)
+                        precondition(testMonitor.contains(layout.frame) && layout.tail.pointsDown==(y<200))
+                        precondition((24...246).contains(layout.tail.x))
+                        precondition(abs(layout.frame.minX+layout.tail.x-face.midX)<=24)
+                        let body=resultCardBounds(host.bounds,flipped:host.isFlipped,tail:layout.tail)
+                        precondition(body.contains(resultFooterRect(host.bounds,flipped:host.isFlipped,tail:layout.tail)))
+                    }
+                }
+                if let pathname=ProcessInfo.processInfo.environment["ALYA_RESULT_TEST_PNG"] {
+                    let renderer=ImageRenderer(content:bubble)
+                    renderer.scale=2
+                    guard let cg=renderer.cgImage else {fatalError("card preview failed")}
+                    let data=NSBitmapImageRep(cgImage:cg).representation(using:.png,properties:[:])!
+                    try! data.write(to:URL(fileURLWithPath:opensFinder ? pathname : pathname+"-chat.png"))
+                }
+            }
+            precondition(suppressPetCards(true,frontBundle:companionChatBundle))
+            precondition(!suppressPetCards(false,frontBundle:companionChatBundle))
+            precondition(!suppressPetCards(true,frontBundle:"com.apple.finder"))
+            precondition(!suppressPetCards(true,frontBundle:nil))
+            let model=Companion()
+            var woke=false
+            model.setVisible={_ in woke=true}
+            model.suppressCards={true}
+            model.act(Command(id:uuid,kind:.card,text:"Тихий тест",expiresAt:now+10,style:.result))
+            precondition(model.cardSuppressed && model.card==nil && !woke)
+            model.suppressCards={false}
+            model.act(Command(id:uuid,kind:.card,text:"Видимый тест",expiresAt:now+10,style:.result))
+            precondition(!model.cardSuppressed && model.card=="Видимый тест" && woke)
+            let monitor=CGRect(x:-1200,y:20,width:1200,height:800)
+            let leftFace=CGRect(x:-1197,y:130,width:99,height:99)
+            let rightFace=CGRect(x:-103,y:130,width:99,height:99)
+            let left=makePetDock(face:leftFace,origin:.zero,screen:monitor,neighbors:[])
+            let right=makePetDock(face:rightFace,origin:.zero,screen:monitor,neighbors:[])
+            precondition(left?.side == .left && right?.side == .right)
+            precondition(left!.visiblePeek.width>=22 && left!.visiblePeek.width<=32 && monitor.contains(left!.visiblePeek))
+            precondition(right!.visiblePeek.width>=22 && right!.visiblePeek.width<=32 && monitor.contains(right!.visiblePeek))
+            precondition(makePetDock(face:rightFace,origin:.zero,screen:monitor,neighbors:[CGRect(x:0,y:10,width:1000,height:850)])==nil)
+            precondition(makePetDock(face:leftFace.offsetBy(dx:160,dy:0),origin:.zero,screen:monitor,neighbors:[])==nil)
+            precondition(left!.openOrigin.x>left!.tuckedOrigin.x && right!.openOrigin.x<right!.tuckedOrigin.x)
+            var rescues=0
+            model.revealOnScreen={rescues+=1}
+            model.act(Command(id:uuid,kind:.show,text:nil,expiresAt:now+10))
+            precondition(rescues==1)
+            let actual=CGRect(x:0,y:0,width:1512,height:982)
+            let usable=CGRect(x:0,y:0,width:1467,height:949)
+            let atDock=makePetDock(face:CGRect(x:1442,y:51,width:60,height:60),origin:CGPoint(x:1348,y:16),
+                                   screen:usable,neighbors:[],physicalScreen:actual,pointer:CGPoint(x:1508,y:80))
+            precondition(atDock?.side == .right && usable.contains(atDock!.visiblePeek))
+            precondition(makePetDock(face:CGRect(x:1442,y:51,width:60,height:60),origin:.zero,screen:usable,
+                                     neighbors:[CGRect(x:1512,y:0,width:1100,height:982)],physicalScreen:actual,
+                                     pointer:CGPoint(x:1508,y:80))==nil)
+            let high=CGRect(x:650,y:930,width:60,height:60)
+            let low=CGRect(x:650,y:-18,width:60,height:60)
+            let top=makePetDock(face:high,origin:.zero,screen:usable,neighbors:[],
+                                physicalScreen:actual,pointer:CGPoint(x:675,y:978))
+            let bottom=makePetDock(face:low,origin:.zero,screen:usable,neighbors:[],
+                                   physicalScreen:actual,pointer:CGPoint(x:675,y:3))
+            precondition(top?.side == .top && bottom?.side == .bottom)
+            precondition(top!.tuckedOrigin.y>top!.openOrigin.y && bottom!.tuckedOrigin.y<bottom!.openOrigin.y)
+            precondition(PetEdge.allCases.count==4 && [left!,right!,top!,bottom!].allSatisfy{$0.screen.contains($0.tabFrame)})
+            precondition(makePetDock(face:high,origin:.zero,screen:usable,
+                         neighbors:[CGRect(x:300,y:982,width:1000,height:720)],
+                         physicalScreen:actual,pointer:CGPoint(x:675,y:978))==nil)
+            if let pathname=ProcessInfo.processInfo.environment["ALYA_PEEK_TEST_PNG"] {
+                let sample=HStack(spacing:18) {
+                    ForEach(PetEdge.allCases.indices,id:\.self) { i in
+                        let side=PetEdge.allCases[i]
+                        PetPeekView(side:side,width:side.vertical ? 22 : 36,height:side.vertical ? 36 : 22)
+                    }
+                }.padding(15).background(Color(red:0.10,green:0.09,blue:0.13))
+                let renderer=ImageRenderer(content:sample);renderer.scale=2
+                guard let cg=renderer.cgImage else {fatalError("tab preview")}
+                try! NSBitmapImageRep(cgImage:cg).representation(using:.png,properties:[:])!.write(to:URL(fileURLWithPath:pathname))
+            }
+            let reserved=CGRect(x:0,y:54,width:1512,height:895)
+            for (edge,pointer,face) in [
+                (PetEdge.top,CGPoint(x:670,y:946),CGRect(x:638,y:860,width:60,height:60)),
+                (.bottom,CGPoint(x:670,y:57),CGRect(x:638,y:83,width:60,height:60))
+            ] {
+                let dock=makePetDock(face:face,origin:.zero,screen:reserved,neighbors:[],physicalScreen:actual,pointer:pointer)
+                precondition(dock?.side == edge && reserved.contains(dock!.tabFrame))
+                precondition(dock!.tabFrame.width == 36 && dock!.tabFrame.height == 22)
+            }
+            func opaquePixels<V:View>(_ view:V)->Int {
+                let renderer=ImageRenderer(content:view)
+                guard let cg=renderer.cgImage,let png=NSBitmapImageRep(cgImage:cg).representation(using:.png,properties:[:]),
+                      let bitmap=NSBitmapImageRep(data:png) else {fatalError("missing miniature")}
+                return (0..<bitmap.pixelsHigh).reduce(0) { total,y in
+                    total+(0..<bitmap.pixelsWide).filter{(bitmap.colorAt(x:$0,y:y)?.alphaComponent ?? 0)>0.45}.count
+                }
+            }
+            precondition(CompanionDelegate.sizes == [36,66,96,126,156])
+            for (saved,expected) in [(60.0,36.0),(44,36),(36,36),(78,66),(66,66),(103,96),(96,96),(126,126),(156,156),(15,96)] {
+                precondition(CompanionDelegate.resolvedSize(saved)==expected)
+            }
+            // Pomodoro controller, cycle transitions, inbox command, state file, and tucked HUD placement
+            let pomDir = FileManager.default.temporaryDirectory.appendingPathComponent("alya-pom-test-\(UUID().uuidString)")
+            try! FileManager.default.createDirectory(at: pomDir, withIntermediateDirectories: true)
+            defer { try? FileManager.default.removeItem(at: pomDir) }
+            let pomFile = pomDir.appendingPathComponent("companion-pomodoro.json")
+            let pom = PomodoroController(defaults: defaults, stateFileURL: pomFile)
+            let validPomCmd = PomodoroCommand(action: "start", workMinutes: 20, breakMinutes: 10, longBreakMinutes: 25, periods: 2, showTimer: true, workSound: "tink", breakSound: "glass")
+            precondition(Command(id: uuid, kind: .pomodoro, text: nil, expiresAt: now + 10, pomodoro: validPomCmd).valid)
+            let badPomCmd = PomodoroCommand(action: "explode", workMinutes: nil, breakMinutes: nil, longBreakMinutes: nil, periods: nil, showTimer: nil, workSound: nil, breakSound: nil)
+            precondition(!Command(id: uuid, kind: .pomodoro, text: nil, expiresAt: now + 10, pomodoro: badPomCmd).valid)
+            pom.apply(validPomCmd)
+            precondition(pom.phase == .work && pom.currentPeriod == 1 && pom.config.workMinutes == 20 && pom.config.breakMinutes == 10 && pom.config.longBreakMinutes == 25 && pom.config.periods == 2)
+            pom.pause()
+            precondition(pom.paused)
+            pom.resume()
+            precondition(!pom.paused)
+            pom.advancePhase()
+            precondition(pom.phase == .shortBreak && pom.currentPeriod == 1)
+            pom.advancePhase()
+            precondition(pom.phase == .work && pom.currentPeriod == 2)
+            pom.advancePhase()
+            precondition(pom.phase == .longBreak && pom.currentPeriod == 2)
+            pom.advancePhase()
+            precondition(pom.phase == .work && pom.currentPeriod == 1)
+            let snapData = try! Data(contentsOf: pomFile)
+            let decodedSnap = try! JSONDecoder().decode(PomodoroStateSnapshot.self, from: snapData)
+            precondition(decodedSnap.phase == .work && decodedSnap.running && decodedSnap.totalPeriods == 2 && decodedSnap.workSound == "tink" && decodedSnap.breakSound == "glass")
+            let hudSize = CGSize(width: 112, height: 32)
+            let hudFree = pomodoroHUDFrame(avatar: CGRect(x: 400, y: 400, width: 96, height: 96), peek: nil, isTucked: false, bounds: usable, size: hudSize)
+            let hudTucked = pomodoroHUDFrame(avatar: nil, peek: CGRect(x: usable.maxX - 18, y: 420, width: 18, height: 36), isTucked: true, bounds: usable, size: hudSize)
+            precondition(usable.contains(hudFree) && usable.contains(hudTucked))
+            pom.stop()
+            precondition(!pom.isActive)
+            let tinyInk=opaquePixels(OriginalNeutralFace(size:36).frame(width:60,height:60))
+            let oldTinyInk=opaquePixels(OriginalNeutralFace(size:60).frame(width:90,height:90))
+            precondition(120<tinyInk && tinyInk<oldTinyInk*2/3)
+            for (side,site) in [
+                (PetEdge.left,CGPoint(x:0,y:450)),(.right,CGPoint(x:1467,y:450)),
+                (.bottom,CGPoint(x:720,y:0)),(.top,CGPoint(x:720,y:949))
+            ] {
+                let position=CGRect(x:site.x-18,y:site.y-18,width:36,height:36)
+                let test=makePetDock(face:position,origin:.zero,screen:usable,neighbors:[],physicalScreen:actual,pointer:site)
+                precondition(test?.side==side && test?.openFace.width==36 && usable.contains(test!.tabFrame))
+                let card=speechPlacement(avatar:test!.openFace,bounds:usable,size:CGSize(width:270,height:142))
+                precondition(usable.contains(card.frame))
+            }
+            let whole=opaquePixels(OriginalNeutralFace(size:28).frame(width:36,height:36).clipped())
+            precondition(whole>100)
+            let lowerHalf=opaquePixels(PetPeekView(side:.bottom,width:36,height:22))
+            for side in PetEdge.allCases {
+                let half=opaquePixels(PetPeekView(side:side,width:side.vertical ? 22 : 36,height:side.vertical ? 36 : 22))
+                precondition(half*100/whole >= 18 && half*100/whole <= 82)
+                precondition(abs(half-lowerHalf)*100/max(1,lowerHalf) < 20)
+                let d=petPeekOffset(side,CGSize(width:side.vertical ? 22:36,height:side.vertical ? 36:22))
+                precondition(abs(d.x-7*sin(side.peekAngle))<0.0001 && abs(d.y+7*cos(side.peekAngle))<0.0001)
+            }
+            precondition(left!.tabFrame.midY == left!.openFace.midY+8)
+            precondition(right!.tabFrame.midY == right!.openFace.midY+8)
+            precondition(bottom!.tabFrame.minY == bottom!.screen.minY)
+            precondition(top!.tabFrame.maxY == top!.screen.maxY-1)
+            let bottomRender=ImageRenderer(content:PetPeekView(side:.bottom,width:36,height:22))
+            guard let bottomCG=bottomRender.cgImage,
+                  let bottomPNG=NSBitmapImageRep(cgImage:bottomCG).representation(using:.png,properties:[:]),
+                  let bottomBitmap=NSBitmapImageRep(data:bottomPNG) else {fatalError("bottom preview missing")}
+            precondition((14...21).contains { (bottomBitmap.colorAt(x:18,y:$0)?.alphaComponent ?? 0) > 0.85 })
+            precondition(bottomBitmap.colorAt(x:0,y:21)!.alphaComponent==0)
+            for dock in [left!,right!,top!,bottom!] {
+                let start=dock.openFace,end=dock.peekArt,viewport=dock.animationViewport(from:start)
+                precondition(dock.screen.contains(viewport) && viewport.contains(dock.tabFrame))
+                for rect in [start,end] {
+                    let position=edgeSpritePosition(rect,in:viewport)
+                    let roundTrip=edgeSpriteScreenRect(position:position,scale:rect.width/120,viewport:viewport)
+                    precondition(abs(roundTrip.minX-rect.minX)<0.001)
+                    precondition(abs(roundTrip.minY-rect.minY)<0.001)
+                    precondition(abs(roundTrip.width-rect.width)<0.001)
+                }
+                if let asset=OriginalNeutralFace.picture {
+                    let canvas=NativeEdgeCanvas(image:asset)
+                    canvas.animate(from:start,to:end,viewport:viewport,duration:0.17,tucked:true,angleTo:dock.side.peekAngle)
+                    precondition(canvas.layer?.masksToBounds==true && canvas.sprite.sublayers?.count==1)
+                    let group=canvas.sprite.animation(forKey:"edge-slide") as? CAAnimationGroup
+                    precondition(group?.animations?.count == 3 && group?.animations?.allSatisfy{$0.duration==0.17}==true)
+                    let t=canvas.sprite.transform
+                    precondition(abs(atan2(t.m12,t.m11)-dock.side.peekAngle)<0.001)
+                    precondition(canvas.sprite.position==edgeSpritePosition(end,in:viewport))
+                    canvas.animate(from:end,to:start,viewport:viewport,duration:0.15,tucked:false,angleFrom:dock.side.peekAngle)
+                    precondition(abs(canvas.sprite.transform.m12)<0.0001 && canvas.sprite.transform.m11>0)
+                }
+                let clipped=end.intersection(viewport)
+                precondition(!clipped.isEmpty && clipped.width*clipped.height < end.width*end.height)
+            }
+            for dock in [left!,right!,top!,bottom!] {
+                let inside=CGPoint(x:dock.openFace.midX,y:dock.openFace.midY)
+                let outside=CGPoint(x:dock.screen.midX,y:dock.screen.midY)
+                let mini=CGPoint(x:dock.tabFrame.midX,y:dock.tabFrame.midY)
+                precondition(!shouldTuckPet(dock:dock,peek:dock.tabFrame,pointer:inside,hasCard:false))
+                precondition(!shouldTuckPet(dock:dock,peek:dock.tabFrame,pointer:mini,hasCard:false))
+                precondition(shouldTuckPet(dock:dock,peek:dock.tabFrame,pointer:outside,hasCard:false))
+                precondition(!shouldTuckPet(dock:dock,peek:dock.tabFrame,pointer:outside,hasCard:true))
+            }
+            // Upgrade 57 checks: circular petting (ignoring left-right shake), working/idle, card history, copy button, DND/calls, inbox file reader
+            var pet = PetGestureDetector()
+            let petCenter = CGPoint(x: 100, y: 100)
+            // Left-right shaking must NOT trigger petting
+            for i in 0..<8 {
+                let x: CGFloat = (i % 2 == 0) ? 70 : 130
+                precondition(!pet.feed(point: CGPoint(x: x, y: 100), center: petCenter, now: 10.0 + Double(i) * 0.08))
+            }
+            // Smooth circle around center MUST trigger petting
+            var petTriggered = false
+            for i in 0..<24 {
+                let a = Double(i) * (.pi / 8.0)
+                let pt = CGPoint(x: petCenter.x + CGFloat(cos(a) * 32), y: petCenter.y + CGFloat(sin(a) * 32))
+                if pet.feed(point: pt, center: petCenter, now: 12.0 + Double(i) * 0.05) {
+                    petTriggered = true
+                    break
+                }
+            }
+            precondition(petTriggered)
+            // Cooldown prevents immediate re-trigger
+            for i in 0..<20 {
+                let a = Double(i) * (.pi / 8.0)
+                let pt = CGPoint(x: petCenter.x + CGFloat(cos(a) * 32), y: petCenter.y + CGFloat(sin(a) * 32))
+                precondition(!pet.feed(point: pt, center: petCenter, now: 13.5 + Double(i) * 0.05))
+            }
+
+            precondition(Command(id: uuid, kind: .working, text: "Собираю проект", expiresAt: now + 10).valid)
+            precondition(Command(id: uuid, kind: .working, text: nil, expiresAt: now + 10).valid)
+            precondition(!Command(id: uuid, kind: .working, text: String(repeating: "a", count: 81), expiresAt: now + 10).valid)
+            precondition(Command(id: uuid, kind: .idle, text: nil, expiresAt: now + 10).valid)
+            precondition(!Command(id: uuid, kind: .idle, text: "nope", expiresAt: now + 10).valid)
+            model.act(Command(id: uuid, kind: .working, text: "Рендерю", expiresAt: now + 10))
+            precondition(model.isWorking && model.workingStatus == "Рендерю")
+            model.act(Command(id: uuid, kind: .idle, text: nil, expiresAt: now + 10))
+            precondition(!model.isWorking && model.workingStatus == nil)
+            model.act(Command(id: uuid, kind: .working, text: "Тесты", expiresAt: now + 10))
+            precondition(model.isWorking)
+            model.act(Command(id: uuid, kind: .card, text: "Готово!", expiresAt: now + 10, style: .result))
+            precondition(!model.isWorking)
+
+            precondition(!isDNDActive(until: 0, now: 1000))
+            precondition(!isDNDActive(until: 999, now: 1000))
+            precondition(isDNDActive(until: 1001, now: 1000))
+            precondition(isDNDActive(until: -1, now: 1000))
+            precondition(shouldSuppressCards(quietChatGPT: false, quietCalls: false, dndUntil: -1, frontBundle: "com.apple.finder", callActive: false, now: 1000))
+            precondition(shouldSuppressCards(quietChatGPT: false, quietCalls: true, dndUntil: 0, frontBundle: "com.apple.finder", callActive: true, now: 1000))
+            precondition(!shouldSuppressCards(quietChatGPT: false, quietCalls: false, dndUntil: 0, frontBundle: "com.apple.finder", callActive: true, now: 1000))
+
+            let histDelegate = CompanionDelegate()
+            for i in 1...12 {
+                histDelegate.recordCard(.init(text: "Карточка \(i)", style: .note, filename: nil), persist: true, defaults: defaults)
+            }
+            precondition(histDelegate.cardHistory.count == maxCardHistoryCount)
+            precondition(histDelegate.cardHistory.first?.text == "Карточка 12")
+            let histDelegate2 = CompanionDelegate()
+            histDelegate2.loadCardHistory(defaults: defaults)
+            precondition(histDelegate2.cardHistory.count == maxCardHistoryCount && histDelegate2.cardHistory.first?.text == "Карточка 12")
+            let dndItem = histDelegate.dndMenuItem(defaults: defaults, now: 1000)
+            precondition(dndItem.title == "Не беспокоить" && (dndItem.submenu?.items.count ?? 0) >= 6)
+
+            let copyBubble = Bubble(text: "Текст для копирования", width: 270, style: .result, targetName: nil)
+            let copyHost = CardHost(rootView: copyBubble)
+            copyHost.frame = NSRect(x: 0, y: 0, width: 270, height: 140)
+            copyHost.showResult = {}
+            copyHost.copyText = {}
+            let copyOuter = resultCardBounds(copyHost.bounds, flipped: copyHost.isFlipped, tail: copyBubble.motion.tail)
+            let copyX = copyOuter.maxX - resultInset - 37
+            let copyY = copyHost.isFlipped ? copyOuter.minY + resultInset + 11 : copyOuter.maxY - resultInset - 11
+            precondition(copyHost.targetsCopy(NSPoint(x: copyX, y: copyY)))
+            precondition(!copyHost.targetsClose(NSPoint(x: copyX, y: copyY)))
+
+            let tmpInbox = FileManager.default.temporaryDirectory.appendingPathComponent("alya-selftest-\(UUID().uuidString).json")
+            defer { try? FileManager.default.removeItem(at: tmpInbox) }
+            let inboxCmd = Command(id: UUID(), kind: .working, text: "Инбокс тест", expiresAt: Date().timeIntervalSince1970 + 30)
+            let inboxData = try! JSONEncoder().encode(Envelope(commands: [inboxCmd]))
+            try! inboxData.write(to: tmpInbox, options: .atomic)
+            try! FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: tmpInbox.path)
+            let inboxModel = Companion()
+            inboxModel.processInboxFile(at: tmpInbox.path, defaults: defaults, seenKey: "selftest-seen")
+            precondition(inboxModel.isWorking && inboxModel.workingStatus == "Инбокс тест")
+            inboxModel.stopWorking()
+
+            // Upgrade 58/65 checks: 6 SignatureMotions, Animations submenu, Hotkeys, BotAssets
+            precondition(SignatureMotion.allCases.count == 6)
+            precondition(MotionClip.supported.count == 14)
+            let animMenu = histDelegate.animationsMenuItem()
+            precondition(animMenu.title == "Анимации" && (animMenu.submenu?.items.count ?? 0) >= 13)
+            precondition(GlobalHotKeyManager.Action.allCases.count == 2)
+            let hkProbe = GlobalHotKeyManager { _ in }
+            hkProbe.register()
+            hkProbe.unregister()
+            precondition(!hkProbe.isRegistered)
+
+            // Ambient motion is continuous and bounded, particles fit in the panel.
+            let kf = ambientKeyframes(pivot: CGPoint(x: 100, y: 35), anchor: .zero, up: 1)
+            for m in [kf.breath.0, kf.breath.1, kf.sway.0, kf.sway.1] {
+                let fixed = applyTransform(m, CGPoint(x: 100, y: 35))
+                precondition(abs(fixed.x - 100) < 0.001 && abs(fixed.y - 35) < 0.001)
+            }
+            let swayTop = applyTransform(kf.sway.1, CGPoint(x: 100, y: 138))
+            precondition(abs(swayTop.x - 100) < 2.5 && abs(swayTop.x - 100) > 1.0)
+            precondition(particleScale(36) == 0.56 && particleScale(96) == 1.0 && particleScale(126) == 1.0)
+            if let dir = ProcessInfo.processInfo.environment["ALYA_ANIM_PREVIEW_DIR"] {
+                func stage<V: View>(_ size: Double, _ v: V) -> some View {
+                    ZStack(alignment: .bottomTrailing) {
+                        Color(red: 0.13, green: 0.13, blue: 0.17)
+                        v.frame(width: size, height: size).padding(.trailing, 83).padding(.bottom, 35)
+                    }
+                    .frame(width: 235, height: 226).clipped()
+                    .overlay(Rectangle().stroke(Color.white.opacity(0.35), lineWidth: 1))
+                }
+                func save<V: View>(_ name: String, _ v: V) {
+                    let r = ImageRenderer(content: v); r.scale = 1.5
+                    guard let cg = r.cgImage else { fatalError("preview \(name)") }
+                    try! NSBitmapImageRep(cgImage: cg).representation(using: .png, properties: [:])!
+                        .write(to: URL(fileURLWithPath: dir).appendingPathComponent(name + ".png"))
+                }
+                for motion in SignatureMotion.allCases {
+                    save("sig-" + motion.rawValue, HStack(spacing: 6) {
+                        ForEach([0.18, 0.38, 0.58, 0.78], id: \.self) { q in
+                            stage(103, SignatureFace(run: SignatureRun(motion: motion), size: 103, elapsedOverride: motion.duration * q))
+                        }
+                    })
+                }
+                save("bot3d-angles", HStack(spacing: 6) {
+                    stage(103, BotBodyFace(size: 103, mood: .neutral(blink: 0, lookX: 0, lookY: 0, sly: 0.4), yaw: 0, pitch: 0))
+                    stage(103, BotBodyFace(size: 103, mood: .neutral(blink: 0, lookX: 0.4, lookY: 0, sly: 0.4), yaw: 32, pitch: -6))
+                    stage(103, BotBodyFace(size: 103, mood: .wink(1), yaw: -28, pitch: 8))
+                    stage(103, BotBodyFace(size: 103, mood: .happy(1), yaw: 160, pitch: 0))
+                })
+                save("bot3d-skins", HStack(spacing: 6) {
+                    stage(103, BotBodyFace(size: 103, mood: .neutral(blink: 0, lookX: 0, lookY: 0, sly: 0.4), skin: .obsidian, eyeColor: .ice, visorLabel: "24:59"))
+                    stage(103, BotBodyFace(size: 103, mood: .happy(1), skin: .ceramic, eyeColor: .mint, yaw: 18))
+                    stage(103, BotBodyFace(size: 103, mood: .wink(1), skin: .copper, eyeColor: .amber, yaw: -18))
+                    stage(103, BotBodyFace(size: 103, mood: .neutral(blink: 0, lookX: 0, lookY: 0, sly: 0.3), skin: .smoked, eyeColor: .lavender, yaw: 24))
+                })
+                for sz in [44.0, 103.0, 126.0] {
+                    save("confetti-\(Int(sz))", HStack(spacing: 6) {
+                        ForEach([0.12, 0.45, 0.9, 1.4], id: \.self) { e in
+                            stage(sz, OriginalNeutralFace(size: sz).overlay { Confetti(size: sz, elapsedOverride: e).offset(y: -sz * 0.12) })
+                        }
+                    })
+                    save("hearts-\(Int(sz))", HStack(spacing: 6) {
+                        ForEach([0.15, 0.45, 0.8, 1.2], id: \.self) { e in
+                            stage(sz, OriginalNeutralFace(size: sz).overlay { PetHearts(size: sz, elapsedOverride: e).offset(y: -sz * 0.22) })
+                        }
+                    })
+                }
+            }
+
+            print("Native edge, upgrade 57/58/59, and immediate exit checks OK")
+            exit(0)
+        }
+        let app = NSApplication.shared
+        app.setActivationPolicy(.accessory)
+        let delegate = CompanionDelegate()
+        app.delegate = delegate
+        app.run()
+        withExtendedLifetime(delegate) {}
+    }
+}
+
+
