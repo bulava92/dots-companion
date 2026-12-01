@@ -1,0 +1,77 @@
+{
+  "wink": {
+    "frames": 54,
+    "fps": 24,
+    "size": 422508
+  },
+  "inspect": {
+    "frames": 54,
+    "fps": 24,
+    "size": 915893
+  },
+  "typing": {
+    "frames": 54,
+    "fps": 24,
+    "size": 998838
+  },
+  "painting": {
+    "frames": 54,
+    "fps": 24,
+    "size": 805119
+  },
+  "thinking": {
+    "frames": 54,
+    "fps": 24,
+    "size": 1266551
+  },
+  "wave": {
+    "frames": 51,
+    "fps": 24,
+    "size": 835393
+  },
+  "nod": {
+    "frames": 54,
+    "fps": 24,
+    "size": 972790
+  },
+  "hop": {
+    "frames": 52,
+    "fps": 24,
+    "size": 768619
+  },
+  "bow": {
+    "frames": 54,
+    "fps": 24,
+    "size": 1085706
+  },
+  "double_blink": {
+    "frames": 48,
+    "fps": 24,
+    "size": 599791,
+    "verticalOffset": -9
+  },
+  "tilt": {
+    "frames": 54,
+    "fps": 24,
+    "size": 887853,
+    "verticalOffset": -9
+  },
+  "eye_smile": {
+    "frames": 53,
+    "fps": 24,
+    "size": 560414,
+    "verticalOffset": -9
+  },
+  "pirouette": {
+    "frames": 54,
+    "fps": 24,
+    "size": 1103171,
+    "verticalOffset": -9
+  },
+  "backflip": {
+    "frames": 54,
+    "fps": 24,
+    "size": 1090163,
+    "verticalOffset": -9
+  }
+}
