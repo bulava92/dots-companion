@@ -1,0 +1,518 @@
+import AppKit
+import SwiftUI
+import Darwin
+import Combine
+import ImageIO
+import ServiceManagement
+import QuartzCore
+import CoreAudio
+import Carbon.HIToolbox
+import SceneKit
+import IOKit.ps
+
+
+enum Effect: String, Codable, CaseIterable { case card, wink, confetti, show, hide, inspect, typing, painting, thinking, wave, nod, hop, bow, doubleBlink = "double_blink", tilt, eyeSmile = "eye_smile", pirouette, backflip, skillet, comet, doze, heart, music, coffee, working, idle, pomodoro }
+enum CardStyle: String, Codable {
+    case note, praise, reminder, important, result
+    var label:String { switch self {case .note:return "АЛЯ";case .praise:return "ЗДОРОВО";case .reminder:return "НАПОМИНАНИЕ";case .important:return "ВАЖНО";case .result:return "ГОТОВО"} }
+    var icon:String { switch self {case .note:return "bubble.left";case .praise:return "sparkles";case .reminder:return "clock";case .important:return "exclamationmark.circle";case .result:return "checkmark.circle.fill"} }
+    var tint:Color { switch self {case .note:return .purple;case .praise:return .green;case .reminder:return .blue;case .important:return .orange;case .result:return Color(red:0.79,green:0.69,blue:0.98)} }
+}
+func validDownloadName(_ name:String) -> Bool {
+    !name.isEmpty && name.utf8.count<=240 && !name.hasPrefix(".") &&
+    !name.contains("/") && !name.contains("\\") && !name.contains(":") &&
+    !name.unicodeScalars.contains{CharacterSet.controlCharacters.contains($0)}
+}
+func containedDownload(_ name:String, in directory:URL) -> URL? {
+    guard validDownloadName(name) else {return nil}
+    let base=directory.resolvingSymlinksInPath().standardizedFileURL
+    let file=base.appendingPathComponent(name,isDirectory:false)
+    guard file.resolvingSymlinksInPath().standardizedFileURL==file,
+          let v=try? file.resourceValues(forKeys:[.isRegularFileKey,.isSymbolicLinkKey]),
+          v.isRegularFile==true,v.isSymbolicLink != true else {return nil}
+    return file
+}
+struct Command: Codable {
+    let id: UUID
+    let kind: Effect
+    let text: String?
+    let expiresAt: TimeInterval
+    let style: CardStyle?
+    let filename:String?
+    let pomodoro: PomodoroCommand?
+    init(id:UUID,kind:Effect,text:String?,expiresAt:TimeInterval,style:CardStyle?=nil,filename:String?=nil,pomodoro:PomodoroCommand?=nil) {
+        self.id=id;self.kind=kind;self.text=text;self.expiresAt=expiresAt;self.style=style;self.filename=filename;self.pomodoro=pomodoro
+    }
+    var valid: Bool {
+        let ttl = expiresAt - Date().timeIntervalSince1970
+        guard ttl > 0, ttl <= 120 else { return false }
+        if kind == .card {
+            return (text?.isEmpty == false) && (text?.count ?? 0) <= 240 &&
+                   (filename.map {style == .result && validDownloadName($0)} ?? true) &&
+                   pomodoro == nil
+        }
+        if kind == .working {
+            let textOK = text.map { !$0.isEmpty && $0.count <= 80 } ?? true
+            return textOK && style == nil && filename == nil && pomodoro == nil
+        }
+        if kind == .pomodoro {
+            return (pomodoro?.valid == true) && text == nil && style == nil && filename == nil
+        }
+        return text == nil && style == nil && filename == nil && pomodoro == nil
+    }
+}
+struct Envelope: Codable { let commands: [Command] }
+struct InboxStamp: Equatable { let inode: UInt64; let second: Int64; let nanosecond: Int64 }
+@MainActor final class GazeState: ObservableObject {
+    static let zero = GazeState()
+    @Published var look: CGPoint = .zero
+}
+@MainActor final class Companion: ObservableObject {
+    @Published var wink = false
+    @Published var card: String?
+    var cardStyle:CardStyle = .note
+    var resultFile:String?
+    @Published var burst = false
+    @Published var petHearts = false
+    private var petHeartsGeneration = UUID()
+    @Published var hoveringFace = false
+    let gaze = GazeState()
+    @Published var dragTilt = 0.0
+    @Published var landingBounce = false
+    @Published var dragging = false
+    private var landingGeneration = UUID()
+    @Published var isWorking = false
+    @Published var workingStatus: String?
+    @Published var skin: BotSkin = BotSkin.selected()
+    @Published var eyeColor: BotEyeColor = BotEyeColor.selected()
+    let pomodoro = PomodoroController(
+        stateFileURL: FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Developer/AlyaGateway/.runtime/companion-pomodoro.json")
+    )
+    @Published var lowBattery = false
+    @Published var onCallIndicator = false
+    @Published var musicPlaying = false
+    @Published var musicVisible = false
+    private var musicFadeTask: Task<Void, Never>?
+    private var workingLoop: Task<Void, Never>?
+    private var lastClickReaction: Effect?
+    @Published var connection = "Локальный режим"
+    var generation = [Effect: UUID]()
+    @Published var blink = false
+    @Published var size = 96.0
+    @Published var active = true
+    @Published var originalClip:MotionClip?
+    var originalMotionBusy:Bool { originalClip != nil }
+    func cancelOriginal() {
+        originalClip=nil
+    }
+    func playOriginal(_ kind:Effect, onStarted:(()->Void)?=nil)->Bool {
+        guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,
+              MotionClip.supports(kind) else {return false}
+        guard active else { onStarted?(); return true }
+        let clip = MotionClip(kind: kind)
+        originalClip = clip
+        onStarted?()
+        Task { @MainActor in
+            try? await Task.sleep(for: .seconds(clip.duration))
+            if originalClip?.marker == clip.marker { originalClip = nil }
+        }
+        return true
+    }
+    @Published var signature: SignatureRun?
+    func playSignature(_ motion:SignatureMotion) {
+        cancelOriginal()
+        let run=SignatureRun(motion:motion)
+        signature=run
+        Task { @MainActor in
+            try? await Task.sleep(for:.seconds(motion.duration))
+            if signature?.id==run.id {signature=nil}
+        }
+    }
+    /// Static expression shown when motion is reduced (or as a short flash).
+    @Published var stillExpression: Expression?
+    private var expressionGeneration=UUID()
+    func flashExpression(_ e:Expression, seconds:Double=0.6) {
+        let mark=UUID()
+        expressionGeneration=mark
+        stillExpression=e
+        Task { @MainActor in
+            try? await Task.sleep(for:.seconds(seconds))
+            if expressionGeneration==mark {stillExpression=nil}
+        }
+    }
+    var setVisible: ((Bool) -> Void)?
+    var revealOnScreen: (() -> Void)?
+    var suppressCards: (() -> Bool)?
+    private(set) var cardSuppressed=false
+    func triggerLandingBounce() {
+        guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
+        let mark = UUID()
+        landingGeneration = mark
+        landingBounce = true
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 140_000_000)
+            if landingGeneration == mark { landingBounce = false }
+        }
+    }
+    func triggerClickReaction() {
+        guard active, !originalMotionBusy, signature == nil, !burst else { return }
+        let pool: [Effect] = [.wink, .wave, .hop, .bow, .eyeSmile, .pirouette, .tilt, .nod, .skillet, .comet, .heart, .music, .coffee]
+        let candidates = pool.filter { $0 != lastClickReaction }
+        guard let chosen = candidates.randomElement() ?? pool.first else { return }
+        lastClickReaction = chosen
+        if let motion = SignatureMotion(rawValue: chosen.rawValue) {
+            playSignature(motion)
+        } else if !playOriginal(chosen) {
+            act(Command(id: UUID(), kind: .wink, text: nil, expiresAt: Date().timeIntervalSince1970 + 10))
+        }
+    }
+    func triggerPetReaction() {
+        guard active else { return }
+        let mark = UUID()
+        petHeartsGeneration = mark
+        petHearts = true
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 1_550_000_000)
+            if petHeartsGeneration == mark { petHearts = false }
+        }
+        if !originalMotionBusy && signature == nil {
+            if !playOriginal(.eyeSmile) && !playOriginal(.hop) {
+                act(Command(id: UUID(), kind: .wink, text: nil, expiresAt: Date().timeIntervalSince1970 + 10))
+            }
+        }
+    }
+    func startWorking(status: String?) {
+        let trimmed = status?.trimmingCharacters(in: .whitespacesAndNewlines)
+        workingStatus = (trimmed?.isEmpty == false) ? trimmed : nil
+        isWorking = true
+        workingLoop?.cancel()
+        let startedAt = Date()
+        workingLoop = Task { [weak self] in
+            guard let self else { return }
+            if !self.originalMotionBusy && self.signature == nil {
+                _ = self.playOriginal(.typing)
+            }
+            while !Task.isCancelled && self.isWorking {
+                try? await Task.sleep(nanoseconds: UInt64.random(in: 7_500_000_000...10_500_000_000))
+                guard !Task.isCancelled, self.isWorking else { break }
+                if Date().timeIntervalSince(startedAt) >= 1800 {
+                    self.stopWorking()
+                    break
+                }
+                guard self.active, !self.originalMotionBusy, self.signature == nil,
+                      self.card == nil, !self.burst else { continue }
+                let pick = [Effect.typing, .thinking, .inspect].randomElement() ?? .typing
+                _ = self.playOriginal(pick)
+            }
+        }
+    }
+    func stopWorking() {
+        workingLoop?.cancel()
+        workingLoop = nil
+        isWorking = false
+        workingStatus = nil
+    }
+    var activeVisorLabel: String? {
+        if lowBattery { return "LOW" }
+        if onCallIndicator { return "MIC" }
+        return nil
+    }
+    var ringAlertActive: Bool { lowBattery || onCallIndicator }
+    func setMusicPlaying(_ playing: Bool) {
+        musicFadeTask?.cancel()
+        musicFadeTask = nil
+        if playing {
+            if !musicPlaying { musicPlaying = true }
+            if !musicVisible { musicVisible = true }
+            gaze.look = .zero
+        } else {
+            if musicPlaying { musicPlaying = false }
+            guard musicVisible else { return }
+            musicFadeTask = Task { @MainActor [weak self] in
+                try? await Task.sleep(nanoseconds: 720_000_000)
+                guard !Task.isCancelled, let self, !self.musicPlaying else { return }
+                self.musicVisible = false
+            }
+        }
+    }
+    func act(_ command: Command, onComplete:(()->Void)?=nil) {
+        guard command.valid else { return }
+        var deferred=false
+        defer { if !deferred {onComplete?()} }
+        if command.kind == .card {
+            if command.style == .result { stopWorking() }
+            cardSuppressed=suppressCards?() == true
+            if cardSuppressed { card=nil; return }
+        }
+        if command.kind == .show || command.kind == .hide {
+            if command.kind == .hide {stopWorking(); signature=nil; cancelOriginal()}
+            if command.kind == .show,let revealOnScreen {revealOnScreen()}
+            else {setVisible?(command.kind == .show)}
+            return
+        }
+        if command.kind == .working {
+            if !active { setVisible?(true) }
+            startWorking(status: command.text)
+            return
+        }
+        if command.kind == .pomodoro {
+            if let cfg = command.pomodoro { pomodoro.apply(cfg) }
+            return
+        }
+        if command.kind == .idle {
+            stopWorking()
+            return
+        }
+        if !active || command.kind == .card {setVisible?(true)}
+        if let motion=SignatureMotion(rawValue:command.kind.rawValue) {
+            playSignature(motion)
+            return
+        }
+        if command.kind != .card { signature=nil }
+        switch command.kind {
+        case .wink,.inspect,.typing,.painting,.thinking,.wave,.nod,.hop,.bow,.doubleBlink,.tilt,.eyeSmile,.pirouette,.backflip:
+            if playOriginal(command.kind,onStarted:onComplete) {deferred=true;return}
+        default: break
+        }
+        switch command.kind {
+        case .inspect,.typing,.painting,.thinking,.wave,.nod,.hop,.bow,.doubleBlink,.tilt,.pirouette,.backflip:
+            return
+        case .eyeSmile: flashExpression(.smile,seconds:1.1); return
+        default: break
+        }
+        let mark = UUID()
+        generation[command.kind] = mark
+        switch command.kind {
+        case .wink: flashExpression(.wink,seconds:0.6)
+        case .card: cardStyle = command.style ?? .note; resultFile = command.filename; card = command.text
+        case .confetti:
+            burst = true
+            if !originalMotionBusy { _ = playOriginal(.hop) }
+        case .show, .hide, .inspect, .typing, .painting, .thinking, .wave, .nod, .hop, .bow, .doubleBlink, .tilt, .eyeSmile, .pirouette, .backflip, .skillet, .comet, .doze, .heart, .music, .coffee, .working, .idle, .pomodoro: break
+        }
+        Task { @MainActor in
+            if command.kind == .card && command.style == .result { return }
+            let millis: UInt64 = command.kind == .wink ? 550 : command.kind == .card ? 8000 : 1750
+            try? await Task.sleep(nanoseconds: millis * 1_000_000)
+            guard generation[command.kind] == mark else { return }
+            switch command.kind {
+            case .wink: break
+            case .card: card = nil
+            case .confetti: burst = false
+            case .show, .hide, .inspect, .typing, .painting, .thinking, .wave, .nod, .hop, .bow, .doubleBlink, .tilt, .eyeSmile, .pirouette, .backflip, .skillet, .comet, .doze, .heart, .music, .coffee, .working, .idle, .pomodoro: break
+            }
+        }
+    }
+    func restoreCard(text:String,style:CardStyle,filename:String?) {
+        generation[.card]=nil
+        cardStyle=style
+        resultFile=filename
+        card=text
+    }
+    func preview(_ effect: Effect) {
+        act(Command(id: UUID(), kind: effect, text: effect == .card ? "Привет. Это тестовая карточка Аля." : nil, expiresAt: Date().timeIntervalSince1970 + 30))
+    }
+    private final class InboxWatcher: @unchecked Sendable {
+        private let filePath: String
+        private let dirPath: String
+        private let queue = DispatchQueue(label: "guru.shd.alya.inbox-watcher", qos: .utility)
+        private let onChange: @Sendable () -> Void
+        private var dirSource: DispatchSourceFileSystemObject?
+        private var fileSource: DispatchSourceFileSystemObject?
+        private var watchedFileInode: UInt64 = 0
+        private var debounceWork: DispatchWorkItem?
+        private var retryTimer: DispatchSourceTimer?
+        private var stopped = false
+
+        init(filePath: String, onChange: @escaping @Sendable () -> Void) {
+            self.filePath = filePath
+            self.dirPath = URL(fileURLWithPath: filePath).deletingLastPathComponent().path
+            self.onChange = onChange
+        }
+
+        func start() {
+            queue.async { [weak self] in
+                self?.attachWatchers()
+                self?.scheduleNotify()
+            }
+        }
+
+        func stop() {
+            queue.async { [weak self] in
+                guard let self else { return }
+                self.stopped = true
+                self.debounceWork?.cancel()
+                self.debounceWork = nil
+                self.retryTimer?.cancel()
+                self.retryTimer = nil
+                self.fileSource?.cancel()
+                self.fileSource = nil
+                self.dirSource?.cancel()
+                self.dirSource = nil
+            }
+        }
+
+        private func scheduleNotify() {
+            guard !stopped else { return }
+            debounceWork?.cancel()
+            let work = DispatchWorkItem { [weak self] in
+                guard let self, !self.stopped else { return }
+                self.refreshFileWatcher()
+                self.onChange()
+            }
+            debounceWork = work
+            queue.asyncAfter(deadline: .now() + .milliseconds(25), execute: work)
+        }
+
+        private func attachWatchers() {
+            guard !stopped else { return }
+            if dirSource == nil {
+                let fd = open(dirPath, O_EVTONLY)
+                if fd >= 0 {
+                    retryTimer?.cancel()
+                    retryTimer = nil
+                    let src = DispatchSource.makeFileSystemObjectSource(
+                        fileDescriptor: fd,
+                        eventMask: [.write, .rename, .extend, .delete, .revoke],
+                        queue: queue
+                    )
+                    src.setEventHandler { [weak self] in
+                        guard let self, !self.stopped else { return }
+                        let flags = src.data
+                        if flags.contains(.delete) || flags.contains(.revoke) || flags.contains(.rename) {
+                            src.cancel()
+                            self.dirSource = nil
+                            self.scheduleRetry()
+                        }
+                        self.scheduleNotify()
+                    }
+                    src.setCancelHandler { close(fd) }
+                    dirSource = src
+                    src.resume()
+                } else {
+                    scheduleRetry()
+                }
+            }
+            refreshFileWatcher()
+        }
+
+        private func refreshFileWatcher() {
+            guard !stopped else { return }
+            var st = stat()
+            guard lstat(filePath, &st) == 0, (st.st_mode & S_IFMT) == S_IFREG else {
+                fileSource?.cancel()
+                fileSource = nil
+                watchedFileInode = 0
+                return
+            }
+            let inode = UInt64(st.st_ino)
+            if fileSource != nil && watchedFileInode == inode { return }
+            fileSource?.cancel()
+            fileSource = nil
+            watchedFileInode = 0
+            let fd = open(filePath, O_EVTONLY)
+            guard fd >= 0 else { return }
+            let src = DispatchSource.makeFileSystemObjectSource(
+                fileDescriptor: fd,
+                eventMask: [.write, .rename, .delete, .attrib, .revoke],
+                queue: queue
+            )
+            src.setEventHandler { [weak self] in
+                guard let self, !self.stopped else { return }
+                let flags = src.data
+                if flags.contains(.delete) || flags.contains(.rename) || flags.contains(.revoke) {
+                    src.cancel()
+                    self.fileSource = nil
+                    self.watchedFileInode = 0
+                }
+                self.scheduleNotify()
+            }
+            src.setCancelHandler { close(fd) }
+            fileSource = src
+            watchedFileInode = inode
+            src.resume()
+        }
+
+        private func scheduleRetry() {
+            guard !stopped, retryTimer == nil else { return }
+            let timer = DispatchSource.makeTimerSource(queue: queue)
+            timer.schedule(deadline: .now() + .seconds(10), repeating: .seconds(10), leeway: .seconds(1))
+            timer.setEventHandler { [weak self] in
+                self?.attachWatchers()
+                self?.scheduleNotify()
+            }
+            retryTimer = timer
+            timer.resume()
+        }
+    }
+
+    private var inboxWatcher: InboxWatcher?
+    private var inboxLastVersion: InboxStamp?
+    private var inboxSeen: [String] = []
+    private var inboxSeenLoaded = false
+
+    func processInboxFile(at path: String, defaults: UserDefaults = .standard, seenKey: String = "local-displayed-command-ids") {
+        if !inboxSeenLoaded {
+            inboxSeen = defaults.stringArray(forKey: seenKey) ?? []
+            inboxSeenLoaded = true
+        }
+        var raw = [UInt8](repeating: 0, count: 4097)
+        let fd = open(path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK)
+        guard fd >= 0 else { return }
+        defer { close(fd) }
+        var info = stat()
+        guard fstat(fd, &info) == 0, info.st_uid == getuid(),
+              info.st_nlink == 1, (info.st_mode & 0o777) == 0o600,
+              (info.st_mode & S_IFMT) == S_IFREG, info.st_size <= 4096 else { return }
+        let version = InboxStamp(inode: UInt64(info.st_ino), second: Int64(info.st_mtimespec.tv_sec), nanosecond: Int64(info.st_mtimespec.tv_nsec))
+        let count = version == inboxLastVersion ? 0 : raw.withUnsafeMutableBytes { read(fd, $0.baseAddress, $0.count) }
+        guard count > 0, count <= 4096,
+              let packet = try? JSONDecoder().decode(Envelope.self, from: Data(raw.prefix(count))),
+              packet.commands.count <= 4 else { return }
+        inboxLastVersion = version
+        connection = "Готова к командам"
+        for command in packet.commands where command.valid {
+            let id = command.id.uuidString
+            if !inboxSeen.contains(id) {
+                inboxSeen = Array((inboxSeen + [id]).suffix(256))
+                defaults.set(inboxSeen, forKey: seenKey)
+                act(command) { [weak self] in
+                    guard let self else { return }
+                    if let receipt = try? JSONSerialization.data(withJSONObject: [
+                        "id": id.lowercased(),
+                        "kind": command.kind.rawValue,
+                        "original": self.originalClip != nil,
+                        "working": self.isWorking,
+                        "cardSuppressed": command.kind == .card && self.cardSuppressed,
+                        "resultAction": command.style == .result && !self.cardSuppressed ? (command.filename == nil ? "chat" : "downloads") : "none",
+                        "signature": self.signature?.motion.rawValue as Any? ?? NSNull(),
+                        "at": Date().timeIntervalSince1970
+                    ]) {
+                        let receiptURL = URL(fileURLWithPath: path).deletingLastPathComponent().appendingPathComponent("companion-displayed.json")
+                        try? receipt.write(to: receiptURL, options: .atomic)
+                    }
+                }
+            }
+        }
+    }
+
+    func poll() async {
+        let path = FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Developer/AlyaGateway/.runtime/companion-inbox.json").path
+        let watcher = InboxWatcher(filePath: path) { [weak self] in
+            Task { @MainActor [weak self] in
+                self?.processInboxFile(at: path)
+            }
+        }
+        inboxWatcher = watcher
+        watcher.start()
+        await withTaskCancellationHandler {
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 3_600_000_000_000)
+            }
+        } onCancel: {
+            watcher.stop()
+        }
+    }
+}
