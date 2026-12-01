@@ -1,0 +1,15 @@
+.DS_Store
+
+# Локальные бэкапы и временные сборки
+.rollback-*
+.archive-*
+.restore-*
+.build-*
+
+# Собираемые бинарники и подписи
+Аля.app/Contents/MacOS/AlyaCompanion
+Аля.app/Contents/_CodeSignature/
+
+# Внешние ассеты и временные рендер-харнесы (не публикуются в репо)
+OriginalAvatarResources/
+OriginalRenderTest/
