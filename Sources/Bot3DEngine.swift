@@ -695,8 +695,8 @@ final class Bot3DScene {
 
         // Main sculpted ceramic shell (sleek rounded floating body)
         let shellGeo = SCNCapsule(capRadius: 0.82, height: 1.92)
-        shellGeo.radialSegmentCount = 64
-        shellGeo.capSegmentCount = 32
+        shellGeo.radialSegmentCount = 96
+        shellGeo.capSegmentCount = 48
         shellGeo.materials = [ceramicMaterial]
         let shellNode = SCNNode(geometry: shellGeo)
         shellNode.scale = SCNVector3(1.04, 0.94, 0.86)
@@ -706,6 +706,7 @@ final class Bot3DScene {
         // Sleek sculpted cat-owl ear ridges integrated into the crown
         for side in [-1.0, 1.0] {
             let earGeo = SCNBox(width: 0.40, height: 0.34, length: 0.28, chamferRadius: 0.10)
+            earGeo.chamferSegmentCount = 16
             earGeo.materials = [ceramicMaterial]
             let earNode = SCNNode(geometry: earGeo)
             earNode.position = SCNVector3(side * 0.46, 0.78, -0.02)
@@ -752,7 +753,7 @@ final class Bot3DScene {
 
         // Flush titanium visor bezel
         let bezelGeo = SCNTorus(ringRadius: 0.64, pipeRadius: 0.022)
-        bezelGeo.ringSegmentCount = 64
+        bezelGeo.ringSegmentCount = 96
         bezelGeo.materials = [titaniumMaterial]
         let bezelNode = SCNNode(geometry: bezelGeo)
         bezelNode.scale = SCNVector3(1.04, 0.82, 0.42)
@@ -762,7 +763,7 @@ final class Bot3DScene {
 
         // Recessed matte black visor backing (cleanly in front of shellNode z=0.705 so white ceramic never pokes through!)
         let backScreenGeo = SCNSphere(radius: 0.67)
-        backScreenGeo.segmentCount = 48
+        backScreenGeo.segmentCount = 80
         backScreenGeo.materials = [darkScreen]
         let backScreenNode = SCNNode(geometry: backScreenGeo)
         backScreenNode.scale = SCNVector3(0.96, 0.76, 0.26)
@@ -779,7 +780,7 @@ final class Bot3DScene {
 
         // Outer curved smoked-glass dome OVER the LED eyes (catches real 3D specular highlights!)
         let domeGeo = SCNSphere(radius: 0.69)
-        domeGeo.segmentCount = 56
+        domeGeo.segmentCount = 80
         domeGeo.materials = [glassDome]
         let domeNode = SCNNode(geometry: domeGeo)
         domeNode.scale = SCNVector3(0.96, 0.77, 0.34)
@@ -1069,8 +1070,7 @@ final class Bot3DScene {
         guard let r = sharedRenderer else { return nil }
         cacheMissCount += 1
         sharedBot.apply(pose)
-        let msaa: SCNAntialiasingMode = side <= 200 ? .multisampling2X : .multisampling4X
-        let img = r.snapshot(atTime: 0, with: CGSize(width: side, height: side), antialiasingMode: msaa)
+        let img = r.snapshot(atTime: 0, with: CGSize(width: side, height: side), antialiasingMode: .multisampling4X)
         guard let cg = img.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return nil }
         cache[key] = cg
         cacheOrder.append(key)
@@ -1118,7 +1118,7 @@ struct BotBodyFace: View {
             dy: dy,
             workingGlow: workingGlow
         )
-        let px = size <= 96 ? 192 : (size <= 126 ? 224 : 288)
+        let px = size <= 66 ? 192 : (size <= 96 ? 256 : (size <= 126 ? 320 : 384))
         Group {
             if let snap = Bot3DSnapshot.render(pose: pose, side: px) {
                 Image(decorative: snap, scale: 1).resizable().interpolation(.high)
@@ -1257,7 +1257,7 @@ struct LiveGazeFace: NSViewRepresentable {
                 pitch: ly * 11.0 + (config.sleepy ? 8.0 : 0.0),
                 workingGlow: config.workingGlow
             )
-            let px = config.size <= 96 ? 192 : (config.size <= 126 ? 224 : 288)
+            let px = config.size <= 66 ? 192 : (config.size <= 96 ? 256 : (config.size <= 126 ? 320 : 384))
             guard let snap = Bot3DSnapshot.render(pose: pose, side: px) else { return }
             CATransaction.begin()
             CATransaction.setDisableActions(true)
@@ -1272,6 +1272,7 @@ struct LiveGazeFace: NSViewRepresentable {
         let view = NSView()
         view.wantsLayer = true
         if let layer = view.layer {
+            layer.contentsScale = NSScreen.main?.backingScaleFactor ?? 2
             layer.contentsGravity = .resizeAspect
             layer.magnificationFilter = .trilinear
             layer.minificationFilter = .trilinear
