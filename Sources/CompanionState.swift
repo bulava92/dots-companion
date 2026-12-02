@@ -11,6 +11,26 @@ import SceneKit
 import IOKit.ps
 
 
+enum CompanionBranding {
+    static let nameKey = "companion-display-name"
+    static let defaultName = "Dots"
+    static let dockIconEnabledKey = "show-dock-icon"
+
+    static func name(in defaults: UserDefaults = .standard) -> String {
+        let raw = defaults.string(forKey: nameKey)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return raw.isEmpty ? defaultName : raw
+    }
+
+    static func setName(_ value: String, in defaults: UserDefaults = .standard) {
+        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty || trimmed == defaultName {
+            defaults.removeObject(forKey: nameKey)
+        } else {
+            defaults.set(trimmed, forKey: nameKey)
+        }
+    }
+}
+
 enum Effect: String, Codable, CaseIterable { case card, wink, confetti, show, hide, inspect, typing, painting, thinking, wave, nod, hop, bow, doubleBlink = "double_blink", tilt, eyeSmile = "eye_smile", pirouette, backflip, skillet, comet, doze, heart, music, coffee, working, idle, pomodoro }
 enum CardStyle: String, Codable {
     case note, praise, reminder, important, result
@@ -311,7 +331,7 @@ struct InboxStamp: Equatable { let inode: UInt64; let second: Int64; let nanosec
         card=text
     }
     func preview(_ effect: Effect) {
-        act(Command(id: UUID(), kind: effect, text: effect == .card ? "Привет. Это тестовая карточка Аля." : nil, expiresAt: Date().timeIntervalSince1970 + 30))
+        act(Command(id: UUID(), kind: effect, text: effect == .card ? "Привет. Это тестовая карточка \(CompanionBranding.name())." : nil, expiresAt: Date().timeIntervalSince1970 + 30))
     }
     private final class InboxWatcher: @unchecked Sendable {
         private let filePath: String

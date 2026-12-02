@@ -41,7 +41,7 @@ struct Face: View {
         }.frame(width:size,height:size)
         .animation(.easeInOut(duration:blink ? 0.055 : 0.105),value:blink)
         .animation(.easeInOut(duration:0.125),value:wink)
-        .accessibilityLabel(wink ? "Аля подмигивает" : "Аля в наушниках")
+        .accessibilityLabel(wink ? "\(CompanionBranding.name()) подмигивает" : CompanionBranding.name())
     }
 }
 enum BotAssets {
@@ -1127,7 +1127,7 @@ struct BotBodyFace: View {
             }
         }
         .frame(width: size, height: size)
-        .accessibilityLabel("Аля")
+        .accessibilityLabel(CompanionBranding.name())
     }
 }
 

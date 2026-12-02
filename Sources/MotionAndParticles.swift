@@ -70,7 +70,7 @@ struct OriginalMotionFace: View {
             )
         }
         .frame(width: size, height: size)
-        .accessibilityLabel("Анимация Али")
+        .accessibilityLabel("Анимация \(CompanionBranding.name())")
     }
 
     private struct Pose {
@@ -414,7 +414,7 @@ struct OverlayView: View {
                     else {
                         LiveGazeFace(size:app.size,skin:app.skin,eyeColor:app.eyeColor,visorLabel:app.activeVisorLabel,ringAlert:app.ringAlertActive,sleepy:app.lowBattery,blink:app.blink,sly:hovered ? 0.85 : 0.35,gaze:app.gaze,workingGlow:app.isWorking ? 1 : 0)
                             .frame(width:app.size,height:app.size)
-                            .accessibilityLabel("Аля")
+                            .accessibilityLabel(CompanionBranding.name())
                             .transition(.identity)
                     }
                 }

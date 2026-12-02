@@ -1,0 +1,183 @@
+#!/usr/bin/env python3
+import json
+import os
+import socket
+import subprocess
+import sys
+import time
+
+SOCK_PATH = "/var/run/dots-companion.sock"
+CFG_PATH = os.path.expanduser("~/Library/Application Support/DotsCompanion/magsafe.json")
+ACTIVE_DIR = "/tmp/dots-led-active"
+
+
+def load_cfg():
+    defaults = {
+        "workingMode": "orange",
+        "successMode": "green",
+        "errorMode": "blink-fast",
+        "successSeconds": 5,
+        "errorSeconds": 5,
+        "successNotifications": False,
+        "errorNotifications": False,
+        "manualMode": "system",
+    }
+    try:
+        with open(CFG_PATH, "r", encoding="utf-8") as f:
+            data = json.load(f)
+            defaults.update(data)
+    except Exception:
+        pass
+    return defaults
+
+
+def send_daemon(cmd):
+    s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    s.settimeout(1.5)
+    try:
+        s.connect(SOCK_PATH)
+        s.sendall((cmd + "\n").encode("utf-8"))
+        resp = s.recv(512).decode("utf-8", errors="replace").strip()
+        parts = resp.split("\t", 1)
+        code = int(parts[0]) if parts and parts[0].isdigit() else 1
+        body = parts[1] if len(parts) > 1 else ""
+        return code, body
+    except Exception as e:
+        return 1, str(e)
+    finally:
+        s.close()
+
+
+def notify(title, message):
+    try:
+        script = f'display notification {json.dumps(message)} with title {json.dumps(title)}'
+        subprocess.run(["/usr/bin/osascript", "-e", script], check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except Exception:
+        pass
+
+
+def prune_active():
+    os.makedirs(ACTIVE_DIR, exist_ok=True)
+    alive = 0
+    for name in os.listdir(ACTIVE_DIR):
+        path = os.path.join(ACTIVE_DIR, name)
+        try:
+            pid = int(name.split("-")[0])
+            os.kill(pid, 0)
+            alive += 1
+        except Exception:
+            try:
+                os.remove(path)
+            except Exception:
+                pass
+    return alive
+
+
+def restore_after(seconds, mode):
+    # Spawn detached background restore so CLI exits immediately with exact exit code
+    code = (
+        f"import time, os, sys; time.sleep({max(1, int(seconds))}); "
+        f"sys.path.insert(0, os.path.dirname({json.dumps(os.path.abspath(__file__))})); "
+        f"import socket, json; "
+        f"s=socket.socket(socket.AF_UNIX, socket.SOCK_STREAM); "
+        f"s.settimeout(1.5); s.connect({json.dumps(SOCK_PATH)}); "
+        f"s.sendall(('led-' + {json.dumps(mode)} + '\\n').encode()); s.close()"
+    )
+    subprocess.Popen(
+        [sys.executable, "-c", code],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        start_new_session=True,
+    )
+
+
+def run_wrapped(cmd_args, overrides):
+    cfg = load_cfg()
+    w_mode = overrides.get("working") or cfg["workingMode"]
+    s_mode = overrides.get("success") or cfg["successMode"]
+    e_mode = overrides.get("error") or cfg["errorMode"]
+    s_sec = int(cfg.get("successSeconds", 5))
+    e_sec = int(cfg.get("errorSeconds", 5))
+    restore_mode = cfg.get("manualMode", "system")
+
+    os.makedirs(ACTIVE_DIR, exist_ok=True)
+    marker = os.path.join(ACTIVE_DIR, f"{os.getpid()}-{int(time.time() * 1000)}")
+    with open(marker, "w", encoding="utf-8") as f:
+        f.write("1")
+
+    send_daemon(f"led-{w_mode}")
+    rc = 1
+    try:
+        rc = subprocess.call(cmd_args)
+    finally:
+        try:
+            os.remove(marker)
+        except Exception:
+            pass
+        remaining = prune_active()
+        if remaining == 0:
+            if rc == 0:
+                send_daemon(f"led-{s_mode}")
+                if cfg.get("successNotifications"):
+                    notify("Dots Companion", "Команда успешно завершена")
+                restore_after(s_sec, restore_mode)
+            else:
+                send_daemon(f"led-{e_mode}")
+                if cfg.get("errorNotifications"):
+                    notify("Dots Companion", f"Команда завершилась с ошибкой (код {rc})")
+                restore_after(e_sec, restore_mode)
+    return rc
+
+
+def main():
+    args = sys.argv[1:]
+    if not args or args[0] in ("-h", "--help"):
+        print("Usage: dots-led [working|success|error|system|off|green|orange|flash|blink-slow|blink-fast|blink-off|status|run [--working M] [--success M] [--error M] -- <cmd...>]")
+        return 0
+
+    cmd = args[0]
+    cfg = load_cfg()
+
+    if cmd == "status":
+        code, body = send_daemon("led-status")
+        print(body)
+        return code
+    if cmd == "working":
+        code, body = send_daemon(f"led-{cfg['workingMode']}")
+        return code
+    if cmd == "success":
+        code, _ = send_daemon(f"led-{cfg['successMode']}")
+        restore_after(cfg.get("successSeconds", 5), cfg.get("manualMode", "system"))
+        return code
+    if cmd == "error":
+        code, _ = send_daemon(f"led-{cfg['errorMode']}")
+        restore_after(cfg.get("errorSeconds", 5), cfg.get("manualMode", "system"))
+        return code
+    if cmd in ("system", "off", "green", "orange", "flash", "blink-slow", "blink-fast", "blink-off"):
+        code, body = send_daemon(f"led-{cmd}")
+        if code != 0 and body:
+            print(body, file=sys.stderr)
+        return code
+    if cmd == "run":
+        overrides = {}
+        i = 1
+        while i < len(args):
+            if args[i] == "--":
+                i += 1
+                break
+            if args[i] in ("--working", "--success", "--error") and i + 1 < len(args):
+                overrides[args[i][2:]] = args[i + 1]
+                i += 2
+            else:
+                break
+        if i >= len(args):
+            print("dots-led run: missing command after --", file=sys.stderr)
+            return 64
+        return run_wrapped(args[i:], overrides)
+
+    print(f"Unknown command: {cmd}", file=sys.stderr)
+    return 64
+
+
+if __name__ == "__main__":
+    sys.exit(main())
