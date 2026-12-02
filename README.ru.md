@@ -7,7 +7,7 @@
 Плавающий 3D macOS-компаньон для **OpenAI Dots** поверх всех окон и пространств (`NSPanel`, Apple Silicon `arm64`, macOS 14+, SceneKit + Metal PBR, 4× MSAA Retina), с нативным окном **Панели управления** и встроенными полностью автономными модулями **Lid Awake** и **MagSafe 3 LED**.
 
 - Бандл приложения: `Аля.app` (`guru.shd.alya.companion`, отображаемое имя по умолчанию — **Dots**, меняется в настройках)
-- Исходники: `Sources/` (11 модулей Swift, каждый < 1500 строк) + `Daemon/` (единый C + Swift системный помощник)
+- Исходники: `Sources/` (12 модулей Swift, каждый < 1500 строк) + `Daemon/` (единый C + Swift системный помощник)
 - Ресурсы маскота: `Аля.app/Contents/Resources/BotAssets/` (~60 KB, 100% оригинальный 3D-маскот, ноль сторонних ассетов)
 
 ---
@@ -22,6 +22,7 @@
 | `Sources/EdgeAndSystem.swift` | DND, детектор созвонов (`CoreAudio`), заряд батареи (`IOKit.ps`), системные звуки (`CardChime`), глобальные хоткеи (`GlobalHotKeyManager`), докинг к 4 краям экрана (`PetDock`, `PetPeekView`). |
 | `Sources/Pomodoro.swift` | Полноценный Помодоро-движок (`PomodoroController`), конфиг периодов/перерывов/звуков, чтение/запись `companion-pomodoro.json` и компактный мини-визор `PomodoroHUDView`. |
 | `Sources/SystemUtilitiesBridge.swift` | Автономные движки **Lid Awake** и **MagSafe 3 LED** (`IOKit`-датчики крышки/питания/нагрева, проверка внешнего монитора, нативная блокировка экрана, движок недельных расписаний, клиент Unix-сокета демона, установка помощника и CLI в 1 клик). |
+| `Sources/SystemMonitorsAndIntegrations.swift` | Глобальный Mute микрофона через `CoreAudio` (`⌃⌥M`), связка Помодоро с авто-DND и MagSafe LED, событийный монитор перегрева, отключения VPN и потери сети (`NWPathMonitor`). |
 | `Sources/ControlCenterWindow.swift` | Нативное окно **Панели управления** (`NSVisualEffectView` сайдбар, живой 3D-превью маскота, вкладки Обзор, Внешность, Помодоро) и компактное меню в строке меню / ПКМ. |
 | `Sources/ControlCenterUtilitiesViews.swift` | Вкладки Панели управления для **Lid Awake** и **MagSafe LED** (визуальный разъём MagSafe 3 с LED, таймеры, профили Codex CLI, окно диагностики). |
 | `Sources/ScheduleEditorSheet.swift` | Встроенный SwiftUI-редактор недельных расписаний (выбор дней недели, интервалы с переходом через полночь, действие вне интервалов) для Lid Awake и MagSafe LED. |
@@ -51,11 +52,12 @@
 - **5 размеров**: `36` (Крошечная), `66` (Маленькая), `96` (Обычная), `126` (Крупная), `156` (Огромная).
 - **Своё имя компаньона**: по умолчанию **Dots**, меняется в любой момент прямо в настройках (обновляет сайдбар, меню, тултипы и подписи).
 - **Иконка в Dock и строке меню**: независимые переключатели **«Показывать иконку в Dock»** (`regular` / `accessory`) и **«Иконка в строке меню»**.
-- **Прятки у края**, **Глобальные хоткеи** (`⌃⌥A` чат / `⌃⌥H` скрыть), **Реакция на музыку** (Apple Music / Spotify), **Запускать при входе** (`SMAppService`), **Звук карточки** и **Не беспокоить** (Выкл / 30 мин / 1 час / До отмены + Тихо на созвонах + Тихо в ChatGPT).
+- **Прятки у края**, **Глобальные хоткеи** (`⌃⌥A` чат / `⌃⌥H` скрыть / `⌃⌥M` глобальный Mute микрофона с меткой `MUTE` на визоре), **Реакция на музыку** (Apple Music / Spotify), **Запускать при входе** (`SMAppService`), **Звук карточки**, **Не беспокоить** (Выкл / 30 мин / 1 час / До отмены + Тихо на созвонах + Тихо в ChatGPT) и **Монитор системы** (карточки при перегреве Mac, отключении VPN и потере/возврате интернета).
 
 ### 3. Помодоро
 - Живой неоновый прогресс-ринг, `Старт / Стоп`, `Пауза / Продолжить`, `Дальше` и переключатель мини-визора у фигурки.
 - Настройка длительности работы (`15/20/25/30 мин`), перерыва (`5/10/15 мин`), периодов (`2/3/4/6`), большого перерыва (`15/20/25/30 мин`) и раздельных звуков работы и перерыва.
+- **Автоматизация фокуса**: опциональный **Авто-DND** во время работы (снимается на перерыве/стопе, не трогая ручной DND) и **подсветка MagSafe LED** по фазе (отдельные режимы на фокус и перерыв).
 - Синхронизация состояния в `~/Developer/AlyaGateway/.runtime/companion-pomodoro.json` (`0600`) и управление через inbox `kind: "pomodoro"`.
 
 ### 4. Lid Awake (автономный)
@@ -125,7 +127,7 @@ swiftc -O -parse-as-library -target arm64-apple-macosx14.0 \
   -framework AppKit -framework SwiftUI -framework Combine \
   -framework ImageIO -framework ServiceManagement -framework QuartzCore \
   -framework CoreAudio -framework Carbon -framework SceneKit \
-  -framework Metal -framework IOKit \
+  -framework Metal -framework IOKit -framework Network \
   Sources/*.swift -o Аля.app/Contents/MacOS/AlyaCompanion
 
 codesign --force --deep --sign - Аля.app

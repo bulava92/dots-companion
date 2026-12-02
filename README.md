@@ -7,7 +7,7 @@
 A lightweight floating 3D macOS desktop companion for **OpenAI Dots** that lives above all windows and Spaces (`NSPanel`, Apple Silicon `arm64`, macOS 14+, SceneKit + Metal PBR, 4× MSAA Retina), with a native **Control Center** window and built-in autonomous **Lid Awake** and **MagSafe 3 LED** utilities.
 
 - App bundle: `Аля.app` (`guru.shd.alya.companion`, default display name: **Dots**, customizable in settings)
-- Source code: `Sources/` (11 modular Swift files, each under 1,500 lines) + `Daemon/` (unified C + Swift root helper)
+- Source code: `Sources/` (12 modular Swift files, each under 1,500 lines) + `Daemon/` (unified C + Swift root helper)
 - Mascot assets: `Аля.app/Contents/Resources/BotAssets/` (~60 KB, 100% original procedural 3D mascot, zero third-party assets)
 
 ---
@@ -22,6 +22,7 @@ A lightweight floating 3D macOS desktop companion for **OpenAI Dots** that lives
 | `Sources/EdgeAndSystem.swift` | Do Not Disturb, active call/mic detection (`CoreAudio`), battery monitoring (`IOKit.ps`), system chimes (`CardChime`), global hotkeys (`GlobalHotKeyManager`), and 4-edge screen docking (`PetDock`, `PetPeekView`). |
 | `Sources/Pomodoro.swift` | Full Pomodoro engine (`PomodoroController`), configurable work/break/long-break/periods/sounds, atomic `companion-pomodoro.json` state sync, and compact futuristic mini-visor `PomodoroHUDView`. |
 | `Sources/SystemUtilitiesBridge.swift` | Autonomous **Lid Awake** & **MagSafe 3 LED** engines (`IOKit` lid/power/thermal sensors, `CoreGraphics` external display check, native screen lock, weekly schedule engine, Unix socket daemon client, one-click helper/CLI installer). |
+| `Sources/SystemMonitorsAndIntegrations.swift` | Global `CoreAudio` mic mute (`⌃⌥M`), Pomodoro ↔ Auto-DND & MagSafe LED sync, and event-driven system health monitor (`NWPathMonitor` network, VPN tunnel drop, macOS thermal state alerts). |
 | `Sources/ControlCenterWindow.swift` | Native macOS Control Center window (`NSVisualEffectView` sidebar, live 3D mascot preview, Overview, Appearance & Behavior, Pomodoro tabs) and compact menu bar / context menu. |
 | `Sources/ControlCenterUtilitiesViews.swift` | Control Center tabs for **Lid Awake** and **MagSafe LED** (stylized MagSafe 3 LED preview, timers, Codex CLI profiles, diagnostics sheet). |
 | `Sources/ScheduleEditorSheet.swift` | Built-in SwiftUI weekly schedule editor sheet (day chips, midnight-crossing intervals, fallback actions) shared by Lid Awake and MagSafe LED. |
@@ -51,11 +52,12 @@ All settings live in a native macOS **Control Center** window (`⌘,` from the m
 - **5 Sizes**: `36` (Tiny), `66` (Small), `96` (Normal), `126` (Large), `156` (Huge).
 - **Custom Companion Name**: defaults to **Dots**, editable at any time in settings (updates sidebar, menus, tooltips, and accessibility labels).
 - **Dock Icon & Menu Bar Icon**: independent toggles for **Show Dock Icon** (`NSApplication.ActivationPolicy.regular` vs `.accessory`) and **Menu Bar Icon**.
-- **Edge Docking**, **Global Hotkeys** (`⌃⌥A` chat / `⌃⌥H` show-hide), **Music Reaction** (Apple Music / Spotify), **Launch at Login** (`SMAppService`), **Card Chime**, and **Do Not Disturb** (Off / 30 min / 1 h / Until cancelled + Quiet on Calls + Quiet in ChatGPT).
+- **Edge Docking**, **Global Hotkeys** (`⌃⌥A` chat / `⌃⌥H` show-hide / `⌃⌥M` global mic mute with `MUTE` visor badge), **Music Reaction** (Apple Music / Spotify), **Launch at Login** (`SMAppService`), **Card Chime**, **Do Not Disturb** (Off / 30 min / 1 h / Until cancelled + Quiet on Calls + Quiet in ChatGPT), and **System Health Monitor** (smoked-glass alert cards on Mac overheating, VPN disconnect, or internet loss/recovery).
 
 ### 3. Pomodoro
 - Live glowing progress ring, `Start / Stop`, `Pause / Resume`, `Next Phase`, and **Mini-Visor HUD** toggle.
 - Configurable work (`15/20/25/30 min`), short break (`5/10/15 min`), periods (`2/3/4/6`), long break (`15/20/25/30 min`), and separate work/break chimes.
+- **Focus Automation**: optional **Auto-DND** during focus work sessions (auto-clears on break/stop without overriding manual DND) and **MagSafe LED phase sync** (customizable LED modes for focus & break).
 - Live state sync via `~/Developer/AlyaGateway/.runtime/companion-pomodoro.json` (`0600`) and `kind: "pomodoro"` inbox commands.
 
 ### 4. Lid Awake (Autonomous)
@@ -125,7 +127,7 @@ swiftc -O -parse-as-library -target arm64-apple-macosx14.0 \
   -framework AppKit -framework SwiftUI -framework Combine \
   -framework ImageIO -framework ServiceManagement -framework QuartzCore \
   -framework CoreAudio -framework Carbon -framework SceneKit \
-  -framework Metal -framework IOKit \
+  -framework Metal -framework IOKit -framework Network \
   Sources/*.swift -o Аля.app/Contents/MacOS/AlyaCompanion
 
 codesign --force --deep --sign - Аля.app

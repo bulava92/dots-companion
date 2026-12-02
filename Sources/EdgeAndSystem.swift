@@ -114,10 +114,12 @@ func opensChat(clickCount: Int, dragged: Bool, releasedOnFace: Bool, docked: Boo
     enum Action: UInt32, CaseIterable {
         case openChat = 1
         case toggleVisibility = 2
+        case toggleMicMute = 3
         var keyCode: UInt32 {
             switch self {
             case .openChat: return UInt32(kVK_ANSI_A)
             case .toggleVisibility: return UInt32(kVK_ANSI_H)
+            case .toggleMicMute: return UInt32(kVK_ANSI_M)
             }
         }
         var modifiers: UInt32 { UInt32(controlKey | optionKey) }

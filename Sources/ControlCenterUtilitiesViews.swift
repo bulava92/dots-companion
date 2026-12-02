@@ -578,7 +578,7 @@ struct MagSafeTabView: View {
                         .foregroundStyle(.secondary)
 
                     HStack(spacing: 6) {
-                        PillButton(title: "Тест: Работа", compact: true) { model.utilities.magSafeTriggerAutomation("working") }
+                        PillButton(title: "Тест: Работа", compact: true) { model.utilities.magSafeTriggerAutomation("working", testDuration: 5) }
                         PillButton(title: "Тест: Успех", compact: true) { model.utilities.magSafeTriggerAutomation("success") }
                         PillButton(title: "Тест: Ошибка", compact: true) { model.utilities.magSafeTriggerAutomation("error") }
                         Spacer()
