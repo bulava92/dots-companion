@@ -4,10 +4,10 @@
 
 ![Dots Companion — macOS 3D Desktop Companion](docs/preview.png)
 
-Плавающий 3D macOS-компаньон для **OpenAI Dots** поверх всех окон и пространств (`LSUIElement`, `NSPanel`, Apple Silicon `arm64`, macOS 14+, SceneKit + Metal PBR, 4× MSAA Retina).
+Плавающий 3D macOS-компаньон для **OpenAI Dots** поверх всех окон и пространств (`NSPanel`, Apple Silicon `arm64`, macOS 14+, SceneKit + Metal PBR, 4× MSAA Retina), с нативным окном **Панели управления** и встроенными полностью автономными модулями **Lid Awake** и **MagSafe 3 LED**.
 
-- Бандл приложения: `Аля.app` (`guru.shd.alya.companion`)
-- Исходники: `Sources/` (7 модулей, каждый < 1450 строк)
+- Бандл приложения: `Аля.app` (`guru.shd.alya.companion`, отображаемое имя по умолчанию — **Dots**, меняется в настройках)
+- Исходники: `Sources/` (11 модулей Swift, каждый < 1500 строк) + `Daemon/` (единый C + Swift системный помощник)
 - Ресурсы маскота: `Аля.app/Contents/Resources/BotAssets/` (~60 KB, 100% оригинальный 3D-маскот, ноль сторонних ассетов)
 
 ---
@@ -16,119 +16,111 @@
 
 | Путь | Зачем нужен |
 |---|---|
-| `Sources/CompanionState.swift` | Модель состояния `Companion`, `GazeState`, протокол команд, таймеры, Pomodoro, история карточек. |
+| `Sources/CompanionState.swift` | Модель состояния `Companion`, `CompanionBranding` (настраиваемое имя и иконка в Dock), `GazeState`, протокол команд, таймеры, история карточек. |
 | `Sources/Bot3DEngine.swift` | Metal PBR 3D-сцена `Bot3DScene`, 4 скина и 4 цвета LED-глаз, 3D-пропы (`comet`, `coffee`, `skillet`), 24-кадровый кэш `Bot3DSnapshot` и `LiveGazeFace` (прямой вывод в `CALayer` мимо SwiftUI). |
 | `Sources/MotionAndParticles.swift` | 14 базовых 60 fps 3D-анимаций, 6 фирменных трюков (`SignatureFace`), GPU-дыхание (`AmbientKeyframes`), частицы (`Confetti`, `PetHearts`), круговой жест поглаживания (`PetGestureDetector`), `OverlayView` и карточки (`Bubble`/`CardHost`). |
 | `Sources/EdgeAndSystem.swift` | DND, детектор созвонов (`CoreAudio`), заряд батареи (`IOKit.ps`), системные звуки (`CardChime`), глобальные хоткеи (`GlobalHotKeyManager`), докинг к 4 краям экрана (`PetDock`, `PetPeekView`). |
-| `Sources/Pomodoro.swift` | Полноценный Помодоро-движок (`PomodoroController`), конфиг периодов/перерывов/звуков, чтение/запись `companion-pomodoro.json` и отдельный плавающий `PomodoroHUDView`. |
-| `Sources/CompanionDelegate.swift` | Жизненный цикл, `FloatingFigure`, иконка в menu bar (`NSStatusItem`), меню, `InboxWatcher`, слежение за курсором с энергосбережением `latencyCritical`, подписки на Apple Music / Spotify. |
-| `Sources/MainAndSelfTest.swift` | Точка входа `@main struct AlyaApp` и встроенные автотесты `--self-test` (включая 300-кадровый бенчмарк 3D-рендера), `--retina-preview`, `--gaze-check`. |
-| `Аля.app/Contents/Info.plist` | Метаданные бандла (`LSUIElement`, `CFBundleIdentifier`, версия/билд). |
-| `Аля.app/Contents/Resources/` | Иконка `Alya.icns`, `avatar.png` и `BotAssets/` (`body-hi.heic`, `neutral-hi.heic` — 512×512 Retina с альфой). |
+| `Sources/Pomodoro.swift` | Полноценный Помодоро-движок (`PomodoroController`), конфиг периодов/перерывов/звуков, чтение/запись `companion-pomodoro.json` и компактный мини-визор `PomodoroHUDView`. |
+| `Sources/SystemUtilitiesBridge.swift` | Автономные движки **Lid Awake** и **MagSafe 3 LED** (`IOKit`-датчики крышки/питания/нагрева, проверка внешнего монитора, нативная блокировка экрана, движок недельных расписаний, клиент Unix-сокета демона, установка помощника и CLI в 1 клик). |
+| `Sources/ControlCenterWindow.swift` | Нативное окно **Панели управления** (`NSVisualEffectView` сайдбар, живой 3D-превью маскота, вкладки Обзор, Внешность, Помодоро) и компактное меню в строке меню / ПКМ. |
+| `Sources/ControlCenterUtilitiesViews.swift` | Вкладки Панели управления для **Lid Awake** и **MagSafe LED** (визуальный разъём MagSafe 3 с LED, таймеры, профили Codex CLI, окно диагностики). |
+| `Sources/ScheduleEditorSheet.swift` | Встроенный SwiftUI-редактор недельных расписаний (выбор дней недели, интервалы с переходом через полночь, действие вне интервалов) для Lid Awake и MagSafe LED. |
+| `Sources/CompanionDelegate.swift` | Жизненный цикл, `FloatingFigure`, иконка в menu bar (`NSStatusItem`), компактное меню, `InboxWatcher`, слежение за курсором с энергосбережением `latencyCritical`, подписки на Apple Music / Spotify. |
+| `Sources/MainAndSelfTest.swift` | Точка входа `@main struct AlyaApp` (с учётом настройки иконки в Dock) и автотесты `--self-test` (300-кадровый бенчмарк 3D-рендера, политики Lid Awake/MagSafe, расписания, Помодоро, DND, хоткеи). |
+| `Daemon/` | Единый привилегированный помощник (`dots-system-daemon.swift` + `SMCHelper.c/h`) на `/var/run/dots-companion.sock` для `pmset disablesleep` и управления диодом MagSafe 3 через AppleSMC `ACLC`. |
+| `scripts/` | `install-daemon.sh`, `uninstall-daemon.sh` и CLI-обёртки `dots-led` / `codex-led` (также вшиваются в `Аля.app/Contents/Helpers/`). |
 | `relay.mjs`, `relay-test.mjs` | Локальный Node.js HTTP-прототип релея (`/enqueue` + `/api/companion/v1/poll` с Bearer-токеном и rate-limit) и его 17 автотестов (`node relay-test.mjs`). |
 
-> Бинарник `Аля.app/Contents/MacOS/AlyaCompanion`, `_CodeSignature/`, локальные `.rollback-*`, `OriginalAvatarResources/` и `OriginalRenderTest/` исключены через `.gitignore`.
+> Бинарник `Аля.app/Contents/MacOS/AlyaCompanion`, `_CodeSignature/` и локальные бэкапы исключены через `.gitignore`.
 
 ---
 
-## Управление и фичи
+## Панель управления и компактное меню
 
-### Мышь и жесты
-- **Слежение за курсором** — плавный 3D-поворот корпуса и сдвиг 3D-плоскости LED-глаз (`eyeNode`) без перезаливки текстур и без пересборки SwiftUI (`LiveGazeFace` -> `CALayer`). Когда курсор останавливается рядом дольше 0.65 с, `latencyCritical` автоматически снимается для экономии батареи.
-- **Одиночный клик** (когда свободно стоит на экране) — случайная живая реакция (`wink`, `wave`, `hop`, `bow`, `eye_smile`, `pirouette`, `tilt`, `nod`, фирменные трюки).
-- **Двойной клик** — открыть чат (`com.openai.codex`). По умолчанию открывается `https://chatgpt.com/`; свой конкретный URL чата задаётся локально через `UserDefaults`:
-  ```bash
-  defaults write guru.shd.alya.companion companion-chat-url "https://chatgpt.com/dots?id=..."
-  ```
-- **Размеры** — симметричная шкала с шагом 30 pt: `36` (Крошечная), `66` (Маленькая), `96` (Обычная), `126` (Крупная), `156` (Огромная).
-- **Перетаскивание** — свободно перемещается по всем мониторам с маятниковым наклоном по инерции и мягким отскоком при отпускании.
-- **Прятки у края** — если поднести фигурку к любому из 4 краёв экрана, она прячется за край (сохраняя текущий скин и цвет глаз) и выглядывает при наведении. **Когда она у края, одиночный клик сразу открывает чат.**
-- **Погладить** — обвести курсором плавный круг (~1.15 оборота) вокруг или поверх фигурки: сердечки, довольная эмоция и тихое мурчание (быстрая тряска влево-вправо игнорируется).
-- **Правый клик** — контекстное меню.
+Все настройки собраны в нативном окне **«Панель управления»** (`⌘,` в меню или повторный клик по иконке приложения). В строке меню и ПКМ по фигурке остались только самые частые действия: **Панель управления…**, **Открыть чат**, **Показать / Спрятать**, **Помодоро**, **Lid Awake**, **MagSafe LED**, **Не беспокоить**, **Последняя карточка** и **Выйти**.
 
-### Внешность, Pomodoro и системные реакции
-- **Внешность** (подменю):
-  - 4 PBR-скина корпуса: `Обсидиан` (матовый тёмный), `Керамика` (белый матовый), `Медь` (тёмный + медный титан), `Дымчатое стекло` (полупрозрачный с внутренним ядром).
-  - 4 цвета LED-глаз: `Лёд`, `Янтарь`, `Мята`, `Лаванда`.
-- **Помодоро** (подменю + компактный мини-визор HUD):
-  - Время работы: `15 / 20 / 25 / 30 мин`, короткий перерыв: `5 / 10 / 15 мин`, количество периодов: `2 / 3 / 4 / 6`, большой перерыв: `15 / 20 / 25 / 30 мин`.
-  - Отдельные звуки для работы и перерыва (любой из 6 системных звуков).
-  - Кнопки `Старт / Стоп`, `Пауза / Продолжить`, `Следующий этап` и переключатель `Показывать таймер`.
-  - Футуристичный мини-визор под фигуркой (часы + индикаторы периодов снизу, кнопки паузы/стопа всплывают поверх при наведении): оформление и цвет LED-цифр автоматически подстраиваются под выбранную «Внешность». Остаётся на экране и плавно перелетает за Алей, **даже когда она прячется за любой из 4 краёв экрана**.
-  - Полное управление и чтение состояния ассистентом через `kind: "pomodoro"` в `companion-inbox.json` и файл состояния `~/Developer/AlyaGateway/.runtime/companion-pomodoro.json` (`0600`).
-- **Индикаторы на визоре**:
-  - Заряд батареи `<= 15%` (`IOKit.ps`) — сонные глаза, красное кольцо и метка `LOW`.
-  - Активный созвон / микрофон — красное кольцо и метка `MIC`.
-- **Реакция на музыку** (опционально, переключается в меню): слушает уведомления Apple Music и Spotify, плавно входит и выходит из ритма с эквалайзером на визоре, не перебиваясь фоновыми idle-эффектами.
+### 1. Обзор
+- Живые плитки статуса **Dots**, **Помодоро**, **Lid Awake** и **MagSafe LED**.
+- Кнопки запуска всех анимаций и 6 фирменных 3D-трюков.
+- История последних 10 карточек с повторным открытием в один клик.
 
-### Глобальные хоткеи
-Работают из любого приложения без запроса прав Accessibility (через Carbon `RegisterEventHotKey`), отключаются в меню:
-- **`⌃⌥A`** — открыть чат.
-- **`⌃⌥H`** — показать / спрятать Алю.
+### 2. Внешность и поведение
+- **Живой 3D-превью**: интерактивный `BotBodyFace` сразу перерисовывается при смене скина и цвета глаз (клик по нему меняет эмоцию).
+- **4 PBR-скина корпуса**: `Обсидиан + Титан`, `Матовая керамика`, `Тёмная медь`, `Дымчатый прозрачный`.
+- **4 цвета LED-глаз**: `Ледяной белый`, `Янтарный`, `Мятный`, `Лавандовый`.
+- **5 размеров**: `36` (Крошечная), `66` (Маленькая), `96` (Обычная), `126` (Крупная), `156` (Огромная).
+- **Своё имя компаньона**: по умолчанию **Dots**, меняется в любой момент прямо в настройках (обновляет сайдбар, меню, тултипы и подписи).
+- **Иконка в Dock и строке меню**: независимые переключатели **«Показывать иконку в Dock»** (`regular` / `accessory`) и **«Иконка в строке меню»**.
+- **Прятки у края**, **Глобальные хоткеи** (`⌃⌥A` чат / `⌃⌥H` скрыть), **Реакция на музыку** (Apple Music / Spotify), **Запускать при входе** (`SMAppService`), **Звук карточки** и **Не беспокоить** (Выкл / 30 мин / 1 час / До отмены + Тихо на созвонах + Тихо в ChatGPT).
 
-### Строка меню и «Не беспокоить»
-- Иконка в menu bar (`NSStatusItem`) меняет вид при DND (`moon.zzz.fill`), в работе (`ellipsis.circle`) и приглушается, если фигурка спрятана.
-- **Не беспокоить**: Выкл / 30 минут / 1 час / До отмены.
-- **Тихо на созвонах**: автоматически подавляет карточки и звуки, если активен микрофон (`CoreAudio`) или в фокусе Zoom / FaceTime / Teams / Webex.
-- **Тихо в ChatGPT**: подавляет карточки, когда в фокусе `com.openai.codex`.
+### 3. Помодоро
+- Живой неоновый прогресс-ринг, `Старт / Стоп`, `Пауза / Продолжить`, `Дальше` и переключатель мини-визора у фигурки.
+- Настройка длительности работы (`15/20/25/30 мин`), перерыва (`5/10/15 мин`), периодов (`2/3/4/6`), большого перерыва (`15/20/25/30 мин`) и раздельных звуков работы и перерыва.
+- Синхронизация состояния в `~/Developer/AlyaGateway/.runtime/companion-pomodoro.json` (`0600`) и управление через inbox `kind: "pomodoro"`.
 
-### Карточки и история
-- 5 стилей карточек в оформлении дымчатого стекла с LED-точкой в цвет глаз фигурки и плавным появлением: `note`, `praise`, `reminder`, `important`, `result` (для `result` с `filename` из `~/Downloads` кнопка открывает файл в Finder, иначе — чат).
-- Кнопка **копирования текста** (`doc.on.doc`) прямо на карточке (не закрывает карточку).
-- **История карточек**: последние 10 карточек сохраняются в `UserDefaults` (`card-history-v1`) и открываются из меню.
-- 6 системных звуков уведомления (`Без звука`, `Щелчок`, `Колокольчик`, `Стекло`, `Мурчание`, `Сигнал`).
+### 4. Lid Awake (автономный)
+Работа MacBook с закрытой крышкой без сторонних приложений:
+- Постоянный режим, быстрые таймеры (`15м / 30м / 1ч / 2ч / 4ч`) и ввод произвольной длительности в минутах.
+- Встроенный **редактор недельного расписания** (интервалы с переходом через полночь, режимы: штатный сон, удерживать активным, 15 мин / 1 час при закрытии крышки).
+- Живые `IOKit`-датчики: питание (AC / батарея), заряд, тепловой уровень (`nominal`–`critical`), состояние крышки (`AppleClamshellState`) и внешний монитор (`CoreGraphics`).
+- Защита: только при питании (AC), порог заряда батареи, защита от перегрева (`serious`/`critical`), лимит таймера и действия при закрытии крышки (пропуск при внешнем мониторе, выключение экрана, нативная блокировка, звук + громкость).
 
-### Анимации и производительность
-- **GPU-дыхание**: покачивание и дыхание работают через аддитивный Core Animation на слое окна (~0.1% CPU в покое, ~33–45 MB RAM) и ставятся на паузу при блокировке/сне экрана, перекрытии окна или `Reduce Motion`.
-- **3D-рендер**: ~0.5 ms/кадр на Apple Silicon (проверяется 300-кадровым бенчмарком в `--self-test` с порогом `< 2.0 ms/кадр`) + 24-кадровый LRU-кэш `Bot3DSnapshot`.
-- **14 базовых 60 fps 3D-анимаций**: `wink`, `inspect`, `typing`, `painting`, `thinking`, `wave`, `nod`, `hop`, `bow`, `double_blink`, `tilt`, `eye_smile`, `pirouette`, `backflip`.
-- **6 фирменных трюков** (с реальными 3D-пропами в `Bot3DScene` для `comet`, `coffee`, `skillet`): `skillet` («Блин в полёте»), `comet` («Карманная комета»), `doze` («Клюнула носом»), `heart` («Воздушный поцелуй»), `music` («В наушниках»), `coffee` («Кофе-брейк»).
+### 5. MagSafe 3 LED и Codex CLI (автономный)
+Прямое управление индикатором MagSafe 3 через AppleSMC (`ACLC`) на Apple Silicon:
+- Все **8 режимов LED**: `Штатный`, `Выключен`, `Зелёный`, `Оранжевый`, `Вспышка`, `Медл. мигание`, `Быстр. мигание`, `Мигнуть и выкл`.
+- Временные таймеры, встроенный **редактор недельного расписания** и автоматическое восстановление режима при подключении питания.
+- **Индикация Codex CLI и терминальных команд** (`codex-led` / `dots-led`):
+  - Настройка режимов для **Работы**, **Успеха** (с длительностью и уведомлением) и **Ошибки** (с длительностью и уведомлением).
+  - Поддержка нескольких параллельных команд (рабочий LED держится до завершения последней задачи).
+  - Примеры после установки CLI:
+    ```bash
+    codex-led exec "Fix the failing tests"
+    dots-led run -- make build
+    dots-led run --working blink-slow --success green --error blink-fast -- ./deploy.sh
+    ```
+  - Опциональный переключатель дублирования статуса «В работе» компаньона на MagSafe LED.
+
+---
+
+## Мышь, жесты и производительность
+
+- **Слежение за курсором**: плавный 3D-поворот корпуса и сдвиг 3D-глаз (`eyeNode`) через `LiveGazeFace` → `CALayer` с автоснятием `latencyCritical` через 0.65 с простоя.
+- **Одиночный клик** — живая реакция; **двойной клик** — открыть чат (`companion-chat-url` в `UserDefaults`, по умолчанию `https://chatgpt.com/`).
+- **Поглаживание** — плавный круг (~1.15 оборота) вокруг фигурки для сердечек и мурчания.
+- **Прятки у 4 краёв экрана** — подвести к краю, чтобы спрятать; одиночный клик у края сразу открывает чат.
+- **GPU-дыхание**: ~0.1% CPU в покое, ~33–45 MB RAM; 3D-рендер ~0.3–0.5 ms/кадр на Apple Silicon (проверяется 300-кадровым бенчмарком `< 2.0 ms/кадр` в `--self-test`).
 
 ---
 
 ## Протокол входящих команд (Inbox)
 
-Приложение следит за файлом через `DispatchSource.makeFileSystemObjectSource` (без поллинга):
-- Входящий файл: `~/Developer/AlyaGateway/.runtime/companion-inbox.json`
+Через `DispatchSource.makeFileSystemObjectSource` (без поллинга):
+- Входящий файл: `~/Developer/AlyaGateway/.runtime/companion-inbox.json` (`0600`, `<= 4096` байт, до 4 команд, TTL `0 < ttl <= 120` сек)
 - Квитанция: `~/Developer/AlyaGateway/.runtime/companion-displayed.json`
+- Состояние Помодоро: `~/Developer/AlyaGateway/.runtime/companion-pomodoro.json`
 
-Требования безопасности к `companion-inbox.json`:
-- обычный файл (`!symlink`, `nlink == 1`), владелец — текущий пользователь;
-- права строго `0600`;
-- размер `<= 4096` байт, не более 4 команд в `commands`;
-- `expiresAt` — Unix timestamp в секундах, TTL от `> 0` до `<= 120` сек.
-
-Формат JSON:
-```json
-{
-  "commands": [
-    {
-      "id": "550e8400-e29b-41d4-a716-446655440000",
-      "kind": "card",
-      "text": "Сборка готова.",
-      "style": "result",
-      "filename": "archive.zip",
-      "expiresAt": 1796146000
-    }
-  ]
-}
-```
-
-Поддерживаемые `kind`:
-- **Карточка**: `card` (`text` до 240 символов, опционально `style`: `note | praise | reminder | important | result`, опционально `filename` только при `style: "result"`).
-- **Статус «В работе»**: `working` (опционально `text` до 80 символов для подписи под фигуркой; автосброс при `idle`, `hide`, `card` со стилем `result` или через 30 минут), `idle`.
-- **Помодоро**: `pomodoro` с объектом `pomodoro: { action?: "start"|"stop"|"pause"|"resume"|"skip"|"config", workMinutes?, breakMinutes?, longBreakMinutes?, periods?, showTimer?, workSound?, breakSound? }`. Текущее состояние и настройки автоматически сохраняются в `~/Developer/AlyaGateway/.runtime/companion-pomodoro.json`.
-- **Видимость**: `show`, `hide`.
-- **Анимации**: `wink`, `confetti`, `inspect`, `typing`, `painting`, `thinking`, `wave`, `nod`, `hop`, `bow`, `double_blink`, `tilt`, `eye_smile`, `pirouette`, `backflip`, `skillet`, `comet`, `doze`, `heart`, `music`, `coffee`.
+Поддерживаемые `kind`: `card`, `working`, `idle`, `pomodoro`, `show`, `hide` и все 20 анимаций (`wink`, `confetti`, `inspect`, `typing`, `painting`, `thinking`, `wave`, `nod`, `hop`, `bow`, `double_blink`, `tilt`, `eye_smile`, `pirouette`, `backflip`, `skillet`, `comet`, `doze`, `heart`, `music`, `coffee`).
 
 ---
 
-## Сборка, подпись и проверка
+## Сборка, установка помощника и проверка
 
 ```bash
 git clone https://github.com/bulava92/dots-companion.git
 cd dots-companion
 
+# 1. Сборка единого системного помощника (вшивается в бандл)
+mkdir -p Аля.app/Contents/Helpers
+clang -O2 -target arm64-apple-macosx14.0 -c Daemon/SMCHelper.c -o /tmp/dots-smc-helper.o
+swiftc -O -target arm64-apple-macosx14.0 \
+  -import-objc-header Daemon/SMCHelper.h \
+  Daemon/dots-system-daemon.swift /tmp/dots-smc-helper.o \
+  -framework IOKit -framework Foundation \
+  -o Аля.app/Contents/Helpers/dots-companion-daemon
+rm -f /tmp/dots-smc-helper.o
+cp scripts/dots-led scripts/codex-led Аля.app/Contents/Helpers/
+
+# 2. Сборка и ad-hoc подпись приложения
 swiftc -O -parse-as-library -target arm64-apple-macosx14.0 \
   -framework AppKit -framework SwiftUI -framework Combine \
   -framework ImageIO -framework ServiceManagement -framework QuartzCore \
@@ -137,20 +129,16 @@ swiftc -O -parse-as-library -target arm64-apple-macosx14.0 \
   Sources/*.swift -o Аля.app/Contents/MacOS/AlyaCompanion
 
 codesign --force --deep --sign - Аля.app
-```
 
-Встроенные флаги CLI:
-```bash
-# Полный self-test (валидация команд, геометрия, 300-кадровый 3D-бенчмарк, LRU-кэш, круговое поглаживание, Помодоро, DND, хоткеи)
+# 3. Полный self-test
 ./Аля.app/Contents/MacOS/AlyaCompanion --self-test
-
-# Статус автозапуска (SMAppService)
-./Аля.app/Contents/MacOS/AlyaCompanion --login-item-status
 ```
 
-Перезапуск после сборки:
+Установка автономного системного помощника и CLI (`dots-companion-daemon`, `dots-led`, `codex-led`) — либо **в один клик** внутри **Панели управления → Lid Awake / MagSafe LED**, либо из терминала:
 ```bash
-pkill -x AlyaCompanion; sleep 0.4; open ./Аля.app
+zsh ./scripts/install-daemon.sh
+# Удаление помощника и возврат штатного сна:
+zsh ./scripts/uninstall-daemon.sh
 ```
 
 ---
@@ -158,4 +146,3 @@ pkill -x AlyaCompanion; sleep 0.4; open ./Аля.app
 ## Лицензия
 
 Проект распространяется под лицензией **MIT** — см. [LICENSE](LICENSE). Можно свободно пользоваться, изменять и публиковать свои версии с сохранением упоминания автора (`Copyright (c) 2026 Mark Kats (@bulava92)`).
-

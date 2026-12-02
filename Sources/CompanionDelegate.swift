@@ -13,6 +13,8 @@ import IOKit.ps
 
 @MainActor final class CompanionDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate {
     let figure = Companion()
+    let systemUtilities = SystemUtilitiesStore()
+    var controlCenter: ControlCenterWindowController?
     var panel: FloatingFigure?
     var receiver: Task<Void, Never>?
     var blinkLoop: Task<Void, Never>?
@@ -371,8 +373,11 @@ import IOKit.ps
         }
         figure.pomodoro.writeStateFile()
         receiver=Task {await figure.poll()}
-        workingToken=figure.$isWorking.sink { [weak self] _ in
-            Task { @MainActor [weak self] in self?.updateStatusItemAppearance() }
+        workingToken=figure.$isWorking.dropFirst().removeDuplicates().sink { [weak self] working in
+            Task { @MainActor [weak self] in
+                self?.updateStatusItemAppearance()
+                self?.systemUtilities.syncAlyaWorkingState(working)
+            }
         }
         syncStatusItem()
         syncHotKeys()
@@ -630,7 +635,7 @@ import IOKit.ps
         }
     }
     func applicationShouldHandleReopen(_ sender:NSApplication,hasVisibleWindows flag:Bool)->Bool {
-        revealPet();return false
+        revealPet(); openControlCenter(tab: nil); return true
     }
     func leftClick(_ event:NSEvent) {
         guard let p=panel, region(at:p.convertPoint(toScreen:event.locationInWindow))=="face" else {return}
@@ -714,7 +719,7 @@ import IOKit.ps
             }
         }
     }
-    private func revealPet() {
+    func revealPet() {
         undock(restore:true)
         if let p=panel,let face=avatarFrame(),let display=activeScreen(face) {
             let b=display.visibleFrame.insetBy(dx:8,dy:8)
@@ -807,7 +812,7 @@ import IOKit.ps
         window.orderFrontRegardless()
         edgePeekWindow?.orderOut(nil);p.alphaValue=0;p.ignoresMouseEvents=true
     }
-    private func undock(restore:Bool) {
+    func undock(restore:Bool) {
         clearEdgeMotion()
         edgePeekWindow?.orderOut(nil)
         panel?.alphaValue=1
@@ -881,18 +886,19 @@ import IOKit.ps
         let dnd = isDNDCurrentlyActive()
         let symbolName: String
         let tooltip: String
+        let displayName = CompanionBranding.name()
         if dnd {
             symbolName = "moon.zzz.fill"
-            tooltip = "Аля · Не беспокоить"
+            tooltip = "\(displayName) · Не беспокоить"
         } else if figure.isWorking {
             symbolName = "ellipsis.circle"
-            tooltip = figure.workingStatus.map { "Аля · \($0)" } ?? "Аля · В работе"
+            tooltip = figure.workingStatus.map { "\(displayName) · \($0)" } ?? "\(displayName) · В работе"
         } else if !figure.active {
             symbolName = "sparkles"
-            tooltip = "Аля (спрятана)"
+            tooltip = "\(displayName) (спрятан)"
         } else {
             symbolName = "sparkles"
-            tooltip = "Аля"
+            tooltip = displayName
         }
         if let img = NSImage(systemSymbolName: symbolName, accessibilityDescription: tooltip) {
             img.isTemplate = true
@@ -907,67 +913,45 @@ import IOKit.ps
         populatePetMenu(menu, fromMenuBar: true)
     }
     private func populatePetMenu(_ menu: NSMenu, fromMenuBar: Bool) {
-        if fromMenuBar {
-            let toggleVis = NSMenuItem(
-                title: figure.active ? "Спрятать Алю" : "Показать Алю",
-                action: #selector(toggleVisibilityFromBar),
-                keyEquivalent: ""
-            )
-            toggleVis.target = self
-            menu.addItem(toggleVis)
-            let chat = NSMenuItem(title: "Открыть чат", action: #selector(openChatAction), keyEquivalent: "")
-            chat.target = self
-            menu.addItem(chat)
-            menu.addItem(.separator())
-        }
+        systemUtilities.refreshFastFromDisk()
+        let controlItem = NSMenuItem(title: "Панель управления…", action: #selector(openControlCenterAction), keyEquivalent: ",")
+        controlItem.target = self
+        menu.addItem(controlItem)
+
+        let chat = NSMenuItem(title: "Открыть чат", action: #selector(openChatAction), keyEquivalent: "")
+        chat.target = self
+        menu.addItem(chat)
+
+        let displayName = CompanionBranding.name()
+        let toggleVis = NSMenuItem(
+            title: figure.active ? "Спрятать \(displayName)" : "Показать \(displayName)",
+            action: #selector(toggleVisibilityFromBar),
+            keyEquivalent: ""
+        )
+        toggleVis.target = self
+        menu.addItem(toggleVis)
+
         if figure.isWorking {
             let stopWork = NSMenuItem(title: "Сбросить статус «В работе»", action: #selector(resetWorkingStatus), keyEquivalent: "")
             stopWork.target = self
             menu.addItem(stopWork)
-            menu.addItem(.separator())
         }
-        menu.addItem(lastCardMenuItem())
-        menu.addItem(cardHistoryMenuItem())
-        menu.addItem(animationsMenuItem())
-        menu.addItem(pomodoroMenuItem())
+
         menu.addItem(.separator())
-        menu.addItem(appearanceMenuItem())
+        menu.addItem(quickPomodoroMenuItem())
+        if systemUtilities.lidAwake.installed {
+            menu.addItem(quickLidAwakeMenuItem())
+        }
+        if systemUtilities.magSafe.installed {
+            menu.addItem(quickMagSafeMenuItem())
+        }
         menu.addItem(dndMenuItem())
-        let sizeItem = NSMenuItem(title: "Размер", action: nil, keyEquivalent: "")
-        let sizeMenu = NSMenu(title: "Размер")
-        for (idx,s) in Self.sizes.enumerated() {
-            let names=["Крошечная","Маленькая","Обычная","Крупная","Огромная"]
-            let item=NSMenuItem(title:names[idx],action:#selector(changeSize(_:)),keyEquivalent:"")
-            item.target=self; item.tag=idx; item.state=s==figure.size ? .on : .off
-            sizeMenu.addItem(item)
-        }
-        sizeItem.submenu = sizeMenu
-        menu.addItem(sizeItem)
-        menu.addItem(cardChimeMenuItem())
-        let edge=NSMenuItem(title:"Прятки у края",action:#selector(toggleEdgeDock),keyEquivalent:"")
-        edge.target=self;edge.state=UserDefaults.standard.bool(forKey:edgePreference) ? .on : .off
-        menu.addItem(edge)
-        let barIcon=NSMenuItem(title:"Иконка в строке меню",action:#selector(toggleStatusItem),keyEquivalent:"")
-        barIcon.target=self
-        barIcon.state=(UserDefaults.standard.object(forKey:statusItemEnabledKey) == nil ? true : UserDefaults.standard.bool(forKey:statusItemEnabledKey)) ? .on : .off
-        menu.addItem(barIcon)
-        let hkItem=NSMenuItem(title:"Хоткеи (⌃⌥A чат / ⌃⌥H скрыть)",action:#selector(toggleGlobalHotKeys),keyEquivalent:"")
-        hkItem.target=self
-        hkItem.state=(UserDefaults.standard.object(forKey:globalHotKeysEnabledKey) == nil ? true : UserDefaults.standard.bool(forKey:globalHotKeysEnabledKey)) ? .on : .off
-        menu.addItem(hkItem)
-        let musicItem=NSMenuItem(title:"Реакция на музыку",action:#selector(toggleMusicReaction),keyEquivalent:"")
-        musicItem.target=self
-        musicItem.state=(UserDefaults.standard.object(forKey:musicReactionEnabledKey) == nil ? true : UserDefaults.standard.bool(forKey:musicReactionEnabledKey)) ? .on : .off
-        menu.addItem(musicItem)
-        let autoStart = NSMenuItem(title:"Запускать при входе",action:#selector(toggleLoginItem),keyEquivalent:"")
-        autoStart.target = self
-        autoStart.state = SMAppService.mainApp.status == .enabled ? .on : .off
-        menu.addItem(autoStart)
         menu.addItem(.separator())
-        if !fromMenuBar {
-            let hide=NSMenuItem(title:"Спрятать",action:#selector(hideLocal),keyEquivalent:"");hide.target=self;menu.addItem(hide)
-        }
-        let close=NSMenuItem(title:"Выйти",action:#selector(quit),keyEquivalent:"");close.target=self;menu.addItem(close)
+        menu.addItem(lastCardMenuItem())
+        menu.addItem(.separator())
+        let close = NSMenuItem(title: "Выйти", action: #selector(quit), keyEquivalent: "q")
+        close.target = self
+        menu.addItem(close)
     }
     func loadCardHistory(defaults:UserDefaults = .standard) {
         guard let data = defaults.data(forKey: cardHistoryKey),
@@ -1080,7 +1064,7 @@ import IOKit.ps
         guard cardHistory.indices.contains(sender.tag) else { return }
         presentSnapshot(cardHistory[sender.tag])
     }
-    @objc private func clearCardHistory() {
+    @objc func clearCardHistory() {
         cardHistory.removeAll()
         UserDefaults.standard.removeObject(forKey: cardHistoryKey)
     }
@@ -1116,13 +1100,13 @@ import IOKit.ps
         if !figure.active { revealPet() }
         figure.act(Command(id: UUID(), kind: effect, text: nil, expiresAt: Date().timeIntervalSince1970 + 15))
     }
-    @objc private func toggleVisibilityFromBar() {
+    @objc func toggleVisibilityFromBar() {
         if figure.active { setVisibility(false) }
         else { revealPet() }
     }
     @objc private func openChatAction() { openChat() }
     @objc private func resetWorkingStatus() { figure.stopWorking() }
-    @objc private func toggleStatusItem() {
+    @objc func toggleStatusItem() {
         let current = UserDefaults.standard.object(forKey: statusItemEnabledKey) == nil
             ? true : UserDefaults.standard.bool(forKey: statusItemEnabledKey)
         UserDefaults.standard.set(!current, forKey: statusItemEnabledKey)
@@ -1151,13 +1135,13 @@ import IOKit.ps
             hotKeys?.register()
         }
     }
-    @objc private func toggleGlobalHotKeys() {
+    @objc func toggleGlobalHotKeys() {
         let current = UserDefaults.standard.object(forKey: globalHotKeysEnabledKey) == nil
             ? true : UserDefaults.standard.bool(forKey: globalHotKeysEnabledKey)
         UserDefaults.standard.set(!current, forKey: globalHotKeysEnabledKey)
         syncHotKeys()
     }
-    @objc private func toggleMusicReaction() {
+    @objc func toggleMusicReaction() {
         let current = UserDefaults.standard.object(forKey: musicReactionEnabledKey) == nil
             ? true : UserDefaults.standard.bool(forKey: musicReactionEnabledKey)
         let next = !current
@@ -1300,7 +1284,7 @@ import IOKit.ps
         item.submenu = menu
         return item
     }
-    @objc private func togglePomodoroStartStop() {
+    @objc func togglePomodoroStartStop() {
         if figure.pomodoro.isActive {
             figure.pomodoro.stop()
         } else {
@@ -1309,8 +1293,8 @@ import IOKit.ps
             if !quiet { playCardChime(figure.pomodoro.config.workSound, volume: 0.38) }
         }
     }
-    @objc private func togglePomodoroPause() { figure.pomodoro.togglePause() }
-    @objc private func skipPomodoroPhase() { figure.pomodoro.skipPhase() }
+    @objc func togglePomodoroPause() { figure.pomodoro.togglePause() }
+    @objc func skipPomodoroPhase() { figure.pomodoro.skipPhase() }
     @objc private func togglePomodoroHUD() {
         figure.pomodoro.updateConfig { $0.showTimer.toggle() }
     }
@@ -1344,7 +1328,7 @@ import IOKit.ps
     @objc private func setDND30Minutes() { applyDND(until: Date().timeIntervalSince1970 + 1800) }
     @objc private func setDND1Hour() { applyDND(until: Date().timeIntervalSince1970 + 3600) }
     @objc private func setDNDForever() { applyDND(until: -1) }
-    private func applyDND(until:Double) {
+    func applyDND(until:Double) {
         UserDefaults.standard.set(until, forKey: dndUntilKey)
         if isDNDActive(until: until) {
             figure.card = nil
@@ -1372,7 +1356,7 @@ import IOKit.ps
         dndTimer = timer
         RunLoop.main.add(timer, forMode: .common)
     }
-    @objc private func toggleQuietCalls() {
+    @objc func toggleQuietCalls() {
         let defaults = UserDefaults.standard
         let current = defaults.object(forKey: quietCallsKey) == nil ? true : defaults.bool(forKey: quietCallsKey)
         defaults.set(!current, forKey: quietCallsKey)
@@ -1398,7 +1382,7 @@ import IOKit.ps
         UserDefaults.standard.set(choice.rawValue,forKey:CardChime.key)
         playCardChime(choice)
     }
-    private func playCardChime(_ choice:CardChime, volume:Float = 0.45) {
+    func playCardChime(_ choice:CardChime, volume:Float = 0.45) {
         chimePlayer?.stop()
         chimePlayer=nil
         guard let url=choice.url, let sound=NSSound(contentsOf:url,byReference:true) else {return}

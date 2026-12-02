@@ -23,6 +23,40 @@ import IOKit.ps
             }
             return
         }
+        if let pIdx = CommandLine.arguments.firstIndex(of: "--panel-preview"), pIdx + 1 < CommandLine.arguments.count {
+            let dir = URL(fileURLWithPath: CommandLine.arguments[pIdx + 1], isDirectory: true)
+            try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            let app = NSApplication.shared
+            app.setActivationPolicy(.accessory)
+            app.appearance = NSAppearance(named: .darkAqua)
+            let delegate = CompanionDelegate()
+            let model = ControlCenterModel(delegate: delegate, utilities: delegate.systemUtilities)
+            let heights: [ControlCenterTab: CGFloat] = [.overview: 900, .appearance: 1250, .pomodoro: 760, .lidAwake: 1250, .magSafe: 1500]
+            for tab in ControlCenterTab.allCases {
+                model.selectedTab = tab
+                let size = NSSize(width: 840, height: heights[tab] ?? 1000)
+                let host = NSHostingView(rootView: ControlCenterRootView(model: model))
+                host.frame = NSRect(origin: .zero, size: size)
+                let win = NSWindow(contentRect: host.frame, styleMask: [.titled, .fullSizeContentView], backing: .buffered, defer: false)
+                win.titlebarAppearsTransparent = true
+                win.titleVisibility = .hidden
+                win.appearance = NSAppearance(named: .darkAqua)
+                win.contentView = host
+                win.setFrameOrigin(NSPoint(x: -10000, y: -10000))
+                win.orderFrontRegardless()
+                RunLoop.main.run(until: Date().addingTimeInterval(1.2))
+                host.layoutSubtreeIfNeeded()
+                if let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) {
+                    host.cacheDisplay(in: host.bounds, to: rep)
+                    if let png = rep.representation(using: .png, properties: [:]) {
+                        try? png.write(to: dir.appendingPathComponent("panel-\(tab.rawValue).png"))
+                    }
+                }
+                win.orderOut(nil)
+            }
+            print("Panel previews written to \(dir.path)")
+            return
+        }
         if CommandLine.arguments.contains("--self-test") {
             let testDomain="guru.shd.alya.companion.self-test."+UUID().uuidString
             let defaults=UserDefaults(suiteName:testDomain)!
@@ -542,11 +576,42 @@ import IOKit.ps
                 }
             }
 
+            // Autonomous Lid Awake, MagSafe LED & Schedule Engine checks
+            precondition(MagSafeLEDMode.fromSMCByte("0") == .system && MagSafeLEDMode.fromSMCByte("1") == .off && MagSafeLEDMode.fromSMCByte("3") == .green && MagSafeLEDMode.fromSMCByte("4") == .orange && MagSafeLEDMode.fromSMCByte("19") == .blinkOff)
+            let midnightWin = ScheduleWindow(weekdays: [1, 2, 3, 4, 5, 6, 7], startMinute: 23 * 60, endMinute: 8 * 60, action: MagSafeLEDMode.off.rawValue)
+            precondition(midnightWin.matches(weekday: 1, minuteOfDay: 23 * 60 + 30))
+            precondition(midnightWin.matches(weekday: 2, minuteOfDay: 3 * 60))
+            precondition(!midnightWin.matches(weekday: 2, minuteOfDay: 12 * 60))
+            var lidCfg = LidAwakeSettingsModel()
+            lidCfg.requested = true; lidCfg.acOnly = true
+            let pausedAC = AutonomousPolicy.evaluateLidAwake(settings: lidCfg, power: LidAwakePowerInfo(batteryPercent: 80, onAC: false), thermal: "nominal", now: Date())
+            precondition(pausedAC.state == "paused_power")
+            let enabledAC = AutonomousPolicy.evaluateLidAwake(settings: lidCfg, power: LidAwakePowerInfo(batteryPercent: 80, onAC: true), thermal: "nominal", now: Date())
+            precondition(enabledAC.state == "enabled")
+            let pausedThermal = AutonomousPolicy.evaluateLidAwake(settings: lidCfg, power: LidAwakePowerInfo(batteryPercent: 80, onAC: true), thermal: "serious", now: Date())
+            precondition(pausedThermal.state == "paused_thermal")
+            var msCfg = MagSafeConfigModel()
+            msCfg.manualMode = MagSafeLEDMode.green.rawValue
+            msCfg.timerMode = MagSafeLEDMode.orange.rawValue
+            msCfg.timerExpiresAt = Date().timeIntervalSince1970 + 300
+            precondition(AutonomousPolicy.resolveMagSafeMode(config: msCfg, automationMode: .blinkFast, automationExpiresAt: nil, now: Date()) == .orange)
+            msCfg.timerExpiresAt = nil
+            precondition(AutonomousPolicy.resolveMagSafeMode(config: msCfg, automationMode: .blinkFast, automationExpiresAt: nil, now: Date()) == .blinkFast)
+            precondition(AutonomousPolicy.resolveMagSafeMode(config: msCfg, automationMode: nil, automationExpiresAt: nil, now: Date()) == .green)
+            precondition(formatDurationCompact(3660) == "1ч 1м" && formatDurationCompact(900) == "15м" && formatDurationCompact(45) == "45с")
+            let quickPom = histDelegate.quickPomodoroMenuItem()
+            let quickLid = histDelegate.quickLidAwakeMenuItem()
+            let quickMag = histDelegate.quickMagSafeMenuItem()
+            precondition((quickPom.submenu?.items.count ?? 0) >= 3 && (quickLid.submenu?.items.count ?? 0) >= 6 && (quickMag.submenu?.items.count ?? 0) >= 5)
+            let ccModel = ControlCenterModel(delegate: histDelegate, utilities: histDelegate.systemUtilities)
+            precondition(ccModel.selectedTab == .overview)
+
             print("Native edge, upgrade 57/58/59, and immediate exit checks OK")
             exit(0)
         }
         let app = NSApplication.shared
-        app.setActivationPolicy(.accessory)
+        let showDock = UserDefaults.standard.bool(forKey: CompanionBranding.dockIconEnabledKey)
+        app.setActivationPolicy(showDock ? .regular : .accessory)
         let delegate = CompanionDelegate()
         app.delegate = delegate
         app.run()

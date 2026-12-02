@@ -1,0 +1,16 @@
+#!/bin/zsh
+set -euo pipefail
+
+CODEX_BIN="${CODEX_BIN:-$(command -v codex 2>/dev/null || true)}"
+DOTS_LED_BIN="${DOTS_LED_BIN:-$(command -v dots-led 2>/dev/null || echo /usr/local/bin/dots-led)}"
+
+if [[ -z "$CODEX_BIN" || ! -x "$CODEX_BIN" ]]; then
+  print -u2 "codex executable was not found. Set CODEX_BIN or install Codex CLI."
+  exit 127
+fi
+
+if [[ -x "$DOTS_LED_BIN" ]]; then
+  exec "$DOTS_LED_BIN" run -- "$CODEX_BIN" "$@"
+else
+  exec "$CODEX_BIN" "$@"
+fi
