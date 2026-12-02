@@ -203,7 +203,10 @@ final class SystemHealthMonitor: ObservableObject {
         didSet { UserDefaults.standard.set(monitorThermal, forKey: Self.monitorThermalKey) }
     }
     @Published var monitorVPN: Bool {
-        didSet { UserDefaults.standard.set(monitorVPN, forKey: Self.monitorVPNKey) }
+        didSet {
+            UserDefaults.standard.set(monitorVPN, forKey: Self.monitorVPNKey)
+            syncVPNTimer()
+        }
     }
     @Published var monitorNetwork: Bool {
         didSet { UserDefaults.standard.set(monitorNetwork, forKey: Self.monitorNetworkKey) }
@@ -270,14 +273,21 @@ final class SystemHealthMonitor: ObservableObject {
             }
         }
 
-        // 3. Lightweight VPN interface poll (every 10s)
+        // 3. Lightweight VPN interface poll (only when VPN alerts enabled, with coalescing tolerance)
         checkVPN()
-        let timer = Timer(timeInterval: 10.0, repeats: true) { [weak self] _ in
+        syncVPNTimer()
+    }
+
+    private func syncVPNTimer() {
+        vpnTimer?.invalidate()
+        vpnTimer = nil
+        guard monitorVPN else { return }
+        let timer = Timer(timeInterval: 15.0, repeats: true) { [weak self] _ in
             Task { @MainActor [weak self] in
                 self?.checkVPN()
-                self?.checkThermal()
             }
         }
+        timer.tolerance = 3.0
         vpnTimer = timer
         RunLoop.main.add(timer, forMode: .common)
     }
