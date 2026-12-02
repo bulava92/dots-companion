@@ -2,7 +2,7 @@
 
 [English](README.md) | [Русский](README.ru.md)
 
-![Dots Companion — macOS 3D Desktop Companion](docs/preview.png)
+[![Dots Companion — macOS 3D Desktop Companion](docs/preview.webp)](docs/Dots_Companion_Flyby_16x9.mp4)
 
 Плавающий 3D macOS-компаньон для **OpenAI Dots** поверх всех окон и пространств (`NSPanel`, Apple Silicon `arm64`, macOS 14+, SceneKit + Metal PBR, 4× MSAA Retina), с нативным окном **Панели управления** и встроенными полностью автономными модулями **Lid Awake** и **MagSafe 3 LED**.
 

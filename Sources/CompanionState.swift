@@ -114,6 +114,7 @@ struct InboxStamp: Equatable { let inode: UInt64; let second: Int64; let nanosec
     @Published var micMuted = false
     @Published var musicPlaying = false
     @Published var musicVisible = false
+    var musicEntryLook: CGPoint = .zero
     private var musicFadeTask: Task<Void, Never>?
     private var workingLoop: Task<Void, Never>?
     private var lastClickReaction: Effect?
@@ -246,7 +247,10 @@ struct InboxStamp: Equatable { let inode: UInt64; let second: Int64; let nanosec
         musicFadeTask = nil
         if playing {
             if !musicPlaying { musicPlaying = true }
-            if !musicVisible { musicVisible = true }
+            if !musicVisible {
+                musicEntryLook = gaze.look
+                musicVisible = true
+            }
             gaze.look = .zero
         } else {
             if musicPlaying { musicPlaying = false }

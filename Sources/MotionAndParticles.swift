@@ -66,7 +66,11 @@ struct OriginalMotionFace: View {
                 scaleY: pose.scaleY,
                 dx: pose.dx,
                 dy: pose.dy,
-                workingGlow: workingGlow
+                workingGlow: workingGlow,
+                earL: pose.earL,
+                earR: pose.earR,
+                armL: pose.armL,
+                armR: pose.armR
             )
         }
         .frame(width: size, height: size)
@@ -82,6 +86,10 @@ struct OriginalMotionFace: View {
         var scaleY: Double = 1
         var dx: Double = 0
         var dy: Double = 0
+        var earL: Double = 0
+        var earR: Double = 0
+        var armL: Double = 0
+        var armR: Double = 0
     }
 
     private static func sample(_ kind: Effect, t: Double, fade: Double) -> Pose {
@@ -99,37 +107,38 @@ struct OriginalMotionFace: View {
             return Pose(mood: .happy(a), yaw: 10 * sin(t * 2 * .pi) * fade, pitch: -5 * a, roll: -4 * sin(t * 2 * .pi) * fade, scaleX: 1 + 0.03 * a, scaleY: 1 - 0.02 * a, dy: -0.03 * a)
         case .tilt:
             let a = sin(t * .pi)
-            return Pose(mood: .neutral(blink: 0, lookX: 0.65 * a, lookY: -0.15 * a, sly: 0.45 * a), yaw: 18 * a, roll: -14 * a)
+            return Pose(mood: .neutral(blink: 0, lookX: 0.65 * a, lookY: -0.15 * a, sly: 0.45 * a), yaw: 18 * a, roll: -14 * a, earL: 0.42 * a, earR: -0.28 * a, armL: 0.32 * a, armR: -0.15 * a)
         case .nod:
             let n = abs(sin(t * 2 * .pi)) * fade
-            return Pose(mood: .neutral(blink: 0, lookX: 0, lookY: 0.35 * n, sly: 0.2 * fade), pitch: 18 * n, scaleX: 1 + 0.02 * n, scaleY: 1 - 0.04 * n, dy: 0.02 * n)
+            return Pose(mood: .neutral(blink: 0, lookX: 0, lookY: 0.35 * n, sly: 0.2 * fade), pitch: 18 * n, scaleX: 1 + 0.02 * n, scaleY: 1 - 0.04 * n, dy: 0.02 * n, earL: -0.22 * n, earR: -0.22 * n)
         case .wave:
             let rock = sin(t * 3 * .pi) * fade
-            return Pose(mood: .happy(fade), yaw: 20 * rock, roll: -11 * rock, dx: 0.02 * rock, dy: -0.025 * abs(rock))
+            let waveHand = (0.85 + 0.45 * sin(t * 6 * .pi)) * fade
+            return Pose(mood: .happy(fade), yaw: 20 * rock, roll: -11 * rock, dx: 0.02 * rock, dy: -0.025 * abs(rock), earL: 0.20 * fade, earR: 0.45 * fade, armL: 0.15 * fade, armR: waveHand)
         case .hop:
             if t < 0.18 {
                 let q = sin((t / 0.18) * .pi)
-                return Pose(mood: .neutral(blink: 0, lookX: 0, lookY: 0.2 * q, sly: 0), pitch: 8 * q, scaleX: 1 + 0.11 * q, scaleY: 1 - 0.12 * q)
+                return Pose(mood: .neutral(blink: 0, lookX: 0, lookY: 0.2 * q, sly: 0), pitch: 8 * q, scaleX: 1 + 0.11 * q, scaleY: 1 - 0.12 * q, earL: -0.35 * q, earR: -0.35 * q, armL: -0.25 * q, armR: -0.25 * q)
             } else if t < 0.74 {
                 let q = (t - 0.18) / 0.56
                 let arc = sin(q * .pi)
-                return Pose(mood: .happy(arc), pitch: -10 * arc, scaleX: 1 - 0.07 * arc, scaleY: 1 + 0.09 * arc, dy: -0.22 * arc)
+                return Pose(mood: .happy(arc), pitch: -10 * arc, scaleX: 1 - 0.07 * arc, scaleY: 1 + 0.09 * arc, dy: -0.22 * arc, earL: 0.55 * arc, earR: 0.55 * arc, armL: 0.85 * arc, armR: 0.85 * arc)
             } else {
                 let q = sin(((t - 0.74) / 0.26) * .pi)
-                return Pose(mood: .happy(1 - (t - 0.74) / 0.26), pitch: 6 * q, scaleX: 1 + 0.10 * q, scaleY: 1 - 0.10 * q)
+                return Pose(mood: .happy(1 - (t - 0.74) / 0.26), pitch: 6 * q, scaleX: 1 + 0.10 * q, scaleY: 1 - 0.10 * q, earL: -0.20 * q, earR: -0.20 * q, armL: 0.25 * q, armR: 0.25 * q)
             }
         case .bow:
             let b = sin(t * .pi)
-            return Pose(mood: .happy(b), pitch: 28 * b, scaleX: 1 + 0.03 * b, scaleY: 1 - 0.05 * b, dy: 0.04 * b)
+            return Pose(mood: .happy(b), pitch: 28 * b, scaleX: 1 + 0.03 * b, scaleY: 1 - 0.05 * b, dy: 0.04 * b, earL: -0.30 * b, earR: -0.30 * b, armL: -0.35 * b, armR: -0.35 * b)
         case .pirouette:
             let eased = t * t * (3 - 2 * t)
             let arc = sin(t * .pi)
-            return Pose(mood: .happy(arc), yaw: 360.0 * eased, pitch: -6 * arc, scaleX: 1 - 0.03 * arc, scaleY: 1 + 0.04 * arc, dy: -0.14 * arc)
+            return Pose(mood: .happy(arc), yaw: 360.0 * eased, pitch: -6 * arc, scaleX: 1 - 0.03 * arc, scaleY: 1 + 0.04 * arc, dy: -0.14 * arc, earL: 0.35 * arc, earR: 0.35 * arc, armL: 0.90 * arc, armR: 0.90 * arc)
         case .backflip:
             let arc = sin(t * .pi)
             let flip = t < 0.15 ? 0 : min(1, (t - 0.15) / 0.68)
             let eased = flip * flip * (3 - 2 * flip)
-            return Pose(mood: .happy(arc), pitch: -360.0 * eased, scaleX: 1 - 0.04 * arc, scaleY: 1 + 0.05 * arc, dy: -0.18 * arc)
+            return Pose(mood: .happy(arc), pitch: -360.0 * eased, scaleX: 1 - 0.04 * arc, scaleY: 1 + 0.05 * arc, dy: -0.18 * arc, earL: 0.45 * arc, earR: 0.45 * arc, armL: 0.80 * arc, armR: 0.80 * arc)
         case .typing:
             let bob = abs(sin(t * 7 * .pi)) * fade
             return Pose(mood: .scan(t * 1.4), yaw: 10 * sin(t * 4 * .pi) * fade, pitch: 8 * fade + 4 * bob, scaleY: 1 - 0.02 * bob)
@@ -409,7 +418,7 @@ struct OverlayView: View {
                     else if let e=app.stillExpression { ExpressionFace(expression:e,size:app.size).transition(.identity) }
                     else if app.petHearts { BotBodyFace(size:app.size,mood:.happy(1),skin:app.skin,eyeColor:app.eyeColor,visorLabel:app.activeVisorLabel,ringAlert:app.ringAlertActive,workingGlow:app.isWorking ? 1 : 0).transition(.identity) }
                     else if app.musicVisible && !app.onCallIndicator && !app.lowBattery {
-                        MusicGrooveFace(size:app.size,skin:app.skin,eyeColor:app.eyeColor,visorLabel:app.activeVisorLabel,ringAlert:app.ringAlertActive,workingGlow:app.isWorking ? 1 : 0,playing:app.musicPlaying).transition(.identity)
+                        MusicGrooveFace(size:app.size,skin:app.skin,eyeColor:app.eyeColor,visorLabel:app.activeVisorLabel,ringAlert:app.ringAlertActive,workingGlow:app.isWorking ? 1 : 0,playing:app.musicPlaying,entryLook:app.musicEntryLook).transition(.identity)
                     }
                     else {
                         LiveGazeFace(size:app.size,skin:app.skin,eyeColor:app.eyeColor,visorLabel:app.activeVisorLabel,ringAlert:app.ringAlertActive,sleepy:app.lowBattery,blink:app.blink,sly:hovered ? 0.85 : 0.35,gaze:app.gaze,workingGlow:app.isWorking ? 1 : 0)
@@ -966,7 +975,31 @@ struct SignatureFace:View {
                             case .skillet: return (12 * f.amount, -8 * sin(2 * .pi * f.t) * f.amount)
                             }
                         }()
-                        BotBodyFace(size:size, mood: visorMood, skin: skin, eyeColor: eyeColor, prop: prop3D, visorLabel: visorLabel, ringAlert: ringAlert, yaw: sigYaw, pitch: sigPitch, roll: -f.angle, scaleX: 1+(1-f.scale)*0.4, scaleY: f.scale, dy: f.rise)
+                        let (sigEarL, sigEarR, sigArmL, sigArmR): (Double, Double, Double, Double) = {
+                            switch run.motion {
+                            case .coffee:
+                                let sip = exp(-pow((f.t - 0.54) / 0.16, 2))
+                                return (0.28 * sip * f.amount, 0.32 * sip * f.amount, 0.12 * f.amount, (0.48 + 0.58 * sip) * f.amount)
+                            case .skillet:
+                                let toss = exp(-pow((f.t - 0.34) / 0.10, 2))
+                                let caught = exp(-pow((f.t - 0.72) / 0.10, 2))
+                                return ((0.42 * toss + 0.50 * caught) * f.amount, (0.48 * toss + 0.55 * caught) * f.amount, (0.22 + 0.38 * toss) * f.amount, (0.36 + 0.95 * toss + 0.42 * caught) * f.amount)
+                            case .comet:
+                                let a = (f.t * 1.15 + 0.08) * 2 * .pi
+                                return ((0.20 + 0.30 * cos(a)) * f.amount, (0.20 - 0.30 * cos(a)) * f.amount, (0.46 + 0.36 * sin(a)) * f.amount, (0.46 - 0.36 * sin(a)) * f.amount)
+                            case .heart:
+                                let kiss = sin(.pi * f.t) * f.amount
+                                return (0.22 * kiss, 0.42 * kiss, 0.25 * kiss, 0.98 * kiss)
+                            case .doze:
+                                let startle = exp(-pow((f.t - 0.76) / 0.07, 2))
+                                let drowsy = -0.32 * f.amount + 0.95 * startle
+                                return (drowsy, drowsy, -0.22 * f.amount + 0.85 * startle, -0.22 * f.amount + 0.85 * startle)
+                            case .music:
+                                let beat = sin(6 * .pi * f.t) * f.amount
+                                return (0.18 * beat, -0.18 * beat, 0.25 * f.amount + 0.22 * beat, 0.25 * f.amount - 0.22 * beat)
+                            }
+                        }()
+                        BotBodyFace(size:size, mood: visorMood, skin: skin, eyeColor: eyeColor, prop: prop3D, visorLabel: visorLabel, ringAlert: ringAlert, yaw: sigYaw, pitch: sigPitch, roll: -f.angle, scaleX: 1+(1-f.scale)*0.4, scaleY: f.scale, dy: f.rise, earL: sigEarL, earR: sigEarR, armL: sigArmL, armR: sigArmR)
                         if prop3D == .none {
                             Canvas { ctx,extent in drawProps(ctx,extent,f,behind:false) }
                                 .frame(width:canvasW,height:canvasH).allowsHitTesting(false)

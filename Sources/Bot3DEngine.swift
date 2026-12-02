@@ -303,6 +303,10 @@ struct Bot3DPose: Hashable {
     var dx: Double = 0
     var dy: Double = 0
     var workingGlow: Double = 0
+    var earL: Double = 0
+    var earR: Double = 0
+    var armL: Double = 0
+    var armR: Double = 0
 }
 
 enum Bot3DTextures {
@@ -558,6 +562,10 @@ final class Bot3DScene {
     let shadowNode = SCNNode()
     let innerCoreNode = SCNNode()
     let eyeNode = SCNNode()
+    let leftEarNode = SCNNode()
+    let rightEarNode = SCNNode()
+    let leftArmNode = SCNNode()
+    let rightArmNode = SCNNode()
     private var currentSkin: BotSkin = .obsidian
     private var lastVisorKey: (VisorMood, BotEyeColor, String?)?
     private var visorCache: [String: CGImage] = [:]
@@ -607,7 +615,7 @@ final class Bot3DScene {
         cam.zNear = 0.5
         cam.zFar = 22
         camNode.camera = cam
-        camNode.position = SCNVector3(0, 0.02, 4.65)
+        camNode.position = SCNVector3(0, 0.08, 5.45)
         scene.rootNode.addChildNode(camNode)
 
         // Soft studio directional key + cool rim lights (no harsh omni belly hotspots)
@@ -703,35 +711,43 @@ final class Bot3DScene {
         shellNode.position = SCNVector3(0, 0.02, 0)
         rigNode.addChildNode(shellNode)
 
-        // Sleek sculpted cat-owl ear ridges integrated into the crown
+        // Sleek sculpted cat-owl ear ridges on animated base pivots
         for side in [-1.0, 1.0] {
+            let pivot = side < 0 ? leftEarNode : rightEarNode
+            pivot.position = SCNVector3(side * 0.42, 0.68, -0.02)
             let earGeo = SCNBox(width: 0.40, height: 0.34, length: 0.28, chamferRadius: 0.10)
             earGeo.chamferSegmentCount = 16
             earGeo.materials = [ceramicMaterial]
             let earNode = SCNNode(geometry: earGeo)
-            earNode.position = SCNVector3(side * 0.46, 0.78, -0.02)
+            earNode.position = SCNVector3(side * 0.04, 0.10, 0.0)
             earNode.eulerAngles = SCNVector3(-0.10, side * 0.20, -side * 0.34)
-            rigNode.addChildNode(earNode)
+            pivot.addChildNode(earNode)
+            rigNode.addChildNode(pivot)
         }
 
-        // Side titanium pods
+        // Side titanium pod-arms on shoulder pivots
         for side in [-1.0, 1.0] {
+            let armPivot = side < 0 ? leftArmNode : rightArmNode
+            armPivot.position = SCNVector3(side * 0.84, -0.04, 0.0)
+
             let podRimGeo = SCNCapsule(capRadius: 0.16, height: 0.60)
             podRimGeo.radialSegmentCount = 32
             podRimGeo.materials = [titaniumMaterial]
             let podRim = SCNNode(geometry: podRimGeo)
             podRim.scale = SCNVector3(0.40, 1.0, 0.82)
-            podRim.position = SCNVector3(side * 0.84, -0.18, 0.0)
+            podRim.position = SCNVector3(0.0, -0.14, 0.0)
             podRim.eulerAngles = SCNVector3(0, 0, side * 0.08)
-            rigNode.addChildNode(podRim)
+            armPivot.addChildNode(podRim)
 
             let podCapGeo = SCNCapsule(capRadius: 0.14, height: 0.52)
             podCapGeo.materials = [ceramicMaterial]
             let podCap = SCNNode(geometry: podCapGeo)
             podCap.scale = SCNVector3(0.38, 0.94, 0.78)
-            podCap.position = SCNVector3(side * 0.862, -0.18, 0.0)
+            podCap.position = SCNVector3(side * 0.022, -0.14, 0.0)
             podCap.eulerAngles = SCNVector3(0, 0, side * 0.08)
-            rigNode.addChildNode(podCap)
+            armPivot.addChildNode(podCap)
+
+            rigNode.addChildNode(armPivot)
         }
 
         // Rear subtle titanium spine accent (visible on 360° pirouette)
@@ -957,7 +973,7 @@ final class Bot3DScene {
             pose.roll * Double.pi / 180
         )
         rigNode.scale = SCNVector3(pose.scaleX, pose.scaleY, pose.scaleZ)
-        rigNode.position = SCNVector3(pose.dx * 2.0, -pose.dy * 2.0, 0)
+        rigNode.position = SCNVector3(pose.dx * 1.75, -pose.dy * 1.55, 0)
         let lift = max(0, -pose.dy)
         let shadowScale = max(0.55, 1.0 - lift * 1.4)
         shadowNode.scale = SCNVector3(shadowScale, shadowScale, 1)
@@ -967,6 +983,85 @@ final class Bot3DScene {
         } else {
             eyeNode.position = SCNVector3(0, 0.16, 0.765)
         }
+
+        // Expressive animated ears & floating pod-arms
+        var eL = pose.earL
+        var eR = pose.earR
+        var aL = pose.armL
+        var aR = pose.armR
+        var aFwdL = pose.workingGlow * 0.22
+        var aFwdR = pose.workingGlow * 0.22
+
+        switch pose.mood {
+        case .neutral(let blink, let lx, let ly, _):
+            let perk = -ly * 0.18 - blink * 0.12
+            eL += perk - lx * 0.16
+            eR += perk + lx * 0.16
+            let sway = pose.roll * 0.015 + pose.yaw * 0.004
+            aL += max(-0.25, min(0.45, -sway + lift * 2.2))
+            aR += max(-0.25, min(0.45, sway + lift * 2.2))
+            aFwdL += lx * 0.14
+            aFwdR -= lx * 0.14
+        case .wink(let a):
+            eL += -0.45 * a
+            eR += 0.24 * a
+            aL += -0.10 * a
+            aR += 0.42 * a
+            aFwdR += 0.20 * a
+        case .happy(let a), .heart(let a):
+            eL += 0.36 * a
+            eR += 0.36 * a
+            aL += 0.62 * a + lift * 1.8
+            aR += 0.62 * a + lift * 1.8
+            aFwdL += 0.18 * a
+            aFwdR += 0.18 * a
+        case .sleepy(let a):
+            eL += -0.52 * a
+            eR += -0.52 * a
+            aL += -0.26 * a
+            aR += -0.26 * a
+        case .music(let phase):
+            let beat = sin(phase * 2.0 * .pi)
+            let bounce = abs(cos(phase * 2.0 * .pi))
+            let mAmp = max(0.0, min(1.0, (abs(pose.yaw) + abs(pose.roll) * 2.0 + abs(pose.pitch) * 2.0) / 10.0))
+            eL += (0.14 + 0.30 * beat) * mAmp
+            eR += (0.14 - 0.30 * beat) * mAmp
+            aL += (0.38 + 0.28 * beat + 0.10 * bounce) * mAmp
+            aR += (0.38 - 0.28 * beat + 0.10 * bounce) * mAmp
+            aFwdL += 0.16 * beat * mAmp
+            aFwdR -= 0.16 * beat * mAmp
+        case .scan(let t):
+            let s = sin(t * 2.0 * .pi)
+            eL += 0.25 + 0.15 * s
+            eR += 0.25 - 0.15 * s
+            aL += 0.20; aR += 0.20
+            aFwdL += 0.26; aFwdR += 0.26
+        case .thinking(let t):
+            let s = sin(t * 2.0 * .pi)
+            eL += 0.32; eR += -0.18 + 0.12 * s
+            aL += 0.15 + 0.10 * s; aR += 0.30
+            aFwdR += 0.24
+        case .rainbow(let t):
+            let s = sin(t * 2.0 * .pi)
+            eL += 0.28 + 0.22 * s
+            eR += 0.28 - 0.22 * s
+            aL += 0.42 + 0.28 * s
+            aR += 0.42 - 0.28 * s
+        }
+
+        let clEL = max(-0.80, min(0.95, eL))
+        let clER = max(-0.80, min(0.95, eR))
+        // Arms rest flush against the chassis at 0.0 and always swing outward (>= 0), never inward into the body
+        let clAL = max(0.0, min(1.25, aL))
+        let clAR = max(0.0, min(1.25, aR))
+
+        leftEarNode.eulerAngles = SCNVector3(-0.08 * clEL, 0.14 * clEL, -0.32 * clEL)
+        rightEarNode.eulerAngles = SCNVector3(-0.08 * clER, -0.14 * clER, 0.32 * clER)
+
+        leftArmNode.eulerAngles = SCNVector3(-aFwdL, 0.08 * clAL, -0.62 * clAL)
+        rightArmNode.eulerAngles = SCNVector3(-aFwdR, -0.08 * clAR, 0.62 * clAR)
+        leftArmNode.position = SCNVector3(-0.84 - clAL * 0.04, -0.04 + clAL * 0.06, aFwdL * 0.07)
+        rightArmNode.position = SCNVector3(0.84 + clAR * 0.04, -0.04 + clAR * 0.06, aFwdR * 0.07)
         let qMood = quantizeMood(pose.mood)
         if lastVisorKey == nil || lastVisorKey!.0 != qMood || lastVisorKey!.1 != pose.eyeColor || lastVisorKey!.2 != pose.visorLabel {
             let tex: CGImage
@@ -1100,6 +1195,10 @@ struct BotBodyFace: View {
     var dx: Double = 0
     var dy: Double = 0
     var workingGlow: Double = 0
+    var earL: Double = 0
+    var earR: Double = 0
+    var armL: Double = 0
+    var armR: Double = 0
     var body: some View {
         let pose = Bot3DPose(
             mood: mood,
@@ -1116,7 +1215,11 @@ struct BotBodyFace: View {
             scaleZ: (scaleX + scaleY) * 0.5,
             dx: dx,
             dy: dy,
-            workingGlow: workingGlow
+            workingGlow: workingGlow,
+            earL: earL,
+            earR: earR,
+            armL: armL,
+            armR: armR
         )
         let px = size <= 66 ? 192 : (size <= 96 ? 256 : (size <= 126 ? 320 : 384))
         Group {
@@ -1139,6 +1242,7 @@ struct MusicGrooveFace: View {
     let ringAlert: Bool
     let workingGlow: Double
     let playing: Bool
+    var entryLook: CGPoint = .zero
     @State private var startedAt: TimeInterval = Date().timeIntervalSinceReferenceDate
     @State private var stoppedAt: TimeInterval? = nil
     @State private var stopStartMix: Double = 1.0
@@ -1160,11 +1264,13 @@ struct MusicGrooveFace: View {
             TimelineView(.animation(minimumInterval: 1.0 / 24.0)) { tick in
                 let now = tick.date.timeIntervalSinceReferenceDate
                 let dt = max(0, now - startedAt)
+                let enter = smoothstep(0, 0.65, dt)
+                let entryRem = stoppedAt == nil ? (1.0 - enter) : 0.0
                 let mix = currentMix(at: now)
                 let beat = sin(dt * 4.6)
                 let sway = sin(dt * 2.3)
-                let mood: VisorMood = mix < 0.25
-                    ? .neutral(blink: 0, lookX: 0, lookY: 0, sly: 0.35)
+                let mood: VisorMood = mix < 0.20
+                    ? .neutral(blink: 0, lookX: Double(entryLook.x) * entryRem, lookY: Double(entryLook.y) * entryRem, sly: 0.35)
                     : .music(dt)
                 BotBodyFace(
                     size: size,
@@ -1173,8 +1279,8 @@ struct MusicGrooveFace: View {
                     eyeColor: eyeColor,
                     visorLabel: visorLabel,
                     ringAlert: ringAlert,
-                    yaw: 11.0 * sway * mix,
-                    pitch: -4.5 * abs(beat) * mix,
+                    yaw: Double(entryLook.x) * 18.0 * entryRem + 11.0 * sway * mix,
+                    pitch: Double(entryLook.y) * 11.0 * entryRem - 4.5 * abs(beat) * mix,
                     roll: -5.0 * sway * mix,
                     scaleY: 1 + 0.025 * abs(beat) * mix,
                     workingGlow: workingGlow

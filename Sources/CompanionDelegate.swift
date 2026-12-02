@@ -256,11 +256,14 @@ import IOKit.ps
             let dx = Double(pointer.x - face.midX)
             let dy = Double(face.midY - pointer.y)
             let dist = hypot(dx, dy)
-            let radius = 260.0
+            // Scale gaze radius with mascot size: 260 pt on Tiny (36 pt) -> 560 pt on Huge (156 pt)
+            let radius = 170.0 + figure.size * 2.5
+            let inner = radius * 0.5
+            let fastRadius = radius + 20.0
             let targetX: Double
             let targetY: Double
             if dist <= radius {
-                let falloff = dist <= 130 ? 1.0 : max(0, 1.0 - (dist - 130.0) / (radius - 130.0))
+                let falloff = dist <= inner ? 1.0 : max(0, 1.0 - (dist - inner) / (radius - inner))
                 let norm = max(48.0, Double(face.width) * 0.75)
                 targetX = max(-1.0, min(1.0, dx / norm)) * falloff
                 targetY = max(-1.0, min(1.0, dy / norm)) * falloff
@@ -278,7 +281,7 @@ import IOKit.ps
                 figure.gaze.look = next
             }
             let gazeSettled = abs(targetX - finalX) < 0.012 && abs(targetY - finalY) < 0.012
-            let needFast = (dist <= 280 && (pointerRecentlyMoved || !gazeSettled)) || (dist > 280 && next != .zero)
+            let needFast = (dist <= fastRadius && (pointerRecentlyMoved || !gazeSettled)) || (dist > fastRadius && next != .zero)
             setMouseTrackingFast(needFast)
         } else {
             if !busyAnimating && figure.gaze.look != .zero { figure.gaze.look = .zero }

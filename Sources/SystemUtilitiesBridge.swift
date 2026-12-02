@@ -595,6 +595,8 @@ final class SystemUtilitiesStore: ObservableObject {
     }
 
     private var engineTimer: Timer?
+    private var currentEngineInterval: TimeInterval = 0
+    private var panelWindowOpen: Bool = false
     private var powerRunLoopSource: CFRunLoopSource?
     private var lastAppliedSleepEnabled: Bool? = nil
     private var lastAppliedLEDMode: MagSafeLEDMode? = nil
@@ -612,18 +614,13 @@ final class SystemUtilitiesStore: ObservableObject {
         stopEngine()
         installPowerObserver()
         reconcileAll(forceDaemonSync: true)
-        let timer = Timer(timeInterval: 2.0, repeats: true) { [weak self] _ in
-            Task { @MainActor [weak self] in
-                self?.reconcileAll(forceDaemonSync: false)
-            }
-        }
-        engineTimer = timer
-        RunLoop.main.add(timer, forMode: .common)
+        updateEngineCadence()
     }
 
     func stopEngine() {
         engineTimer?.invalidate()
         engineTimer = nil
+        currentEngineInterval = 0
         if let src = powerRunLoopSource {
             CFRunLoopRemoveSource(CFRunLoopGetMain(), src, .defaultMode)
             powerRunLoopSource = nil
@@ -631,11 +628,38 @@ final class SystemUtilitiesStore: ObservableObject {
     }
 
     func startPolling(interval: TimeInterval = 5.0) {
+        panelWindowOpen = true
         reconcileAll(forceDaemonSync: true)
+        updateEngineCadence()
     }
 
     func stopPolling() {
-        // Engine stays alive in background to enforce lid & MagSafe schedules
+        panelWindowOpen = false
+        updateEngineCadence()
+    }
+
+    private func desiredEngineInterval() -> TimeInterval {
+        let needsFast = panelWindowOpen
+            || lidAwake.isEnabled
+            || lidAwake.isTemporary
+            || magSafe.hasActiveTimer
+            || magSafe.automationExpiresAt != nil
+        return needsFast ? 2.0 : 15.0
+    }
+
+    private func updateEngineCadence() {
+        let target = desiredEngineInterval()
+        guard target != currentEngineInterval || engineTimer == nil else { return }
+        engineTimer?.invalidate()
+        currentEngineInterval = target
+        let timer = Timer(timeInterval: target, repeats: true) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.reconcileAll(forceDaemonSync: false)
+            }
+        }
+        timer.tolerance = target >= 10.0 ? 3.0 : 0.5
+        engineTimer = timer
+        RunLoop.main.add(timer, forMode: .common)
     }
 
     func refreshFastFromDisk() {
@@ -777,6 +801,7 @@ final class SystemUtilitiesStore: ObservableObject {
         if needSleepSync || needLEDSync {
             syncWithDaemon(wantSleepDisabled: wantSleepDisabled, targetLED: targetLED, syncSleep: needSleepSync, syncLED: needLEDSync)
         }
+        updateEngineCadence()
     }
 
     private func syncWithDaemon(wantSleepDisabled: Bool, targetLED: MagSafeLEDMode, syncSleep: Bool, syncLED: Bool) {
