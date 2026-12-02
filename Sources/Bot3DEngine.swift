@@ -526,7 +526,7 @@ enum Bot3DTextures {
             ctx.scaleBy(x: 1, y: -1)
             NSGraphicsContext.saveGraphicsState()
             NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: false)
-            let isAlert = label == "MIC" || label == "LOW"
+            let isAlert = label == "MIC" || label == "LOW" || label == "MUTE"
             let textColor = isAlert
                 ? NSColor(red: 1.0, green: 0.42, blue: 0.36, alpha: 0.96)
                 : NSColor(cgColor: eyeCol) ?? .white

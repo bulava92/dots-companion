@@ -39,6 +39,8 @@ final class ControlCenterModel: ObservableObject {
     let companion: Companion
     let pomodoro: PomodoroController
     let utilities: SystemUtilitiesStore
+    let pomodoroIntegration: PomodoroIntegrationController
+    let healthMonitor: SystemHealthMonitor
 
     @Published var selectedTab: ControlCenterTab = .overview
     @Published var companionName: String = CompanionBranding.defaultName
@@ -74,6 +76,8 @@ final class ControlCenterModel: ObservableObject {
         self.companion = delegate.figure
         self.pomodoro = delegate.figure.pomodoro
         self.utilities = utilities
+        self.pomodoroIntegration = delegate.pomodoroIntegration
+        self.healthMonitor = delegate.healthMonitor
         syncFromDelegate()
 
         companion.objectWillChange
@@ -85,6 +89,14 @@ final class ControlCenterModel: ObservableObject {
             .sink { [weak self] _ in self?.objectWillChange.send() }
             .store(in: &cancellables)
         utilities.objectWillChange
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.objectWillChange.send() }
+            .store(in: &cancellables)
+        pomodoroIntegration.objectWillChange
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.objectWillChange.send() }
+            .store(in: &cancellables)
+        healthMonitor.objectWillChange
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in self?.objectWillChange.send() }
             .store(in: &cancellables)
@@ -156,6 +168,7 @@ final class ControlCenterModel: ObservableObject {
     func reopenCard(_ card: CompanionDelegate.CardSnapshot) { delegate.presentSnapshot(card) }
     func clearHistory() { delegate.clearCardHistoryFromUI(); syncFromDelegate() }
     func togglePomodoro() { delegate.togglePomodoroStartStopFromUI() }
+    func toggleMicMute() { delegate.toggleMicMuteAction() }
     func previewSound(_ chime: CardChime) { delegate.previewChime(chime) }
 }
 
@@ -708,6 +721,15 @@ private struct OverviewTabView: View {
                 subtitle: "Все статусы, анимации и последние карточки в одном месте",
                 trailing: AnyView(
                     HStack(spacing: 8) {
+                        PillButton(
+                            title: model.companion.micMuted ? "Микрофон выкл" : "Микрофон",
+                            symbol: model.companion.micMuted ? "mic.slash.fill" : "mic.fill",
+                            active: model.companion.micMuted,
+                            tint: .red,
+                            compact: true
+                        ) {
+                            model.toggleMicMute()
+                        }
                         if model.companion.isWorking {
                             PillButton(title: "Сбросить «В работе»", symbol: "stop.circle", active: true, tint: .orange, compact: true) {
                                 model.stopWorking()
@@ -720,6 +742,25 @@ private struct OverviewTabView: View {
                     }
                 )
             )
+
+            HStack(spacing: 8) {
+                InfoChip(
+                    symbol: model.healthMonitor.networkOnline ? "wifi" : "wifi.slash",
+                    text: model.healthMonitor.networkOnline ? "Сеть: ОК" : "Нет сети",
+                    tint: model.healthMonitor.networkOnline ? .green : .red
+                )
+                InfoChip(
+                    symbol: model.healthMonitor.vpnActive ? "lock.shield.fill" : "shield",
+                    text: model.healthMonitor.vpnActive ? "VPN: активен" : "VPN: выкл",
+                    tint: model.healthMonitor.vpnActive ? .green : .secondary
+                )
+                InfoChip(
+                    symbol: model.companion.micMuted ? "mic.slash.fill" : "mic",
+                    text: model.companion.micMuted ? "Микрофон: MUTE" : "Микрофон: вкл",
+                    tint: model.companion.micMuted ? .red : .secondary
+                )
+                Spacer()
+            }
 
             LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
                 StatusTile(
@@ -1015,7 +1056,7 @@ private struct AppearanceTabView: View {
                     SwitchRow(title: "Показывать иконку в Dock", isOn: Binding(get: { model.dockIconEnabled }, set: { model.setDockIcon($0) }))
                     SwitchRow(title: "Иконка в строке меню", isOn: Binding(get: { model.statusItemEnabled }, set: { model.setStatusItem($0) }))
                     SwitchRow(title: "Прятки у края экрана", isOn: Binding(get: { model.edgeDock }, set: { model.setEdgeDock($0) }))
-                    SwitchRow(title: "Глобальные хоткеи (⌃⌥A чат / ⌃⌥H скрыть)", isOn: Binding(get: { model.hotKeysEnabled }, set: { model.setHotKeys($0) }))
+                    SwitchRow(title: "Глобальные хоткеи (⌃⌥A чат / ⌃⌥H скрыть / ⌃⌥M микрофон)", isOn: Binding(get: { model.hotKeysEnabled }, set: { model.setHotKeys($0) }))
                     SwitchRow(title: "Реакция на музыку (Apple Music / Spotify)", isOn: Binding(get: { model.musicReaction }, set: { model.setMusicReaction($0) }))
                     SwitchRow(title: "Запускать при входе в систему", isOn: Binding(get: { model.loginItemEnabled }, set: { model.setLoginItem($0) }))
                 }
@@ -1061,6 +1102,23 @@ private struct AppearanceTabView: View {
 
                     SwitchRow(title: "Тихо на созвонах", isOn: Binding(get: { model.quietCalls }, set: { model.setQuietCalls($0) }))
                     SwitchRow(title: "Тихо в ChatGPT", isOn: Binding(get: { model.quietChatGPT }, set: { model.setQuietChatGPT($0) }))
+                }
+            }
+
+            SectionCard(title: "Монитор системы", subtitle: "Карточки-предупреждения при критических событиях") {
+                VStack(spacing: 9) {
+                    SwitchRow(title: "Предупреждать о перегреве Mac (serious / critical)", isOn: Binding(
+                        get: { model.healthMonitor.monitorThermal },
+                        set: { model.healthMonitor.monitorThermal = $0 }
+                    ))
+                    SwitchRow(title: "Предупреждать при отключении VPN", isOn: Binding(
+                        get: { model.healthMonitor.monitorVPN },
+                        set: { model.healthMonitor.monitorVPN = $0 }
+                    ))
+                    SwitchRow(title: "Предупреждать при потере / возврате интернета", isOn: Binding(
+                        get: { model.healthMonitor.monitorNetwork },
+                        set: { model.healthMonitor.monitorNetwork = $0 }
+                    ))
                 }
             }
         }
@@ -1156,6 +1214,45 @@ private struct PomodoroTabView: View {
                     }
                     presetRow(title: "Большой перерыв", values: PomodoroConfig.longBreakPresets, suffix: " мин", current: p.config.longBreakMinutes) { v in
                         p.updateConfig { $0.longBreakMinutes = v }
+                    }
+                }
+            }
+
+            SectionCard(title: "Автоматизация фокуса", subtitle: "Связка Помодоро с «Не беспокоить» и MagSafe LED") {
+                VStack(spacing: 10) {
+                    SwitchRow(title: "Авто-DND во время фокуса (снимается на перерыве)", isOn: Binding(
+                        get: { model.pomodoroIntegration.autoDND },
+                        set: { model.pomodoroIntegration.autoDND = $0 }
+                    ))
+                    SwitchRow(title: "Подсвечивать MagSafe LED по фазе Помодоро", isOn: Binding(
+                        get: { model.pomodoroIntegration.syncMagSafeLED },
+                        set: { model.pomodoroIntegration.syncMagSafeLED = $0 }
+                    ))
+                    if model.pomodoroIntegration.syncMagSafeLED {
+                        HStack {
+                            Text("LED во время фокуса").font(.system(size: 12.5))
+                            Spacer()
+                            Picker("", selection: Binding(
+                                get: { model.pomodoroIntegration.workLEDMode },
+                                set: { model.pomodoroIntegration.workLEDMode = $0 }
+                            )) {
+                                ForEach(MagSafeLEDMode.allCases) { m in Text(m.title).tag(m.rawValue) }
+                            }
+                            .labelsHidden()
+                            .fixedSize()
+                        }
+                        HStack {
+                            Text("LED во время перерыва").font(.system(size: 12.5))
+                            Spacer()
+                            Picker("", selection: Binding(
+                                get: { model.pomodoroIntegration.breakLEDMode },
+                                set: { model.pomodoroIntegration.breakLEDMode = $0 }
+                            )) {
+                                ForEach(MagSafeLEDMode.allCases) { m in Text(m.title).tag(m.rawValue) }
+                            }
+                            .labelsHidden()
+                            .fixedSize()
+                        }
                     }
                 }
             }
@@ -1359,6 +1456,14 @@ extension CompanionDelegate {
     func toggleVisibilityFromUI() { toggleVisibilityFromBar() }
     func clearCardHistoryFromUI() { clearCardHistory() }
     func togglePomodoroStartStopFromUI() { togglePomodoroStartStop() }
+
+    @objc func toggleMicMuteAction() {
+        let muted = SystemMicController.toggleMute()
+        figure.micMuted = muted
+        let chime: CardChime = muted ? .pop : .tink
+        playCardChime(chime, volume: 0.32)
+        updateStatusItemAppearance()
+    }
 
     func playEffectFromUI(_ effect: Effect) {
         if !figure.active { revealPet() }

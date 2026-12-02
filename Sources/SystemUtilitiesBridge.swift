@@ -1041,6 +1041,8 @@ final class SystemUtilitiesStore: ObservableObject {
     // MARK: - MagSafe Dark Actions
 
     func magSafeSetMode(_ mode: MagSafeLEDMode) {
+        magSafe.automationMode = nil
+        magSafe.automationExpiresAt = nil
         magSafe.config.manualMode = mode.rawValue
         magSafe.config.timerMode = nil
         magSafe.config.timerExpiresAt = nil
@@ -1085,12 +1087,12 @@ final class SystemUtilitiesStore: ObservableObject {
         reconcileAll(forceDaemonSync: true)
     }
 
-    func magSafeTriggerAutomation(_ kind: String) {
+    func magSafeTriggerAutomation(_ kind: String, testDuration: Int? = nil) {
         let now = Date().timeIntervalSince1970
         switch kind {
         case "working":
             magSafe.automationMode = MagSafeLEDMode(rawValue: magSafe.config.workingMode) ?? .orange
-            magSafe.automationExpiresAt = nil
+            magSafe.automationExpiresAt = testDuration.map { now + TimeInterval(max(1, $0)) }
         case "success":
             magSafe.automationMode = MagSafeLEDMode(rawValue: magSafe.config.successMode) ?? .green
             magSafe.automationExpiresAt = now + TimeInterval(max(1, magSafe.config.successSeconds))

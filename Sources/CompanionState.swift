@@ -111,6 +111,7 @@ struct InboxStamp: Equatable { let inode: UInt64; let second: Int64; let nanosec
     )
     @Published var lowBattery = false
     @Published var onCallIndicator = false
+    @Published var micMuted = false
     @Published var musicPlaying = false
     @Published var musicVisible = false
     private var musicFadeTask: Task<Void, Never>?
@@ -235,10 +236,11 @@ struct InboxStamp: Equatable { let inode: UInt64; let second: Int64; let nanosec
     }
     var activeVisorLabel: String? {
         if lowBattery { return "LOW" }
+        if micMuted { return "MUTE" }
         if onCallIndicator { return "MIC" }
         return nil
     }
-    var ringAlertActive: Bool { lowBattery || onCallIndicator }
+    var ringAlertActive: Bool { lowBattery || onCallIndicator || micMuted }
     func setMusicPlaying(_ playing: Bool) {
         musicFadeTask?.cancel()
         musicFadeTask = nil

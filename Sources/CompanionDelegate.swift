@@ -14,6 +14,8 @@ import IOKit.ps
 @MainActor final class CompanionDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate {
     let figure = Companion()
     let systemUtilities = SystemUtilitiesStore()
+    let pomodoroIntegration = PomodoroIntegrationController()
+    let healthMonitor = SystemHealthMonitor()
     var controlCenter: ControlCenterWindowController?
     var panel: FloatingFigure?
     var receiver: Task<Void, Never>?
@@ -368,10 +370,19 @@ import IOKit.ps
             }
         }
         figure.pomodoro.onStateChanged = { [weak self] in
-            self?.syncPomodoroHUD()
-            self?.updateStatusItemAppearance()
+            guard let self else { return }
+            self.syncPomodoroHUD()
+            self.updateStatusItemAppearance()
+            self.pomodoroIntegration.sync(pomodoro: self.figure.pomodoro, delegate: self, utilities: self.systemUtilities)
         }
         figure.pomodoro.writeStateFile()
+        figure.micMuted = SystemMicController.isMuted()
+        healthMonitor.onAlert = { [weak self] text, style in
+            guard let self else { return }
+            if !self.figure.active { self.revealPet() }
+            self.figure.act(Command(id: UUID(), kind: .card, text: text, expiresAt: Date().timeIntervalSince1970 + 15, style: style, filename: nil))
+        }
+        healthMonitor.start()
         receiver=Task {await figure.poll()}
         workingToken=figure.$isWorking.dropFirst().removeDuplicates().sink { [weak self] working in
             Task { @MainActor [weak self] in
@@ -931,6 +942,15 @@ import IOKit.ps
         toggleVis.target = self
         menu.addItem(toggleVis)
 
+        let micItem = NSMenuItem(
+            title: figure.micMuted ? "Включить микрофон (⌃⌥M)" : "Выключить микрофон (⌃⌥M)",
+            action: #selector(toggleMicMuteAction),
+            keyEquivalent: ""
+        )
+        micItem.target = self
+        micItem.state = figure.micMuted ? .on : .off
+        menu.addItem(micItem)
+
         if figure.isWorking {
             let stopWork = NSMenuItem(title: "Сбросить статус «В работе»", action: #selector(resetWorkingStatus), keyEquivalent: "")
             stopWork.target = self
@@ -1128,6 +1148,8 @@ import IOKit.ps
                     self.openChat()
                 case .toggleVisibility:
                     self.toggleVisibilityFromBar()
+                case .toggleMicMute:
+                    self.toggleMicMuteAction()
                 }
             }
         }
@@ -1323,6 +1345,7 @@ import IOKit.ps
     func applicationWillTerminate(_ notification: Notification) {
         hotKeys?.unregister()
         hotKeys = nil
+        healthMonitor.stop()
     }
     @objc private func setDNDOff() { applyDND(until: 0) }
     @objc private func setDND30Minutes() { applyDND(until: Date().timeIntervalSince1970 + 1800) }

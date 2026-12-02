@@ -513,7 +513,7 @@ import IOKit.ps
             precondition(MotionClip.supported.count == 14)
             let animMenu = histDelegate.animationsMenuItem()
             precondition(animMenu.title == "Анимации" && (animMenu.submenu?.items.count ?? 0) >= 13)
-            precondition(GlobalHotKeyManager.Action.allCases.count == 2)
+            precondition(GlobalHotKeyManager.Action.allCases.count == 3)
             let hkProbe = GlobalHotKeyManager { _ in }
             hkProbe.register()
             hkProbe.unregister()
@@ -605,6 +605,13 @@ import IOKit.ps
             precondition((quickPom.submenu?.items.count ?? 0) >= 3 && (quickLid.submenu?.items.count ?? 0) >= 6 && (quickMag.submenu?.items.count ?? 0) >= 5)
             let ccModel = ControlCenterModel(delegate: histDelegate, utilities: histDelegate.systemUtilities)
             precondition(ccModel.selectedTab == .overview)
+            precondition(GlobalHotKeyManager.Action.allCases.contains(.toggleMicMute))
+            histDelegate.figure.micMuted = true
+            precondition(histDelegate.figure.activeVisorLabel == "MUTE" && histDelegate.figure.ringAlertActive)
+            histDelegate.figure.micMuted = false
+            _ = SystemHealthMonitor.detectActiveVPNInterfaces()
+            let pomInt = PomodoroIntegrationController(defaults: defaults)
+            precondition(pomInt.workLEDMode == MagSafeLEDMode.orange.rawValue && pomInt.breakLEDMode == MagSafeLEDMode.green.rawValue)
 
             print("Native edge, upgrade 57/58/59, and immediate exit checks OK")
             exit(0)
