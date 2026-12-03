@@ -94,12 +94,28 @@
 
 ---
 
-## Протокол входящих команд (Inbox)
+## Встроенный MCP-сервер и протокол Inbox
 
-Через `DispatchSource.makeFileSystemObjectSource` (без поллинга):
-- Входящий файл: `~/Developer/AlyaGateway/.runtime/companion-inbox.json` (`0600`, `<= 4096` байт, до 4 команд, TTL `0 < ttl <= 120` сек)
-- Квитанция: `~/Developer/AlyaGateway/.runtime/companion-displayed.json`
-- Состояние Помодоро: `~/Developer/AlyaGateway/.runtime/companion-pomodoro.json`
+В комплекте с Dots Companion идёт автономный MCP-сервер на Python 3 без внешних зависимостей — [mcp/server.py](mcp/server.py) (12 инструментов: карточки, озвучка TTS, анимации, Помодоро, быстрый таймер, DND, MagSafe LED, видимость и статус). Поддерживаются **stdio** (по умолчанию — Claude Desktop, Cursor, Windsurf, Claude Code, Codex CLI, Antigravity) и **Streamable HTTP** (`--http 127.0.0.1:8765`, опционально `--token`).
+
+Минимальный конфиг для `mcp.json` / `claude_desktop_config.json`:
+```json
+{
+  "mcpServers": {
+    "dots-companion": {
+      "command": "python3",
+      "args": ["/path/to/dots-companion/mcp/server.py"]
+    }
+  }
+}
+```
+Подробная настройка и список инструментов: [mcp/README.md](mcp/README.md).
+
+Под капотом команды доставляются через `DispatchSource.makeFileSystemObjectSource` (без поллинга):
+- Стандартная директория: `~/.config/dots-companion/` (`0700`, создаётся автоматически; переопределяется через `DOTS_COMPANION_RUNTIME_DIR`; legacy-путь `~/Developer/AlyaGateway/.runtime/` также слушается)
+- Входящий файл: `companion-inbox.json` (`0600`, `<= 4096` байт, до 4 команд, TTL `0 < ttl <= 120` сек)
+- Квитанция: `companion-displayed.json`
+- Состояние Помодоро: `companion-pomodoro.json`
 
 Поддерживаемые `kind`: `card` (опционально `style`, `filename` для `result` и `speak: true | false` для принудительной озвучки или тихого показа), `speak` (озвучка фразы с опциональными `instructions`), `working`, `idle`, `pomodoro`, `timer`, `dnd`, `magsafe`, `show`, `hide` и все 20 анимаций (`wink`, `confetti`, `inspect`, `typing`, `painting`, `thinking`, `wave`, `nod`, `hop`, `bow`, `double_blink`, `tilt`, `eye_smile`, `pirouette`, `backflip`, `skillet`, `comet`, `doze`, `heart`, `music`, `coffee`).
 

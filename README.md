@@ -94,12 +94,28 @@ Direct AppleSMC (`ACLC`) control for Apple Silicon MacBooks with MagSafe 3:
 
 ---
 
-## Assistant Inbox Protocol
+## Built-in MCP Server & Inbox Protocol
 
-Watched via `DispatchSource.makeFileSystemObjectSource` (zero polling):
-- Inbox: `~/Developer/AlyaGateway/.runtime/companion-inbox.json` (`0600`, `<= 4096` bytes, max 4 commands, TTL `0 < ttl <= 120` s)
-- Receipt: `~/Developer/AlyaGateway/.runtime/companion-displayed.json`
-- Pomodoro state: `~/Developer/AlyaGateway/.runtime/companion-pomodoro.json`
+Dots Companion ships with a zero-dependency Python 3 MCP server in [mcp/server.py](mcp/server.py) (12 tools: cards, TTS speech, animations, Pomodoro, quick timer, DND, MagSafe LED, visibility, and status). It supports **stdio** (default — Claude Desktop, Cursor, Windsurf, Claude Code, Codex CLI, Antigravity) and **Streamable HTTP** (`--http 127.0.0.1:8765`, optional `--token`).
+
+Quick `mcp.json` / `claude_desktop_config.json` snippet:
+```json
+{
+  "mcpServers": {
+    "dots-companion": {
+      "command": "python3",
+      "args": ["/path/to/dots-companion/mcp/server.py"]
+    }
+  }
+}
+```
+Full setup instructions and tool list: [mcp/README.md](mcp/README.md).
+
+Under the hood, commands are delivered via `DispatchSource.makeFileSystemObjectSource` (zero polling):
+- Default runtime dir: `~/.config/dots-companion/` (`0700`, created automatically; override with `DOTS_COMPANION_RUNTIME_DIR`; legacy `~/Developer/AlyaGateway/.runtime/` is also watched)
+- Inbox: `companion-inbox.json` (`0600`, `<= 4096` bytes, max 4 commands, TTL `0 < ttl <= 120` s)
+- Receipt: `companion-displayed.json`
+- Pomodoro state: `companion-pomodoro.json`
 
 Supported `kind`: `card` (optional `style`, `filename` for `result`, and `speak: true | false` to force or suppress TTS for that card), `speak` (standalone TTS phrase with optional `instructions`), `working`, `idle`, `pomodoro`, `timer`, `dnd`, `magsafe`, `show`, `hide`, and all 20 animations (`wink`, `confetti`, `inspect`, `typing`, `painting`, `thinking`, `wave`, `nod`, `hop`, `bow`, `double_blink`, `tilt`, `eye_smile`, `pirouette`, `backflip`, `skillet`, `comet`, `doze`, `heart`, `music`, `coffee`).
 

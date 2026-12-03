@@ -146,6 +146,52 @@ struct Command: Codable {
 }
 struct Envelope: Codable { let commands: [Command] }
 struct InboxStamp: Equatable { let inode: UInt64; let second: Int64; let nanosecond: Int64 }
+
+enum CompanionRuntime {
+    static let defaultDir: URL = FileManager.default.homeDirectoryForCurrentUser
+        .appendingPathComponent(".config/dots-companion")
+    static let legacyGatewayDir: URL = FileManager.default.homeDirectoryForCurrentUser
+        .appendingPathComponent("Developer/AlyaGateway/.runtime")
+
+    static var customDir: URL? {
+        guard let raw = ProcessInfo.processInfo.environment["DOTS_COMPANION_RUNTIME_DIR"]?
+            .trimmingCharacters(in: .whitespacesAndNewlines),
+              !raw.isEmpty else { return nil }
+        return URL(fileURLWithPath: (raw as NSString).expandingTildeInPath)
+    }
+
+    static var primaryDir: URL {
+        if let customDir { return customDir }
+        var isDir: ObjCBool = false
+        if FileManager.default.fileExists(atPath: legacyGatewayDir.path, isDirectory: &isDir), isDir.boolValue {
+            return legacyGatewayDir
+        }
+        return defaultDir
+    }
+
+    static var inboxPaths: [String] {
+        var dirs: [URL] = []
+        if let customDir { dirs.append(customDir) }
+        dirs.append(defaultDir)
+        dirs.append(legacyGatewayDir)
+        var seen = Set<String>()
+        var result: [String] = []
+        for dir in dirs {
+            let path = dir.appendingPathComponent("companion-inbox.json").path
+            if seen.insert(path).inserted { result.append(path) }
+        }
+        return result
+    }
+
+    static func ensureDefaultDir() {
+        let dir = customDir ?? defaultDir
+        let fm = FileManager.default
+        if !fm.fileExists(atPath: dir.path) {
+            try? fm.createDirectory(at: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        }
+        try? fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: dir.path)
+    }
+}
 @MainActor final class GazeState: ObservableObject {
     static let zero = GazeState()
     @Published var look: CGPoint = .zero
@@ -172,8 +218,7 @@ struct InboxStamp: Equatable { let inode: UInt64; let second: Int64; let nanosec
     @Published var nightVisorActive = false
     var effectiveEyeColor: BotEyeColor { nightVisorActive ? .amber : eyeColor }
     let pomodoro = PomodoroController(
-        stateFileURL: FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent("Developer/AlyaGateway/.runtime/companion-pomodoro.json")
+        stateFileURL: CompanionRuntime.primaryDir.appendingPathComponent("companion-pomodoro.json")
     )
     @Published var lowBattery = false
     @Published var onCallIndicator = false
@@ -545,8 +590,8 @@ struct InboxStamp: Equatable { let inode: UInt64; let second: Int64; let nanosec
         }
     }
 
-    private var inboxWatcher: InboxWatcher?
-    private var inboxLastVersion: InboxStamp?
+    private var inboxWatchers: [InboxWatcher] = []
+    private var inboxLastVersions: [String: InboxStamp] = [:]
     private var inboxSeen: [String] = []
     private var inboxSeenLoaded = false
 
@@ -564,11 +609,11 @@ struct InboxStamp: Equatable { let inode: UInt64; let second: Int64; let nanosec
               info.st_nlink == 1, (info.st_mode & 0o777) == 0o600,
               (info.st_mode & S_IFMT) == S_IFREG, info.st_size <= 4096 else { return }
         let version = InboxStamp(inode: UInt64(info.st_ino), second: Int64(info.st_mtimespec.tv_sec), nanosecond: Int64(info.st_mtimespec.tv_nsec))
-        let count = version == inboxLastVersion ? 0 : raw.withUnsafeMutableBytes { read(fd, $0.baseAddress, $0.count) }
+        let count = version == inboxLastVersions[path] ? 0 : raw.withUnsafeMutableBytes { read(fd, $0.baseAddress, $0.count) }
         guard count > 0, count <= 4096,
               let packet = try? JSONDecoder().decode(Envelope.self, from: Data(raw.prefix(count))),
               packet.commands.count <= 4 else { return }
-        inboxLastVersion = version
+        inboxLastVersions[path] = version
         connection = "Готова к командам"
         for command in packet.commands where command.valid {
             let id = command.id.uuidString
@@ -596,21 +641,22 @@ struct InboxStamp: Equatable { let inode: UInt64; let second: Int64; let nanosec
     }
 
     func poll() async {
-        let path = FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent("Developer/AlyaGateway/.runtime/companion-inbox.json").path
-        let watcher = InboxWatcher(filePath: path) { [weak self] in
-            Task { @MainActor [weak self] in
-                self?.processInboxFile(at: path)
+        CompanionRuntime.ensureDefaultDir()
+        let watchers = CompanionRuntime.inboxPaths.map { path in
+            InboxWatcher(filePath: path) { [weak self] in
+                Task { @MainActor [weak self] in
+                    self?.processInboxFile(at: path)
+                }
             }
         }
-        inboxWatcher = watcher
-        watcher.start()
+        inboxWatchers = watchers
+        for watcher in watchers { watcher.start() }
         await withTaskCancellationHandler {
             while !Task.isCancelled {
                 try? await Task.sleep(nanoseconds: 3_600_000_000_000)
             }
         } onCancel: {
-            watcher.stop()
+            for watcher in watchers { watcher.stop() }
         }
     }
 }
