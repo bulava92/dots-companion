@@ -105,6 +105,8 @@ struct InboxStamp: Equatable { let inode: UInt64; let second: Int64; let nanosec
     @Published var workingStatus: String?
     @Published var skin: BotSkin = BotSkin.selected()
     @Published var eyeColor: BotEyeColor = BotEyeColor.selected()
+    @Published var nightVisorActive = false
+    var effectiveEyeColor: BotEyeColor { nightVisorActive ? .amber : eyeColor }
     let pomodoro = PomodoroController(
         stateFileURL: FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent("Developer/AlyaGateway/.runtime/companion-pomodoro.json")

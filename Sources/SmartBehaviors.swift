@@ -1,0 +1,245 @@
+import AppKit
+import SwiftUI
+import IOKit.ps
+
+let autoDockOnCallsKey = "auto-dock-on-calls"
+let batteryReactionsKey = "battery-reactions-enabled"
+let nightVisorEnabledKey = "night-visor-enabled"
+let gazeTrackingEnabledKey = "gaze-tracking-enabled"
+
+enum SmartBehaviorPrefs {
+    static func bool(forKey key: String, defaultValue: Bool = true, in defaults: UserDefaults = .standard) -> Bool {
+        defaults.object(forKey: key) == nil ? defaultValue : defaults.bool(forKey: key)
+    }
+
+    static var autoDockOnCalls: Bool {
+        get { bool(forKey: autoDockOnCallsKey, defaultValue: true) }
+        set { UserDefaults.standard.set(newValue, forKey: autoDockOnCallsKey) }
+    }
+
+    static var batteryReactions: Bool {
+        get { bool(forKey: batteryReactionsKey, defaultValue: true) }
+        set { UserDefaults.standard.set(newValue, forKey: batteryReactionsKey) }
+    }
+
+    static var nightVisorEnabled: Bool {
+        get { bool(forKey: nightVisorEnabledKey, defaultValue: true) }
+        set { UserDefaults.standard.set(newValue, forKey: nightVisorEnabledKey) }
+    }
+
+    static var gazeTracking: Bool {
+        get { bool(forKey: gazeTrackingEnabledKey, defaultValue: true) }
+        set { UserDefaults.standard.set(newValue, forKey: gazeTrackingEnabledKey) }
+    }
+
+    static func isNightHour(_ date: Date = Date(), calendar: Calendar = .current) -> Bool {
+        let hour = calendar.component(.hour, from: date)
+        return hour >= 23 || hour < 7
+    }
+}
+
+struct BatterySnapshot: Equatable {
+    let onAC: Bool
+    let percent: Int
+    var isLow: Bool { !onAC && percent <= 15 }
+}
+
+func readBatterySnapshot() -> BatterySnapshot? {
+    guard let blob = IOPSCopyPowerSourcesInfo()?.takeRetainedValue(),
+          let list = IOPSCopyPowerSourcesList(blob)?.takeRetainedValue() as? [CFTypeRef] else { return nil }
+    for ps in list {
+        guard let desc = IOPSGetPowerSourceDescription(blob, ps)?.takeUnretainedValue() as? [String: Any],
+              let state = desc[kIOPSPowerSourceStateKey] as? String,
+              let cur = desc[kIOPSCurrentCapacityKey] as? Int,
+              let maxCap = desc[kIOPSMaxCapacityKey] as? Int, maxCap > 0 else { continue }
+        let pct = min(100, max(0, cur * 100 / maxCap))
+        return BatterySnapshot(onAC: state == kIOPSACPowerValue, percent: pct)
+    }
+    return nil
+}
+
+@MainActor
+final class SmartBehaviorRuntime {
+    static let shared = SmartBehaviorRuntime()
+    var lastBatteryOnAC: Bool?
+    var lowBatteryNotified = false
+    var autoDockedForCall = false
+    var callPreDockOrigin: CGPoint?
+    var createdDockForCall = false
+}
+
+extension CompanionDelegate {
+    func syncNightVisorState(now: Date = Date()) {
+        let active = SmartBehaviorPrefs.nightVisorEnabled && SmartBehaviorPrefs.isNightHour(now)
+        if figure.nightVisorActive != active {
+            figure.nightVisorActive = active
+        }
+    }
+
+    func evaluateSmartBehaviors(callActive: Bool) {
+        let rt = SmartBehaviorRuntime.shared
+        syncNightVisorState()
+
+        // 1. Live battery & charger reactions
+        if let snap = readBatterySnapshot() {
+            if figure.lowBattery != snap.isLow { figure.lowBattery = snap.isLow }
+            if SmartBehaviorPrefs.batteryReactions {
+                if let prevAC = rt.lastBatteryOnAC, !prevAC && snap.onAC {
+                    rt.lowBatteryNotified = false
+                    if figure.active, panel?.isVisible == true, !isTucked {
+                        _ = figure.playOriginal(.hop)
+                        figure.flashExpression(.wink, seconds: 0.75)
+                    }
+                } else if snap.onAC {
+                    rt.lowBatteryNotified = false
+                }
+                if snap.isLow && !rt.lowBatteryNotified {
+                    rt.lowBatteryNotified = true
+                    if figure.active {
+                        figure.playSignature(.doze)
+                        figure.act(Command(
+                            id: UUID(),
+                            kind: .card,
+                            text: "Заряд \(snap.percent)% — пора подключить зарядку.",
+                            expiresAt: Date().timeIntervalSince1970 + 18,
+                            style: .important
+                        ))
+                    }
+                }
+            }
+            rt.lastBatteryOnAC = snap.onAC
+        } else {
+            let low = isLowBatteryOnMac()
+            if figure.lowBattery != low { figure.lowBattery = low }
+        }
+
+        // 2. Smart auto-dock on calls
+        if callActive {
+            if SmartBehaviorPrefs.autoDockOnCalls,
+               !rt.autoDockedForCall,
+               !isTucked,
+               edgeMotion == nil,
+               let p = panel, p.isVisible,
+               let face = avatarFrame(),
+               let display = activeScreen(face) {
+                let side: PetEdge = face.midX < display.visibleFrame.midX ? .left : .right
+                let edgePoint = CGPoint(
+                    x: side == .left ? display.visibleFrame.minX : display.visibleFrame.maxX,
+                    y: face.midY
+                )
+                let neighbors = NSScreen.screens.filter { $0 !== display }.map(\.frame)
+                if let dock = edgeDock ?? makePetDock(
+                    face: face,
+                    origin: p.frame.origin,
+                    screen: display.visibleFrame,
+                    neighbors: neighbors,
+                    physicalScreen: display.frame,
+                    pointer: edgePoint
+                ) {
+                    rt.createdDockForCall = (edgeDock == nil)
+                    rt.callPreDockOrigin = p.frame.origin
+                    rt.autoDockedForCall = true
+                    edgeDock = dock
+                    edgeArmed = false
+                    moveDock(tucked: true, animated: true)
+                }
+            }
+        } else if rt.autoDockedForCall {
+            let savedOrigin = rt.callPreDockOrigin
+            let createdDock = rt.createdDockForCall
+            rt.autoDockedForCall = false
+            rt.callPreDockOrigin = nil
+            rt.createdDockForCall = false
+            if isTucked {
+                if createdDock, let savedOrigin, let p = panel {
+                    undock(restore: false)
+                    let animate = !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+                    if animate {
+                        NSAnimationContext.runAnimationGroup { ctx in
+                            ctx.duration = 0.28
+                            ctx.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+                            p.animator().setFrameOrigin(savedOrigin)
+                        }
+                    } else {
+                        p.setFrameOrigin(savedOrigin)
+                    }
+                    alignBubble()
+                } else {
+                    moveDock(tucked: false, animated: true)
+                }
+            }
+        }
+    }
+}
+
+struct SmartBehaviorCardView: View {
+    let onNightVisorToggle: () -> Void
+    @State private var nightVisor = SmartBehaviorPrefs.nightVisorEnabled
+    @State private var autoDockCalls = SmartBehaviorPrefs.autoDockOnCalls
+    @State private var batteryReactions = SmartBehaviorPrefs.batteryReactions
+    @State private var gazeTracking = SmartBehaviorPrefs.gazeTracking
+
+    private var nightActiveNow: Bool {
+        nightVisor && SmartBehaviorPrefs.isNightHour()
+    }
+
+    var body: some View {
+        SectionCard(title: "Умное поведение") {
+            VStack(alignment: .leading, spacing: 10) {
+                SwitchRow(
+                    title: "Слежение за курсором",
+                    isOn: Binding(
+                        get: { gazeTracking },
+                        set: { val in
+                            gazeTracking = val
+                            SmartBehaviorPrefs.gazeTracking = val
+                        }
+                    )
+                )
+                SwitchRow(
+                    title: "Ночной режим визора (23:00–07:00)",
+                    isOn: Binding(
+                        get: { nightVisor },
+                        set: { val in
+                            nightVisor = val
+                            SmartBehaviorPrefs.nightVisorEnabled = val
+                            onNightVisorToggle()
+                        }
+                    )
+                )
+                if nightActiveNow {
+                    HStack(spacing: 6) {
+                        Circle()
+                            .fill(BotEyeColor.amber.swiftUIColor)
+                            .frame(width: 6, height: 6)
+                        Text("Сейчас ночь: включён мягкий тёплый янтарь")
+                            .font(.system(size: 11))
+                            .foregroundStyle(.secondary)
+                    }
+                    .padding(.top, -4)
+                }
+                SwitchRow(
+                    title: "Прятаться в край экрана на созвонах",
+                    isOn: Binding(
+                        get: { autoDockCalls },
+                        set: { val in
+                            autoDockCalls = val
+                            SmartBehaviorPrefs.autoDockOnCalls = val
+                        }
+                    )
+                )
+                SwitchRow(
+                    title: "Реакции на зарядку и низкий заряд (≤ 15%)",
+                    isOn: Binding(
+                        get: { batteryReactions },
+                        set: { val in
+                            batteryReactions = val
+                            SmartBehaviorPrefs.batteryReactions = val
+                        }
+                    )
+                )
+            }
+            .font(.system(size: 12.5))
+        }
+    }
+}

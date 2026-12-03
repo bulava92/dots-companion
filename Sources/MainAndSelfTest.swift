@@ -513,7 +513,12 @@ import IOKit.ps
             precondition(MotionClip.supported.count == 14)
             let animMenu = histDelegate.animationsMenuItem()
             precondition(animMenu.title == "Анимации" && (animMenu.submenu?.items.count ?? 0) >= 13)
-            precondition(GlobalHotKeyManager.Action.allCases.count == 3)
+            precondition(GlobalHotKeyManager.Action.allCases.count == 4)
+            precondition(parseQuickTimerInput("15") == QuickTimerParsed(seconds: 900, label: nil))
+            precondition(parseQuickTimerInput("45с") == QuickTimerParsed(seconds: 45, label: nil))
+            precondition(parseQuickTimerInput("1ч 20м забрать кофе") == QuickTimerParsed(seconds: 4800, label: "забрать кофе"))
+            precondition(parseQuickTimerInput("в 19:30 созвон")?.label == "созвон")
+            precondition(parseQuickTimerInput("привет") == nil)
             let hkProbe = GlobalHotKeyManager { _ in }
             hkProbe.register()
             hkProbe.unregister()
