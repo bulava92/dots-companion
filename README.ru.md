@@ -7,7 +7,7 @@
 Плавающий 3D macOS-компаньон для **OpenAI Dots** поверх всех окон и пространств (`NSPanel`, Apple Silicon `arm64`, macOS 14+, SceneKit + Metal PBR, 4× MSAA Retina), с нативным окном **Панели управления** и встроенными полностью автономными модулями **Lid Awake** и **MagSafe 3 LED**.
 
 - Бандл приложения: `Аля.app` (`guru.shd.alya.companion`, отображаемое имя по умолчанию — **Dots**, меняется в настройках)
-- Исходники: `Sources/` (12 модулей Swift, каждый < 1500 строк) + `Daemon/` (единый C + Swift системный помощник)
+- Исходники: `Sources/` (16 модулей Swift, каждый < 1500 строк) + `Daemon/` (единый C + Swift системный помощник)
 - Ресурсы маскота: `Аля.app/Contents/Resources/BotAssets/` (~60 KB, 100% оригинальный 3D-маскот, ноль сторонних ассетов)
 
 ---
@@ -16,14 +16,18 @@
 
 | Путь | Зачем нужен |
 |---|---|
-| `Sources/CompanionState.swift` | Модель состояния `Companion`, `CompanionBranding` (настраиваемое имя и иконка в Dock), `GazeState`, протокол команд, таймеры, история карточек. |
-| `Sources/Bot3DEngine.swift` | Metal PBR 3D-сцена `Bot3DScene`, 4 скина и 4 цвета LED-глаз, 3D-пропы (`comet`, `coffee`, `skillet`), 24-кадровый кэш `Bot3DSnapshot` и `LiveGazeFace` (прямой вывод в `CALayer` мимо SwiftUI). |
+| `Sources/CompanionState.swift` | Модель состояния `Companion`, `CompanionBranding` (настраиваемое имя и иконка в Dock), `GazeState`, протокол команд (включая `speak`, `timer`, `dnd`, `magsafe` и флаг `speak` у `card`), таймеры, история карточек. |
+| `Sources/Bot3DEngine.swift` | Metal PBR 3D-сцена `Bot3DScene`, 4 скина и 4 цвета LED-глаз, тёплый ночной визор, 3D-пропы (`comet`, `coffee`, `skillet`), 24-кадровый кэш `Bot3DSnapshot` и `LiveGazeFace` (прямой вывод в `CALayer` мимо SwiftUI). |
 | `Sources/MotionAndParticles.swift` | 14 базовых 60 fps 3D-анимаций, 6 фирменных трюков (`SignatureFace`), GPU-дыхание (`AmbientKeyframes`), частицы (`Confetti`, `PetHearts`), круговой жест поглаживания (`PetGestureDetector`), `OverlayView` и карточки (`Bubble`/`CardHost`). |
-| `Sources/EdgeAndSystem.swift` | DND, детектор созвонов (`CoreAudio`), заряд батареи (`IOKit.ps`), системные звуки (`CardChime`), глобальные хоткеи (`GlobalHotKeyManager`), докинг к 4 краям экрана (`PetDock`, `PetPeekView`). |
+| `Sources/CardAndTimerStyle.swift` | Общий стиль дымчатого стекла визора (`VisorGlass`), шапка карточек и кнопки действий (🔊/⏹ озвучка, копирование, закрытие), пружинные появления и пульс-кольцо Помодоро. |
+| `Sources/EdgeAndSystem.swift` | DND, детектор созвонов (`CoreAudio`), заряд батареи (`IOKit.ps`), системные звуки (`CardChime`), глобальные хоткеи (`GlobalHotKeyManager`), докинг к 4 краям экрана по касанию (`PetDock`, `PetPeekView`). |
 | `Sources/Pomodoro.swift` | Полноценный Помодоро-движок (`PomodoroController`), конфиг периодов/перерывов/звуков, чтение/запись `companion-pomodoro.json` и компактный мини-визор `PomodoroHUDView`. |
+| `Sources/QuickTimer.swift` | Быстрый таймер обратного отсчёта (`⌃⌥T`) с плавающим мини-визором, паузой/стопом, пресетами и управлением из MCP (`timer`). |
+| `Sources/SmartBehaviors.swift` | Вкладка **Поведение** (`BehaviorTabView`): ночной визор, авто-док на созвонах, реакции на батарею, слежение за курсором, докинг у краёв, хоткеи и системные мониторы. |
+| `Sources/VoiceTTS.swift` | Опциональная озвучка TTS (`VoiceTTSManager`: OpenAI `gpt-4o-mini-tts` / `tts-1` / `tts-1-hd`, Google Gemini TTS, встроенный офлайн macOS `AVSpeechSynthesizer`), кэш на 24 реплики, глушение на звонках/DND и вкладка **Звук и голос** (`VoiceAndSoundTabView`). |
 | `Sources/SystemUtilitiesBridge.swift` | Автономные движки **Lid Awake** и **MagSafe 3 LED** (`IOKit`-датчики крышки/питания/нагрева, проверка внешнего монитора, нативная блокировка экрана, движок недельных расписаний, клиент Unix-сокета демона, установка помощника и CLI в 1 клик). |
 | `Sources/SystemMonitorsAndIntegrations.swift` | Глобальный Mute микрофона через `CoreAudio` (`⌃⌥M`), связка Помодоро с авто-DND и MagSafe LED, событийный монитор перегрева, отключения VPN и потери сети (`NWPathMonitor`). |
-| `Sources/ControlCenterWindow.swift` | Нативное окно **Панели управления** (`NSVisualEffectView` сайдбар, живой 3D-превью маскота, вкладки Обзор, Внешность, Помодоро) и компактное меню в строке меню / ПКМ. |
+| `Sources/ControlCenterWindow.swift` | Нативное окно **Панели управления** (`NSVisualEffectView` сайдбар, живой 3D-превью маскота, вкладки Обзор, Внешность, Поведение, Звук и голос, Помодоро, Lid Awake, MagSafe LED) и компактное меню в строке меню / ПКМ. |
 | `Sources/ControlCenterUtilitiesViews.swift` | Вкладки Панели управления для **Lid Awake** и **MagSafe LED** (визуальный разъём MagSafe 3 с LED, таймеры, профили Codex CLI, окно диагностики). |
 | `Sources/ScheduleEditorSheet.swift` | Встроенный SwiftUI-редактор недельных расписаний (выбор дней недели, интервалы с переходом через полночь, действие вне интервалов) для Lid Awake и MagSafe LED. |
 | `Sources/CompanionDelegate.swift` | Жизненный цикл, `FloatingFigure`, иконка в menu bar (`NSStatusItem`), компактное меню, `InboxWatcher`, слежение за курсором с энергосбережением `latencyCritical`, подписки на Apple Music / Spotify. |
@@ -45,14 +49,10 @@
 - Кнопки запуска всех анимаций и 6 фирменных 3D-трюков.
 - История последних 10 карточек с повторным открытием в один клик.
 
-### 2. Внешность и поведение
-- **Живой 3D-превью**: интерактивный `BotBodyFace` сразу перерисовывается при смене скина и цвета глаз (клик по нему меняет эмоцию).
-- **4 PBR-скина корпуса**: `Обсидиан + Титан`, `Матовая керамика`, `Тёмная медь`, `Дымчатый прозрачный`.
-- **4 цвета LED-глаз**: `Ледяной белый`, `Янтарный`, `Мятный`, `Лавандовый`.
-- **5 размеров**: `36` (Крошечная), `66` (Маленькая), `96` (Обычная), `126` (Крупная), `156` (Огромная).
-- **Своё имя компаньона**: по умолчанию **Dots**, меняется в любой момент прямо в настройках (обновляет сайдбар, меню, тултипы и подписи).
-- **Иконка в Dock и строке меню**: независимые переключатели **«Показывать иконку в Dock»** (`regular` / `accessory`) и **«Иконка в строке меню»**.
-- **Прятки у края**, **Глобальные хоткеи** (`⌃⌥A` чат / `⌃⌥H` скрыть / `⌃⌥M` глобальный Mute микрофона с меткой `MUTE` на визоре), **Реакция на музыку** (Apple Music / Spotify), **Запускать при входе** (`SMAppService`), **Звук карточки**, **Не беспокоить** (Выкл / 30 мин / 1 час / До отмены + Тихо на созвонах + Тихо в ChatGPT) и **Монитор системы** (карточки при перегреве Mac, отключении VPN и потере/возврате интернета).
+### 2. Внешность, Поведение и Звук/голос
+- **Внешность**: живой 3D-превью `BotBodyFace`, 4 PBR-скина корпуса (`Обсидиан + Титан`, `Матовая керамика`, `Тёмная медь`, `Дымчатый прозрачный`), 4 цвета LED-глаз (`Ледяной белый`, `Янтарный`, `Мятный`, `Лавандовый`), тёплый **ночной визор**, 5 размеров (`36`–`156`), своё имя компаньона (по умолчанию **Dots**) и независимые переключатели иконки в Dock и строке меню.
+- **Поведение**: прятки у 4 краёв по касанию, переключатель слежения за курсором, авто-док на созвонах, реакции на батарею, реакция на музыку (Apple Music / Spotify), глобальные хоткеи (`⌃⌥A` чат / `⌃⌥H` скрыть / `⌃⌥M` глобальный Mute микрофона с меткой `MUTE` на визоре / `⌃⌥T` быстрый таймер), запуск при входе (`SMAppService`), **Не беспокоить** (Выкл / 30 мин / 1 час / До отмены + Тихо на созвонах + Тихо в ChatGPT) и **Монитор системы** (карточки при перегреве Mac, отключении VPN и потере/возврате интернета).
+- **Звук и голос**: звук карточек + опциональная **озвучка TTS** (`OpenAI` `gpt-4o-mini-tts` / `tts-1` / `tts-1-hd`, `Google Gemini` TTS или офлайн macOS `AVSpeechSynthesizer`), кэш на 24 реплики, глушение во время звонков и DND, кнопка 🔊/⏹ на карточках и тумблер **Автоозвучка карточек** (переопределяется на уровне карточки через MCP-флаг `speak: true | false`).
 
 ### 3. Помодоро
 - Живой неоновый прогресс-ринг, `Старт / Стоп`, `Пауза / Продолжить`, `Дальше` и переключатель мини-визора у фигурки.
@@ -101,7 +101,7 @@
 - Квитанция: `~/Developer/AlyaGateway/.runtime/companion-displayed.json`
 - Состояние Помодоро: `~/Developer/AlyaGateway/.runtime/companion-pomodoro.json`
 
-Поддерживаемые `kind`: `card`, `working`, `idle`, `pomodoro`, `show`, `hide` и все 20 анимаций (`wink`, `confetti`, `inspect`, `typing`, `painting`, `thinking`, `wave`, `nod`, `hop`, `bow`, `double_blink`, `tilt`, `eye_smile`, `pirouette`, `backflip`, `skillet`, `comet`, `doze`, `heart`, `music`, `coffee`).
+Поддерживаемые `kind`: `card` (опционально `style`, `filename` для `result` и `speak: true | false` для принудительной озвучки или тихого показа), `speak` (озвучка фразы с опциональными `instructions`), `working`, `idle`, `pomodoro`, `timer`, `dnd`, `magsafe`, `show`, `hide` и все 20 анимаций (`wink`, `confetti`, `inspect`, `typing`, `painting`, `thinking`, `wave`, `nod`, `hop`, `bow`, `double_blink`, `tilt`, `eye_smile`, `pirouette`, `backflip`, `skillet`, `comet`, `doze`, `heart`, `music`, `coffee`).
 
 ---
 
@@ -124,7 +124,7 @@ cp scripts/dots-led scripts/codex-led Аля.app/Contents/Helpers/
 
 # 2. Сборка и ad-hoc подпись приложения
 swiftc -O -parse-as-library -target arm64-apple-macosx14.0 \
-  -framework AppKit -framework SwiftUI -framework Combine \
+  -framework AppKit -framework AVFoundation -framework SwiftUI -framework Combine \
   -framework ImageIO -framework ServiceManagement -framework QuartzCore \
   -framework CoreAudio -framework Carbon -framework SceneKit \
   -framework Metal -framework IOKit -framework Network \

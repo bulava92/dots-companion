@@ -36,12 +36,8 @@ private let cardMuted = Color(red: 0.68, green: 0.71, blue: 0.78)
 /// Hover-only speak / copy / close buttons. Positions match `CardHost.speakRect` / `copyRect` / `closeRect` (22 pt circles, 4 pt gap).
 struct CardActionButtons: View {
     @ObservedObject var motion: ResultCardMotion
-    @ObservedObject private var tts = VoiceTTSManager.shared
-
-    private var isSpeakingThis: Bool {
-        guard let t = motion.speakTextValue else { return false }
-        return (tts.isSpeaking || tts.isLoading) && tts.activeText == t
-    }
+    let isSpeakingThis: Bool
+    let visible: Bool
 
     var body: some View {
         HStack(spacing: 4) {
@@ -66,7 +62,7 @@ struct CardActionButtons: View {
                 .background(Color.white.opacity(motion.closeHovering ? 0.17 : 0.08), in: Circle())
                 .accessibilityLabel("Закрыть")
         }
-        .opacity(motion.cardHovering || motion.copied || isSpeakingThis ? 1 : 0)
+        .opacity(visible ? 1 : 0)
     }
 }
 
@@ -95,6 +91,8 @@ struct CardHeaderRow: View {
     let accent: Color
     let postedAt: Date?
     @ObservedObject var motion: ResultCardMotion
+    @ObservedObject private var tts = VoiceTTSManager.shared
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var title: String { style == .note ? CompanionBranding.name().uppercased() : style.label }
     private var stamp: String {
@@ -103,6 +101,13 @@ struct CardHeaderRow: View {
         f.locale = Locale(identifier: "ru_RU")
         f.unitsStyle = .short
         return f.localizedString(for: postedAt, relativeTo: Date())
+    }
+    private var isSpeakingThis: Bool {
+        guard let t = motion.speakTextValue else { return false }
+        return (tts.isSpeaking || tts.isLoading) && tts.activeText == t
+    }
+    private var showActions: Bool {
+        motion.cardHovering || motion.copied || isSpeakingThis
     }
 
     var body: some View {
@@ -123,9 +128,10 @@ struct CardHeaderRow: View {
                 Text(stamp)
                     .font(.system(size: 10, weight: .medium, design: .rounded))
                     .foregroundStyle(cardMuted.opacity(0.8))
-                    .opacity(motion.cardHovering || motion.copied ? 0 : 1)
-                CardActionButtons(motion: motion)
+                    .opacity(showActions ? 0 : 1)
+                CardActionButtons(motion: motion, isSpeakingThis: isSpeakingThis, visible: showActions)
             }
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: showActions)
         }
         .frame(height: 22)
     }

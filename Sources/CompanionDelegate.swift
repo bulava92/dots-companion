@@ -586,7 +586,10 @@ import IOKit.ps
         if announce {
             recordCard(CardSnapshot(text:text,style:figure.cardStyle,filename:figure.resultFile))
             playCardChime(CardChime.selected())
-            VoiceTTSManager.shared.speak(text, automatic: true)
+            let speakOverride = figure.cardSpeakOverride
+            if speakOverride != false {
+                VoiceTTSManager.shared.speak(text, automatic: true, requireAutoSpeak: speakOverride != true)
+            }
         }
         if animate {
             NSAnimationContext.runAnimationGroup { context in
