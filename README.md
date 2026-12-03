@@ -7,7 +7,7 @@
 A lightweight floating 3D macOS desktop companion for **OpenAI Dots** that lives above all windows and Spaces (`NSPanel`, Apple Silicon `arm64`, macOS 14+, SceneKit + Metal PBR, 4× MSAA Retina), with a native **Control Center** window and built-in autonomous **Lid Awake** and **MagSafe 3 LED** utilities.
 
 - App bundle: `Аля.app` (`guru.shd.alya.companion`, default display name: **Dots**, customizable in settings)
-- Source code: `Sources/` (12 modular Swift files, each under 1,500 lines) + `Daemon/` (unified C + Swift root helper)
+- Source code: `Sources/` (16 modular Swift files, each under 1,500 lines) + `Daemon/` (unified C + Swift root helper)
 - Mascot assets: `Аля.app/Contents/Resources/BotAssets/` (~60 KB, 100% original procedural 3D mascot, zero third-party assets)
 
 ---
@@ -16,14 +16,18 @@ A lightweight floating 3D macOS desktop companion for **OpenAI Dots** that lives
 
 | Path | Purpose |
 |---|---|
-| `Sources/CompanionState.swift` | `Companion` state model, `CompanionBranding` (customizable name & Dock icon setting), `GazeState`, inbox command protocol, timers, card history. |
-| `Sources/Bot3DEngine.swift` | Metal PBR 3D scene (`Bot3DScene`), 4 chassis skins, 4 LED eye colors, 3D props (`comet`, `coffee`, `skillet`), 24-entry LRU `Bot3DSnapshot` cache, and `LiveGazeFace` (direct `CALayer` rendering bypassing SwiftUI). |
+| `Sources/CompanionState.swift` | `Companion` state model, `CompanionBranding` (customizable name & Dock icon setting), `GazeState`, inbox command protocol (including `speak`, `timer`, `dnd`, `magsafe`, and per-card `speak` override), timers, card history. |
+| `Sources/Bot3DEngine.swift` | Metal PBR 3D scene (`Bot3DScene`), 4 chassis skins, 4 LED eye colors, warm night visor mode, 3D props (`comet`, `coffee`, `skillet`), 24-entry LRU `Bot3DSnapshot` cache, and `LiveGazeFace` (direct `CALayer` rendering bypassing SwiftUI). |
 | `Sources/MotionAndParticles.swift` | 14 built-in 60 fps 3D motions, 6 signature tricks (`SignatureFace`), GPU ambient breathing (`AmbientKeyframes`), particles (`Confetti`, `PetHearts`), circular petting detector (`PetGestureDetector`), `OverlayView`, and smoked-glass notification cards (`Bubble`/`CardHost`). |
-| `Sources/EdgeAndSystem.swift` | Do Not Disturb, active call/mic detection (`CoreAudio`), battery monitoring (`IOKit.ps`), system chimes (`CardChime`), global hotkeys (`GlobalHotKeyManager`), and 4-edge screen docking (`PetDock`, `PetPeekView`). |
+| `Sources/CardAndTimerStyle.swift` | Shared smoked-glass visor styling (`VisorGlass`), card header & hover action buttons (🔊/⏹ TTS, copy, close), entrance springs, and Pomodoro pulse ring. |
+| `Sources/EdgeAndSystem.swift` | Do Not Disturb, active call/mic detection (`CoreAudio`), battery monitoring (`IOKit.ps`), system chimes (`CardChime`), global hotkeys (`GlobalHotKeyManager`), and 4-edge touch-only screen docking (`PetDock`, `PetPeekView`). |
 | `Sources/Pomodoro.swift` | Full Pomodoro engine (`PomodoroController`), configurable work/break/long-break/periods/sounds, atomic `companion-pomodoro.json` state sync, and compact futuristic mini-visor `PomodoroHUDView`. |
+| `Sources/QuickTimer.swift` | Quick countdown timer (`⌃⌥T`) with floating visor HUD, pause/resume/stop, custom presets, and MCP `timer` control. |
+| `Sources/SmartBehaviors.swift` | Control Center **Behavior** tab (`BehaviorTabView`): night visor, auto-dock on calls, battery reactions, gaze toggle, edge docking, hotkeys, and system monitors. |
+| `Sources/VoiceTTS.swift` | Optional Voice TTS engine (`VoiceTTSManager`) supporting OpenAI (`gpt-4o-mini-tts` / `tts-1` / `tts-1-hd`), Google Gemini TTS, and offline macOS `AVSpeechSynthesizer`, 24-entry audio cache, call/DND suppression, and **Voice & Sound** tab (`VoiceAndSoundTabView`). |
 | `Sources/SystemUtilitiesBridge.swift` | Autonomous **Lid Awake** & **MagSafe 3 LED** engines (`IOKit` lid/power/thermal sensors, `CoreGraphics` external display check, native screen lock, weekly schedule engine, Unix socket daemon client, one-click helper/CLI installer). |
 | `Sources/SystemMonitorsAndIntegrations.swift` | Global `CoreAudio` mic mute (`⌃⌥M`), Pomodoro ↔ Auto-DND & MagSafe LED sync, and event-driven system health monitor (`NWPathMonitor` network, VPN tunnel drop, macOS thermal state alerts). |
-| `Sources/ControlCenterWindow.swift` | Native macOS Control Center window (`NSVisualEffectView` sidebar, live 3D mascot preview, Overview, Appearance & Behavior, Pomodoro tabs) and compact menu bar / context menu. |
+| `Sources/ControlCenterWindow.swift` | Native macOS Control Center window (`NSVisualEffectView` sidebar, live 3D mascot preview, Overview, Appearance, Behavior, Voice & Sound, Pomodoro, Lid Awake, MagSafe LED tabs) and compact menu bar / context menu. |
 | `Sources/ControlCenterUtilitiesViews.swift` | Control Center tabs for **Lid Awake** and **MagSafe LED** (stylized MagSafe 3 LED preview, timers, Codex CLI profiles, diagnostics sheet). |
 | `Sources/ScheduleEditorSheet.swift` | Built-in SwiftUI weekly schedule editor sheet (day chips, midnight-crossing intervals, fallback actions) shared by Lid Awake and MagSafe LED. |
 | `Sources/CompanionDelegate.swift` | App lifecycle, `FloatingFigure`, menu bar `NSStatusItem`, compact menu, `InboxWatcher`, cursor gaze tracking with `latencyCritical` battery saving, and Apple Music / Spotify listeners. |
@@ -45,14 +49,10 @@ All settings live in a native macOS **Control Center** window (`⌘,` from the m
 - One-click buttons for all built-in animations and 6 signature 3D tricks.
 - Recent card history with one-click reopen and clear.
 
-### 2. Appearance & Behavior
-- **Live 3D Preview**: interactive `BotBodyFace` updating immediately as you switch skins or LED eye colors (click to cycle expressions).
-- **4 PBR Chassis Skins**: `Obsidian`, `Ceramic`, `Copper`, `Smoked`.
-- **4 LED Eye Colors**: `Ice`, `Amber`, `Mint`, `Lavender`.
-- **5 Sizes**: `36` (Tiny), `66` (Small), `96` (Normal), `126` (Large), `156` (Huge).
-- **Custom Companion Name**: defaults to **Dots**, editable at any time in settings (updates sidebar, menus, tooltips, and accessibility labels).
-- **Dock Icon & Menu Bar Icon**: independent toggles for **Show Dock Icon** (`NSApplication.ActivationPolicy.regular` vs `.accessory`) and **Menu Bar Icon**.
-- **Edge Docking**, **Global Hotkeys** (`⌃⌥A` chat / `⌃⌥H` show-hide / `⌃⌥M` global mic mute with `MUTE` visor badge), **Music Reaction** (Apple Music / Spotify), **Launch at Login** (`SMAppService`), **Card Chime**, **Do Not Disturb** (Off / 30 min / 1 h / Until cancelled + Quiet on Calls + Quiet in ChatGPT), and **System Health Monitor** (smoked-glass alert cards on Mac overheating, VPN disconnect, or internet loss/recovery).
+### 2. Appearance, Behavior & Voice/Sound
+- **Appearance**: live 3D `BotBodyFace` preview, 4 PBR chassis skins (`Obsidian`, `Ceramic`, `Copper`, `Smoked`), 4 LED eye colors (`Ice`, `Amber`, `Mint`, `Lavender`), warm **Night Visor** mode, 5 sizes (`36`–`156`), custom companion name (defaults to **Dots**), and independent **Dock Icon** / **Menu Bar Icon** toggles.
+- **Behavior**: touch-edge-only **4-Edge Docking**, **Cursor Gaze** toggle, **Auto-Dock on Calls**, **Battery Reactions**, **Music Reaction** (Apple Music / Spotify), **Global Hotkeys** (`⌃⌥A` chat / `⌃⌥H` show-hide / `⌃⌥M` global mic mute with `MUTE` visor badge / `⌃⌥T` quick timer), **Launch at Login** (`SMAppService`), **Do Not Disturb** (Off / 30 min / 1 h / Until cancelled + Quiet on Calls + Quiet in ChatGPT), and **System Health Monitor** (smoked-glass alert cards on Mac overheating, VPN disconnect, or internet loss/recovery).
+- **Voice & Sound**: card chime selector + optional **Voice TTS** (`OpenAI` `gpt-4o-mini-tts` / `tts-1` / `tts-1-hd`, `Google Gemini` TTS, or offline macOS `AVSpeechSynthesizer`), 24-phrase cache, automatic suppression during calls/DND, per-card 🔊/⏹ play/stop button, and **Auto-Speak Cards** toggle (overridable per card via MCP `speak: true | false`).
 
 ### 3. Pomodoro
 - Live glowing progress ring, `Start / Stop`, `Pause / Resume`, `Next Phase`, and **Mini-Visor HUD** toggle.
@@ -101,7 +101,7 @@ Watched via `DispatchSource.makeFileSystemObjectSource` (zero polling):
 - Receipt: `~/Developer/AlyaGateway/.runtime/companion-displayed.json`
 - Pomodoro state: `~/Developer/AlyaGateway/.runtime/companion-pomodoro.json`
 
-Supported `kind`: `card`, `working`, `idle`, `pomodoro`, `show`, `hide`, and all 20 animations (`wink`, `confetti`, `inspect`, `typing`, `painting`, `thinking`, `wave`, `nod`, `hop`, `bow`, `double_blink`, `tilt`, `eye_smile`, `pirouette`, `backflip`, `skillet`, `comet`, `doze`, `heart`, `music`, `coffee`).
+Supported `kind`: `card` (optional `style`, `filename` for `result`, and `speak: true | false` to force or suppress TTS for that card), `speak` (standalone TTS phrase with optional `instructions`), `working`, `idle`, `pomodoro`, `timer`, `dnd`, `magsafe`, `show`, `hide`, and all 20 animations (`wink`, `confetti`, `inspect`, `typing`, `painting`, `thinking`, `wave`, `nod`, `hop`, `bow`, `double_blink`, `tilt`, `eye_smile`, `pirouette`, `backflip`, `skillet`, `comet`, `doze`, `heart`, `music`, `coffee`).
 
 ---
 
@@ -124,7 +124,7 @@ cp scripts/dots-led scripts/codex-led Аля.app/Contents/Helpers/
 
 # 2. Build & ad-hoc sign the app
 swiftc -O -parse-as-library -target arm64-apple-macosx14.0 \
-  -framework AppKit -framework SwiftUI -framework Combine \
+  -framework AppKit -framework AVFoundation -framework SwiftUI -framework Combine \
   -framework ImageIO -framework ServiceManagement -framework QuartzCore \
   -framework CoreAudio -framework Carbon -framework SceneKit \
   -framework Metal -framework IOKit -framework Network \

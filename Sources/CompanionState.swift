@@ -107,8 +107,9 @@ struct Command: Codable {
     let timer: TimerCommand?
     let dnd: DNDCommand?
     let magsafe: MagSafeCommand?
-    init(id:UUID,kind:Effect,text:String?,expiresAt:TimeInterval,style:CardStyle?=nil,filename:String?=nil,pomodoro:PomodoroCommand?=nil,instructions:String?=nil,timer:TimerCommand?=nil,dnd:DNDCommand?=nil,magsafe:MagSafeCommand?=nil) {
-        self.id=id;self.kind=kind;self.text=text;self.expiresAt=expiresAt;self.style=style;self.filename=filename;self.pomodoro=pomodoro;self.instructions=instructions;self.timer=timer;self.dnd=dnd;self.magsafe=magsafe
+    let speak: Bool?
+    init(id:UUID,kind:Effect,text:String?,expiresAt:TimeInterval,style:CardStyle?=nil,filename:String?=nil,pomodoro:PomodoroCommand?=nil,instructions:String?=nil,timer:TimerCommand?=nil,dnd:DNDCommand?=nil,magsafe:MagSafeCommand?=nil,speak:Bool?=nil) {
+        self.id=id;self.kind=kind;self.text=text;self.expiresAt=expiresAt;self.style=style;self.filename=filename;self.pomodoro=pomodoro;self.instructions=instructions;self.timer=timer;self.dnd=dnd;self.magsafe=magsafe;self.speak=speak
     }
     var valid: Bool {
         let ttl = expiresAt - Date().timeIntervalSince1970
@@ -121,26 +122,26 @@ struct Command: Codable {
         }
         if kind == .working {
             let textOK = text.map { !$0.isEmpty && $0.count <= 80 } ?? true
-            return textOK && style == nil && filename == nil && pomodoro == nil && noExt
+            return textOK && style == nil && filename == nil && pomodoro == nil && noExt && speak == nil
         }
         if kind == .pomodoro {
-            return (pomodoro?.valid == true) && text == nil && style == nil && filename == nil && noExt
+            return (pomodoro?.valid == true) && text == nil && style == nil && filename == nil && noExt && speak == nil
         }
         if kind == .speak {
             let textOK = (text?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false) && (text?.count ?? 0) <= 400
             let instrOK = instructions.map { $0.count <= 240 } ?? true
-            return textOK && instrOK && style == nil && filename == nil && pomodoro == nil && timer == nil && dnd == nil && magsafe == nil
+            return textOK && instrOK && style == nil && filename == nil && pomodoro == nil && timer == nil && dnd == nil && magsafe == nil && speak == nil
         }
         if kind == .timer {
-            return (timer?.valid == true) && text == nil && style == nil && filename == nil && pomodoro == nil && instructions == nil && dnd == nil && magsafe == nil
+            return (timer?.valid == true) && text == nil && style == nil && filename == nil && pomodoro == nil && instructions == nil && dnd == nil && magsafe == nil && speak == nil
         }
         if kind == .dnd {
-            return (dnd?.valid == true) && text == nil && style == nil && filename == nil && pomodoro == nil && instructions == nil && timer == nil && magsafe == nil
+            return (dnd?.valid == true) && text == nil && style == nil && filename == nil && pomodoro == nil && instructions == nil && timer == nil && magsafe == nil && speak == nil
         }
         if kind == .magsafe {
-            return (magsafe?.valid == true) && text == nil && style == nil && filename == nil && pomodoro == nil && instructions == nil && timer == nil && dnd == nil
+            return (magsafe?.valid == true) && text == nil && style == nil && filename == nil && pomodoro == nil && instructions == nil && timer == nil && dnd == nil && speak == nil
         }
-        return text == nil && style == nil && filename == nil && pomodoro == nil && noExt
+        return text == nil && style == nil && filename == nil && pomodoro == nil && noExt && speak == nil
     }
 }
 struct Envelope: Codable { let commands: [Command] }
@@ -154,6 +155,7 @@ struct InboxStamp: Equatable { let inode: UInt64; let second: Int64; let nanosec
     @Published var card: String?
     var cardStyle:CardStyle = .note
     var resultFile:String?
+    var cardSpeakOverride: Bool?
     @Published var burst = false
     @Published var petHearts = false
     private var petHeartsGeneration = UUID()
@@ -380,7 +382,7 @@ struct InboxStamp: Equatable { let inode: UInt64; let second: Int64; let nanosec
         generation[command.kind] = mark
         switch command.kind {
         case .wink: flashExpression(.wink,seconds:0.6)
-        case .card: cardStyle = command.style ?? .note; resultFile = command.filename; card = command.text
+        case .card: cardStyle = command.style ?? .note; resultFile = command.filename; cardSpeakOverride = command.speak; card = command.text
         case .confetti:
             burst = true
             if !originalMotionBusy { _ = playOriginal(.hop) }
@@ -403,6 +405,7 @@ struct InboxStamp: Equatable { let inode: UInt64; let second: Int64; let nanosec
         generation[.card]=nil
         cardStyle=style
         resultFile=filename
+        cardSpeakOverride=nil
         card=text
     }
     func preview(_ effect: Effect) {
