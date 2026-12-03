@@ -33,11 +33,26 @@ struct VisorGlass<S: Shape>: View {
 private let cardInk = Color(red: 0.96, green: 0.97, blue: 0.99)
 private let cardMuted = Color(red: 0.68, green: 0.71, blue: 0.78)
 
-/// Hover-only copy / close pair. Positions match `CardHost.copyRect` / `closeRect` (22 pt circles, 4 pt gap).
+/// Hover-only speak / copy / close buttons. Positions match `CardHost.speakRect` / `copyRect` / `closeRect` (22 pt circles, 4 pt gap).
 struct CardActionButtons: View {
     @ObservedObject var motion: ResultCardMotion
+    @ObservedObject private var tts = VoiceTTSManager.shared
+
+    private var isSpeakingThis: Bool {
+        guard let t = motion.speakTextValue else { return false }
+        return (tts.isSpeaking || tts.isLoading) && tts.activeText == t
+    }
+
     var body: some View {
         HStack(spacing: 4) {
+            if motion.canSpeak {
+                Image(systemName: isSpeakingThis ? "stop.fill" : "speaker.wave.2")
+                    .font(.system(size: 9, weight: .semibold))
+                    .foregroundStyle(isSpeakingThis ? Color(red: 0.42, green: 0.95, blue: 0.76) : (motion.speakHovering ? cardInk : cardMuted))
+                    .frame(width: 22, height: 22)
+                    .background(Color.white.opacity(motion.speakHovering || isSpeakingThis ? 0.17 : 0.08), in: Circle())
+                    .accessibilityLabel(isSpeakingThis ? "Остановить озвучку" : "Озвучить")
+            }
             Image(systemName: motion.copied ? "checkmark" : "doc.on.doc")
                 .font(.system(size: 9, weight: .semibold))
                 .foregroundStyle(motion.copied ? Color(red: 0.42, green: 0.95, blue: 0.76) : (motion.copyHovering ? cardInk : cardMuted))
@@ -51,7 +66,7 @@ struct CardActionButtons: View {
                 .background(Color.white.opacity(motion.closeHovering ? 0.17 : 0.08), in: Circle())
                 .accessibilityLabel("Закрыть")
         }
-        .opacity(motion.cardHovering || motion.copied ? 1 : 0)
+        .opacity(motion.cardHovering || motion.copied || isSpeakingThis ? 1 : 0)
     }
 }
 

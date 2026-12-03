@@ -31,7 +31,50 @@ enum CompanionBranding {
     }
 }
 
-enum Effect: String, Codable, CaseIterable { case card, wink, confetti, show, hide, inspect, typing, painting, thinking, wave, nod, hop, bow, doubleBlink = "double_blink", tilt, eyeSmile = "eye_smile", pirouette, backflip, skillet, comet, doze, heart, music, coffee, working, idle, pomodoro }
+enum Effect: String, Codable, CaseIterable { case card, wink, confetti, show, hide, inspect, typing, painting, thinking, wave, nod, hop, bow, doubleBlink = "double_blink", tilt, eyeSmile = "eye_smile", pirouette, backflip, skillet, comet, doze, heart, music, coffee, working, idle, pomodoro, speak, timer, dnd, magsafe }
+
+struct TimerCommand: Codable, Equatable {
+    let action: String
+    let seconds: Int?
+    let label: String?
+
+    static let validActions: Set<String> = ["start", "stop", "pause", "resume"]
+
+    var valid: Bool {
+        guard Self.validActions.contains(action) else { return false }
+        if action == "start" {
+            guard let s = seconds, (5...43200).contains(s) else { return false }
+            if let l = label, l.count > 60 { return false }
+            return true
+        }
+        return seconds == nil && label == nil
+    }
+}
+
+struct DNDCommand: Codable, Equatable {
+    let action: String
+    let minutes: Int?
+
+    var valid: Bool {
+        if action == "off" { return minutes == nil }
+        if action == "on" {
+            if let m = minutes { return (1...1440).contains(m) }
+            return true
+        }
+        return false
+    }
+}
+
+struct MagSafeCommand: Codable, Equatable {
+    let mode: String
+    let minutes: Int?
+
+    var valid: Bool {
+        guard MagSafeLEDMode(rawValue: mode) != nil else { return false }
+        if let m = minutes { return (1...1440).contains(m) }
+        return true
+    }
+}
 enum CardStyle: String, Codable {
     case note, praise, reminder, important, result
     var label:String { switch self {case .note:return "АЛЯ";case .praise:return "ЗДОРОВО";case .reminder:return "НАПОМИНАНИЕ";case .important:return "ВАЖНО";case .result:return "ГОТОВО"} }
@@ -60,25 +103,44 @@ struct Command: Codable {
     let style: CardStyle?
     let filename:String?
     let pomodoro: PomodoroCommand?
-    init(id:UUID,kind:Effect,text:String?,expiresAt:TimeInterval,style:CardStyle?=nil,filename:String?=nil,pomodoro:PomodoroCommand?=nil) {
-        self.id=id;self.kind=kind;self.text=text;self.expiresAt=expiresAt;self.style=style;self.filename=filename;self.pomodoro=pomodoro
+    let instructions: String?
+    let timer: TimerCommand?
+    let dnd: DNDCommand?
+    let magsafe: MagSafeCommand?
+    init(id:UUID,kind:Effect,text:String?,expiresAt:TimeInterval,style:CardStyle?=nil,filename:String?=nil,pomodoro:PomodoroCommand?=nil,instructions:String?=nil,timer:TimerCommand?=nil,dnd:DNDCommand?=nil,magsafe:MagSafeCommand?=nil) {
+        self.id=id;self.kind=kind;self.text=text;self.expiresAt=expiresAt;self.style=style;self.filename=filename;self.pomodoro=pomodoro;self.instructions=instructions;self.timer=timer;self.dnd=dnd;self.magsafe=magsafe
     }
     var valid: Bool {
         let ttl = expiresAt - Date().timeIntervalSince1970
         guard ttl > 0, ttl <= 120 else { return false }
+        let noExt = instructions == nil && timer == nil && dnd == nil && magsafe == nil
         if kind == .card {
             return (text?.isEmpty == false) && (text?.count ?? 0) <= 240 &&
                    (filename.map {style == .result && validDownloadName($0)} ?? true) &&
-                   pomodoro == nil
+                   pomodoro == nil && noExt
         }
         if kind == .working {
             let textOK = text.map { !$0.isEmpty && $0.count <= 80 } ?? true
-            return textOK && style == nil && filename == nil && pomodoro == nil
+            return textOK && style == nil && filename == nil && pomodoro == nil && noExt
         }
         if kind == .pomodoro {
-            return (pomodoro?.valid == true) && text == nil && style == nil && filename == nil
+            return (pomodoro?.valid == true) && text == nil && style == nil && filename == nil && noExt
         }
-        return text == nil && style == nil && filename == nil && pomodoro == nil
+        if kind == .speak {
+            let textOK = (text?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false) && (text?.count ?? 0) <= 400
+            let instrOK = instructions.map { $0.count <= 240 } ?? true
+            return textOK && instrOK && style == nil && filename == nil && pomodoro == nil && timer == nil && dnd == nil && magsafe == nil
+        }
+        if kind == .timer {
+            return (timer?.valid == true) && text == nil && style == nil && filename == nil && pomodoro == nil && instructions == nil && dnd == nil && magsafe == nil
+        }
+        if kind == .dnd {
+            return (dnd?.valid == true) && text == nil && style == nil && filename == nil && pomodoro == nil && instructions == nil && timer == nil && magsafe == nil
+        }
+        if kind == .magsafe {
+            return (magsafe?.valid == true) && text == nil && style == nil && filename == nil && pomodoro == nil && instructions == nil && timer == nil && dnd == nil
+        }
+        return text == nil && style == nil && filename == nil && pomodoro == nil && noExt
     }
 }
 struct Envelope: Codable { let commands: [Command] }
@@ -166,6 +228,7 @@ struct InboxStamp: Equatable { let inode: UInt64; let second: Int64; let nanosec
         }
     }
     var setVisible: ((Bool) -> Void)?
+    var onExtendedCommand: ((Command) -> Void)?
     var revealOnScreen: (() -> Void)?
     var suppressCards: (() -> Bool)?
     private(set) var cardSuppressed=false
@@ -288,6 +351,10 @@ struct InboxStamp: Equatable { let inode: UInt64; let second: Int64; let nanosec
             if let cfg = command.pomodoro { pomodoro.apply(cfg) }
             return
         }
+        if command.kind == .speak || command.kind == .timer || command.kind == .dnd || command.kind == .magsafe {
+            onExtendedCommand?(command)
+            return
+        }
         if command.kind == .idle {
             stopWorking()
             return
@@ -317,7 +384,7 @@ struct InboxStamp: Equatable { let inode: UInt64; let second: Int64; let nanosec
         case .confetti:
             burst = true
             if !originalMotionBusy { _ = playOriginal(.hop) }
-        case .show, .hide, .inspect, .typing, .painting, .thinking, .wave, .nod, .hop, .bow, .doubleBlink, .tilt, .eyeSmile, .pirouette, .backflip, .skillet, .comet, .doze, .heart, .music, .coffee, .working, .idle, .pomodoro: break
+        case .show, .hide, .inspect, .typing, .painting, .thinking, .wave, .nod, .hop, .bow, .doubleBlink, .tilt, .eyeSmile, .pirouette, .backflip, .skillet, .comet, .doze, .heart, .music, .coffee, .working, .idle, .pomodoro, .speak, .timer, .dnd, .magsafe: break
         }
         Task { @MainActor in
             if command.kind == .card && command.style == .result { return }
@@ -328,7 +395,7 @@ struct InboxStamp: Equatable { let inode: UInt64; let second: Int64; let nanosec
             case .wink: break
             case .card: card = nil
             case .confetti: burst = false
-            case .show, .hide, .inspect, .typing, .painting, .thinking, .wave, .nod, .hop, .bow, .doubleBlink, .tilt, .eyeSmile, .pirouette, .backflip, .skillet, .comet, .doze, .heart, .music, .coffee, .working, .idle, .pomodoro: break
+            case .show, .hide, .inspect, .typing, .painting, .thinking, .wave, .nod, .hop, .bow, .doubleBlink, .tilt, .eyeSmile, .pirouette, .backflip, .skillet, .comet, .doze, .heart, .music, .coffee, .working, .idle, .pomodoro, .speak, .timer, .dnd, .magsafe: break
             }
         }
     }

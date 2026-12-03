@@ -620,6 +620,17 @@ import IOKit.ps
             _ = SystemHealthMonitor.detectActiveVPNInterfaces()
             let pomInt = PomodoroIntegrationController(defaults: defaults)
             precondition(pomInt.workLEDMode == MagSafeLEDMode.orange.rawValue && pomInt.breakLEDMode == MagSafeLEDMode.green.rawValue)
+            let wav = wrapPCM16AsWAV(Data(repeating: 0, count: 480), sampleRate: 24_000, channels: 1)
+            precondition(wav.count == 524 && String(data: wav.prefix(4), encoding: .ascii) == "RIFF" && String(data: wav[8..<12], encoding: .ascii) == "WAVE")
+            precondition(parseSampleRate(fromMimeType: "audio/L16;codec=pcm;rate=24000") == 24_000)
+            precondition(parseSampleRate(fromMimeType: "audio/L16;rate=16000") == 16_000)
+            precondition(VoiceTTSProvider.openai.modelPresets.contains("gpt-4o-mini-tts") && VoiceTTSProvider.gemini.modelPresets.contains("gemini-3.8-flash-tts"))
+            precondition(VoiceTTSProvider.allCases.contains(.local) && !VoiceTTSProvider.local.requiresAPIKey && !availableLocalVoices().isEmpty)
+            let nowTS = Date().timeIntervalSince1970
+            precondition(Command(id: UUID(), kind: .speak, text: "Привет", expiresAt: nowTS + 15, instructions: "тепло").valid)
+            precondition(Command(id: UUID(), kind: .timer, text: nil, expiresAt: nowTS + 15, timer: TimerCommand(action: "start", seconds: 300, label: "Чай")).valid)
+            precondition(Command(id: UUID(), kind: .dnd, text: nil, expiresAt: nowTS + 15, dnd: DNDCommand(action: "on", minutes: 30)).valid)
+            precondition(Command(id: UUID(), kind: .magsafe, text: nil, expiresAt: nowTS + 15, magsafe: MagSafeCommand(mode: "green", minutes: 10)).valid)
 
             print("Native edge, upgrade 57/58/59, and immediate exit checks OK")
             exit(0)
