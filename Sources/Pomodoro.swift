@@ -339,6 +339,8 @@ struct PomodoroHUDView: View {
     let onStop: () -> Void
     var onLayoutChange: (() -> Void)? = nil
     @State private var hovering = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    private let ink = Color(red: 0.96, green: 0.97, blue: 0.99)
 
     private var ledColor: Color {
         if pomodoro.paused { return Color(red: 0.58, green: 0.63, blue: 0.72) }
@@ -349,158 +351,168 @@ struct PomodoroHUDView: View {
         }
     }
 
-    private var ledGlow: Color {
-        if pomodoro.paused { return .clear }
+    private var phaseTitle: String { pomodoro.paused ? "ПАУЗА" : pomodoro.phase.shortLabel.uppercased() }
+
+    private var phaseIcon: String {
+        if pomodoro.paused { return "pause.fill" }
         switch pomodoro.phase {
-        case .idle, .work: return app.eyeColor.swiftUIColor
-        case .shortBreak: return Color(red: 0.22, green: 0.92, blue: 0.72)
-        case .longBreak: return Color(red: 0.62, green: 0.46, blue: 1.0)
+        case .idle: return "timer"
+        case .work: return "bolt.fill"
+        case .shortBreak: return "cup.and.saucer.fill"
+        case .longBreak: return "moon.fill"
         }
     }
 
-    private var bezelGradient: LinearGradient {
-        switch app.skin {
-        case .obsidian:
-            return LinearGradient(
-                colors: [Color(red: 0.30, green: 0.33, blue: 0.39).opacity(0.94),
-                         Color(red: 0.12, green: 0.135, blue: 0.17).opacity(0.97)],
-                startPoint: .top, endPoint: .bottom
-            )
-        case .ceramic:
-            return LinearGradient(
-                colors: [Color(red: 0.93, green: 0.93, blue: 0.91).opacity(0.98),
-                         Color(red: 0.72, green: 0.74, blue: 0.77).opacity(0.98)],
-                startPoint: .top, endPoint: .bottom
-            )
-        case .copper:
-            return LinearGradient(
-                colors: [Color(red: 0.78, green: 0.48, blue: 0.30).opacity(0.95),
-                         Color(red: 0.28, green: 0.17, blue: 0.12).opacity(0.98)],
-                startPoint: .top, endPoint: .bottom
-            )
-        case .smoked:
-            return LinearGradient(
-                colors: [Color(red: 0.34, green: 0.38, blue: 0.46).opacity(0.62),
-                         Color(red: 0.14, green: 0.16, blue: 0.22).opacity(0.76)],
-                startPoint: .top, endPoint: .bottom
-            )
+    private var finalMinute: Bool { pomodoro.isActive && !pomodoro.paused && pomodoro.remainingSeconds <= 60 }
+
+    private var ring: some View {
+        let fraction = pomodoro.progress
+        return ZStack {
+            Circle().stroke(Color.white.opacity(0.12), lineWidth: 2.4)
+            Circle()
+                .trim(from: 0, to: max(0.001, fraction))
+                .stroke(ledColor, style: StrokeStyle(lineWidth: 2.4, lineCap: .round))
+                .rotationEffect(.degrees(-90))
+                .shadow(color: ledColor.opacity(pomodoro.paused ? 0 : 0.8), radius: 2.5)
+                .animation(reduceMotion ? nil : .linear(duration: 0.9), value: fraction)
+            Image(systemName: phaseIcon)
+                .font(.system(size: 7, weight: .bold))
+                .foregroundStyle(ledColor)
+        }
+        .frame(width: 22, height: 22)
+        .overlay {
+            if finalMinute && !reduceMotion { PomodoroPulseRing(color: ledColor) }
         }
     }
 
-    private var rimColors: [Color] {
-        switch app.skin {
-        case .obsidian: return [Color.white.opacity(0.36), ledGlow.opacity(0.28), Color.white.opacity(0.08)]
-        case .ceramic: return [Color.white.opacity(0.85), Color.black.opacity(0.14), Color.white.opacity(0.45)]
-        case .copper: return [Color(red: 1.0, green: 0.76, blue: 0.56).opacity(0.65), ledGlow.opacity(0.26), Color(red: 0.35, green: 0.18, blue: 0.10).opacity(0.5)]
-        case .smoked: return [Color.white.opacity(0.45), ledGlow.opacity(0.35), Color.white.opacity(0.15)]
+    private var periodDots: some View {
+        HStack(spacing: 2.5) {
+            ForEach(1...max(1, pomodoro.config.periods), id: \.self) { idx in
+                let filled = idx <= pomodoro.currentPeriod
+                let current = idx == pomodoro.currentPeriod && pomodoro.phase == .work
+                Capsule(style: .continuous)
+                    .fill(filled ? ledColor.opacity(current ? 1.0 : 0.5) : Color.white.opacity(0.18))
+                    .frame(width: current ? 8 : 3.5, height: 3.5)
+                    .shadow(color: current ? ledColor.opacity(0.8) : .clear, radius: 2)
+            }
         }
+    }
+
+    private var controls: some View {
+        HStack(spacing: 5) {
+            Button(action: onTogglePause) {
+                Image(systemName: pomodoro.paused ? "play.fill" : "pause.fill")
+                    .font(.system(size: 8.5, weight: .bold))
+                    .foregroundStyle(ledColor)
+                    .frame(width: 20, height: 20)
+                    .background(Color.white.opacity(0.12), in: Circle())
+            }
+            .buttonStyle(.plain)
+            .help(pomodoro.paused ? "Продолжить" : "Пауза")
+            Button(action: onStop) {
+                Image(systemName: "stop.fill")
+                    .font(.system(size: 8, weight: .bold))
+                    .foregroundStyle(Color(red: 1.0, green: 0.48, blue: 0.48))
+                    .frame(width: 20, height: 20)
+                    .background(Color.white.opacity(0.12), in: Circle())
+            }
+            .buttonStyle(.plain)
+            .help("Остановить")
+        }
+    }
+
+    @ViewBuilder
+    private func capsuleContent(showControls: Bool) -> some View {
+        HStack(spacing: 8) {
+            ring
+            VStack(alignment: .leading, spacing: 2) {
+                Text(pomodoro.formattedTime)
+                    .font(.system(size: 13.5, weight: .semibold, design: .rounded))
+                    .monospacedDigit()
+                    .foregroundStyle(pomodoro.paused ? ink.opacity(0.6) : ink)
+                HStack(spacing: 5) {
+                    Text(phaseTitle)
+                        .font(.system(size: 8, weight: .bold, design: .rounded))
+                        .tracking(0.9)
+                        .foregroundStyle(ledColor.opacity(0.9))
+                        .lineLimit(1)
+                        .fixedSize()
+                    if pomodoro.config.periods > 1 { periodDots }
+                }
+            }
+            if showControls {
+                controls
+                    .transition(.opacity.combined(with: .scale(scale: 0.85, anchor: .leading)))
+            }
+        }
+        .padding(.leading, 6)
+        .padding(.trailing, showControls ? 7 : 13)
+        .padding(.vertical, 5)
     }
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 9, style: .continuous)
-        let innerShape = RoundedRectangle(cornerRadius: 7.5, style: .continuous)
-        VStack(spacing: 3) {
-            Text(pomodoro.formattedTime)
-                .font(.system(size: 11.5, weight: .bold, design: .monospaced))
-                .tracking(0.4)
-                .foregroundStyle(ledColor)
-                .shadow(color: ledGlow.opacity(0.95), radius: 4)
-            if pomodoro.config.periods > 1 {
-                HStack(spacing: 2.5) {
-                    ForEach(1...max(1, pomodoro.config.periods), id: \.self) { idx in
-                        let filled = idx <= pomodoro.currentPeriod
-                        let current = idx == pomodoro.currentPeriod && pomodoro.phase == .work
-                        RoundedRectangle(cornerRadius: 1, style: .continuous)
-                            .fill(filled ? ledColor.opacity(current ? 1.0 : 0.55) : Color.white.opacity(0.16))
-                            .frame(width: current ? 7 : 3.5, height: 2.2)
-                            .shadow(color: current ? ledGlow.opacity(0.9) : .clear, radius: 2)
-                    }
-                }
-            }
-        }
-        .opacity(hovering ? 0.18 : 1.0)
-        .overlay {
-            if hovering {
-                HStack(spacing: 6) {
-                    Button(action: onTogglePause) {
-                        Image(systemName: pomodoro.paused ? "play.fill" : "pause.fill")
-                            .font(.system(size: 9, weight: .bold))
-                            .foregroundStyle(ledColor)
-                            .frame(width: 18, height: 18)
-                            .background(Color.white.opacity(0.12), in: Circle())
-                    }
-                    .buttonStyle(.plain)
-                    Button(action: onStop) {
-                        Image(systemName: "stop.fill")
-                            .font(.system(size: 8.5, weight: .bold))
-                            .foregroundStyle(Color(red: 1.0, green: 0.45, blue: 0.45))
-                            .frame(width: 18, height: 18)
-                            .background(Color.white.opacity(0.12), in: Circle())
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-        }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 4.5)
-        .background {
-            ZStack {
-                LinearGradient(
-                    colors: [
-                        Color(red: 0.055, green: 0.065, blue: 0.095).opacity(0.95),
-                        Color(red: 0.024, green: 0.028, blue: 0.044).opacity(0.98)
-                    ],
-                    startPoint: .top,
-                    endPoint: .bottom
-                )
-                LinearGradient(
-                    colors: [
-                        Color.white.opacity(0.18),
-                        Color.white.opacity(0.04),
-                        Color.clear
-                    ],
-                    startPoint: .top,
-                    endPoint: .center
-                )
-                RadialGradient(
-                    colors: [ledGlow.opacity(0.14), Color.clear],
-                    center: .center,
-                    startRadius: 1,
-                    endRadius: 28
-                )
-            }
-            .clipShape(innerShape)
-        }
-        .padding(1.8)
-        .background {
-            ZStack {
-                if app.skin == .smoked { ResultVibrancy() }
-                bezelGradient
-            }
-            .clipShape(shape)
-        }
-        .overlay(
-            shape
-                .strokeBorder(
-                    LinearGradient(
-                        colors: rimColors,
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
-                    ),
-                    lineWidth: 0.8
-                )
+        let capsule = Capsule(style: .continuous)
+        ZStack {
+            // Keeps the panel frame constant across hover so NSWindow never resizes or jitters.
+            capsuleContent(showControls: true)
+                .hidden()
                 .allowsHitTesting(false)
-        )
-        .shadow(color: .black.opacity(0.45), radius: 6, y: 2)
-        .shadow(color: ledGlow.opacity(0.14), radius: 6, y: 0)
-        .onHover { hovering = $0 }
+
+            capsuleContent(showControls: hovering)
+                .background {
+                    ZStack {
+                        capsule.fill(
+                            LinearGradient(
+                                colors: [
+                                    Color(red: 0.11, green: 0.12, blue: 0.15).opacity(0.94),
+                                    Color(red: 0.035, green: 0.04, blue: 0.055).opacity(0.97)
+                                ],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            )
+                        )
+                        RadialGradient(
+                            colors: [ledColor.opacity(pomodoro.paused ? 0.04 : 0.14), .clear],
+                            center: .topLeading,
+                            startRadius: 2,
+                            endRadius: 110
+                        )
+                        LinearGradient(
+                            colors: [Color.white.opacity(0.12), Color.white.opacity(0.02), .clear],
+                            startPoint: .top,
+                            endPoint: UnitPoint(x: 0.5, y: 0.48)
+                        )
+                    }
+                    .clipShape(capsule)
+                    .overlay(
+                        capsule.stroke(
+                            LinearGradient(
+                                colors: [Color.white.opacity(0.28), ledColor.opacity(0.24), Color.white.opacity(0.06)],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
+                            ),
+                            lineWidth: 0.8
+                        )
+                        .allowsHitTesting(false)
+                    )
+                    .shadow(color: .black.opacity(0.45), radius: 5, y: 2)
+                }
+                .contentShape(capsule)
+                .onHover { inside in
+                    withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) {
+                        hovering = inside
+                    }
+                }
+        }
         .fixedSize()
-        .padding(2)
+        .padding(.horizontal, 14)
+        .padding(.top, 12)
+        .padding(.bottom, 16)
     }
 }
 
 func pomodoroHUDFrame(avatar: CGRect?, peek: CGRect?, isTucked: Bool, bounds: CGRect, size: CGSize) -> CGRect {
-    let gap: CGFloat = 6
+    let gap: CGFloat = -6
     let anchor: CGRect
     if isTucked, let peek {
         anchor = peek

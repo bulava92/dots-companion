@@ -507,6 +507,7 @@ final class ResultCardMotion:ObservableObject {
     @Published var copyHovering=false
     @Published var copied=false
     @Published var pressing=false
+    @Published var cardHovering=false
 }
 let resultInset:CGFloat=17
 let resultButtonHeight:CGFloat=33
@@ -528,6 +529,8 @@ struct Bubble: View {
     let style:CardStyle
     var targetName:String?=nil
     var eyeColor:BotEyeColor = .ice
+    var lifetime:Double?=nil
+    var postedAt:Date?=nil
     var opensFinder:Bool {targetName != nil}
     var messageLines:(primary:String,secondary:String?) {
         let parts=text.split(separator:"\n",maxSplits:1,omittingEmptySubsequences:false)
@@ -549,30 +552,15 @@ struct Bubble: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private var resultCard:some View {
         VStack(alignment:.leading,spacing:7) {
-            VStack(alignment:.leading,spacing:1) {
+            CardHeaderRow(style:.result,accent:ledAccent,postedAt:postedAt,motion:motion)
+            VStack(alignment:.leading,spacing:2) {
                 Text(verbatim:messageLines.primary)
-                    .font(.system(size:14,weight:.regular)).foregroundStyle(ink)
-                    .lineSpacing(1).frame(maxWidth:.infinity,alignment:.leading)
+                    .font(.system(size:13.5,weight:.medium,design:.rounded)).foregroundStyle(ink)
+                    .lineSpacing(2).frame(maxWidth:.infinity,alignment:.leading)
                     .fixedSize(horizontal:false,vertical:true)
                 if let secondary=messageLines.secondary {
-                    Text(verbatim:secondary).font(.system(size:12)).foregroundStyle(muted)
+                    Text(verbatim:secondary).font(.system(size:12,design:.rounded)).foregroundStyle(muted)
                         .fixedSize(horizontal:false,vertical:true)
-                }
-            }
-            .padding(.trailing,49)
-            .overlay(alignment:.topTrailing) {
-                HStack(spacing:4) {
-                    Image(systemName:motion.copied ? "checkmark" : "doc.on.doc")
-                        .font(.system(size:9,weight:.semibold))
-                        .foregroundStyle(motion.copied ? Color.mint : (motion.copyHovering ? ink : muted))
-                        .frame(width:22,height:22)
-                        .background(Color.white.opacity(motion.copyHovering ? 0.17 : 0.075),in:Circle())
-                        .accessibilityLabel("Копировать")
-                    Image(systemName:"xmark").font(.system(size:9,weight:.semibold))
-                        .foregroundStyle(motion.closeHovering ? ink : muted)
-                        .frame(width:22,height:22)
-                        .background(Color.white.opacity(motion.closeHovering ? 0.17 : 0.075),in:Circle())
-                        .accessibilityLabel("Закрыть")
                 }
             }
             if let targetName {
@@ -614,20 +602,9 @@ struct Bubble: View {
         }
         .padding(resultInset).frame(width:width)
         .padding(motion.tail.pointsDown ? .bottom : .top,resultTailHeight)
-        .background {
-            ZStack {
-                if ProcessInfo.processInfo.environment["ALYA_RESULT_TEST_PNG"] == nil {
-                    ResultVibrancy()
-                } else {
-                    Color(red:0.095,green:0.104,blue:0.127)
-                }
-                LinearGradient(colors:[Color(red:0.19,green:0.20,blue:0.23).opacity(0.49),
-                                       Color(red:0.091,green:0.10,blue:0.126).opacity(0.47)],
-                               startPoint:.topLeading,endPoint:.bottomTrailing)
-            }.clipShape(SpeechBubbleShape(tail:motion.tail))
-        }
-        .overlay(SpeechBubbleShape(tail:motion.tail).stroke(Color.white.opacity(0.22),lineWidth:0.8)
-            .allowsHitTesting(false))
+        .background(VisorGlass(shape:SpeechBubbleShape(tail:motion.tail),accent:eyeColor.swiftUIColor))
+        .modifier(CardEntrance(tail:motion.tail,width:width))
+        .animation(reduceMotion ? nil : .easeOut(duration:0.14),value:motion.cardHovering)
         .animation(reduceMotion ? nil : .easeOut(duration:0.12),value:motion.hovering)
         .animation(reduceMotion ? nil : .easeOut(duration:0.10),value:motion.pressing)
         .animation(reduceMotion ? nil : .easeOut(duration:0.12),value:motion.closeHovering)
@@ -638,75 +615,8 @@ struct Bubble: View {
         if style == .result {
             resultCard.accessibilityIdentifier("companion-card")
         } else {
-            VStack(alignment:.leading,spacing:8) {
-                HStack(spacing:7) {
-                    Circle()
-                        .fill(ledAccent)
-                        .frame(width:6.5,height:6.5)
-                        .shadow(color:ledAccent.opacity(0.9),radius:4)
-                    Text(style.label)
-                        .font(.system(size:10,weight:.bold,design:.rounded))
-                        .tracking(1.4)
-                        .foregroundStyle(ink.opacity(0.72))
-                    Spacer(minLength:4)
-                    HStack(spacing:4) {
-                        Image(systemName:motion.copied ? "checkmark" : "doc.on.doc")
-                            .font(.system(size:9,weight:.semibold))
-                            .foregroundStyle(motion.copied ? Color(red:0.42,green:0.95,blue:0.76) : (motion.copyHovering ? ink : muted))
-                            .frame(width:22,height:22)
-                            .background(Color.white.opacity(motion.copyHovering ? 0.16 : 0.07),in:Circle())
-                            .accessibilityLabel("Копировать")
-                        Image(systemName:"xmark")
-                            .font(.system(size:9,weight:.semibold))
-                            .foregroundStyle(motion.closeHovering ? ink : muted)
-                            .frame(width:22,height:22)
-                            .background(Color.white.opacity(motion.closeHovering ? 0.16 : 0.07),in:Circle())
-                            .accessibilityLabel("Закрыть")
-                    }
-                }
-                Text(verbatim:text)
-                    .font(.system(size:13.5,weight:.medium,design:.rounded))
-                    .foregroundStyle(ink)
-                    .lineSpacing(2)
-                    .frame(maxWidth:.infinity,alignment:.leading)
-                    .fixedSize(horizontal:false,vertical:true)
-            }
-            .padding(.horizontal,14).padding(.vertical,12)
-            .frame(width:width)
-            .background {
-                ZStack {
-                    if ProcessInfo.processInfo.environment["ALYA_RESULT_TEST_PNG"] == nil {
-                        ResultVibrancy()
-                    } else {
-                        Color(red:0.085,green:0.092,blue:0.118)
-                    }
-                    LinearGradient(
-                        colors:[
-                            Color(red:0.15,green:0.165,blue:0.205).opacity(0.56),
-                            Color(red:0.068,green:0.075,blue:0.102).opacity(0.72)
-                        ],
-                        startPoint:.top,
-                        endPoint:.bottom
-                    )
-                }
-                .clipShape(RoundedRectangle(cornerRadius:18,style:.continuous))
-            }
-            .overlay(
-                RoundedRectangle(cornerRadius:18,style:.continuous)
-                    .strokeBorder(
-                        LinearGradient(
-                            colors:[Color.white.opacity(0.24), ledAccent.opacity(0.26)],
-                            startPoint:.topLeading,
-                            endPoint:.bottomTrailing
-                        ),
-                        lineWidth:0.9
-                    )
-                    .allowsHitTesting(false)
-            )
-            .animation(reduceMotion ? nil : .easeOut(duration:0.12),value:motion.copyHovering)
-            .animation(reduceMotion ? nil : .easeOut(duration:0.12),value:motion.closeHovering)
-            .animation(reduceMotion ? nil : .easeOut(duration:0.12),value:motion.copied)
-            .accessibilityIdentifier("companion-card")
+            NoteCardView(text:text,width:width,style:style,accent:ledAccent,lifetime:lifetime,postedAt:postedAt,motion:motion)
+                .accessibilityIdentifier("companion-card")
         }
     }
 }
@@ -753,8 +663,9 @@ final class CardHost: NSHostingView<Bubble> {
             return NSRect(x:card.maxX-resultInset-22,
                           y:isFlipped ? card.minY+resultInset : card.maxY-resultInset-22,width:22,height:22)
         }
-        return NSRect(x:bounds.maxX-14-22,
-                      y:isFlipped ? bounds.minY+12 : bounds.maxY-12-22,width:22,height:22)
+        let card=resultCardBounds(bounds,flipped:isFlipped,tail:rootView.motion.tail)
+        return NSRect(x:card.maxX-14-22,
+                      y:isFlipped ? card.minY+12 : card.maxY-12-22,width:22,height:22)
     }
     private var copyRect:NSRect {
         if rootView.style == .result {
@@ -762,20 +673,21 @@ final class CardHost: NSHostingView<Bubble> {
             return NSRect(x:card.maxX-resultInset-48,
                           y:isFlipped ? card.minY+resultInset : card.maxY-resultInset-22,width:22,height:22)
         }
-        return NSRect(x:bounds.maxX-14-48,
-                      y:isFlipped ? bounds.minY+12 : bounds.maxY-12-22,width:22,height:22)
+        let card=resultCardBounds(bounds,flipped:isFlipped,tail:rootView.motion.tail)
+        return NSRect(x:card.maxX-14-48,
+                      y:isFlipped ? card.minY+12 : card.maxY-12-22,width:22,height:22)
     }
     override func resetCursorRects() {
         super.resetCursorRects()
         if copyText != nil { addCursorRect(copyRect,cursor:.pointingHand) }
+        if showResult != nil || dismiss != nil { addCursorRect(closeRect,cursor:.pointingHand) }
         guard showResult != nil else {return}
         addCursorRect(resultFooterRect(bounds,flipped:isFlipped,tail:rootView.motion.tail),cursor:.pointingHand)
-        addCursorRect(closeRect,cursor:.pointingHand)
     }
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
         if let hoverArea {removeTrackingArea(hoverArea);self.hoverArea=nil}
-        if showResult != nil || copyText != nil {
+        if showResult != nil || copyText != nil || dismiss != nil {
             let area=NSTrackingArea(rect:.zero,options:[.activeAlways,.inVisibleRect,.mouseMoved,.mouseEnteredAndExited],owner:self)
             addTrackingArea(area);hoverArea=area
         }
@@ -792,6 +704,8 @@ final class CardHost: NSHostingView<Bubble> {
         let onResult=point.map(targetsResult) ?? false
         let onClose=point.map(targetsClose) ?? false
         let onCopy=point.map(targetsCopy) ?? false
+        let inside=point.map { resultCardBounds(bounds,flipped:isFlipped,tail:rootView.motion.tail).contains($0) } ?? false
+        if rootView.motion.cardHovering != inside {rootView.motion.cardHovering=inside}
         if rootView.motion.hovering != onResult {rootView.motion.hovering=onResult}
         if rootView.motion.closeHovering != onClose {rootView.motion.closeHovering=onClose}
         if rootView.motion.copyHovering != onCopy {rootView.motion.copyHovering=onCopy}
@@ -804,7 +718,7 @@ final class CardHost: NSHostingView<Bubble> {
     private func restoreCursor() {
         if buttonCursor {NSCursor.arrow.set();buttonCursor=false}
     }
-    func targetsClose(_ p:NSPoint)->Bool {showResult != nil && closeRect.contains(p)}
+    func targetsClose(_ p:NSPoint)->Bool {(showResult != nil || dismiss != nil) && closeRect.contains(p)}
     func targetsCopy(_ p:NSPoint)->Bool {copyText != nil && copyRect.contains(p)}
     func targetsResult(_ point:NSPoint) -> Bool {
         showResult != nil && resultFooterRect(bounds,flipped:isFlipped,tail:rootView.motion.tail).contains(point)

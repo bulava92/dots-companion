@@ -530,7 +530,9 @@ import IOKit.ps
         let width=min(CGFloat(figure.cardStyle == .result ? 270 : 254),screen.visibleFrame.width-14)
         let downloads=FileManager.default.urls(for:.downloadsDirectory,in:.userDomainMask).first
         let target=figure.resultFile.flatMap { name in downloads.flatMap {containedDownload(name,in:$0)} }
-        let host=CardHost(rootView:Bubble(text:text,width:width,style:figure.cardStyle,targetName:target?.lastPathComponent,eyeColor:figure.eyeColor))
+        let host=CardHost(rootView:Bubble(text:text,width:width,style:figure.cardStyle,targetName:target?.lastPathComponent,eyeColor:figure.eyeColor,
+                                          lifetime:announce && figure.cardStyle != .result ? 8 : nil,
+                                          postedAt:announce ? Date() : lastPresentedCard?.at))
         host.dismiss={ [weak self] in self?.figure.card=nil;self?.bubble?.orderOut(nil) }
         host.copyText={
             NSPasteboard.general.clearContents()
@@ -556,13 +558,9 @@ import IOKit.ps
         (b.contentView as? CardHost)?.trackPointer(nil)
         b.contentView=host
         b.acceptsMouseMovedEvents=true
-        if figure.cardStyle == .result {
-            let layout=speechPlacement(avatar:avatar,bounds:screen.visibleFrame,size:size)
-            host.rootView.motion.tail=layout.tail
-            b.setFrame(layout.frame,display:true)
-        } else {
-            b.setFrame(bubbleFrame(avatar:avatar,bounds:screen.visibleFrame,size:size),display:true)
-        }
+        let layout=speechPlacement(avatar:avatar,bounds:screen.visibleFrame,size:size)
+        host.rootView.motion.tail=layout.tail
+        b.setFrame(layout.frame,display:true)
         bubble=b
         let animate = !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         b.alphaValue=animate ? 0.03 : 1
@@ -581,13 +579,9 @@ import IOKit.ps
     func alignBubble(fastMove: Bool = false) {
         alignPomodoroHUD(animated: false, fastMove: fastMove)
         guard let b=bubble,b.isVisible,let a=avatarFrame(),let screen=activeScreen(a) else {return}
-        if let host=b.contentView as? CardHost,host.rootView.style == .result {
-            let layout=speechPlacement(avatar:a,bounds:screen.visibleFrame,size:b.frame.size)
-            if host.rootView.motion.tail != layout.tail {host.rootView.motion.tail=layout.tail}
-            b.setFrameOrigin(layout.frame.origin)
-        } else {
-            b.setFrameOrigin(bubbleFrame(avatar:a,bounds:screen.visibleFrame,size:b.frame.size).origin)
-        }
+        let layout=speechPlacement(avatar:a,bounds:screen.visibleFrame,size:b.frame.size)
+        if let host=b.contentView as? CardHost,host.rootView.motion.tail != layout.tail {host.rootView.motion.tail=layout.tail}
+        b.setFrameOrigin(layout.frame.origin)
     }
     func syncPomodoroHUD() {
         let shouldShow = figure.pomodoro.isActive && figure.pomodoro.config.showTimer
