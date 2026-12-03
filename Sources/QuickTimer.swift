@@ -220,14 +220,7 @@ struct QuickTimerInputView: View {
                     .tracking(1.3)
                     .foregroundStyle(ink.opacity(0.76))
                 Spacer(minLength: 4)
-                Button(action: onClose) {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 9, weight: .semibold))
-                        .foregroundStyle(muted)
-                        .frame(width: 20, height: 20)
-                        .background(Color.white.opacity(0.08), in: Circle())
-                }
-                .buttonStyle(.plain)
+                HudCircleButton(systemName: "xmark", tint: muted, size: 20, iconSize: 9, iconWeight: .semibold, action: onClose)
             }
 
             HStack(spacing: 6) {
@@ -343,22 +336,19 @@ struct QuickTimerHUDView: View {
             }
             if showControls {
                 HStack(spacing: 5) {
-                    Button { timer.togglePause() } label: {
-                        Image(systemName: timer.paused ? "play.fill" : "pause.fill")
-                            .font(.system(size: 8.5, weight: .bold))
-                            .foregroundStyle(accent)
-                            .frame(width: 20, height: 20)
-                            .background(Color.white.opacity(0.12), in: Circle())
-                    }
-                    .buttonStyle(.plain)
-                    Button { timer.stop() } label: {
-                        Image(systemName: "stop.fill")
-                            .font(.system(size: 8, weight: .bold))
-                            .foregroundStyle(Color(red: 1.0, green: 0.48, blue: 0.48))
-                            .frame(width: 20, height: 20)
-                            .background(Color.white.opacity(0.12), in: Circle())
-                    }
-                    .buttonStyle(.plain)
+                    HudCircleButton(
+                        systemName: timer.paused ? "play.fill" : "pause.fill",
+                        tint: accent,
+                        action: { timer.togglePause() }
+                    )
+                    .help(timer.paused ? "Продолжить" : "Пауза")
+                    HudCircleButton(
+                        systemName: "stop.fill",
+                        tint: Color(red: 1.0, green: 0.48, blue: 0.48),
+                        iconSize: 8,
+                        action: { timer.stop() }
+                    )
+                    .help("Остановить")
                 }
                 .transition(.opacity.combined(with: .scale(scale: 0.85, anchor: .leading)))
             }

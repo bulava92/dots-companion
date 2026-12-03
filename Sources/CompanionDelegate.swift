@@ -783,7 +783,30 @@ import IOKit.ps
         let menu=NSMenu()
         populatePetMenu(menu, fromMenuBar: false)
         interacting=true
-        NSMenu.popUpContextMenu(menu,with:event,for:view)
+        menu.update()
+        let menuSize = menu.size
+        let clickScreen = view.window?.convertPoint(toScreen: event.locationInWindow) ?? NSEvent.mouseLocation
+        let screen = NSScreen.screens.first(where: { $0.frame.contains(clickScreen) })
+            ?? view.window?.screen
+            ?? NSScreen.main
+        if let vf = screen?.visibleFrame {
+            let margin: CGFloat = 8
+            var anchorX = clickScreen.x
+            if anchorX + menuSize.width > vf.maxX - margin {
+                anchorX = max(vf.minX + margin, vf.maxX - menuSize.width - margin)
+            } else if anchorX < vf.minX + margin {
+                anchorX = vf.minX + margin
+            }
+            var anchorY = clickScreen.y
+            if anchorY - menuSize.height < vf.minY + margin {
+                anchorY = min(vf.maxY - margin, vf.minY + menuSize.height + margin)
+            } else if anchorY > vf.maxY - margin {
+                anchorY = vf.maxY - margin
+            }
+            menu.popUp(positioning: nil, at: NSPoint(x: anchorX, y: anchorY), in: nil)
+        } else {
+            NSMenu.popUpContextMenu(menu,with:event,for:view)
+        }
         interacting=false
         updateTracking()
     }

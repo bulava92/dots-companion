@@ -32,37 +32,129 @@ struct VisorGlass<S: Shape>: View {
 
 private let cardInk = Color(red: 0.96, green: 0.97, blue: 0.99)
 private let cardMuted = Color(red: 0.68, green: 0.71, blue: 0.78)
+private let cardMint = Color(red: 0.42, green: 0.95, blue: 0.76)
+
+/// Circular visor HUD button with luminous hover ring and subtle scale.
+struct HudCircleButton: View {
+    let systemName: String
+    let tint: Color
+    let size: CGFloat
+    let iconSize: CGFloat
+    let iconWeight: Font.Weight
+    let action: () -> Void
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var hovered = false
+
+    init(
+        systemName: String,
+        tint: Color,
+        size: CGFloat = 20,
+        iconSize: CGFloat = 8.5,
+        iconWeight: Font.Weight = .bold,
+        action: @escaping () -> Void
+    ) {
+        self.systemName = systemName
+        self.tint = tint
+        self.size = size
+        self.iconSize = iconSize
+        self.iconWeight = iconWeight
+        self.action = action
+    }
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: systemName)
+                .font(.system(size: iconSize, weight: iconWeight))
+                .foregroundStyle(hovered ? Color.white : tint)
+                .frame(width: size, height: size)
+                .background {
+                    Circle()
+                        .fill(Color.white.opacity(hovered ? 0.22 : 0.11))
+                        .overlay(Circle().fill(tint.opacity(hovered ? 0.28 : 0)))
+                }
+                .overlay(
+                    Circle().stroke(tint.opacity(hovered ? 0.80 : 0.12), lineWidth: 1)
+                )
+                .shadow(color: tint.opacity(hovered ? 0.55 : 0), radius: 4.5)
+                .scaleEffect(hovered && !reduceMotion ? 1.08 : 1.0)
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .onHover { inside in
+            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.14)) {
+                hovered = inside
+            }
+            if inside { NSCursor.pointingHand.push() } else { NSCursor.pop() }
+        }
+        .onDisappear {
+            if hovered {
+                hovered = false
+                NSCursor.pop()
+            }
+        }
+    }
+}
 
 /// Hover-only speak / copy / close buttons. Positions match `CardHost.speakRect` / `copyRect` / `closeRect` (22 pt circles, 4 pt gap).
 struct CardActionButtons: View {
     @ObservedObject var motion: ResultCardMotion
     let isSpeakingThis: Bool
     let visible: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    @ViewBuilder
+    private func circleGlyph(
+        systemName: String,
+        hovered: Bool,
+        active: Bool = false,
+        activeTint: Color = cardMint,
+        label: String
+    ) -> some View {
+        let glowTint = active ? activeTint : Color.white
+        Image(systemName: systemName)
+            .font(.system(size: 9, weight: .semibold))
+            .foregroundStyle(active ? activeTint : (hovered ? cardInk : cardMuted))
+            .frame(width: 22, height: 22)
+            .background {
+                Circle()
+                    .fill(Color.white.opacity(hovered ? 0.24 : (active ? 0.16 : 0.08)))
+                    .overlay(Circle().fill(glowTint.opacity(hovered ? (active ? 0.22 : 0.10) : (active ? 0.12 : 0))))
+            }
+            .overlay(
+                Circle().stroke(glowTint.opacity(hovered ? 0.70 : (active ? 0.45 : 0.08)), lineWidth: 0.9)
+            )
+            .shadow(color: glowTint.opacity(hovered ? 0.45 : (active ? 0.30 : 0)), radius: 4)
+            .scaleEffect(hovered && !reduceMotion ? 1.08 : 1.0)
+            .accessibilityLabel(label)
+    }
 
     var body: some View {
         HStack(spacing: 4) {
             if motion.canSpeak {
-                Image(systemName: isSpeakingThis ? "stop.fill" : "speaker.wave.2")
-                    .font(.system(size: 9, weight: .semibold))
-                    .foregroundStyle(isSpeakingThis ? Color(red: 0.42, green: 0.95, blue: 0.76) : (motion.speakHovering ? cardInk : cardMuted))
-                    .frame(width: 22, height: 22)
-                    .background(Color.white.opacity(motion.speakHovering || isSpeakingThis ? 0.17 : 0.08), in: Circle())
-                    .accessibilityLabel(isSpeakingThis ? "Остановить озвучку" : "Озвучить")
+                circleGlyph(
+                    systemName: isSpeakingThis ? "stop.fill" : "speaker.wave.2",
+                    hovered: motion.speakHovering,
+                    active: isSpeakingThis,
+                    label: isSpeakingThis ? "Остановить озвучку" : "Озвучить"
+                )
             }
-            Image(systemName: motion.copied ? "checkmark" : "doc.on.doc")
-                .font(.system(size: 9, weight: .semibold))
-                .foregroundStyle(motion.copied ? Color(red: 0.42, green: 0.95, blue: 0.76) : (motion.copyHovering ? cardInk : cardMuted))
-                .frame(width: 22, height: 22)
-                .background(Color.white.opacity(motion.copyHovering ? 0.17 : 0.08), in: Circle())
-                .accessibilityLabel("Копировать")
-            Image(systemName: "xmark")
-                .font(.system(size: 9, weight: .semibold))
-                .foregroundStyle(motion.closeHovering ? cardInk : cardMuted)
-                .frame(width: 22, height: 22)
-                .background(Color.white.opacity(motion.closeHovering ? 0.17 : 0.08), in: Circle())
-                .accessibilityLabel("Закрыть")
+            circleGlyph(
+                systemName: motion.copied ? "checkmark" : "doc.on.doc",
+                hovered: motion.copyHovering,
+                active: motion.copied,
+                label: "Копировать"
+            )
+            circleGlyph(
+                systemName: "xmark",
+                hovered: motion.closeHovering,
+                label: "Закрыть"
+            )
         }
         .opacity(visible ? 1 : 0)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: motion.speakHovering)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: motion.copyHovering)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: motion.closeHovering)
     }
 }
 
