@@ -134,7 +134,8 @@ extension CompanionDelegate {
                     screen: display.visibleFrame,
                     neighbors: neighbors,
                     physicalScreen: display.frame,
-                    pointer: edgePoint
+                    pointer: edgePoint,
+                    forceSide: side
                 ) {
                     rt.createdDockForCall = (edgeDock == nil)
                     rt.callPreDockOrigin = p.frame.origin

@@ -211,6 +211,10 @@ enum PetEdge:CaseIterable {
     }
 }
 struct PetDock {
+    static let peekDepth:CGFloat = 30
+    static let peekBreadth:CGFloat = 50
+    static let peekArtSize:CGFloat = 40
+    static let peekCenterInset:CGFloat = 6
     let side:PetEdge
     let screen:CGRect
     let openOrigin:CGPoint
@@ -218,8 +222,8 @@ struct PetDock {
     let openFace:CGRect
     let visiblePeek:CGRect
     var tabFrame:CGRect {
-        let w:CGFloat=side.vertical ? 22 : 36
-        let h:CGFloat=side.vertical ? 36 : 22
+        let w:CGFloat=side.vertical ? Self.peekDepth : Self.peekBreadth
+        let h:CGFloat=side.vertical ? Self.peekBreadth : Self.peekDepth
         let x=min(max(openFace.midX-w/2,screen.minX+2),screen.maxX-w-2)
         let y=min(max(openFace.midY-h/2+8,screen.minY+2),screen.maxY-h-2)
         switch side {
@@ -231,23 +235,21 @@ struct PetDock {
     }
 }
 func makePetDock(face:CGRect,origin:CGPoint,screen:CGRect,neighbors:[CGRect],
-                         physicalScreen:CGRect?=nil,pointer:CGPoint?=nil)->PetDock? {
+                         physicalScreen:CGRect?=nil,pointer:CGPoint?=nil,forceSide:PetEdge?=nil)->PetDock? {
     let physical=physicalScreen ?? screen
     guard face.width>35,face.height>35,screen.width>face.width+20,screen.height>face.height+20 else {return nil}
     let center=CGPoint(x:face.midX,y:face.midY)
     let expanded=physical.insetBy(dx:-1,dy:-1)
     guard expanded.contains(center) || (pointer.map{expanded.contains($0)} ?? false) else {return nil}
-    let nearPointer=pointer.flatMap { p -> PetEdge? in
-        let pos=CGRect(origin:p,size:.zero)
-        // Menu bar and Dock can intercept mouse movement before the physical edge.
-        let distance: (PetEdge)->CGFloat = { side in
-            min(abs(side.gap(from:pos,inside:physical)),abs(side.gap(from:pos,inside:screen)))
-        }
-        return PetEdge.allCases.filter{distance($0)<=24}
-            .min{distance($0)<distance($1)}
+    let side:PetEdge
+    if let forced = forceSide {
+        side = forced
+    } else {
+        // Dock only when the companion itself touches (or crosses) a screen edge on release.
+        let candidates=PetEdge.allCases.filter{$0.gap(from:face,inside:screen)<=2}
+        guard let touched=candidates.min(by:{$0.gap(from:face,inside:screen)<$1.gap(from:face,inside:screen)}) else {return nil}
+        side = touched
     }
-    let candidates=PetEdge.allCases.filter{$0.gap(from:face,inside:screen)<=20}
-    guard let side=nearPointer ?? candidates.min(by:{$0.gap(from:face,inside:screen)<$1.gap(from:face,inside:screen)}) else {return nil}
     let outer:CGRect
     switch side {
     case .left:outer=CGRect(x:physical.minX-235,y:face.minY-24,width:235,height:face.height+48)
@@ -281,9 +283,9 @@ func makePetDock(face:CGRect,origin:CGPoint,screen:CGRect,neighbors:[CGRect],
     return PetDock(side:side,screen:screen,openOrigin:o,tuckedOrigin:t,openFace:openFace,visiblePeek:peek)
 }
 func petPeekOffset(_ edge:PetEdge,_ tab:CGSize)->CGPoint {
-    // Rotate the exact bottom crop, including its 4 pt peek adjustment.
+    // Rotate the exact bottom crop, including its peek center inset adjustment.
     let depth=edge.vertical ? tab.width : tab.height
-    let d=4-depth/2
+    let d=PetDock.peekCenterInset-depth/2
     switch edge {
     case .bottom:return CGPoint(x:0,y:d)
     case .left:return CGPoint(x:d,y:0)
@@ -293,8 +295,8 @@ func petPeekOffset(_ edge:PetEdge,_ tab:CGSize)->CGPoint {
 }
 extension PetDock {
     var peekArt:CGRect {
-        let tab=tabFrame, offset=petPeekOffset(side,tab.size)
-        return CGRect(x:tab.midX+offset.x-14,y:tab.midY+offset.y-14,width:28,height:28)
+        let tab=tabFrame, offset=petPeekOffset(side,tab.size), sz=Self.peekArtSize
+        return CGRect(x:tab.midX+offset.x-sz/2,y:tab.midY+offset.y-sz/2,width:sz,height:sz)
     }
     func animationViewport(from start:CGRect)->CGRect {
         let tab=tabFrame
@@ -323,7 +325,7 @@ final class EdgeSlideCompletion:NSObject,CAAnimationDelegate {
     let finish:()->Void
     init(_ finish:@escaping ()->Void) {self.finish=finish}
     func animationDidStop(_ anim:CAAnimation,finished flag:Bool) {
-        if flag {DispatchQueue.main.async(execute:finish)}
+        DispatchQueue.main.async(execute:finish)
     }
 }
 struct EdgeSpritePose {
@@ -349,6 +351,15 @@ final class NativeEdgeCanvas:NSView {
         layer?.addSublayer(sprite)
     }
     required init?(coder:NSCoder) {nil}
+    func prepare(at rect:CGRect,viewport:CGRect,angle:CGFloat) {
+        sprite.removeAllAnimations()
+        let pos=edgeSpritePosition(rect,in:viewport)
+        let scale=rect.width/120
+        CATransaction.begin();CATransaction.setDisableActions(true)
+        sprite.position=pos
+        sprite.transform=CATransform3DScale(CATransform3DMakeRotation(angle,0,0,1),scale,scale,1)
+        CATransaction.commit()
+    }
     func animate(from:CGRect,to:CGRect,viewport:CGRect,duration:CFTimeInterval,tucked:Bool,
                  angleFrom:CGFloat=0,angleTo:CGFloat=0,completion:EdgeSlideCompletion?=nil) {
         sprite.removeAllAnimations()
@@ -386,9 +397,10 @@ struct PetPeekView:View {
     let height:CGFloat
     var skin:BotSkin = .obsidian
     var eyeColor:BotEyeColor = .ice
+    var nightDim:Bool = false
     var body:some View {
         let offset=petPeekOffset(side,CGSize(width:width,height:height))
-        return OriginalNeutralFace(size:28,skin:skin,eyeColor:eyeColor)
+        return OriginalNeutralFace(size:PetDock.peekArtSize,skin:skin,eyeColor:eyeColor,nightDim:nightDim)
             .rotationEffect(.radians(-side.peekAngle))
             .offset(x:offset.x,y:-offset.y)
             .frame(width:width,height:height)
@@ -396,7 +408,23 @@ struct PetPeekView:View {
             .accessibilityLabel("Показать фигурку")
     }
 }
-final class PetPeekHost:NSHostingView<PetPeekView> {
+struct LivePetPeekView:View {
+    @ObservedObject var app:Companion
+    let side:PetEdge
+    let width:CGFloat
+    let height:CGFloat
+    var body:some View {
+        PetPeekView(
+            side:side,
+            width:width,
+            height:height,
+            skin:app.skin,
+            eyeColor:app.effectiveEyeColor,
+            nightDim:app.nightVisorActive
+        )
+    }
+}
+final class PetPeekHost:NSHostingView<LivePetPeekView> {
     var reveal:(()->Void)?
     var showContextMenu:((NSEvent,NSView)->Void)?
     override func mouseDown(with event:NSEvent) {
@@ -406,5 +434,164 @@ final class PetPeekHost:NSHostingView<PetPeekView> {
     override func rightMouseDown(with event:NSEvent) {showContextMenu?(event,self)}
     override func acceptsFirstMouse(for event:NSEvent?)->Bool {true}
     override func hitTest(_ point:NSPoint)->NSView? {self}
+}
+
+extension CompanionDelegate {
+    func cancelPendingEdgeTuck() {
+        edgeTuckWorkItem?.cancel()
+        edgeTuckWorkItem = nil
+    }
+
+    func styleEdgePeek(_ dock:PetDock,alpha:CGFloat) {
+        let rect=dock.tabFrame
+        let peek=edgePeekWindow ?? FloatingFigure(contentRect:rect,styleMask:[.borderless,.nonactivatingPanel],backing:.buffered,defer:false)
+        peek.isOpaque=false;peek.backgroundColor = .clear;peek.hasShadow=false;peek.hidesOnDeactivate=false
+        peek.ignoresMouseEvents=false;peek.level = .floating
+        peek.collectionBehavior=[.canJoinAllSpaces,.fullScreenAuxiliary,.ignoresCycle]
+        let reuseExisting = (peek.contentView is PetPeekHost) && edgePeekSide == dock.side && peek.frame.size == rect.size
+        if !reuseExisting {
+            let view=PetPeekHost(rootView:LivePetPeekView(app:figure,side:dock.side,width:rect.width,height:rect.height))
+            view.reveal={ [weak self] in
+                self?.moveDock(tucked:false,animated:true)
+                self?.updateTracking()
+                self?.openChat()
+            }
+            view.showContextMenu={ [weak self] event,host in self?.showPetMenu(event,at:host) }
+            peek.contentView=view
+            edgePeekSide=dock.side
+        }
+        peek.setFrame(rect,display:true)
+        peek.contentView?.layoutSubtreeIfNeeded()
+        peek.displayIfNeeded()
+        peek.alphaValue=alpha
+        edgePeekWindow=peek
+        peek.orderFrontRegardless()
+    }
+
+    func clearEdgeMotion() {
+        cancelPendingEdgeTuck()
+        edgeMotion=nil
+        if let canvas = edgeMotionWindow?.contentView as? NativeEdgeCanvas {
+            canvas.generation = UUID()
+            canvas.sprite.removeAllAnimations()
+        }
+        edgeMotionWindow?.orderOut(nil)
+        edgeMotionViewport=nil;edgeMotionStart=nil
+    }
+
+    func moveDock(tucked:Bool,animated:Bool) {
+        guard let p=panel,let dock=edgeDock else {return}
+        cancelPendingEdgeTuck()
+        let interrupted=edgeMotionViewport.flatMap { viewport in
+            (edgeMotionWindow?.contentView as? NativeEdgeCanvas)?.currentPose(viewport:viewport)
+        }
+        let live=isTucked ? (dx:CGFloat(0),dy:CGFloat(0),angle:CGFloat(0)) : ambientFaceOffset()
+        let resting=isTucked ? dock.peekArt : (avatarFrame() ?? dock.openFace)
+        let pose=interrupted ?? edgeMotionStart ?? EdgeSpritePose(art:resting.offsetBy(dx:live.dx,dy:live.dy),
+                                                                   angle:isTucked ? dock.side.peekAngle : live.angle)
+        stopAmbient()
+        let start=pose.art,end=tucked ? dock.peekArt : dock.openFace
+        let angleEnd:CGFloat=tucked ? dock.side.peekAngle : 0
+        clearEdgeMotion()
+        isTucked=tucked
+        alignPomodoroHUD(animated: animated)
+        let settle={ [weak self,weak p] in
+            guard let self,let p else {return}
+            p.setFrameOrigin(dock.openOrigin)
+            if tucked {
+                self.styleEdgePeek(dock,alpha:1)
+                p.alphaValue=0
+                p.ignoresMouseEvents=true
+            } else {
+                self.edgePeekWindow?.orderOut(nil)
+                p.alphaValue=1
+                p.ignoresMouseEvents=false
+                p.displayIfNeeded()
+                DispatchQueue.main.async { [weak self] in self?.restartAmbient() }
+            }
+            self.alignPomodoroHUD(animated: false)
+        }
+        let viewport=dock.animationViewport(from:start)
+        let currentSkinImage = Bot3DSnapshot.render(
+            pose: Bot3DPose(mood: .neutral(blink: 0, lookX: 0, lookY: 0, sly: 0.35), skin: figure.skin, eyeColor: figure.effectiveEyeColor, nightDim: figure.nightVisorActive),
+            side: 256
+        ) ?? OriginalNeutralFace.picture
+        guard animated,!NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,
+              !viewport.isEmpty,start != end,let image=currentSkinImage else {settle();return}
+        let window=edgeMotionWindow ?? FloatingFigure(contentRect:viewport,styleMask:[.borderless,.nonactivatingPanel],backing:.buffered,defer:false)
+        window.isOpaque=false;window.backgroundColor = .clear;window.hasShadow=false
+        window.hidesOnDeactivate=false;window.ignoresMouseEvents=true;window.level = .floating
+        window.collectionBehavior=[.canJoinAllSpaces,.fullScreenAuxiliary,.ignoresCycle]
+        let canvas=(window.contentView as? NativeEdgeCanvas) ?? NativeEdgeCanvas(image:image)
+        canvas.sprite.sublayers?.first?.contents = image
+        if window.contentView !== canvas {window.contentView=canvas}
+        window.setFrame(viewport,display:false)
+        canvas.prepare(at:start,viewport:viewport,angle:pose.angle)
+        window.orderFrontRegardless()
+        CATransaction.flush()
+        edgeMotionWindow=window;edgeMotionViewport=viewport;edgeMotionStart=pose
+        let duration:TimeInterval=tucked ? 0.20 : 0.18
+        let generation=UUID()
+        canvas.generation=generation
+        let finishAnimation: @MainActor () -> Void = { [weak self,weak window,weak canvas] in
+            guard let self,let canvas,canvas.generation==generation,self.edgeMotion != nil else {return}
+            self.edgeMotion=nil;self.edgeMotionViewport=nil;self.edgeMotionStart=nil
+            settle()
+            CATransaction.flush()
+            DispatchQueue.main.async { [weak window,weak canvas] in
+                guard let canvas,canvas.generation==generation else {return}
+                window?.orderOut(nil)
+            }
+            self.updateTracking()
+        }
+        let completion=EdgeSlideCompletion(finishAnimation)
+        edgeMotion=completion
+        edgePeekWindow?.orderOut(nil);p.alphaValue=0;p.ignoresMouseEvents=true
+        canvas.animate(from:start,to:end,viewport:viewport,duration:duration,tucked:tucked,angleFrom:pose.angle,angleTo:angleEnd,completion:completion)
+        DispatchQueue.main.asyncAfter(deadline: .now() + duration + 0.08) { finishAnimation() }
+    }
+
+    func undock(restore:Bool) {
+        clearEdgeMotion()
+        edgePeekWindow?.orderOut(nil)
+        panel?.alphaValue=1
+        panel?.ignoresMouseEvents=false
+        if restore,let p=panel,let dock=edgeDock {p.setFrameOrigin(dock.openOrigin)}
+        let wasTucked=isTucked
+        edgeDock=nil;isTucked=false;edgeArmed=false
+        if wasTucked {restartAmbient()}
+        alignPomodoroHUD()
+    }
+
+    func trackEdge(_ pointer:CGPoint) {
+        guard let dock=edgeDock else { cancelPendingEdgeTuck(); return }
+        guard edgeMotion == nil else { return }
+        let peek=dock.tabFrame.insetBy(dx:-4,dy:-4).intersection(dock.screen)
+        if isTucked {
+            cancelPendingEdgeTuck()
+            if !peek.contains(pointer) { edgeArmed = true }
+            else if edgeArmed { moveDock(tucked:false,animated:true) }
+            return
+        }
+        if shouldTuckPet(dock:dock,peek:peek,pointer:pointer,hasCard:figure.card != nil) {
+            if edgeTuckWorkItem == nil {
+                let work = DispatchWorkItem { [weak self] in
+                    guard let self else { return }
+                    self.edgeTuckWorkItem = nil
+                    guard !self.interacting, self.edgeMotion == nil, !self.isTucked,
+                          let currentDock = self.edgeDock else { return }
+                    let currentPeek = currentDock.tabFrame.insetBy(dx:-4,dy:-4).intersection(currentDock.screen)
+                    if shouldTuckPet(dock:currentDock,peek:currentPeek,pointer:NSEvent.mouseLocation,hasCard:self.figure.card != nil) {
+                        self.edgeArmed = true
+                        self.moveDock(tucked:true,animated:true)
+                    }
+                }
+                edgeTuckWorkItem = work
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.18, execute: work)
+            }
+        } else {
+            cancelPendingEdgeTuck()
+        }
+    }
 }
 

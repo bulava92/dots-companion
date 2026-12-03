@@ -853,7 +853,7 @@ struct SignatureFace:View {
         Group {
             if reduced {
                 ZStack {
-                    OriginalNeutralFace(size:size,skin:skin,eyeColor:eyeColor,visorLabel:visorLabel,ringAlert:ringAlert)
+                    OriginalNeutralFace(size:size,skin:skin,eyeColor:eyeColor,visorLabel:visorLabel,ringAlert:ringAlert,nightDim:nightDim)
                     Image(systemName:run.motion.staticIcon).font(.system(size:max(10,size*0.20),weight:.semibold))
                         .foregroundStyle(.yellow).offset(x:size*0.55,y:-size*0.38)
                 }
