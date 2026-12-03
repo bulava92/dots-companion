@@ -69,14 +69,14 @@ import IOKit.ps
     var interacting = false
     var figureClickCount = 0
     var figureDragged = false
-    private var edgeDock:PetDock?
+    var edgeDock:PetDock?
     private var edgePeekWindow:FloatingFigure?
-    private var isTucked=false
+    var isTucked=false
     private var ambientUp:CGFloat?
     private var ambientRunning=false
     private var screenLocked=false
-    private var edgeArmed=false
-    private var edgeMotion:EdgeSlideCompletion?
+    var edgeArmed=false
+    var edgeMotion:EdgeSlideCompletion?
     private var edgeMotionWindow:FloatingFigure?
     private var edgeMotionViewport:CGRect?
     private var edgeMotionStart:EdgeSpritePose?
@@ -262,7 +262,8 @@ import IOKit.ps
             let fastRadius = radius + 20.0
             let targetX: Double
             let targetY: Double
-            if dist <= radius {
+            let gazeOn = SmartBehaviorPrefs.gazeTracking
+            if gazeOn && dist <= radius {
                 let falloff = dist <= inner ? 1.0 : max(0, 1.0 - (dist - inner) / (radius - inner))
                 let norm = max(48.0, Double(face.width) * 0.75)
                 targetX = max(-1.0, min(1.0, dx / norm)) * falloff
@@ -446,11 +447,10 @@ import IOKit.ps
         statusMonitor = Task { @MainActor [weak self] in
             while !Task.isCancelled {
                 guard let self else { return }
-                let low = isLowBatteryOnMac()
-                if self.figure.lowBattery != low { self.figure.lowBattery = low }
                 let call = self.isCallActive()
                 if self.figure.onCallIndicator != call { self.figure.onCallIndicator = call }
-                try? await Task.sleep(nanoseconds: 15_000_000_000)
+                self.evaluateSmartBehaviors(callActive: call)
+                try? await Task.sleep(nanoseconds: 10_000_000_000)
             }
         }
     }
@@ -530,7 +530,7 @@ import IOKit.ps
         let width=min(CGFloat(figure.cardStyle == .result ? 270 : 254),screen.visibleFrame.width-14)
         let downloads=FileManager.default.urls(for:.downloadsDirectory,in:.userDomainMask).first
         let target=figure.resultFile.flatMap { name in downloads.flatMap {containedDownload(name,in:$0)} }
-        let host=CardHost(rootView:Bubble(text:text,width:width,style:figure.cardStyle,targetName:target?.lastPathComponent,eyeColor:figure.eyeColor,
+        let host=CardHost(rootView:Bubble(text:text,width:width,style:figure.cardStyle,targetName:target?.lastPathComponent,eyeColor:figure.effectiveEyeColor,
                                           lifetime:announce && figure.cardStyle != .result ? 8 : nil,
                                           postedAt:announce ? Date() : lastPresentedCard?.at))
         host.dismiss={ [weak self] in self?.figure.card=nil;self?.bubble?.orderOut(nil) }
@@ -578,6 +578,7 @@ import IOKit.ps
     }
     func alignBubble(fastMove: Bool = false) {
         alignPomodoroHUD(animated: false, fastMove: fastMove)
+        alignQuickTimerHUD(fastMove: fastMove)
         guard let b=bubble,b.isVisible,let a=avatarFrame(),let screen=activeScreen(a) else {return}
         let layout=speechPlacement(avatar:a,bounds:screen.visibleFrame,size:b.frame.size)
         if let host=b.contentView as? CardHost,host.rootView.motion.tail != layout.tail {host.rootView.motion.tail=layout.tail}
@@ -759,7 +760,7 @@ import IOKit.ps
         (edgeMotionWindow?.contentView as? NativeEdgeCanvas)?.sprite.removeAllAnimations()
         edgeMotionViewport=nil;edgeMotionStart=nil
     }
-    private func moveDock(tucked:Bool,animated:Bool) {
+    func moveDock(tucked:Bool,animated:Bool) {
         guard let p=panel,let dock=edgeDock else {return}
         let interrupted=edgeMotionViewport.flatMap { viewport in
             (edgeMotionWindow?.contentView as? NativeEdgeCanvas)?.currentPose(viewport:viewport)
@@ -947,6 +948,12 @@ import IOKit.ps
         micItem.target = self
         micItem.state = figure.micMuted ? .on : .off
         menu.addItem(micItem)
+
+        let qt = QuickTimerManager.shared.controller
+        let qtTitle = qt.isActive ? "Быстрый таймер (\(qt.formattedTime))…" : "Быстрый таймер… (⌃⌥T)"
+        let qtItem = NSMenuItem(title: qtTitle, action: #selector(toggleQuickTimerInputAction), keyEquivalent: "")
+        qtItem.target = self
+        menu.addItem(qtItem)
 
         if figure.isWorking {
             let stopWork = NSMenuItem(title: "Сбросить статус «В работе»", action: #selector(resetWorkingStatus), keyEquivalent: "")
@@ -1147,6 +1154,8 @@ import IOKit.ps
                     self.toggleVisibilityFromBar()
                 case .toggleMicMute:
                     self.toggleMicMuteAction()
+                case .quickTimer:
+                    self.toggleQuickTimerInputAction()
                 }
             }
         }
@@ -1439,7 +1448,7 @@ import IOKit.ps
            callBundleIdentifiers.contains(front) { return true }
         return isMicrophoneInUse()
     }
-    private func shouldSuppressIncomingCards()->Bool {
+    func shouldSuppressIncomingCards()->Bool {
         let defaults = UserDefaults.standard
         let quietCalls = defaults.object(forKey: quietCallsKey) == nil ? true : defaults.bool(forKey: quietCallsKey)
         return shouldSuppressCards(

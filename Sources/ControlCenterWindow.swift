@@ -1056,12 +1056,14 @@ private struct AppearanceTabView: View {
                     SwitchRow(title: "Показывать иконку в Dock", isOn: Binding(get: { model.dockIconEnabled }, set: { model.setDockIcon($0) }))
                     SwitchRow(title: "Иконка в строке меню", isOn: Binding(get: { model.statusItemEnabled }, set: { model.setStatusItem($0) }))
                     SwitchRow(title: "Прятки у края экрана", isOn: Binding(get: { model.edgeDock }, set: { model.setEdgeDock($0) }))
-                    SwitchRow(title: "Глобальные хоткеи (⌃⌥A чат / ⌃⌥H скрыть / ⌃⌥M микрофон)", isOn: Binding(get: { model.hotKeysEnabled }, set: { model.setHotKeys($0) }))
+                    SwitchRow(title: "Глобальные хоткеи (⌃⌥A чат / ⌃⌥H скрыть / ⌃⌥M микрофон / ⌃⌥T таймер)", isOn: Binding(get: { model.hotKeysEnabled }, set: { model.setHotKeys($0) }))
                     SwitchRow(title: "Реакция на музыку (Apple Music / Spotify)", isOn: Binding(get: { model.musicReaction }, set: { model.setMusicReaction($0) }))
                     SwitchRow(title: "Запускать при входе в систему", isOn: Binding(get: { model.loginItemEnabled }, set: { model.setLoginItem($0) }))
                 }
                 .font(.system(size: 12.5))
             }
+
+            SmartBehaviorCardView(onNightVisorToggle: { model.delegate.syncNightVisorState() })
 
             SectionCard(title: "Звук карточек и «Не беспокоить»") {
                 VStack(alignment: .leading, spacing: 11) {

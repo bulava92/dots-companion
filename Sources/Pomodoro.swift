@@ -345,7 +345,7 @@ struct PomodoroHUDView: View {
     private var ledColor: Color {
         if pomodoro.paused { return Color(red: 0.58, green: 0.63, blue: 0.72) }
         switch pomodoro.phase {
-        case .idle, .work: return app.eyeColor.swiftUIColor
+        case .idle, .work: return app.effectiveEyeColor.swiftUIColor
         case .shortBreak: return Color(red: 0.45, green: 1.0, blue: 0.84)
         case .longBreak: return Color(red: 0.76, green: 0.72, blue: 1.0)
         }

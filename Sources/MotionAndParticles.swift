@@ -46,6 +46,7 @@ struct OriginalMotionFace: View {
     var visorLabel: String? = nil
     var ringAlert: Bool = false
     var workingGlow: Double = 0
+    var nightDim: Bool = false
     var body: some View {
         TimelineView(.animation(minimumInterval: 1.0 / 60.0)) { _ in
             let elapsed = max(0, ProcessInfo.processInfo.systemUptime - clip.start)
@@ -67,6 +68,7 @@ struct OriginalMotionFace: View {
                 dx: pose.dx,
                 dy: pose.dy,
                 workingGlow: workingGlow,
+                nightDim: nightDim,
                 earL: pose.earL,
                 earR: pose.earR,
                 armL: pose.armL,
@@ -413,15 +415,15 @@ struct OverlayView: View {
         VStack(alignment: .trailing, spacing: 8) {
             ZStack(alignment:.bottomTrailing) {
                 Group {
-                    if let run=app.signature { SignatureFace(run:run,size:app.size,skin:app.skin,eyeColor:app.eyeColor,visorLabel:app.activeVisorLabel,ringAlert:app.ringAlertActive).id(run.id).transition(.identity) }
-                    else if let clip=app.originalClip { OriginalMotionFace(clip:clip,size:app.size,skin:app.skin,eyeColor:app.eyeColor,visorLabel:app.activeVisorLabel,ringAlert:app.ringAlertActive,workingGlow:app.isWorking ? 1 : 0).id(clip.marker).transition(.identity) }
+                    if let run=app.signature { SignatureFace(run:run,size:app.size,skin:app.skin,eyeColor:app.effectiveEyeColor,visorLabel:app.activeVisorLabel,ringAlert:app.ringAlertActive,nightDim:app.nightVisorActive).id(run.id).transition(.identity) }
+                    else if let clip=app.originalClip { OriginalMotionFace(clip:clip,size:app.size,skin:app.skin,eyeColor:app.effectiveEyeColor,visorLabel:app.activeVisorLabel,ringAlert:app.ringAlertActive,workingGlow:app.isWorking ? 1 : 0,nightDim:app.nightVisorActive).id(clip.marker).transition(.identity) }
                     else if let e=app.stillExpression { ExpressionFace(expression:e,size:app.size).transition(.identity) }
-                    else if app.petHearts { BotBodyFace(size:app.size,mood:.happy(1),skin:app.skin,eyeColor:app.eyeColor,visorLabel:app.activeVisorLabel,ringAlert:app.ringAlertActive,workingGlow:app.isWorking ? 1 : 0).transition(.identity) }
+                    else if app.petHearts { BotBodyFace(size:app.size,mood:.happy(1),skin:app.skin,eyeColor:app.effectiveEyeColor,visorLabel:app.activeVisorLabel,ringAlert:app.ringAlertActive,workingGlow:app.isWorking ? 1 : 0,nightDim:app.nightVisorActive).transition(.identity) }
                     else if app.musicVisible && !app.onCallIndicator && !app.lowBattery {
-                        MusicGrooveFace(size:app.size,skin:app.skin,eyeColor:app.eyeColor,visorLabel:app.activeVisorLabel,ringAlert:app.ringAlertActive,workingGlow:app.isWorking ? 1 : 0,playing:app.musicPlaying,entryLook:app.musicEntryLook).transition(.identity)
+                        MusicGrooveFace(size:app.size,skin:app.skin,eyeColor:app.effectiveEyeColor,visorLabel:app.activeVisorLabel,ringAlert:app.ringAlertActive,workingGlow:app.isWorking ? 1 : 0,playing:app.musicPlaying,entryLook:app.musicEntryLook,nightDim:app.nightVisorActive).transition(.identity)
                     }
                     else {
-                        LiveGazeFace(size:app.size,skin:app.skin,eyeColor:app.eyeColor,visorLabel:app.activeVisorLabel,ringAlert:app.ringAlertActive,sleepy:app.lowBattery,blink:app.blink,sly:hovered ? 0.85 : 0.35,gaze:app.gaze,workingGlow:app.isWorking ? 1 : 0)
+                        LiveGazeFace(size:app.size,skin:app.skin,eyeColor:app.effectiveEyeColor,visorLabel:app.activeVisorLabel,ringAlert:app.ringAlertActive,sleepy:app.lowBattery,blink:app.blink,sly:hovered ? 0.85 : 0.35,gaze:app.gaze,workingGlow:app.isWorking ? 1 : 0,nightDim:app.nightVisorActive)
                             .frame(width:app.size,height:app.size)
                             .accessibilityLabel(CompanionBranding.name())
                             .transition(.identity)
@@ -844,6 +846,7 @@ struct SignatureFace:View {
     var eyeColor:BotEyeColor = .ice
     var visorLabel:String? = nil
     var ringAlert:Bool = false
+    var nightDim:Bool = false
     var elapsedOverride:Double?=nil
     @Environment(\.accessibilityReduceMotion) var reduced
     var body:some View {
@@ -913,7 +916,7 @@ struct SignatureFace:View {
                                 return (0.18 * beat, -0.18 * beat, 0.25 * f.amount + 0.22 * beat, 0.25 * f.amount - 0.22 * beat)
                             }
                         }()
-                        BotBodyFace(size:size, mood: visorMood, skin: skin, eyeColor: eyeColor, prop: prop3D, visorLabel: visorLabel, ringAlert: ringAlert, yaw: sigYaw, pitch: sigPitch, roll: -f.angle, scaleX: 1+(1-f.scale)*0.4, scaleY: f.scale, dy: f.rise, earL: sigEarL, earR: sigEarR, armL: sigArmL, armR: sigArmR)
+                        BotBodyFace(size:size, mood: visorMood, skin: skin, eyeColor: eyeColor, prop: prop3D, visorLabel: visorLabel, ringAlert: ringAlert, yaw: sigYaw, pitch: sigPitch, roll: -f.angle, scaleX: 1+(1-f.scale)*0.4, scaleY: f.scale, dy: f.rise, nightDim: nightDim, earL: sigEarL, earR: sigEarR, armL: sigArmL, armR: sigArmR)
                         if prop3D == .none {
                             Canvas { ctx,extent in drawProps(ctx,extent,f,behind:false) }
                                 .frame(width:canvasW,height:canvasH).allowsHitTesting(false)

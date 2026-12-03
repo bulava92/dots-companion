@@ -303,6 +303,7 @@ struct Bot3DPose: Hashable {
     var dx: Double = 0
     var dy: Double = 0
     var workingGlow: Double = 0
+    var nightDim: Bool = false
     var earL: Double = 0
     var earR: Double = 0
     var armL: Double = 0
@@ -1078,14 +1079,22 @@ final class Bot3DScene {
             visorEyeMaterial.emission.contents = tex
             lastVisorKey = (qMood, pose.eyeColor, pose.visorLabel)
         }
+        if pose.nightDim {
+            visorEyeMaterial.multiply.contents = NSColor(red: 0.92, green: 0.50, blue: 0.24, alpha: 1.0)
+            visorEyeMaterial.emission.intensity = 0.12
+        } else {
+            visorEyeMaterial.multiply.contents = NSColor.white
+            visorEyeMaterial.emission.intensity = 1.2
+        }
+        visorEyeMaterial.transparency = 1.0
         if pose.ringAlert {
             amberMaterial.diffuse.contents = NSColor(red: 1.0, green: 0.24, blue: 0.20, alpha: 1)
             amberMaterial.emission.contents = NSColor(red: 1.0, green: 0.18, blue: 0.15, alpha: 1)
-            amberMaterial.emission.intensity = 2.6
+            amberMaterial.emission.intensity = pose.nightDim ? 1.4 : 2.6
         } else {
             amberMaterial.diffuse.contents = NSColor(red: 1.0, green: 0.74, blue: 0.22, alpha: 1)
             amberMaterial.emission.contents = NSColor(red: 1.0, green: 0.64, blue: 0.14, alpha: 1)
-            amberMaterial.emission.intensity = 1.4 + pose.workingGlow * 2.4
+            amberMaterial.emission.intensity = (1.4 + pose.workingGlow * 2.4) * (pose.nightDim ? 0.45 : 1.0)
         }
 
         // Update 3D props
@@ -1195,6 +1204,7 @@ struct BotBodyFace: View {
     var dx: Double = 0
     var dy: Double = 0
     var workingGlow: Double = 0
+    var nightDim: Bool = false
     var earL: Double = 0
     var earR: Double = 0
     var armL: Double = 0
@@ -1216,6 +1226,7 @@ struct BotBodyFace: View {
             dx: dx,
             dy: dy,
             workingGlow: workingGlow,
+            nightDim: nightDim,
             earL: earL,
             earR: earR,
             armL: armL,
@@ -1243,6 +1254,7 @@ struct MusicGrooveFace: View {
     let workingGlow: Double
     let playing: Bool
     var entryLook: CGPoint = .zero
+    var nightDim: Bool = false
     @State private var startedAt: TimeInterval = Date().timeIntervalSinceReferenceDate
     @State private var stoppedAt: TimeInterval? = nil
     @State private var stopStartMix: Double = 1.0
@@ -1259,7 +1271,7 @@ struct MusicGrooveFace: View {
 
     var body: some View {
         if reduceMotion {
-            BotBodyFace(size: size, mood: .music(0.5), skin: skin, eyeColor: eyeColor, visorLabel: visorLabel, ringAlert: ringAlert, workingGlow: workingGlow)
+            BotBodyFace(size: size, mood: .music(0.5), skin: skin, eyeColor: eyeColor, visorLabel: visorLabel, ringAlert: ringAlert, workingGlow: workingGlow, nightDim: nightDim)
         } else {
             TimelineView(.animation(minimumInterval: 1.0 / 24.0)) { tick in
                 let now = tick.date.timeIntervalSinceReferenceDate
@@ -1283,7 +1295,8 @@ struct MusicGrooveFace: View {
                     pitch: Double(entryLook.y) * 11.0 * entryRem - 4.5 * abs(beat) * mix,
                     roll: -5.0 * sway * mix,
                     scaleY: 1 + 0.025 * abs(beat) * mix,
-                    workingGlow: workingGlow
+                    workingGlow: workingGlow,
+                    nightDim: nightDim
                 )
             }
             .onChange(of: playing) { _, isPlaying in
@@ -1311,6 +1324,7 @@ struct LiveGazeFace: NSViewRepresentable {
     let sly: Double
     let gaze: GazeState
     let workingGlow: Double
+    var nightDim: Bool = false
 
     @MainActor final class Coordinator {
         var config: LiveGazeFace
@@ -1340,7 +1354,8 @@ struct LiveGazeFace: NSViewRepresentable {
                 config.sleepy != newConfig.sleepy ||
                 config.blink != newConfig.blink ||
                 config.sly != newConfig.sly ||
-                config.workingGlow != newConfig.workingGlow
+                config.workingGlow != newConfig.workingGlow ||
+                config.nightDim != newConfig.nightDim
             config = newConfig
             if gazeChanged, let layer = targetLayer {
                 bind(layer: layer, gaze: newConfig.gaze)
@@ -1361,7 +1376,8 @@ struct LiveGazeFace: NSViewRepresentable {
                 ringAlert: config.ringAlert,
                 yaw: lx * 18.0,
                 pitch: ly * 11.0 + (config.sleepy ? 8.0 : 0.0),
-                workingGlow: config.workingGlow
+                workingGlow: config.workingGlow,
+                nightDim: config.nightDim
             )
             let px = config.size <= 66 ? 192 : (config.size <= 96 ? 256 : (config.size <= 126 ? 320 : 384))
             guard let snap = Bot3DSnapshot.render(pose: pose, side: px) else { return }
@@ -1410,6 +1426,7 @@ struct OriginalNeutralFace: View {
     var sly: Double = 0
     @ObservedObject var gaze: GazeState = GazeState.zero
     var workingGlow: Double = 0
+    var nightDim: Bool = false
     static var picture: CGImage? { Bot3DSnapshot.neutralPicture ?? BotAssets.neutral ?? BotAssets.body }
     var body: some View {
         let lx = Double(gaze.look.x)
