@@ -354,6 +354,7 @@ import IOKit.ps
         figure.active = !UserDefaults.standard.bool(forKey:"figure-hidden")
         if figure.active {p.orderFrontRegardless()}
         figure.setVisible={ [weak self] in self?.setVisibility($0) }
+        figure.onExtendedCommand={ [weak self] cmd in self?.handleExtendedCommand(cmd) }
         figure.revealOnScreen={ [weak self] in self?.revealPet() }
         figure.pomodoro.onPhaseTransition = { [weak self] entered, completedPeriod, totalPeriods in
             guard let self else { return }
@@ -535,10 +536,25 @@ import IOKit.ps
         let host=CardHost(rootView:Bubble(text:text,width:width,style:figure.cardStyle,targetName:target?.lastPathComponent,eyeColor:figure.effectiveEyeColor,
                                           lifetime:announce && figure.cardStyle != .result ? 8 : nil,
                                           postedAt:announce ? Date() : lastPresentedCard?.at))
-        host.dismiss={ [weak self] in self?.figure.card=nil;self?.bubble?.orderOut(nil) }
+        host.dismiss={ [weak self] in
+            if VoiceTTSManager.shared.activeText == text { VoiceTTSManager.shared.stop() }
+            self?.figure.card=nil;self?.bubble?.orderOut(nil)
+        }
         host.copyText={
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString(text,forType:.string)
+        }
+        if VoiceTTSPrefs.enabled {
+            host.rootView.motion.canSpeak = true
+            host.rootView.motion.speakTextValue = text
+            host.speakText = {
+                let tts = VoiceTTSManager.shared
+                if (tts.isSpeaking || tts.isLoading) && tts.activeText == text {
+                    tts.stop()
+                } else {
+                    tts.speak(text, automatic: false)
+                }
+            }
         }
         if figure.cardStyle == .result {
             let filename=figure.resultFile
@@ -570,6 +586,7 @@ import IOKit.ps
         if announce {
             recordCard(CardSnapshot(text:text,style:figure.cardStyle,filename:figure.resultFile))
             playCardChime(CardChime.selected())
+            VoiceTTSManager.shared.speak(text, automatic: true)
         }
         if animate {
             NSAnimationContext.runAnimationGroup { context in
@@ -1255,6 +1272,51 @@ import IOKit.ps
     @objc private func setDND30Minutes() { applyDND(until: Date().timeIntervalSince1970 + 1800) }
     @objc private func setDND1Hour() { applyDND(until: Date().timeIntervalSince1970 + 3600) }
     @objc private func setDNDForever() { applyDND(until: -1) }
+    func handleExtendedCommand(_ command: Command) {
+        switch command.kind {
+        case .speak:
+            if let text = command.text {
+                VoiceTTSManager.shared.speak(text, automatic: true, requireAutoSpeak: false, instructionsOverride: command.instructions)
+            }
+        case .timer:
+            guard let t = command.timer else { return }
+            let qt = QuickTimerManager.shared.controller
+            switch t.action {
+            case "start":
+                if let s = t.seconds { qt.start(seconds: s, label: t.label) }
+            case "stop":
+                qt.stop()
+            case "pause":
+                if qt.isActive && !qt.paused { qt.togglePause() }
+            case "resume":
+                if qt.isActive && qt.paused { qt.togglePause() }
+            default:
+                break
+            }
+            QuickTimerManager.shared.syncHUD(for: self)
+        case .dnd:
+            guard let d = command.dnd else { return }
+            if d.action == "off" {
+                applyDND(until: 0)
+            } else if d.action == "on" {
+                if let m = d.minutes {
+                    applyDND(until: Date().timeIntervalSince1970 + Double(m * 60))
+                } else {
+                    applyDND(until: -1)
+                }
+            }
+        case .magsafe:
+            guard let m = command.magsafe, let mode = MagSafeLEDMode(rawValue: m.mode) else { return }
+            if let minutes = m.minutes {
+                systemUtilities.magSafeSetTemporary(seconds: minutes * 60, mode: mode)
+            } else {
+                systemUtilities.magSafeSetMode(mode)
+            }
+        default:
+            break
+        }
+    }
+
     func applyDND(until:Double) {
         UserDefaults.standard.set(until, forKey: dndUntilKey)
         if isDNDActive(until: until) {

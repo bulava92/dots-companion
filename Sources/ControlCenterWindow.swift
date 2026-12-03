@@ -6,6 +6,8 @@ import ServiceManagement
 enum ControlCenterTab: String, CaseIterable, Identifiable {
     case overview
     case appearance
+    case behavior
+    case voice
     case pomodoro
     case lidAwake
     case magSafe
@@ -16,6 +18,8 @@ enum ControlCenterTab: String, CaseIterable, Identifiable {
         switch self {
         case .overview: return "Обзор"
         case .appearance: return "Внешность"
+        case .behavior: return "Поведение"
+        case .voice: return "Звук и голос"
         case .pomodoro: return "Помодоро"
         case .lidAwake: return "Lid Awake"
         case .magSafe: return "MagSafe LED"
@@ -26,6 +30,8 @@ enum ControlCenterTab: String, CaseIterable, Identifiable {
         switch self {
         case .overview: return "sparkles"
         case .appearance: return "paintbrush.pointed"
+        case .behavior: return "slider.horizontal.3"
+        case .voice: return "waveform"
         case .pomodoro: return "timer"
         case .lidAwake: return "laptopcomputer"
         case .magSafe: return "bolt.circle"
@@ -397,6 +403,10 @@ struct ControlCenterRootView: View {
                         OverviewTabView(model: model)
                     case .appearance:
                         AppearanceTabView(model: model)
+                    case .behavior:
+                        BehaviorTabView(model: model)
+                    case .voice:
+                        VoiceAndSoundTabView(model: model)
                     case .pomodoro:
                         PomodoroTabView(model: model)
                     case .lidAwake:
@@ -420,6 +430,11 @@ struct ControlCenterRootView: View {
             return model.companion.active ? .green : .secondary
         case .appearance:
             return model.eyeColor.swiftUIColor
+        case .behavior:
+            return model.companion.nightVisorActive ? BotEyeColor.amber.swiftUIColor : nil
+        case .voice:
+            if model.isDNDNow { return .orange }
+            return VoiceTTSPrefs.enabled ? .green : nil
         case .pomodoro:
             return model.pomodoro.isActive ? model.pomodoro.phase.accentColor : nil
         case .lidAwake:
@@ -437,6 +452,11 @@ struct ControlCenterRootView: View {
             return model.companion.isWorking ? "В работе" : (model.companion.active ? "На экране" : "Скрыта")
         case .appearance:
             return model.skin.title
+        case .behavior:
+            return model.companion.nightVisorActive ? "Ночной визор" : nil
+        case .voice:
+            if model.isDNDNow { return "Тихо" }
+            return VoiceTTSPrefs.enabled ? VoiceTTSPrefs.provider.title : "Выкл"
         case .pomodoro:
             return model.pomodoro.isActive ? model.pomodoro.formattedTime : "\(model.pomodoro.config.workMinutes)/\(model.pomodoro.config.breakMinutes) мин"
         case .lidAwake:
@@ -885,8 +905,8 @@ private struct AppearanceTabView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             PageHeader(
-                title: "Внешность и поведение",
-                subtitle: "Живой 3D-превью скина, LED-глаза, размер и режим «Не беспокоить»"
+                title: "Внешность",
+                subtitle: "Живой 3D-превью скина, LED-глаза, размер и отображение"
             )
 
             // Live 3D Hero Preview Card
@@ -1035,7 +1055,7 @@ private struct AppearanceTabView: View {
                 }
             }
 
-            SectionCard(title: "Поведение и система") {
+            SectionCard(title: "Имя и отображение") {
                 VStack(spacing: 9) {
                     HStack(spacing: 8) {
                         Text("Имя компаньона")
@@ -1055,73 +1075,8 @@ private struct AppearanceTabView: View {
                     Divider().opacity(0.5)
                     SwitchRow(title: "Показывать иконку в Dock", isOn: Binding(get: { model.dockIconEnabled }, set: { model.setDockIcon($0) }))
                     SwitchRow(title: "Иконка в строке меню", isOn: Binding(get: { model.statusItemEnabled }, set: { model.setStatusItem($0) }))
-                    SwitchRow(title: "Прятки у края экрана", isOn: Binding(get: { model.edgeDock }, set: { model.setEdgeDock($0) }))
-                    SwitchRow(title: "Глобальные хоткеи (⌃⌥A чат / ⌃⌥H скрыть / ⌃⌥M микрофон / ⌃⌥T таймер)", isOn: Binding(get: { model.hotKeysEnabled }, set: { model.setHotKeys($0) }))
-                    SwitchRow(title: "Реакция на музыку (Apple Music / Spotify)", isOn: Binding(get: { model.musicReaction }, set: { model.setMusicReaction($0) }))
-                    SwitchRow(title: "Запускать при входе в систему", isOn: Binding(get: { model.loginItemEnabled }, set: { model.setLoginItem($0) }))
                 }
                 .font(.system(size: 12.5))
-            }
-
-            SmartBehaviorCardView(onNightVisorToggle: { model.delegate.syncNightVisorState() })
-
-            SectionCard(title: "Звук карточек и «Не беспокоить»") {
-                VStack(alignment: .leading, spacing: 11) {
-                    HStack {
-                        Text("Звук карточки")
-                            .font(.system(size: 12.5))
-                        Spacer()
-                        Picker("", selection: Binding(get: { model.cardChime }, set: { model.pickCardChime($0) })) {
-                            ForEach(CardChime.allCases, id: \.rawValue) { c in
-                                Text(c.title).tag(c)
-                            }
-                        }
-                        .labelsHidden()
-                        .fixedSize()
-                    }
-
-                    Divider().opacity(0.5)
-
-                    HStack {
-                        Text("Не беспокоить: \(model.dndSummary)")
-                            .font(.system(size: 12.5, weight: .medium))
-                        Spacer()
-                    }
-                    HStack(spacing: 7) {
-                        PillButton(title: "Выкл", active: !model.isDNDNow, tint: model.eyeColor.swiftUIColor, compact: true) {
-                            model.setDND(until: 0)
-                        }
-                        PillButton(title: "30 мин", active: model.dndRemaining > 0 && model.dndRemaining <= 1800, tint: .orange, compact: true) {
-                            model.setDND(until: Date().timeIntervalSince1970 + 1800)
-                        }
-                        PillButton(title: "1 час", active: model.dndRemaining > 1800, tint: .orange, compact: true) {
-                            model.setDND(until: Date().timeIntervalSince1970 + 3600)
-                        }
-                        PillButton(title: "До отмены", active: model.dndUntil < 0, tint: .orange, compact: true) {
-                            model.setDND(until: -1)
-                        }
-                    }
-
-                    SwitchRow(title: "Тихо на созвонах", isOn: Binding(get: { model.quietCalls }, set: { model.setQuietCalls($0) }))
-                    SwitchRow(title: "Тихо в ChatGPT", isOn: Binding(get: { model.quietChatGPT }, set: { model.setQuietChatGPT($0) }))
-                }
-            }
-
-            SectionCard(title: "Монитор системы", subtitle: "Карточки-предупреждения при критических событиях") {
-                VStack(spacing: 9) {
-                    SwitchRow(title: "Предупреждать о перегреве Mac (serious / critical)", isOn: Binding(
-                        get: { model.healthMonitor.monitorThermal },
-                        set: { model.healthMonitor.monitorThermal = $0 }
-                    ))
-                    SwitchRow(title: "Предупреждать при отключении VPN", isOn: Binding(
-                        get: { model.healthMonitor.monitorVPN },
-                        set: { model.healthMonitor.monitorVPN = $0 }
-                    ))
-                    SwitchRow(title: "Предупреждать при потере / возврате интернета", isOn: Binding(
-                        get: { model.healthMonitor.monitorNetwork },
-                        set: { model.healthMonitor.monitorNetwork = $0 }
-                    ))
-                }
             }
         }
     }

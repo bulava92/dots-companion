@@ -244,3 +244,45 @@ struct SmartBehaviorCardView: View {
         }
     }
 }
+
+struct BehaviorTabView: View {
+    @ObservedObject var model: ControlCenterModel
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            PageHeader(
+                title: "Поведение и система",
+                subtitle: "Умные реакции, прятки у края, хоткеи и мониторинг Mac"
+            )
+
+            SmartBehaviorCardView(onNightVisorToggle: { model.delegate.syncNightVisorState() })
+
+            SectionCard(title: "Управление и система") {
+                VStack(spacing: 9) {
+                    SwitchRow(title: "Прятки у края экрана", isOn: Binding(get: { model.edgeDock }, set: { model.setEdgeDock($0) }))
+                    SwitchRow(title: "Глобальные хоткеи (⌃⌥A чат / ⌃⌥H скрыть / ⌃⌥M микрофон / ⌃⌥T таймер)", isOn: Binding(get: { model.hotKeysEnabled }, set: { model.setHotKeys($0) }))
+                    SwitchRow(title: "Реакция на музыку (Apple Music / Spotify)", isOn: Binding(get: { model.musicReaction }, set: { model.setMusicReaction($0) }))
+                    SwitchRow(title: "Запускать при входе в систему", isOn: Binding(get: { model.loginItemEnabled }, set: { model.setLoginItem($0) }))
+                }
+                .font(.system(size: 12.5))
+            }
+
+            SectionCard(title: "Монитор системы", subtitle: "Карточки-предупреждения при критических событиях") {
+                VStack(spacing: 9) {
+                    SwitchRow(title: "Предупреждать о перегреве Mac (serious / critical)", isOn: Binding(
+                        get: { model.healthMonitor.monitorThermal },
+                        set: { model.healthMonitor.monitorThermal = $0 }
+                    ))
+                    SwitchRow(title: "Предупреждать при отключении VPN", isOn: Binding(
+                        get: { model.healthMonitor.monitorVPN },
+                        set: { model.healthMonitor.monitorVPN = $0 }
+                    ))
+                    SwitchRow(title: "Предупреждать при потере / возврате интернета", isOn: Binding(
+                        get: { model.healthMonitor.monitorNetwork },
+                        set: { model.healthMonitor.monitorNetwork = $0 }
+                    ))
+                }
+            }
+        }
+    }
+}

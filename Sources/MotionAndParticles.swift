@@ -507,6 +507,9 @@ final class ResultCardMotion:ObservableObject {
     @Published var hovering=false
     @Published var closeHovering=false
     @Published var copyHovering=false
+    @Published var speakHovering=false
+    @Published var canSpeak=false
+    @Published var speakTextValue:String?=nil
     @Published var copied=false
     @Published var pressing=false
     @Published var cardHovering=false
@@ -655,6 +658,7 @@ final class CardHost: NSHostingView<Bubble> {
     var dismiss:(() -> Void)?
     var showResult:(() -> Void)?
     var copyText:(() -> Void)?
+    var speakText:(() -> Void)?
     private var resultPressed=false
     private var buttonCursor=false
     private var hoverArea:NSTrackingArea?
@@ -679,8 +683,19 @@ final class CardHost: NSHostingView<Bubble> {
         return NSRect(x:card.maxX-14-48,
                       y:isFlipped ? card.minY+12 : card.maxY-12-22,width:22,height:22)
     }
+    private var speakRect:NSRect {
+        if rootView.style == .result {
+            let card=resultCardBounds(bounds,flipped:isFlipped,tail:rootView.motion.tail)
+            return NSRect(x:card.maxX-resultInset-74,
+                          y:isFlipped ? card.minY+resultInset : card.maxY-resultInset-22,width:22,height:22)
+        }
+        let card=resultCardBounds(bounds,flipped:isFlipped,tail:rootView.motion.tail)
+        return NSRect(x:card.maxX-14-74,
+                      y:isFlipped ? card.minY+12 : card.maxY-12-22,width:22,height:22)
+    }
     override func resetCursorRects() {
         super.resetCursorRects()
+        if speakText != nil { addCursorRect(speakRect,cursor:.pointingHand) }
         if copyText != nil { addCursorRect(copyRect,cursor:.pointingHand) }
         if showResult != nil || dismiss != nil { addCursorRect(closeRect,cursor:.pointingHand) }
         guard showResult != nil else {return}
@@ -689,7 +704,7 @@ final class CardHost: NSHostingView<Bubble> {
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
         if let hoverArea {removeTrackingArea(hoverArea);self.hoverArea=nil}
-        if showResult != nil || copyText != nil || dismiss != nil {
+        if showResult != nil || copyText != nil || speakText != nil || dismiss != nil {
             let area=NSTrackingArea(rect:.zero,options:[.activeAlways,.inVisibleRect,.mouseMoved,.mouseEnteredAndExited],owner:self)
             addTrackingArea(area);hoverArea=area
         }
@@ -706,12 +721,14 @@ final class CardHost: NSHostingView<Bubble> {
         let onResult=point.map(targetsResult) ?? false
         let onClose=point.map(targetsClose) ?? false
         let onCopy=point.map(targetsCopy) ?? false
+        let onSpeak=point.map(targetsSpeak) ?? false
         let inside=point.map { resultCardBounds(bounds,flipped:isFlipped,tail:rootView.motion.tail).contains($0) } ?? false
         if rootView.motion.cardHovering != inside {rootView.motion.cardHovering=inside}
         if rootView.motion.hovering != onResult {rootView.motion.hovering=onResult}
         if rootView.motion.closeHovering != onClose {rootView.motion.closeHovering=onClose}
         if rootView.motion.copyHovering != onCopy {rootView.motion.copyHovering=onCopy}
-        if onResult || onClose || onCopy {
+        if rootView.motion.speakHovering != onSpeak {rootView.motion.speakHovering=onSpeak}
+        if onResult || onClose || onCopy || onSpeak {
             // Nonactivating panels do not reliably receive AppKit cursor updates.
             NSCursor.pointingHand.set()
             buttonCursor=true
@@ -722,11 +739,16 @@ final class CardHost: NSHostingView<Bubble> {
     }
     func targetsClose(_ p:NSPoint)->Bool {(showResult != nil || dismiss != nil) && closeRect.contains(p)}
     func targetsCopy(_ p:NSPoint)->Bool {copyText != nil && copyRect.contains(p)}
+    func targetsSpeak(_ p:NSPoint)->Bool {speakText != nil && speakRect.contains(p)}
     func targetsResult(_ point:NSPoint) -> Bool {
         showResult != nil && resultFooterRect(bounds,flipped:isFlipped,tail:rootView.motion.tail).contains(point)
     }
     override func mouseDown(with event:NSEvent) {
         let pt=convert(event.locationInWindow,from:nil)
+        if targetsSpeak(pt) {
+            speakText?()
+            return
+        }
         if targetsCopy(pt) {
             copyText?()
             rootView.motion.copied=true
