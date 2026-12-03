@@ -400,23 +400,18 @@ struct PomodoroHUDView: View {
 
     private var controls: some View {
         HStack(spacing: 5) {
-            Button(action: onTogglePause) {
-                Image(systemName: pomodoro.paused ? "play.fill" : "pause.fill")
-                    .font(.system(size: 8.5, weight: .bold))
-                    .foregroundStyle(ledColor)
-                    .frame(width: 20, height: 20)
-                    .background(Color.white.opacity(0.12), in: Circle())
-            }
-            .buttonStyle(.plain)
+            HudCircleButton(
+                systemName: pomodoro.paused ? "play.fill" : "pause.fill",
+                tint: ledColor,
+                action: onTogglePause
+            )
             .help(pomodoro.paused ? "Продолжить" : "Пауза")
-            Button(action: onStop) {
-                Image(systemName: "stop.fill")
-                    .font(.system(size: 8, weight: .bold))
-                    .foregroundStyle(Color(red: 1.0, green: 0.48, blue: 0.48))
-                    .frame(width: 20, height: 20)
-                    .background(Color.white.opacity(0.12), in: Circle())
-            }
-            .buttonStyle(.plain)
+            HudCircleButton(
+                systemName: "stop.fill",
+                tint: Color(red: 1.0, green: 0.48, blue: 0.48),
+                iconSize: 8,
+                action: onStop
+            )
             .help("Остановить")
         }
     }
