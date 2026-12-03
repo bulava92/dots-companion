@@ -1440,7 +1440,8 @@ struct OriginalNeutralFace: View {
             ringAlert: ringAlert,
             yaw: lx * 18.0,
             pitch: ly * 11.0 + (sleepy ? 8.0 : 0.0),
-            workingGlow: workingGlow
+            workingGlow: workingGlow,
+            nightDim: nightDim
         )
     }
 }

@@ -70,16 +70,18 @@ import IOKit.ps
     var figureClickCount = 0
     var figureDragged = false
     var edgeDock:PetDock?
-    private var edgePeekWindow:FloatingFigure?
+    var edgePeekWindow:FloatingFigure?
+    var edgePeekSide:PetEdge?
+    var edgeTuckWorkItem:DispatchWorkItem?
     var isTucked=false
     private var ambientUp:CGFloat?
     private var ambientRunning=false
     private var screenLocked=false
     var edgeArmed=false
     var edgeMotion:EdgeSlideCompletion?
-    private var edgeMotionWindow:FloatingFigure?
-    private var edgeMotionViewport:CGRect?
-    private var edgeMotionStart:EdgeSpritePose?
+    var edgeMotionWindow:FloatingFigure?
+    var edgeMotionViewport:CGRect?
+    var edgeMotionStart:EdgeSpritePose?
     private let edgePreference="tuck-at-screen-edge"
     var placing = false
     static let sizes = [36.0,66.0,96.0,126.0,156.0]
@@ -208,7 +210,7 @@ import IOKit.ps
         ambientRunning=false
     }
     /// Where the ambient motion currently displaces the face (screen points, y up) and its tilt.
-    private func ambientFaceOffset()->(dx:CGFloat,dy:CGFloat,angle:CGFloat) {
+    func ambientFaceOffset()->(dx:CGFloat,dy:CGFloat,angle:CGFloat) {
         guard ambientRunning,let g=ambientGeometry(),let pres=g.layer.presentation() else {return (0,0,0)}
         let v=CGPoint(x:g.center.x-g.anchor.x,y:g.center.y-g.anchor.y)
         let m=pres.transform
@@ -738,111 +740,7 @@ import IOKit.ps
         }
         setVisibility(true)
     }
-    private func styleEdgePeek(_ dock:PetDock,alpha:CGFloat) {
-        let rect=dock.tabFrame
-        let peek=edgePeekWindow ?? FloatingFigure(contentRect:rect,styleMask:[.borderless,.nonactivatingPanel],backing:.buffered,defer:false)
-        peek.isOpaque=false;peek.backgroundColor = .clear;peek.hasShadow=false;peek.hidesOnDeactivate=false
-        peek.ignoresMouseEvents=false;peek.level = .floating
-        peek.collectionBehavior=[.canJoinAllSpaces,.fullScreenAuxiliary,.ignoresCycle]
-        let view=PetPeekHost(rootView:PetPeekView(side:dock.side,width:rect.width,height:rect.height,skin:figure.skin,eyeColor:figure.eyeColor))
-        view.reveal={ [weak self] in
-            self?.moveDock(tucked:false,animated:true)
-            self?.updateTracking()
-            self?.openChat()
-        }
-        view.showContextMenu={ [weak self] event,host in self?.showPetMenu(event,at:host) }
-        peek.contentView=view
-        peek.setFrame(rect,display:true);peek.alphaValue=alpha;edgePeekWindow=peek;peek.orderFrontRegardless()
-    }
-    private func clearEdgeMotion() {
-        edgeMotion=nil
-        edgeMotionWindow?.orderOut(nil)
-        (edgeMotionWindow?.contentView as? NativeEdgeCanvas)?.sprite.removeAllAnimations()
-        edgeMotionViewport=nil;edgeMotionStart=nil
-    }
-    func moveDock(tucked:Bool,animated:Bool) {
-        guard let p=panel,let dock=edgeDock else {return}
-        let interrupted=edgeMotionViewport.flatMap { viewport in
-            (edgeMotionWindow?.contentView as? NativeEdgeCanvas)?.currentPose(viewport:viewport)
-        }
-        let live=isTucked ? (dx:CGFloat(0),dy:CGFloat(0),angle:CGFloat(0)) : ambientFaceOffset()
-        let resting=isTucked ? dock.peekArt : (avatarFrame() ?? dock.openFace)
-        // Start the edge slide from the pose the GPU ambient motion is showing right now.
-        let pose=interrupted ?? edgeMotionStart ?? EdgeSpritePose(art:resting.offsetBy(dx:live.dx,dy:live.dy),
-                                                                   angle:isTucked ? dock.side.peekAngle : live.angle)
-        stopAmbient()
-        let start=pose.art,end=tucked ? dock.peekArt : dock.openFace
-        let angleEnd:CGFloat=tucked ? dock.side.peekAngle : 0
-        clearEdgeMotion()
-        isTucked=tucked
-        alignPomodoroHUD(animated: animated)
-        let settle={ [weak self,weak p] in
-            guard let self,let p else {return}
-            p.setFrameOrigin(dock.openOrigin)
-            if tucked {
-                self.styleEdgePeek(dock,alpha:1)
-                p.alphaValue=0
-                p.ignoresMouseEvents=true
-            } else {
-                self.edgePeekWindow?.orderOut(nil)
-                p.alphaValue=1
-                DispatchQueue.main.async { [weak self] in self?.restartAmbient() }
-            }
-            self.alignPomodoroHUD(animated: false)
-        }
-        let viewport=dock.animationViewport(from:start)
-        let currentSkinImage = Bot3DSnapshot.render(
-            pose: Bot3DPose(mood: .neutral(blink: 0, lookX: 0, lookY: 0, sly: 0.35), skin: figure.skin, eyeColor: figure.eyeColor),
-            side: 256
-        ) ?? OriginalNeutralFace.picture
-        guard animated,!NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,
-              !viewport.isEmpty,start != end,let image=currentSkinImage else {settle();return}
-        let window=edgeMotionWindow ?? FloatingFigure(contentRect:viewport,styleMask:[.borderless,.nonactivatingPanel],backing:.buffered,defer:false)
-        window.isOpaque=false;window.backgroundColor = .clear;window.hasShadow=false
-        window.hidesOnDeactivate=false;window.ignoresMouseEvents=true;window.level = .floating
-        window.collectionBehavior=[.canJoinAllSpaces,.fullScreenAuxiliary,.ignoresCycle]
-        let canvas=(window.contentView as? NativeEdgeCanvas) ?? NativeEdgeCanvas(image:image)
-        canvas.sprite.sublayers?.first?.contents = image
-        if window.contentView !== canvas {window.contentView=canvas}
-        window.setFrame(viewport,display:true)
-        edgeMotionWindow=window;edgeMotionViewport=viewport;edgeMotionStart=pose
-        let duration:TimeInterval=tucked ? 0.17 : 0.15
-        let generation=UUID()
-        canvas.generation=generation
-        let completion=EdgeSlideCompletion { [weak self,weak window,weak canvas] in
-            guard let self,let canvas,canvas.generation==generation,self.edgeMotion != nil else {return}
-            settle()
-            window?.orderOut(nil)
-            self.edgeMotion=nil;self.edgeMotionViewport=nil;self.edgeMotionStart=nil
-            self.updateTracking()
-        }
-        edgeMotion=completion
-        canvas.animate(from:start,to:end,viewport:viewport,duration:duration,tucked:tucked,angleFrom:pose.angle,angleTo:angleEnd,completion:completion)
-        window.orderFrontRegardless()
-        edgePeekWindow?.orderOut(nil);p.alphaValue=0;p.ignoresMouseEvents=true
-    }
-    func undock(restore:Bool) {
-        clearEdgeMotion()
-        edgePeekWindow?.orderOut(nil)
-        panel?.alphaValue=1
-        if restore,let p=panel,let dock=edgeDock {p.setFrameOrigin(dock.openOrigin)}
-        let wasTucked=isTucked
-        edgeDock=nil;isTucked=false;edgeArmed=false
-        if wasTucked {restartAmbient()}
-        alignPomodoroHUD()
-    }
-    private func trackEdge(_ pointer:CGPoint) {
-        guard let dock=edgeDock else {return}
-        let peek=dock.tabFrame.insetBy(dx:-3,dy:-3).intersection(dock.screen)
-        if isTucked {
-            guard edgeMotion==nil else {return}
-            if !peek.contains(pointer) {edgeArmed=true}
-            else if edgeArmed {moveDock(tucked:false,animated:true)}
-            return
-        }
-        guard shouldTuckPet(dock:dock,peek:peek,pointer:pointer,hasCard:figure.card != nil) else {return}
-        edgeArmed=true;moveDock(tucked:true,animated:true)
-    }
+    // Edge dock animation and hover tracking live in EdgeAndSystem.swift.
     @objc func toggleEdgeDock() {
         let defaults=UserDefaults.standard
         let enabled = !defaults.bool(forKey:edgePreference)
@@ -861,7 +759,7 @@ import IOKit.ps
         guard let p=panel,let view=p.contentView, region(at:p.convertPoint(toScreen:event.locationInWindow))=="face" else {return}
         showPetMenu(event,at:view)
     }
-    private func showPetMenu(_ event:NSEvent,at view:NSView) {
+    func showPetMenu(_ event:NSEvent,at view:NSView) {
         let menu=NSMenu()
         populatePetMenu(menu, fromMenuBar: false)
         interacting=true

@@ -260,14 +260,15 @@ import IOKit.ps
             model.act(Command(id:uuid,kind:.card,text:"Видимый тест",expiresAt:now+10,style:.result))
             precondition(!model.cardSuppressed && model.card=="Видимый тест" && woke)
             let monitor=CGRect(x:-1200,y:20,width:1200,height:800)
-            let leftFace=CGRect(x:-1197,y:130,width:99,height:99)
-            let rightFace=CGRect(x:-103,y:130,width:99,height:99)
+            let leftFace=CGRect(x:-1200,y:130,width:99,height:99)
+            let rightFace=CGRect(x:-99,y:130,width:99,height:99)
             let left=makePetDock(face:leftFace,origin:.zero,screen:monitor,neighbors:[])
             let right=makePetDock(face:rightFace,origin:.zero,screen:monitor,neighbors:[])
             precondition(left?.side == .left && right?.side == .right)
             precondition(left!.visiblePeek.width>=22 && left!.visiblePeek.width<=32 && monitor.contains(left!.visiblePeek))
             precondition(right!.visiblePeek.width>=22 && right!.visiblePeek.width<=32 && monitor.contains(right!.visiblePeek))
             precondition(makePetDock(face:rightFace,origin:.zero,screen:monitor,neighbors:[CGRect(x:0,y:10,width:1000,height:850)])==nil)
+            precondition(makePetDock(face:leftFace.offsetBy(dx:10,dy:0),origin:.zero,screen:monitor,neighbors:[])==nil)
             precondition(makePetDock(face:leftFace.offsetBy(dx:160,dy:0),origin:.zero,screen:monitor,neighbors:[])==nil)
             precondition(left!.openOrigin.x>left!.tuckedOrigin.x && right!.openOrigin.x<right!.tuckedOrigin.x)
             var rescues=0
@@ -298,7 +299,7 @@ import IOKit.ps
                 let sample=HStack(spacing:18) {
                     ForEach(PetEdge.allCases.indices,id:\.self) { i in
                         let side=PetEdge.allCases[i]
-                        PetPeekView(side:side,width:side.vertical ? 22 : 36,height:side.vertical ? 36 : 22)
+                        PetPeekView(side:side,width:side.vertical ? PetDock.peekDepth : PetDock.peekBreadth,height:side.vertical ? PetDock.peekBreadth : PetDock.peekDepth)
                     }
                 }.padding(15).background(Color(red:0.10,green:0.09,blue:0.13))
                 let renderer=ImageRenderer(content:sample);renderer.scale=2
@@ -307,12 +308,12 @@ import IOKit.ps
             }
             let reserved=CGRect(x:0,y:54,width:1512,height:895)
             for (edge,pointer,face) in [
-                (PetEdge.top,CGPoint(x:670,y:946),CGRect(x:638,y:860,width:60,height:60)),
-                (.bottom,CGPoint(x:670,y:57),CGRect(x:638,y:83,width:60,height:60))
+                (PetEdge.top,CGPoint(x:670,y:946),CGRect(x:638,y:889,width:60,height:60)),
+                (.bottom,CGPoint(x:670,y:57),CGRect(x:638,y:54,width:60,height:60))
             ] {
                 let dock=makePetDock(face:face,origin:.zero,screen:reserved,neighbors:[],physicalScreen:actual,pointer:pointer)
                 precondition(dock?.side == edge && reserved.contains(dock!.tabFrame))
-                precondition(dock!.tabFrame.width == 36 && dock!.tabFrame.height == 22)
+                precondition(dock!.tabFrame.width == PetDock.peekBreadth && dock!.tabFrame.height == PetDock.peekDepth)
             }
             func opaquePixels<V:View>(_ view:V)->Int {
                 let renderer=ImageRenderer(content:view)
@@ -372,26 +373,28 @@ import IOKit.ps
                 let card=speechPlacement(avatar:test!.openFace,bounds:usable,size:CGSize(width:270,height:142))
                 precondition(usable.contains(card.frame))
             }
-            let whole=opaquePixels(OriginalNeutralFace(size:28).frame(width:36,height:36).clipped())
+            let whole=opaquePixels(OriginalNeutralFace(size:PetDock.peekArtSize).frame(width:PetDock.peekBreadth,height:PetDock.peekBreadth).clipped())
             precondition(whole>100)
-            let lowerHalf=opaquePixels(PetPeekView(side:.bottom,width:36,height:22))
+            let lowerHalf=opaquePixels(PetPeekView(side:.bottom,width:PetDock.peekBreadth,height:PetDock.peekDepth))
+            let expectedShift=PetDock.peekDepth/2-PetDock.peekCenterInset
             for side in PetEdge.allCases {
-                let half=opaquePixels(PetPeekView(side:side,width:side.vertical ? 22 : 36,height:side.vertical ? 36 : 22))
+                let half=opaquePixels(PetPeekView(side:side,width:side.vertical ? PetDock.peekDepth : PetDock.peekBreadth,height:side.vertical ? PetDock.peekBreadth : PetDock.peekDepth))
                 precondition(half*100/whole >= 18 && half*100/whole <= 82)
                 precondition(abs(half-lowerHalf)*100/max(1,lowerHalf) < 20)
-                let d=petPeekOffset(side,CGSize(width:side.vertical ? 22:36,height:side.vertical ? 36:22))
-                precondition(abs(d.x-7*sin(side.peekAngle))<0.0001 && abs(d.y+7*cos(side.peekAngle))<0.0001)
+                let d=petPeekOffset(side,CGSize(width:side.vertical ? PetDock.peekDepth : PetDock.peekBreadth,height:side.vertical ? PetDock.peekBreadth : PetDock.peekDepth))
+                precondition(abs(d.x-expectedShift*sin(side.peekAngle))<0.0001 && abs(d.y+expectedShift*cos(side.peekAngle))<0.0001)
             }
             precondition(left!.tabFrame.midY == left!.openFace.midY+8)
             precondition(right!.tabFrame.midY == right!.openFace.midY+8)
             precondition(bottom!.tabFrame.minY == bottom!.screen.minY)
             precondition(top!.tabFrame.maxY == top!.screen.maxY-1)
-            let bottomRender=ImageRenderer(content:PetPeekView(side:.bottom,width:36,height:22))
+            let bottomRender=ImageRenderer(content:PetPeekView(side:.bottom,width:PetDock.peekBreadth,height:PetDock.peekDepth))
             guard let bottomCG=bottomRender.cgImage,
                   let bottomPNG=NSBitmapImageRep(cgImage:bottomCG).representation(using:.png,properties:[:]),
                   let bottomBitmap=NSBitmapImageRep(data:bottomPNG) else {fatalError("bottom preview missing")}
-            precondition((14...21).contains { (bottomBitmap.colorAt(x:18,y:$0)?.alphaComponent ?? 0) > 0.85 })
-            precondition(bottomBitmap.colorAt(x:0,y:21)!.alphaComponent==0)
+            let midX=Int(PetDock.peekBreadth/2), maxY=Int(PetDock.peekDepth)-1
+            precondition(((maxY-10)...maxY).contains { (bottomBitmap.colorAt(x:midX,y:$0)?.alphaComponent ?? 0) > 0.85 })
+            precondition(bottomBitmap.colorAt(x:0,y:maxY)!.alphaComponent==0)
             for dock in [left!,right!,top!,bottom!] {
                 let start=dock.openFace,end=dock.peekArt,viewport=dock.animationViewport(from:start)
                 precondition(dock.screen.contains(viewport) && viewport.contains(dock.tabFrame))
