@@ -1,0 +1,365 @@
+use crate::protocol::IncomingInboxItem;
+use crate::settings::{load_settings, save_settings, AppSettings};
+use serde::{Deserialize, Serialize};
+use std::path::PathBuf;
+use std::sync::atomic::AtomicBool;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+use tauri::{AppHandle, Emitter, LogicalSize, Manager, PhysicalPosition, WebviewUrl, WebviewWindowBuilder};
+
+pub const MAIN_WIN_W: f64 = 380.0;
+pub const MAIN_WIN_H: f64 = 620.0;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HitRect {
+    pub id: String,
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+}
+
+#[derive(Debug, Clone, Copy, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MascotLocalPos {
+    pub x: f64,
+    pub y: f64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CursorTelemetry {
+    pub local_x: f64,
+    pub local_y: f64,
+    pub mascot_x: f64,
+    pub mascot_y: f64,
+    pub dist: f64,
+    pub inside_face: bool,
+    pub active: bool,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct PomodoroTraySummary {
+    pub active: bool,
+    pub paused: bool,
+    pub short_label: String,
+    pub formatted_time: String,
+    pub current_period: u32,
+    pub total_periods: u32,
+}
+
+pub struct InnerState {
+    pub runtime_dir: PathBuf,
+    pub settings: AppSettings,
+    pub hit_rects: Vec<HitRect>,
+    pub mascot_phys: Option<(f64, f64)>,
+    pub mascot_local: MascotLocalPos,
+    pub win_origin_phys: (f64, f64),
+    pub scale_factor: f64,
+    pub dragging: bool,
+    pub drag_offset_phys: (f64, f64),
+    pub last_ignore_cursor: Option<bool>,
+    pub pomodoro: PomodoroTraySummary,
+    pub quick_timer_active: bool,
+    pub quick_timer_formatted: String,
+    pub is_working: bool,
+    pub working_status: Option<String>,
+}
+
+pub struct AppState {
+    pub inner: Arc<Mutex<InnerState>>,
+    pub seen_ids: Arc<Mutex<Vec<String>>>,
+    pub pending_commands: Arc<Mutex<Vec<IncomingInboxItem>>>,
+    pub frontend_ready: Arc<AtomicBool>,
+}
+
+impl AppState {
+    pub fn new(runtime_dir: PathBuf) -> Self {
+        let settings = load_settings(&runtime_dir);
+        let seen = settings.seen_command_ids.clone();
+        let mascot_phys = match (settings.mascot_x, settings.mascot_y) {
+            (Some(x), Some(y)) => Some((x, y)),
+            _ => None,
+        };
+        Self {
+            inner: Arc::new(Mutex::new(InnerState {
+                runtime_dir,
+                settings,
+                hit_rects: Vec::new(),
+                mascot_phys,
+                mascot_local: MascotLocalPos {
+                    x: MAIN_WIN_W * 0.5,
+                    y: MAIN_WIN_H * 0.5,
+                },
+                win_origin_phys: (0.0, 0.0),
+                scale_factor: 1.0,
+                dragging: false,
+                drag_offset_phys: (0.0, 0.0),
+                last_ignore_cursor: None,
+                pomodoro: PomodoroTraySummary::default(),
+                quick_timer_active: false,
+                quick_timer_formatted: String::new(),
+                is_working: false,
+                working_status: None,
+            })),
+            seen_ids: Arc::new(Mutex::new(seen)),
+            pending_commands: Arc::new(Mutex::new(Vec::new())),
+            frontend_ready: Arc::new(AtomicBool::new(false)),
+        }
+    }
+}
+
+pub fn sync_main_window_position(app: &AppHandle, state: &mut InnerState) -> MascotLocalPos {
+    let Some(win) = app.get_webview_window("main") else {
+        return state.mascot_local;
+    };
+
+    let target_point = state.mascot_phys.unwrap_or((100.0, 100.0));
+    let monitor = if state.mascot_phys.is_some() {
+        win.monitor_from_point(target_point.0, target_point.1)
+            .ok()
+            .flatten()
+            .or_else(|| app.primary_monitor().ok().flatten())
+    } else {
+        app.primary_monitor()
+            .ok()
+            .flatten()
+            .or_else(|| win.current_monitor().ok().flatten())
+    };
+
+    let Some(mon) = monitor else {
+        return state.mascot_local;
+    };
+
+    let work = mon.work_area();
+    let scale = mon.scale_factor().max(0.5);
+    let wx = work.position.x as f64;
+    let wy = work.position.y as f64;
+    let ww = work.size.width as f64;
+    let wh = work.size.height as f64;
+
+    let (raw_cx, raw_cy) = state.mascot_phys.unwrap_or_else(|| {
+        (
+            wx + ww - 108.0 * scale,
+            wy + wh - 106.0 * scale,
+        )
+    });
+
+    let margin = (state.settings.size * 0.5 + 14.0) * scale;
+    let max_cx = (wx + ww - margin).max(wx + margin);
+    let max_cy = (wy + wh - margin).max(wy + margin);
+    let cx = raw_cx.clamp(wx + margin, max_cx);
+    let cy = raw_cy.clamp(wy + margin, max_cy);
+    state.mascot_phys = Some((cx, cy));
+
+    let win_pw = MAIN_WIN_W * scale;
+    let win_ph = MAIN_WIN_H * scale;
+    let max_win_x = (wx + ww - win_pw).max(wx);
+    let max_win_y = (wy + wh - win_ph).max(wy);
+    let win_x = (cx - win_pw * 0.5).clamp(wx, max_win_x);
+    let win_y = (cy - win_ph * 0.5).clamp(wy, max_win_y);
+
+    let _ = win.set_size(LogicalSize::new(MAIN_WIN_W, MAIN_WIN_H));
+    let _ = win.set_position(PhysicalPosition::new(win_x.round() as i32, win_y.round() as i32));
+
+    state.win_origin_phys = (win_x, win_y);
+    state.scale_factor = scale;
+
+    let local = MascotLocalPos {
+        x: ((cx - win_x) / scale).clamp(24.0, MAIN_WIN_W - 24.0),
+        y: ((cy - win_y) / scale).clamp(24.0, MAIN_WIN_H - 24.0),
+    };
+    state.mascot_local = local;
+    local
+}
+
+pub fn set_main_visible(app: &AppHandle, inner: &Arc<Mutex<InnerState>>, visible: bool) {
+    let mut should_save = None;
+    if let Ok(mut st) = inner.lock() {
+        st.settings.visible = visible;
+        if visible {
+            let local = sync_main_window_position(app, &mut st);
+            let _ = app.emit("companion://mascot-pos", local);
+        }
+        should_save = Some((st.runtime_dir.clone(), st.settings.clone()));
+    }
+    if let Some((dir, cfg)) = should_save {
+        save_settings(&dir, &cfg);
+    }
+    if let Some(win) = app.get_webview_window("main") {
+        if visible {
+            let _ = win.show();
+        } else {
+            let _ = win.set_ignore_cursor_events(true);
+            let _ = win.hide();
+        }
+    }
+    let _ = app.emit("companion://settings-updated", ());
+}
+
+pub fn open_control_center(app: &AppHandle) {
+    if let Some(win) = app.get_webview_window("control") {
+        let _ = win.unminimize();
+        let _ = win.show();
+        let _ = win.set_focus();
+        return;
+    }
+
+    let handle = app.clone();
+    tauri::async_runtime::spawn(async move {
+        if let Some(win) = handle.get_webview_window("control") {
+            let _ = win.unminimize();
+            let _ = win.show();
+            let _ = win.set_focus();
+            return;
+        }
+        if let Ok(win) = WebviewWindowBuilder::new(
+            &handle,
+            "control",
+            WebviewUrl::App("index.html?view=control".into()),
+        )
+        .title("Панель управления — Dots Companion")
+        .inner_size(780.0, 580.0)
+        .min_inner_size(640.0, 480.0)
+        .center()
+        .resizable(true)
+        .decorations(true)
+        .build()
+        {
+            let win_clone = win.clone();
+            win.on_window_event(move |event| {
+                if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                    api.prevent_close();
+                    let _ = win_clone.hide();
+                }
+            });
+        }
+    });
+}
+
+pub fn start_cursor_tracker(app: AppHandle, inner: Arc<Mutex<InnerState>>) {
+    std::thread::spawn(move || {
+        let mut was_near_gaze = false;
+        let mut last_emit = Instant::now();
+
+        loop {
+            let (is_visible, is_dragging, mascot_size, gaze_on) = {
+                if let Ok(st) = inner.lock() {
+                    (
+                        st.settings.visible,
+                        st.dragging,
+                        st.settings.size,
+                        st.settings.gaze_tracking,
+                    )
+                } else {
+                    (false, false, 96.0, true)
+                }
+            };
+
+            if !is_visible {
+                std::thread::sleep(Duration::from_millis(120));
+                continue;
+            }
+
+            let Some(win) = app.get_webview_window("main") else {
+                std::thread::sleep(Duration::from_millis(150));
+                continue;
+            };
+
+            let Ok(cursor) = win.cursor_position() else {
+                std::thread::sleep(Duration::from_millis(60));
+                continue;
+            };
+
+            let mut emit_pos: Option<MascotLocalPos> = None;
+            let mut emit_cursor: Option<CursorTelemetry> = None;
+            let mut set_ignore: Option<bool> = None;
+            let mut sleep_ms = 40;
+
+            if let Ok(mut st) = inner.lock() {
+                if is_dragging {
+                    let nx = cursor.x - st.drag_offset_phys.0;
+                    let ny = cursor.y - st.drag_offset_phys.1;
+                    st.mascot_phys = Some((nx, ny));
+                    let local = sync_main_window_position(&app, &mut st);
+                    emit_pos = Some(local);
+                    if st.last_ignore_cursor != Some(false) {
+                        st.last_ignore_cursor = Some(false);
+                        set_ignore = Some(false);
+                    }
+                    sleep_ms = 16;
+                } else {
+                    if let Ok(outer) = win.outer_position() {
+                        st.win_origin_phys = (outer.x as f64, outer.y as f64);
+                    }
+                    if let Ok(sf) = win.scale_factor() {
+                        if sf > 0.4 {
+                            st.scale_factor = sf;
+                        }
+                    }
+
+                    let lx = (cursor.x - st.win_origin_phys.0) / st.scale_factor;
+                    let ly = (cursor.y - st.win_origin_phys.1) / st.scale_factor;
+
+                    let mut inside_face = false;
+                    let mut hit_any = false;
+                    for r in &st.hit_rects {
+                        let pad = if r.id == "face" { 4.0 } else { 2.0 };
+                        if lx >= r.x - pad
+                            && lx <= r.x + r.width + pad
+                            && ly >= r.y - pad
+                            && ly <= r.y + r.height + pad
+                        {
+                            hit_any = true;
+                            if r.id == "face" {
+                                inside_face = true;
+                            }
+                        }
+                    }
+
+                    let ignore = !hit_any;
+                    if st.last_ignore_cursor != Some(ignore) {
+                        st.last_ignore_cursor = Some(ignore);
+                        set_ignore = Some(ignore);
+                    }
+
+                    let dx = lx - st.mascot_local.x;
+                    let dy = ly - st.mascot_local.y;
+                    let dist = dx.hypot(dy);
+                    let gaze_radius = 170.0 + mascot_size * 2.5;
+                    let near = gaze_on && dist <= gaze_radius;
+
+                    if near || was_near_gaze || hit_any {
+                        if last_emit.elapsed() >= Duration::from_millis(24) || near != was_near_gaze {
+                            emit_cursor = Some(CursorTelemetry {
+                                local_x: lx,
+                                local_y: ly,
+                                mascot_x: st.mascot_local.x,
+                                mascot_y: st.mascot_local.y,
+                                dist,
+                                inside_face,
+                                active: near,
+                            });
+                            last_emit = Instant::now();
+                        }
+                        sleep_ms = 20;
+                    }
+                    was_near_gaze = near;
+                }
+            }
+
+            if let Some(ignore) = set_ignore {
+                let _ = win.set_ignore_cursor_events(ignore);
+            }
+            if let Some(pos) = emit_pos {
+                let _ = app.emit("companion://mascot-pos", pos);
+            }
+            if let Some(telemetry) = emit_cursor {
+                let _ = app.emit("companion://cursor", telemetry);
+            }
+
+            std::thread::sleep(Duration::from_millis(sleep_ms));
+        }
+    });
+}

@@ -1,0 +1,24 @@
+[package]
+name = "dots-companion"
+version = "0.1.0"
+description = "Dots Companion desktop mascot for Windows"
+authors = ["SHD"]
+edition = "2021"
+
+[lib]
+name = "dots_companion_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = ["tray-icon", "image-png"] }
+tauri-plugin-global-shortcut = "2"
+tauri-plugin-autostart = "2"
+tauri-plugin-opener = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+notify = "7"
+uuid = { version = "1", features = ["v4", "serde"] }
+dirs = "6"
