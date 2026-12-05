@@ -5,6 +5,7 @@ import SwiftUI
 struct VisorGlass<S: Shape>: View {
     let shape: S
     let accent: Color
+    var emphasized: Bool = false
     var body: some View {
         ZStack {
             if ProcessInfo.processInfo.environment["ALYA_RESULT_TEST_PNG"] == nil {
@@ -15,17 +16,23 @@ struct VisorGlass<S: Shape>: View {
             LinearGradient(colors: [Color(red: 0.10, green: 0.11, blue: 0.14).opacity(0.80),
                                     Color(red: 0.03, green: 0.035, blue: 0.05).opacity(0.90)],
                            startPoint: .top, endPoint: .bottom)
-            RadialGradient(colors: [accent.opacity(0.12), .clear],
-                           center: .topLeading, startRadius: 2, endRadius: 170)
+            RadialGradient(colors: [accent.opacity(emphasized ? 0.24 : 0.12), .clear],
+                           center: .topLeading, startRadius: 2, endRadius: emphasized ? 210 : 170)
             LinearGradient(colors: [Color.white.opacity(0.11), Color.white.opacity(0.02), .clear],
                            startPoint: .top, endPoint: UnitPoint(x: 0.5, y: 0.45))
         }
         .clipShape(shape)
         .overlay(
-            shape.stroke(LinearGradient(colors: [Color.white.opacity(0.28), accent.opacity(0.24), Color.white.opacity(0.06)],
-                                        startPoint: .topLeading, endPoint: .bottomTrailing),
-                         lineWidth: 0.8)
-                .allowsHitTesting(false)
+            shape.stroke(
+                emphasized
+                    ? LinearGradient(colors: [accent.opacity(0.76), Color.white.opacity(0.32), accent.opacity(0.28)],
+                                     startPoint: .topLeading, endPoint: .bottomTrailing)
+                    : LinearGradient(colors: [Color.white.opacity(0.28), accent.opacity(0.24), Color.white.opacity(0.06)],
+                                     startPoint: .topLeading, endPoint: .bottomTrailing),
+                lineWidth: emphasized ? 1.15 : 0.8
+            )
+            .shadow(color: emphasized ? accent.opacity(0.35) : .clear, radius: emphasized ? 3 : 0)
+            .allowsHitTesting(false)
         )
     }
 }
@@ -187,12 +194,12 @@ struct CardHeaderRow: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var title: String { style == .note ? CompanionBranding.name().uppercased() : style.label }
-    private var stamp: String {
-        guard let postedAt, Date().timeIntervalSince(postedAt) > 50 else { return "сейчас" }
+    private func stamp(at now: Date) -> String {
+        guard let postedAt, now.timeIntervalSince(postedAt) > 50 else { return "сейчас" }
         let f = RelativeDateTimeFormatter()
         f.locale = Locale(identifier: "ru_RU")
         f.unitsStyle = .short
-        return f.localizedString(for: postedAt, relativeTo: Date())
+        return f.localizedString(for: postedAt, relativeTo: now)
     }
     private var isSpeakingThis: Bool {
         guard let t = motion.speakTextValue else { return false }
@@ -217,10 +224,12 @@ struct CardHeaderRow: View {
                 .lineLimit(1)
             Spacer(minLength: 4)
             ZStack(alignment: .trailing) {
-                Text(stamp)
-                    .font(.system(size: 10, weight: .medium, design: .rounded))
-                    .foregroundStyle(cardMuted.opacity(0.8))
-                    .opacity(showActions ? 0 : 1)
+                TimelineView(.periodic(from: postedAt ?? Date(), by: 30)) { ctx in
+                    Text(stamp(at: ctx.date))
+                        .font(.system(size: 10, weight: .medium, design: .rounded))
+                        .foregroundStyle(cardMuted.opacity(0.8))
+                        .opacity(showActions ? 0 : 1)
+                }
                 CardActionButtons(motion: motion, isSpeakingThis: isSpeakingThis, visible: showActions)
             }
             .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: showActions)
@@ -272,7 +281,7 @@ struct NoteCardView: View {
             }
         }
         .padding(motion.tail.pointsDown ? .bottom : .top, resultTailHeight)
-        .background(VisorGlass(shape: shape, accent: accent))
+        .background(VisorGlass(shape: shape, accent: accent, emphasized: style == .important))
         .modifier(CardEntrance(tail: motion.tail, width: width))
         .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: motion.cardHovering)
         .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: motion.copyHovering)
