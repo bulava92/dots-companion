@@ -1,0 +1,61 @@
+name: Windows Build
+
+on:
+  push:
+    branches: [windows, main]
+    paths:
+      - "windows/**"
+      - "mcp/**"
+      - ".github/workflows/windows-build.yml"
+  pull_request:
+    branches: [windows, main]
+    paths:
+      - "windows/**"
+      - "mcp/**"
+      - ".github/workflows/windows-build.yml"
+  workflow_dispatch:
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: windows
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: windows/package-lock.json
+
+      - name: Install Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Rust cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: "windows/src-tauri -> target"
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Typecheck and build frontend
+        run: npm run build
+
+      - name: Build Tauri app (.exe + NSIS/MSI)
+        run: npx tauri build
+
+      - name: Upload Windows artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: dots-companion-windows
+          if-no-files-found: error
+          path: |
+            windows/src-tauri/target/release/dots-companion.exe
+            windows/src-tauri/target/release/bundle/nsis/*.exe
+            windows/src-tauri/target/release/bundle/msi/*.msi

@@ -1,0 +1,428 @@
+mod protocol;
+mod settings;
+mod tray;
+mod window_ctrl;
+
+use crate::protocol::{
+    contained_download_file, ensure_runtime_dir, primary_runtime_dir, start_inbox_watcher,
+    write_atomic_json, DisplayedReceipt, IncomingInboxItem, PomodoroStateSnapshot,
+};
+use crate::settings::{save_settings, AppSettings, CardSnapshot};
+use crate::tray::{build_companion_menu, handle_menu_action, refresh_tray, setup_tray};
+use crate::window_ctrl::{
+    open_control_center, set_main_visible, start_cursor_tracker, sync_main_window_position,
+    AppState, HitRect, MascotLocalPos, PomodoroTraySummary,
+};
+use serde::Serialize;
+use std::path::PathBuf;
+use tauri::{AppHandle, Emitter, Manager, State};
+use tauri_plugin_autostart::{MacosLauncher, ManagerExt};
+use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutState};
+use tauri_plugin_opener::OpenerExt;
+
+const HOTKEYS: &[&str] = &["ctrl+alt+a", "ctrl+alt+h", "ctrl+alt+t", "ctrl+alt+k"];
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct BootstrapPayload {
+    settings: AppSettings,
+    mascot_pos: MascotLocalPos,
+    runtime_dir: String,
+    autostart_enabled: bool,
+}
+
+fn sync_hotkeys(app: &AppHandle, enabled: bool) {
+    let gs = app.global_shortcut();
+    for raw in HOTKEYS {
+        if let Ok(sc) = raw.parse::<Shortcut>() {
+            let _ = gs.unregister(sc);
+        }
+    }
+    if enabled {
+        for raw in HOTKEYS {
+            if let Ok(sc) = raw.parse::<Shortcut>() {
+                let _ = gs.register(sc);
+            }
+        }
+    }
+}
+
+#[tauri::command]
+fn get_bootstrap(app: AppHandle, state: State<'_, AppState>) -> Result<BootstrapPayload, String> {
+    let mut inner = state.inner.lock().map_err(|_| "lock poisoned".to_string())?;
+    let pos = sync_main_window_position(&app, &mut inner);
+    let autostart_enabled = app.autolaunch().is_enabled().unwrap_or(false);
+    Ok(BootstrapPayload {
+        settings: inner.settings.clone(),
+        mascot_pos: pos,
+        runtime_dir: inner.runtime_dir.to_string_lossy().into_owned(),
+        autostart_enabled,
+    })
+}
+
+#[tauri::command]
+fn drain_pending_commands(state: State<'_, AppState>) -> Vec<IncomingInboxItem> {
+    state
+        .frontend_ready
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    state
+        .pending_commands
+        .lock()
+        .map(|mut q| std::mem::take(&mut *q))
+        .unwrap_or_default()
+}
+
+#[tauri::command]
+fn update_settings(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    settings: AppSettings,
+) -> Result<AppSettings, String> {
+    let prev_hotkeys: bool;
+    let prev_visible: bool;
+    let next_hotkeys: bool;
+    let next_visible: bool;
+    let saved_out: AppSettings;
+    {
+        let mut inner = state.inner.lock().map_err(|_| "lock poisoned".to_string())?;
+        prev_hotkeys = inner.settings.hot_keys_enabled;
+        prev_visible = inner.settings.visible;
+
+        let mut merged = settings;
+        if merged.seen_command_ids.is_empty() && !inner.settings.seen_command_ids.is_empty() {
+            merged.seen_command_ids = inner.settings.seen_command_ids.clone();
+        }
+        if merged.mascot_x.is_none() {
+            merged.mascot_x = inner.settings.mascot_x;
+        }
+        if merged.mascot_y.is_none() {
+            merged.mascot_y = inner.settings.mascot_y;
+        }
+
+        next_hotkeys = merged.hot_keys_enabled;
+        next_visible = merged.visible;
+        inner.settings = merged.clone();
+        save_settings(&inner.runtime_dir, &inner.settings);
+        let pos = sync_main_window_position(&app, &mut inner);
+        let _ = app.emit("companion://mascot-pos", pos);
+        saved_out = inner.settings.clone();
+    }
+
+    if prev_hotkeys != next_hotkeys {
+        sync_hotkeys(&app, next_hotkeys);
+    }
+    if prev_visible != next_visible {
+        set_main_visible(&app, &state.inner, next_visible);
+    }
+
+    let _ = app.emit("companion://settings-updated", ());
+    refresh_tray(&app, &state.inner);
+    Ok(saved_out)
+}
+
+#[tauri::command]
+fn set_hit_rects(state: State<'_, AppState>, rects: Vec<HitRect>) -> Result<(), String> {
+    let mut inner = state.inner.lock().map_err(|_| "lock poisoned".to_string())?;
+    inner.hit_rects = rects;
+    Ok(())
+}
+
+#[tauri::command]
+fn begin_drag(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
+    let win = app
+        .get_webview_window("main")
+        .ok_or_else(|| "main window missing".to_string())?;
+    let cursor = win.cursor_position().map_err(|e| e.to_string())?;
+    let mut inner = state.inner.lock().map_err(|_| "lock poisoned".to_string())?;
+    let (cx, cy) = inner.mascot_phys.unwrap_or((cursor.x, cursor.y));
+    inner.dragging = true;
+    inner.drag_offset_phys = (cursor.x - cx, cursor.y - cy);
+    inner.last_ignore_cursor = Some(false);
+    let _ = win.set_ignore_cursor_events(false);
+    Ok(())
+}
+
+#[tauri::command]
+fn end_drag(state: State<'_, AppState>) -> Result<(), String> {
+    let mut inner = state.inner.lock().map_err(|_| "lock poisoned".to_string())?;
+    inner.dragging = false;
+    if let Some((cx, cy)) = inner.mascot_phys {
+        inner.settings.mascot_x = Some(cx);
+        inner.settings.mascot_y = Some(cy);
+        save_settings(&inner.runtime_dir, &inner.settings);
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn set_input_focusable(app: AppHandle, focusable: bool) -> Result<(), String> {
+    if let Some(win) = app.get_webview_window("main") {
+        win.set_focusable(focusable).map_err(|e| e.to_string())?;
+        if focusable {
+            let _ = win.set_focus();
+        }
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn set_mascot_visible(app: AppHandle, state: State<'_, AppState>, visible: bool) {
+    set_main_visible(&app, &state.inner, visible);
+    refresh_tray(&app, &state.inner);
+}
+
+#[tauri::command]
+fn show_context_menu(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
+    let win = app
+        .get_webview_window("main")
+        .ok_or_else(|| "main window missing".to_string())?;
+    let menu = {
+        let inner = state.inner.lock().map_err(|_| "lock poisoned".to_string())?;
+        build_companion_menu(&app, &inner).map_err(|e| e.to_string())?
+    };
+    win.popup_menu(&menu).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn open_control(app: AppHandle) {
+    open_control_center(&app);
+}
+
+#[tauri::command]
+fn open_chat(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
+    let url = state
+        .inner
+        .lock()
+        .map(|s| s.settings.chat_url.clone())
+        .unwrap_or_else(|_| "https://chatgpt.com/".to_string());
+    let clean = url.trim();
+    if !(clean.starts_with("https://") || clean.starts_with("http://")) {
+        return Err("Chat URL must start with http:// or https://".into());
+    }
+    app.opener()
+        .open_url(clean, None::<&str>)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn reveal_result_file(app: AppHandle, filename: String) -> Result<bool, String> {
+    let dl = app.path().download_dir().map_err(|e| e.to_string())?;
+    let Some(file_path) = contained_download_file(&filename, &dl) else {
+        return Ok(false);
+    };
+    app.opener()
+        .reveal_item_in_dir(file_path)
+        .map_err(|e| e.to_string())?;
+    Ok(true)
+}
+
+#[tauri::command]
+fn record_card_history(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    snapshot: CardSnapshot,
+) -> Result<(), String> {
+    {
+        let mut inner = state.inner.lock().map_err(|_| "lock poisoned".to_string())?;
+        inner.settings.record_card(snapshot);
+        save_settings(&inner.runtime_dir, &inner.settings);
+    }
+    let _ = app.emit("companion://settings-updated", ());
+    refresh_tray(&app, &state.inner);
+    Ok(())
+}
+
+#[tauri::command]
+fn write_displayed_receipt(
+    state: State<'_, AppState>,
+    receipt: DisplayedReceipt,
+) -> Result<(), String> {
+    let runtime_dir = state
+        .inner
+        .lock()
+        .map_err(|_| "lock poisoned".to_string())?
+        .runtime_dir
+        .clone();
+    let target_dir = receipt
+        .source_dir
+        .as_deref()
+        .filter(|s| !s.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or(runtime_dir);
+    let clean = DisplayedReceipt {
+        source_dir: None,
+        ..receipt
+    };
+    write_atomic_json(&target_dir, "companion-displayed.json", &clean);
+    Ok(())
+}
+
+#[tauri::command]
+fn sync_runtime_status(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    pomodoro_snapshot: PomodoroStateSnapshot,
+    pomodoro_short_label: String,
+    pomodoro_formatted: String,
+    quick_timer_active: bool,
+    quick_timer_formatted: String,
+    is_working: bool,
+    working_status: Option<String>,
+) -> Result<(), String> {
+    let runtime_dir = {
+        let mut inner = state.inner.lock().map_err(|_| "lock poisoned".to_string())?;
+        inner.pomodoro = PomodoroTraySummary {
+            active: pomodoro_snapshot.phase != "idle",
+            paused: pomodoro_snapshot.paused,
+            short_label: pomodoro_short_label,
+            formatted_time: pomodoro_formatted,
+            current_period: pomodoro_snapshot.current_period,
+            total_periods: pomodoro_snapshot.total_periods,
+        };
+        inner.quick_timer_active = quick_timer_active;
+        inner.quick_timer_formatted = quick_timer_formatted;
+        inner.is_working = is_working;
+        inner.working_status = working_status;
+        inner.runtime_dir.clone()
+    };
+    write_atomic_json(&runtime_dir, "companion-pomodoro.json", &pomodoro_snapshot);
+    refresh_tray(&app, &state.inner);
+    Ok(())
+}
+
+#[tauri::command]
+fn set_autostart(app: AppHandle, state: State<'_, AppState>, enabled: bool) -> Result<bool, String> {
+    let auto = app.autolaunch();
+    if enabled {
+        auto.enable().map_err(|e| e.to_string())?;
+    } else {
+        auto.disable().map_err(|e| e.to_string())?;
+    }
+    let active = auto.is_enabled().unwrap_or(enabled);
+    refresh_tray(&app, &state.inner);
+    let _ = app.emit("companion://settings-updated", ());
+    Ok(active)
+}
+
+#[tauri::command]
+fn trigger_action(app: AppHandle, state: State<'_, AppState>, action: serde_json::Value) {
+    if let Some(t) = action.get("type").and_then(|v| v.as_str()) {
+        if t == "animate" || t == "card" || t == "toggleQuickTimer" {
+            set_main_visible(&app, &state.inner, true);
+        }
+    }
+    let _ = app.emit("companion://action", action);
+}
+
+#[tauri::command]
+fn mark_seen_ids(state: State<'_, AppState>, ids: Vec<String>) {
+    if let Ok(mut inner) = state.inner.lock() {
+        let mut changed = false;
+        for id in ids {
+            if inner.settings.mark_command_seen(&id) {
+                changed = true;
+            }
+        }
+        if changed {
+            save_settings(&inner.runtime_dir, &inner.settings);
+        }
+    }
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    let runtime_dir = primary_runtime_dir();
+    ensure_runtime_dir(&runtime_dir);
+    let app_state = AppState::new(runtime_dir.clone());
+
+    tauri::Builder::default()
+        .manage(app_state)
+        .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_autostart::init(
+            MacosLauncher::LaunchAgent,
+            None,
+        ))
+        .plugin(
+            tauri_plugin_global_shortcut::Builder::new()
+                .with_handler(|app, shortcut, event| {
+                    if event.state != ShortcutState::Pressed {
+                        return;
+                    }
+                    let mods = Modifiers::CONTROL | Modifiers::ALT;
+                    if shortcut.matches(mods, Code::KeyA) {
+                        handle_menu_action(app, "open_chat");
+                    } else if shortcut.matches(mods, Code::KeyH) {
+                        handle_menu_action(app, "toggle_visibility");
+                    } else if shortcut.matches(mods, Code::KeyT) {
+                        handle_menu_action(app, "quick_timer");
+                    } else if shortcut.matches(mods, Code::KeyK) {
+                        handle_menu_action(app, "open_control");
+                    }
+                })
+                .build(),
+        )
+        .setup(move |app| {
+            let handle = app.handle().clone();
+            let state = app.state::<AppState>();
+
+            setup_tray(&handle, &state.inner)?;
+
+            let (hotkeys_on, visible) = {
+                let mut inner = state
+                    .inner
+                    .lock()
+                    .map_err(|_| tauri::Error::AssetNotFound("state lock".into()))?;
+                let pos = sync_main_window_position(&handle, &mut inner);
+                let _ = handle.emit("companion://mascot-pos", pos);
+                (inner.settings.hot_keys_enabled, inner.settings.visible)
+            };
+
+            sync_hotkeys(&handle, hotkeys_on);
+
+            if let Some(main_win) = handle.get_webview_window("main") {
+                let _ = main_win.set_ignore_cursor_events(true);
+                if visible {
+                    let _ = main_win.show();
+                } else {
+                    let _ = main_win.hide();
+                }
+            }
+
+            app.on_menu_event(|app_handle, event| {
+                handle_menu_action(app_handle, event.id().as_ref());
+            });
+
+            start_inbox_watcher(
+                handle.clone(),
+                runtime_dir.clone(),
+                state.seen_ids.clone(),
+                state.pending_commands.clone(),
+                state.frontend_ready.clone(),
+            );
+            start_cursor_tracker(handle, state.inner.clone());
+
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            get_bootstrap,
+            drain_pending_commands,
+            update_settings,
+            set_hit_rects,
+            begin_drag,
+            end_drag,
+            set_input_focusable,
+            set_mascot_visible,
+            show_context_menu,
+            open_control,
+            open_chat,
+            reveal_result_file,
+            record_card_history,
+            write_displayed_receipt,
+            sync_runtime_status,
+            set_autostart,
+            trigger_action,
+            mark_seen_ids,
+        ])
+        .run(tauri::generate_context!())
+        .expect("error while running Dots Companion");
+}

@@ -1,0 +1,136 @@
+import { invoke } from "@tauri-apps/api/core";
+import { listen, UnlistenFn } from "@tauri-apps/api/event";
+import type {
+  AppSettings,
+  BootstrapPayload,
+  CardSnapshot,
+  CursorTelemetry,
+  DisplayedReceipt,
+  HitRect,
+  IncomingInboxItem,
+  MascotLocalPos,
+  PomodoroStateSnapshot,
+} from "../types/companion";
+
+export const isTauriEnv = (): boolean =>
+  typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+
+export async function getBootstrap(): Promise<BootstrapPayload> {
+  return invoke<BootstrapPayload>("get_bootstrap");
+}
+
+export async function drainPendingCommands(): Promise<IncomingInboxItem[]> {
+  if (!isTauriEnv()) return [];
+  return invoke<IncomingInboxItem[]>("drain_pending_commands");
+}
+
+export async function updateSettings(settings: AppSettings): Promise<AppSettings> {
+  return invoke<AppSettings>("update_settings", { settings });
+}
+
+export async function setHitRects(rects: HitRect[]): Promise<void> {
+  if (!isTauriEnv()) return;
+  await invoke("set_hit_rects", { rects });
+}
+
+export async function beginDrag(): Promise<void> {
+  if (!isTauriEnv()) return;
+  await invoke("begin_drag");
+}
+
+export async function endDrag(): Promise<void> {
+  if (!isTauriEnv()) return;
+  await invoke("end_drag");
+}
+
+export async function setInputFocusable(focusable: boolean): Promise<void> {
+  if (!isTauriEnv()) return;
+  await invoke("set_input_focusable", { focusable });
+}
+
+export async function setMascotVisible(visible: boolean): Promise<void> {
+  if (!isTauriEnv()) return;
+  await invoke("set_mascot_visible", { visible });
+}
+
+export async function showContextMenu(): Promise<void> {
+  if (!isTauriEnv()) return;
+  await invoke("show_context_menu");
+}
+
+export async function openControlCenter(): Promise<void> {
+  if (!isTauriEnv()) return;
+  await invoke("open_control");
+}
+
+export async function openChat(): Promise<void> {
+  if (!isTauriEnv()) return;
+  await invoke("open_chat");
+}
+
+export async function revealResultFile(filename: string): Promise<boolean> {
+  if (!isTauriEnv()) return false;
+  return invoke<boolean>("reveal_result_file", { filename });
+}
+
+export async function recordCardHistory(snapshot: CardSnapshot): Promise<void> {
+  if (!isTauriEnv()) return;
+  await invoke("record_card_history", { snapshot });
+}
+
+export async function writeDisplayedReceipt(receipt: DisplayedReceipt): Promise<void> {
+  if (!isTauriEnv()) return;
+  await invoke("write_displayed_receipt", { receipt });
+}
+
+export async function syncRuntimeStatus(payload: {
+  pomodoroSnapshot: PomodoroStateSnapshot;
+  pomodoroShortLabel: string;
+  pomodoroFormatted: string;
+  quickTimerActive: boolean;
+  quickTimerFormatted: string;
+  isWorking: boolean;
+  workingStatus: string | null;
+}): Promise<void> {
+  if (!isTauriEnv()) return;
+  await invoke("sync_runtime_status", payload);
+}
+
+export async function setAutostart(enabled: boolean): Promise<boolean> {
+  if (!isTauriEnv()) return enabled;
+  return invoke<boolean>("set_autostart", { enabled });
+}
+
+export async function triggerAction(action: Record<string, unknown>): Promise<void> {
+  if (!isTauriEnv()) return;
+  await invoke("trigger_action", { action });
+}
+
+export async function markSeenIds(ids: string[]): Promise<void> {
+  if (!isTauriEnv() || ids.length === 0) return;
+  await invoke("mark_seen_ids", { ids });
+}
+
+export function listenInboxCommands(
+  handler: (items: IncomingInboxItem[]) => void
+): Promise<UnlistenFn> {
+  return listen<IncomingInboxItem[]>("companion://inbox-commands", (e) => handler(e.payload));
+}
+
+export function listenMascotPos(handler: (pos: MascotLocalPos) => void): Promise<UnlistenFn> {
+  return listen<MascotLocalPos>("companion://mascot-pos", (e) => handler(e.payload));
+}
+
+export function listenCursor(handler: (c: CursorTelemetry) => void): Promise<UnlistenFn> {
+  return listen<CursorTelemetry>("companion://cursor", (e) => handler(e.payload));
+}
+
+export function listenAction(
+  handler: (action: Record<string, unknown>) => void
+): Promise<UnlistenFn> {
+  return listen<Record<string, unknown>>("companion://action", (e) => handler(e.payload));
+}
+
+export function listenSettingsUpdated(handler: () => void): Promise<UnlistenFn> {
+  return listen("companion://settings-updated", () => handler());
+}

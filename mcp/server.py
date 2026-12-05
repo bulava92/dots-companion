@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
-"""Standalone zero-dependency MCP server for Dots Companion (macOS).
+r"""Standalone zero-dependency MCP server for Dots Companion (macOS & Windows).
 
 Supports:
   - stdio transport (default) for Claude Desktop, Cursor, Windsurf, Codex CLI, Claude Code, Antigravity
   - Streamable HTTP transport (`--http 127.0.0.1:8765`, optional `--token`) for remote MCP clients
 
-Commands are written atomically (mode 0600, <= 4096 bytes) to:
-  ~/.config/dots-companion/companion-inbox.json (or $DOTS_COMPANION_RUNTIME_DIR)
+Commands are written atomically (mode 0600 on POSIX, <= 4096 bytes) to:
+  - macOS/Linux: ~/.config/dots-companion/companion-inbox.json
+  - Windows:     %APPDATA%\dots-companion\companion-inbox.json
+  (or $DOTS_COMPANION_RUNTIME_DIR)
 """
 
 from __future__ import annotations
@@ -28,7 +30,16 @@ SERVER_NAME = "dots-companion"
 SERVER_VERSION = "0.5.6"
 SUPPORTED_PROTOCOLS = ("2025-03-26", "2024-11-05")
 
-DEFAULT_RUNTIME_DIR = Path.home() / ".config" / "dots-companion"
+def default_runtime_dir() -> Path:
+    if os.name == "nt":
+        appdata = os.environ.get("APPDATA", "").strip()
+        if appdata:
+            return Path(appdata) / "dots-companion"
+        return Path.home() / "AppData" / "Roaming" / "dots-companion"
+    return Path.home() / ".config" / "dots-companion"
+
+
+DEFAULT_RUNTIME_DIR = default_runtime_dir()
 LEGACY_GATEWAY_DIR = Path.home() / "Developer" / "AlyaGateway" / ".runtime"
 
 OPS = {
@@ -76,17 +87,17 @@ def _valid_int(v: object, lo: int, hi: int) -> bool:
 
 def tool_schemas() -> list[dict]:
     descriptions = {
-        "card": "Show a short plain-text notification card on the user's Mac. For a result card, use style=result. Optional filename is a single existing file name in Downloads (clicking reveals it in Finder).",
+        "card": "Show a short plain-text notification card on the user's desktop. For a result card, use style=result. Optional filename is a single existing file name in Downloads (clicking reveals it in Finder / File Explorer).",
         "wink": "Animate a wink on the desktop companion.",
-        "confetti": "Play a short confetti burst on the user's Mac.",
+        "confetti": "Play a short confetti burst on the user's desktop.",
         "show": "Show the desktop companion figurine on screen.",
         "hide": "Hide the desktop companion figurine.",
         "animation": "Play a named companion animation: inspect, typing, painting, thinking, wave, nod, hop, bow, double_blink, tilt, eye_smile, pirouette, backflip, skillet, comet, doze, heart, music, or coffee.",
-        "speak": "Speak a short phrase aloud via the companion's configured TTS voice (OpenAI, Gemini, or macOS). Plays only when Voice TTS is enabled in Control Center and respects calls/DND.",
+        "speak": "Speak a short phrase aloud via the companion's configured TTS voice. Plays only when Voice TTS is enabled in Control Center and respects calls/DND.",
         "pomodoro": "Control the companion's Pomodoro timer (start, stop, pause, resume, skip phase, or update work/break durations and period count).",
-        "timer": "Start, pause, resume, or stop a quick countdown timer HUD on the user's Mac.",
+        "timer": "Start, pause, resume, or stop a quick countdown timer HUD on the user's desktop.",
         "dnd": "Enable or disable the companion's Do Not Disturb mode (optionally for N minutes; omit minutes for until-cancelled).",
-        "magsafe": "Set the MacBook MagSafe 3 LED mode (system, off, green, orange, flash, blink-slow, blink-fast, blink-off), optionally as a temporary override for N minutes.",
+        "magsafe": "Set the MacBook MagSafe 3 LED mode (macOS only; system, off, green, orange, flash, blink-slow, blink-fast, blink-off), optionally as a temporary override for N minutes.",
     }
     tools: list[dict] = []
     for name, kind in OPS.items():
@@ -340,7 +351,8 @@ def validate_command(name: str, args: dict | None) -> dict:
 
 def ensure_runtime_dir(path: Path) -> Path:
     path.mkdir(parents=True, exist_ok=True)
-    os.chmod(path, 0o700)
+    if os.name != "nt":
+        os.chmod(path, 0o700)
     return path
 
 
@@ -367,18 +379,28 @@ class CompanionMailbox:
             fresh = {"expiresAt": now + 15, **cmd}
             try:
                 info = self.home.lstat()
-                if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or (info.st_mode & 0o077):
+                if not stat.S_ISDIR(info.st_mode):
+                    raise OSError("runtime path must be a directory")
+                if os.name != "nt" and (info.st_uid != os.getuid() or (info.st_mode & 0o077)):
                     raise OSError("runtime dir must be 0700 owned by current user")
                 fd, tmp = tempfile.mkstemp(prefix=".companion-", dir=self.home)
                 try:
-                    os.fchmod(fd, 0o600)
+                    if os.name != "nt":
+                        os.fchmod(fd, 0o600)
                     with os.fdopen(fd, "w", encoding="utf-8") as w:
                         json.dump({"commands": self._recent + [fresh]}, w, ensure_ascii=False, separators=(",", ":"))
                         w.flush()
                         if w.tell() > 4096:
                             raise OSError("inbox payload exceeds 4096 bytes")
                         os.fsync(w.fileno())
-                    os.replace(tmp, self.path)
+                    for attempt in range(4):
+                        try:
+                            os.replace(tmp, self.path)
+                            break
+                        except PermissionError:
+                            if os.name != "nt" or attempt == 3:
+                                raise
+                            time.sleep(0.015)
                 finally:
                     if os.path.lexists(tmp):
                         os.unlink(tmp)
@@ -496,6 +518,10 @@ class MCPDispatcher:
 
 
 def run_stdio(dispatcher: MCPDispatcher) -> None:
+    if hasattr(sys.stdin, "reconfigure"):
+        sys.stdin.reconfigure(encoding="utf-8")
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8", newline="\n")
     for line in sys.stdin:
         line = line.strip()
         if not line:
@@ -591,8 +617,8 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="Standalone MCP server for Dots Companion")
     parser.add_argument(
         "--runtime-dir",
-        default=os.environ.get("DOTS_COMPANION_RUNTIME_DIR", str(DEFAULT_RUNTIME_DIR)),
-        help="Directory for companion-inbox.json (default: ~/.config/dots-companion)",
+        default=os.environ.get("DOTS_COMPANION_RUNTIME_DIR") or str(DEFAULT_RUNTIME_DIR),
+        help="Directory for companion-inbox.json (default: ~/.config/dots-companion or %%APPDATA%%\\dots-companion on Windows)",
     )
     parser.add_argument(
         "--http",

@@ -1,0 +1,323 @@
+import React, { useEffect, useState } from "react";
+import { CARD_STYLE_META, EYE_COLORS, type BotEyeColor, type CardStyle } from "../types/companion";
+import { formatRelativeTimeRu } from "../lib/timers";
+
+export interface ActiveCard {
+  id: string;
+  text: string;
+  style: CardStyle;
+  filename: string | null;
+  postedAtMs: number;
+  lifetimeMs: number | null;
+  speakOverride?: boolean | null;
+}
+
+interface NotificationCardProps {
+  card: ActiveCard;
+  companionName: string;
+  eyeColor: BotEyeColor;
+  width: number;
+  tailX: number;
+  tailPointsDown: boolean;
+  isSpeakingThis: boolean;
+  canSpeak: boolean;
+  onSpeak: () => void;
+  onCopy: () => void;
+  onDismiss: () => void;
+  onResultAction: () => void;
+  cardRef: React.RefObject<HTMLDivElement>;
+}
+
+const TAIL_H = 8;
+
+function bubblePath(w: number, h: number, tailX: number, pointsDown: boolean): string {
+  const bh = Math.max(36, h - TAIL_H);
+  const r = 16;
+  const x = Math.min(Math.max(tailX, 24), Math.max(24, w - 24));
+  const pt = (xx: number, yy: number) => `${xx.toFixed(1)},${(pointsDown ? yy : h - yy).toFixed(1)}`;
+  return [
+    `M ${pt(r, 0)}`,
+    `L ${pt(w - r, 0)}`,
+    `Q ${pt(w, 0)} ${pt(w, r)}`,
+    `L ${pt(w, bh - r)}`,
+    `Q ${pt(w, bh)} ${pt(w - r, bh)}`,
+    `L ${pt(x + 9, bh)}`,
+    `C ${pt(x + 5, bh)} ${pt(x + 4, bh + TAIL_H - 1)} ${pt(x + 2, bh + TAIL_H - 1)}`,
+    `Q ${pt(x, bh + TAIL_H + 1)} ${pt(x - 2, bh + TAIL_H - 1)}`,
+    `C ${pt(x - 4, bh + TAIL_H - 1)} ${pt(x - 4, bh)} ${pt(x - 8, bh)}`,
+    `L ${pt(r, bh)}`,
+    `Q ${pt(0, bh)} ${pt(0, bh - r)}`,
+    `L ${pt(0, r)}`,
+    `Q ${pt(0, 0)} ${pt(r, 0)}`,
+    "Z",
+  ].join(" ");
+}
+
+function StyleIcon({ style, color }: { style: CardStyle; color: string }) {
+  const props = {
+    width: 11,
+    height: 11,
+    viewBox: "0 0 16 16",
+    fill: "none",
+    stroke: color,
+    strokeWidth: 1.8,
+    strokeLinecap: "round" as const,
+    strokeLinejoin: "round" as const,
+  };
+  switch (style) {
+    case "praise":
+      return (
+        <svg {...props}>
+          <path d="M8 1.8l1.6 3.8 3.8 1.6-3.8 1.6L8 12.6 6.4 8.8 2.6 7.2l3.8-1.6z" fill={color} stroke="none" />
+        </svg>
+      );
+    case "reminder":
+      return (
+        <svg {...props}>
+          <circle cx="8" cy="8" r="5.5" />
+          <path d="M8 4.8v3.5l2.2 1.4" />
+        </svg>
+      );
+    case "important":
+      return (
+        <svg {...props}>
+          <circle cx="8" cy="8" r="5.5" />
+          <path d="M8 5.2v3.3" />
+          <circle cx="8" cy="11.1" r="0.8" fill={color} stroke="none" />
+        </svg>
+      );
+    case "result":
+      return (
+        <svg {...props}>
+          <circle cx="8" cy="8" r="6" fill={color} stroke="none" />
+          <path d="M5.2 8.1l1.9 1.9 3.7-3.9" stroke="#0c0d12" strokeWidth="1.9" />
+        </svg>
+      );
+    default:
+      return (
+        <svg {...props}>
+          <path d="M2.8 4.2A1.8 1.8 0 0 1 4.6 2.4h6.8a1.8 1.8 0 0 1 1.8 1.8v5.1a1.8 1.8 0 0 1-1.8 1.8H6.5L3.6 13.5V11H4.6a1.8 1.8 0 0 1-1.8-1.7z" />
+        </svg>
+      );
+  }
+}
+
+export const NotificationCard: React.FC<NotificationCardProps> = ({
+  card,
+  companionName,
+  eyeColor,
+  width,
+  tailX,
+  tailPointsDown,
+  isSpeakingThis,
+  canSpeak,
+  onSpeak,
+  onCopy,
+  onDismiss,
+  onResultAction,
+  cardRef,
+}) => {
+  const [hovering, setHovering] = useState(false);
+  const [copied, setCopied] = useState(false);
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  const [drained, setDrained] = useState(false);
+  const [boxH, setBoxH] = useState(110);
+
+  const eyeAccent = (EYE_COLORS.find((e) => e.id === eyeColor) ?? EYE_COLORS[0]).accent;
+  const accent =
+    card.style === "note" || card.style === "result"
+      ? eyeAccent
+      : CARD_STYLE_META[card.style].accent;
+  const headerTitle =
+    card.style === "note"
+      ? companionName.toUpperCase()
+      : CARD_STYLE_META[card.style].label;
+  const emphasized = card.style === "important";
+
+  useEffect(() => {
+    setNowMs(Date.now());
+    setDrained(false);
+    const id = setInterval(() => setNowMs(Date.now()), 15000);
+    const raf = requestAnimationFrame(() => setDrained(true));
+    return () => {
+      clearInterval(id);
+      cancelAnimationFrame(raf);
+    };
+  }, [card.id]);
+
+  useEffect(() => {
+    const el = cardRef.current;
+    if (!el) return;
+    const update = () => setBoxH(Math.max(60, el.offsetHeight));
+    update();
+    const ro = new ResizeObserver(update);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [card.id, card.text, card.filename, cardRef]);
+
+  const lines = card.text.split("\n");
+  const primaryLine = lines[0] ?? card.text;
+  const secondaryLine = lines.length > 1 ? lines.slice(1).join("\n") : null;
+  const showActions = hovering || copied || isSpeakingThis;
+  const svgPath = bubblePath(width, boxH, tailX, tailPointsDown);
+
+  return (
+    <div
+      ref={cardRef}
+      className={`visor-card ${emphasized ? "is-important" : ""}`}
+      style={{
+        width,
+        paddingTop: tailPointsDown ? 12 : 12 + TAIL_H,
+        paddingBottom: (card.lifetimeMs ? 16 : 12) + (tailPointsDown ? TAIL_H : 0),
+        paddingLeft: 15,
+        paddingRight: 15,
+        transformOrigin: `${tailX}px ${tailPointsDown ? "100%" : "0%"}`,
+        ["--card-accent" as string]: accent,
+      }}
+      onMouseEnter={() => setHovering(true)}
+      onMouseLeave={() => setHovering(false)}
+      onClick={(e) => {
+        if ((e.target as HTMLElement).closest("button")) return;
+        onDismiss();
+      }}
+    >
+      {/* Speech Bubble SVG Glass Shape */}
+      <svg
+        className="visor-card-bg"
+        width={width}
+        height={boxH}
+        viewBox={`0 0 ${width} ${boxH}`}
+        aria-hidden
+      >
+        <defs>
+          <linearGradient id={`bg-${card.id}`} x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor="rgba(26, 28, 36, 0.94)" />
+            <stop offset="100%" stopColor="rgba(8, 9, 13, 0.97)" />
+          </linearGradient>
+          <radialGradient id={`rad-${card.id}`} cx="0.12" cy="0.08" r="0.85">
+            <stop offset="0%" stopColor={accent} stopOpacity={emphasized ? 0.26 : 0.14} />
+            <stop offset="100%" stopColor={accent} stopOpacity={0} />
+          </radialGradient>
+          <linearGradient id={`stroke-${card.id}`} x1="0" y1="0" x2="1" y2="1">
+            <stop
+              offset="0%"
+              stopColor={emphasized ? accent : "rgba(255,255,255,0.34)"}
+              stopOpacity={emphasized ? 0.85 : 1}
+            />
+            <stop offset="55%" stopColor={accent} stopOpacity={emphasized ? 0.4 : 0.25} />
+            <stop offset="100%" stopColor="rgba(255,255,255,0.1)" />
+          </linearGradient>
+        </defs>
+        <path d={svgPath} fill={`url(#bg-${card.id})`} />
+        <path d={svgPath} fill={`url(#rad-${card.id})`} />
+        <path
+          d={svgPath}
+          fill="none"
+          stroke={`url(#stroke-${card.id})`}
+          strokeWidth={emphasized ? 1.25 : 0.9}
+        />
+      </svg>
+
+      {/* Header Row */}
+      <div className="visor-card-header">
+        <div className="visor-card-title-group">
+          <span
+            className="visor-card-icon-badge"
+            style={{
+              backgroundColor: `${accent}29`,
+              boxShadow: `0 0 8px ${accent}66`,
+            }}
+          >
+            <StyleIcon style={card.style} color={accent} />
+          </span>
+          <span className="visor-card-title">{headerTitle}</span>
+        </div>
+
+        <div className="visor-card-right">
+          <span className={`visor-card-stamp ${showActions ? "is-hidden" : ""}`}>
+            {formatRelativeTimeRu(card.postedAtMs, nowMs)}
+          </span>
+          <div className={`visor-card-actions ${showActions ? "is-visible" : ""}`}>
+            {canSpeak && (
+              <button
+                type="button"
+                className={`hud-circle-btn ${isSpeakingThis ? "is-active" : ""}`}
+                title={isSpeakingThis ? "Остановить озвучку" : "Озвучить"}
+                onClick={onSpeak}
+              >
+                {isSpeakingThis ? "■" : "🔊"}
+              </button>
+            )}
+            <button
+              type="button"
+              className={`hud-circle-btn ${copied ? "is-active" : ""}`}
+              title="Копировать"
+              onClick={() => {
+                onCopy();
+                setCopied(true);
+                setTimeout(() => setCopied(false), 1100);
+              }}
+            >
+              {copied ? "✓" : "⧉"}
+            </button>
+            <button
+              type="button"
+              className="hud-circle-btn"
+              title="Закрыть"
+              onClick={onDismiss}
+            >
+              ✕
+            </button>
+          </div>
+        </div>
+      </div>
+
+      {/* Body */}
+      {card.style === "result" ? (
+        <div className="visor-card-body">
+          <div className="visor-card-primary">{primaryLine}</div>
+          {secondaryLine && <div className="visor-card-secondary">{secondaryLine}</div>}
+          {card.filename && (
+            <div className="visor-card-file-row" title={card.filename}>
+              <span className="visor-card-file-icon">
+                {card.filename.toLowerCase().endsWith(".zip") ? "🗜" : "📄"}
+              </span>
+              <span className="visor-card-file-name">{card.filename}</span>
+            </div>
+          )}
+          <button
+            type="button"
+            className="visor-result-btn"
+            style={{ ["--btn-accent" as string]: accent }}
+            onClick={onResultAction}
+          >
+            <span>{card.filename ? "📁" : "💬"}</span>
+            <span>{card.filename ? "Показать в Explorer" : "Открыть чат"}</span>
+          </button>
+        </div>
+      ) : (
+        <div className="visor-card-body">
+          <div className="visor-card-primary">{card.text}</div>
+        </div>
+      )}
+
+      {/* Draining Progress Bar */}
+      {card.lifetimeMs !== null && (
+        <div
+          className="visor-card-drain-track"
+          style={{ bottom: tailPointsDown ? 7 + TAIL_H : 7 }}
+        >
+          <div
+            className="visor-card-drain-fill"
+            style={{
+              backgroundColor: accent,
+              boxShadow: `0 0 6px ${accent}`,
+              width: drained ? "0%" : "100%",
+              transitionDuration: `${card.lifetimeMs}ms`,
+            }}
+          />
+        </div>
+      )}
+    </div>
+  );
+};
