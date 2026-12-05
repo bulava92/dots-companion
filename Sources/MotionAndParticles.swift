@@ -594,11 +594,23 @@ struct Bubble: View {
                 }
                 .padding(.horizontal,10)
                 .frame(width:min(resultButtonWidth,max(0,width-2*resultInset)),height:resultButtonHeight)
-                .foregroundStyle(ink)
-                .background(RoundedRectangle(cornerRadius:8).fill(
-                    Color.white.opacity(motion.pressing ? 0.13 : motion.hovering ? 0.12 : 0.05)))
-                .overlay(RoundedRectangle(cornerRadius:8).strokeBorder(
-                    Color.white.opacity(motion.hovering ? 0.31 : 0.18),lineWidth:0.8))
+                .foregroundStyle(motion.hovering || motion.pressing ? Color.white : ink)
+                .background {
+                    let btnShape = RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    let accent = eyeColor.swiftUIColor
+                    btnShape
+                        .fill(Color.white.opacity(motion.pressing ? 0.22 : motion.hovering ? 0.16 : 0.06))
+                        .overlay(btnShape.fill(accent.opacity(motion.pressing ? 0.24 : motion.hovering ? 0.16 : 0)))
+                }
+                .overlay(
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .strokeBorder(
+                            (motion.hovering || motion.pressing ? eyeColor.swiftUIColor : Color.white)
+                                .opacity(motion.pressing ? 0.78 : motion.hovering ? 0.62 : 0.18),
+                            lineWidth: motion.hovering || motion.pressing ? 1.0 : 0.8
+                        )
+                )
+                .shadow(color: eyeColor.swiftUIColor.opacity(motion.hovering || motion.pressing ? 0.38 : 0), radius: 5)
                 .accessibilityElement(children:.combine)
                 .accessibilityAddTraits(.isButton)
                 Spacer(minLength:0)
