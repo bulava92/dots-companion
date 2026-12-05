@@ -313,14 +313,14 @@ struct ControlCenterRootView: View {
         HStack(spacing: 0) {
             sidebar
             Rectangle()
-                .fill(Color.primary.opacity(0.08))
+                .fill(Color.primary.opacity(0.09))
                 .frame(width: 1)
             detailPane
         }
         .ignoresSafeArea(.container, edges: .top)
         .environment(\.controlAccent, model.eyeColor.swiftUIColor)
         .tint(model.eyeColor.swiftUIColor)
-        .frame(minWidth: 720, minHeight: 520)
+        .frame(minWidth: 740, minHeight: 540)
         .sheet(isPresented: Binding(
             get: { model.utilities.diagnosticsText != nil },
             set: { if !$0 { model.utilities.diagnosticsText = nil } }
@@ -332,62 +332,115 @@ struct ControlCenterRootView: View {
         }
     }
 
+    private struct SidebarSection: Identifiable {
+        let id: String
+        let title: String
+        let tabs: [ControlCenterTab]
+    }
+
+    private var sidebarSections: [SidebarSection] {
+        var sections: [SidebarSection] = [
+            SidebarSection(id: "pet", title: "Питомец", tabs: [.overview, .appearance, .behavior]),
+            SidebarSection(id: "tools", title: "Инструменты", tabs: [.voice, .pomodoro, .petLink])
+        ]
+        let macTabs = model.visibleTabs.filter { $0 == .lidAwake || $0 == .magSafe }
+        if !macTabs.isEmpty {
+            sections.append(SidebarSection(id: "mac", title: "Система Mac", tabs: macTabs))
+        }
+        return sections
+    }
+
     private var sidebar: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            // Compact header seated neatly right under macOS traffic lights
+        VStack(alignment: .leading, spacing: 0) {
+            // Compact brand card neatly below macOS traffic lights
             HStack(spacing: 10) {
                 BotBodyFace(
-                    size: 36,
+                    size: 38,
                     mood: .neutral(blink: 0, lookX: 0.12, lookY: 0, sly: 0.25),
                     skin: model.skin,
                     eyeColor: model.eyeColor,
                     yaw: 12,
                     pitch: -4
                 )
-                .frame(width: 36, height: 36)
+                .frame(width: 38, height: 38)
                 .background(
                     Circle()
-                        .fill(model.eyeColor.swiftUIColor.opacity(0.14))
-                        .blur(radius: 6)
+                        .fill(model.eyeColor.swiftUIColor.opacity(0.18))
+                        .blur(radius: 8)
                 )
 
-                VStack(alignment: .leading, spacing: 1) {
+                VStack(alignment: .leading, spacing: 2) {
                     Text(model.companionName)
                         .font(.system(size: 13.5, weight: .semibold))
                         .lineLimit(1)
-                    Text("Companion v\(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.4.9")")
-                        .font(.system(size: 10.5, design: .monospaced))
-                        .foregroundStyle(.secondary)
+                    HStack(spacing: 5) {
+                        Circle()
+                            .fill(model.companion.isWorking ? Color.orange : (model.companion.active ? Color.green : Color.secondary))
+                            .frame(width: 6, height: 6)
+                        Text(model.companion.isWorking ? "В работе" : (model.companion.active ? "На экране" : "Скрыт"))
+                            .font(.system(size: 10.5, weight: .medium))
+                            .foregroundStyle(.secondary)
+                    }
                 }
+                Spacer(minLength: 0)
             }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 9)
+            .background(
+                RoundedRectangle(cornerRadius: 11, style: .continuous)
+                    .fill(Color.primary.opacity(0.045))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 11, style: .continuous)
+                    .strokeBorder(Color.primary.opacity(0.07), lineWidth: 1)
+            )
             .padding(.top, 40)
-            .padding(.horizontal, 14)
-            .padding(.bottom, 14)
+            .padding(.horizontal, 12)
+            .padding(.bottom, 12)
 
-            ForEach(model.visibleTabs) { tab in
-                SidebarRow(
-                    tab: tab,
-                    selected: model.selectedTab == tab,
-                    accent: model.eyeColor.swiftUIColor,
-                    badgeColor: badgeColor(for: tab),
-                    subtitle: badgeSubtitle(for: tab)
-                ) {
-                    withAnimation(.easeOut(duration: 0.16)) {
-                        model.selectedTab = tab
-                    }
-                    DispatchQueue.main.async {
-                        NSApp.keyWindow?.makeFirstResponder(nil)
-                    }
-                    model.syncFromDelegate()
-                    if (tab == .lidAwake && model.lidAwakeModuleEnabled) || (tab == .magSafe && model.magSafeModuleEnabled) || (tab == .overview && model.utilities.anyModuleEnabled) {
-                        model.utilities.refreshAll()
+            ScrollView(.vertical, showsIndicators: false) {
+                VStack(alignment: .leading, spacing: 14) {
+                    ForEach(sidebarSections) { section in
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(section.title.uppercased())
+                                .font(.system(size: 9.5, weight: .semibold))
+                                .tracking(0.8)
+                                .foregroundStyle(.secondary.opacity(0.72))
+                                .padding(.horizontal, 18)
+                                .padding(.bottom, 2)
+
+                            ForEach(section.tabs) { tab in
+                                SidebarRow(
+                                    tab: tab,
+                                    selected: model.selectedTab == tab,
+                                    accent: model.eyeColor.swiftUIColor,
+                                    badgeColor: badgeColor(for: tab),
+                                    subtitle: badgeSubtitle(for: tab)
+                                ) {
+                                    withAnimation(.easeOut(duration: 0.16)) {
+                                        model.selectedTab = tab
+                                    }
+                                    DispatchQueue.main.async {
+                                        NSApp.keyWindow?.makeFirstResponder(nil)
+                                    }
+                                    model.syncFromDelegate()
+                                    if (tab == .lidAwake && model.lidAwakeModuleEnabled) || (tab == .magSafe && model.magSafeModuleEnabled) || (tab == .overview && model.utilities.anyModuleEnabled) {
+                                        model.utilities.refreshAll()
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
+                .padding(.vertical, 4)
             }
 
-            Spacer()
+            Divider()
+                .opacity(0.35)
+                .padding(.horizontal, 14)
+                .padding(.top, 8)
 
-            VStack(spacing: 7) {
+            VStack(spacing: 8) {
                 if model.dotsEnabled {
                     Button {
                         model.openChat()
@@ -395,16 +448,17 @@ struct ControlCenterRootView: View {
                         HStack(spacing: 6) {
                             Image(systemName: "bubble.left.and.bubble.right.fill")
                                 .font(.system(size: 11.5, weight: .semibold))
-                            Text("Открыть чат")
+                            Text("Открыть чат с Dots")
                                 .font(.system(size: 12.5, weight: .semibold))
                         }
                         .frame(maxWidth: .infinity)
-                        .padding(.vertical, 8)
+                        .padding(.vertical, 8.5)
                         .background(
-                            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                            RoundedRectangle(cornerRadius: 9.5, style: .continuous)
                                 .fill(model.eyeColor.swiftUIColor.gradient)
                         )
-                        .foregroundStyle(.black.opacity(0.85))
+                        .foregroundStyle(.black.opacity(0.88))
+                        .shadow(color: model.eyeColor.swiftUIColor.opacity(0.24), radius: 6, y: 2)
                     }
                     .buttonStyle(.plain)
                     .focusEffectDisabled()
@@ -418,65 +472,95 @@ struct ControlCenterRootView: View {
                             .font(.system(size: 11.5, weight: .medium))
                         Text(model.companion.active ? "Спрятать \(model.companionName)" : "Показать \(model.companionName)")
                             .font(.system(size: 12, weight: .medium))
+                            .lineLimit(1)
                     }
                     .frame(maxWidth: .infinity)
-                    .padding(.vertical, 7)
+                    .padding(.vertical, 7.5)
                     .background(
-                        RoundedRectangle(cornerRadius: 9, style: .continuous)
-                            .fill(Color.primary.opacity(0.07))
+                        RoundedRectangle(cornerRadius: 9.5, style: .continuous)
+                            .fill(Color.primary.opacity(0.065))
                     )
                     .overlay(
-                        RoundedRectangle(cornerRadius: 9, style: .continuous)
-                            .strokeBorder(Color.primary.opacity(0.08), lineWidth: 1)
+                        RoundedRectangle(cornerRadius: 9.5, style: .continuous)
+                            .strokeBorder(Color.primary.opacity(0.09), lineWidth: 1)
                     )
                     .foregroundStyle(.primary)
                 }
                 .buttonStyle(.plain)
                 .focusEffectDisabled()
             }
-            .padding(14)
+            .padding(.horizontal, 14)
+            .padding(.top, 10)
+            .padding(.bottom, 18)
         }
-        .frame(width: 214)
+        .frame(width: 228)
         .background(SidebarVisualEffect())
+    }
+
+    private var detailTopBar: some View {
+        HStack(spacing: 8) {
+            Image(systemName: model.selectedTab.symbol)
+                .font(.system(size: 11.5, weight: .semibold))
+                .foregroundStyle(model.eyeColor.swiftUIColor)
+            Text(model.selectedTab.title)
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(.secondary)
+            Spacer()
+            Text("v\(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.4.9")")
+                .font(.system(size: 10.5, design: .monospaced))
+                .foregroundStyle(.tertiary)
+        }
+        .padding(.horizontal, 24)
+        .frame(height: 36)
+        .background(Color(nsColor: .windowBackgroundColor).opacity(0.92))
+        .overlay(alignment: .bottom) {
+            Rectangle()
+                .fill(Color.primary.opacity(0.06))
+                .frame(height: 1)
+        }
     }
 
     private var detailPane: some View {
         ZStack(alignment: .topTrailing) {
             Color(nsColor: .windowBackgroundColor)
 
-            // Subtle ambient LED glow matching Alya's eye color
+            // Subtle ambient LED glow matching pet's eye color
             RadialGradient(
-                colors: [model.eyeColor.swiftUIColor.opacity(0.11), .clear],
+                colors: [model.eyeColor.swiftUIColor.opacity(0.10), .clear],
                 center: .topTrailing,
                 startRadius: 20,
-                endRadius: 380
+                endRadius: 400
             )
             .allowsHitTesting(false)
 
-            ScrollView {
-                VStack(alignment: .leading, spacing: 14) {
-                    switch model.selectedTab {
-                    case .overview:
-                        OverviewTabView(model: model)
-                    case .appearance:
-                        AppearanceTabView(model: model)
-                    case .behavior:
-                        BehaviorTabView(model: model)
-                    case .voice:
-                        VoiceAndSoundTabView(model: model)
-                    case .pomodoro:
-                        PomodoroTabView(model: model)
-                    case .petLink:
-                        PetLinkTabView(model: model)
-                    case .lidAwake:
-                        LidAwakeTabView(model: model)
-                    case .magSafe:
-                        MagSafeTabView(model: model)
+            VStack(spacing: 0) {
+                detailTopBar
+
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 16) {
+                        switch model.selectedTab {
+                        case .overview:
+                            OverviewTabView(model: model)
+                        case .appearance:
+                            AppearanceTabView(model: model)
+                        case .behavior:
+                            BehaviorTabView(model: model)
+                        case .voice:
+                            VoiceAndSoundTabView(model: model)
+                        case .pomodoro:
+                            PomodoroTabView(model: model)
+                        case .petLink:
+                            PetLinkTabView(model: model)
+                        case .lidAwake:
+                            LidAwakeTabView(model: model)
+                        case .magSafe:
+                            MagSafeTabView(model: model)
+                        }
                     }
+                    .padding(.horizontal, 24)
+                    .padding(.top, 18)
+                    .padding(.bottom, 26)
                 }
-                .padding(.horizontal, 24)
-                .padding(.top, 26)
-                .padding(.bottom, 24)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -538,26 +622,31 @@ private struct SidebarRow: View {
     let badgeColor: Color?
     let subtitle: String?
     let action: () -> Void
+    @State private var hovered = false
 
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 10) {
+            HStack(spacing: 9) {
+                Capsule()
+                    .fill(selected ? accent : Color.clear)
+                    .frame(width: 3, height: 18)
+
                 ZStack {
                     RoundedRectangle(cornerRadius: 7, style: .continuous)
-                        .fill(selected ? accent.opacity(0.22) : Color.primary.opacity(0.06))
+                        .fill(selected ? accent.opacity(0.20) : (hovered ? Color.primary.opacity(0.08) : Color.primary.opacity(0.045)))
                         .frame(width: 26, height: 26)
                     Image(systemName: tab.symbol)
-                        .font(.system(size: 12.5, weight: .semibold))
-                        .foregroundStyle(selected ? accent : .secondary)
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(selected ? accent : (hovered ? .primary : .secondary))
                 }
 
                 VStack(alignment: .leading, spacing: 1) {
                     Text(tab.title)
                         .font(.system(size: 12.5, weight: selected ? .semibold : .medium))
-                        .foregroundStyle(.primary)
+                        .foregroundStyle(selected ? Color.primary : Color.primary.opacity(0.88))
                     if let subtitle, !subtitle.isEmpty {
                         Text(subtitle)
-                            .font(.system(size: 10.5))
+                            .font(.system(size: 10))
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
                     }
@@ -566,24 +655,26 @@ private struct SidebarRow: View {
                 if let badgeColor {
                     Circle()
                         .fill(badgeColor)
-                        .frame(width: 6.5, height: 6.5)
-                        .shadow(color: badgeColor.opacity(0.6), radius: 3)
+                        .frame(width: 6, height: 6)
+                        .shadow(color: badgeColor.opacity(0.55), radius: 3)
                 }
             }
-            .padding(.horizontal, 9)
+            .padding(.leading, 5)
+            .padding(.trailing, 10)
             .padding(.vertical, 6)
             .background(
                 RoundedRectangle(cornerRadius: 9, style: .continuous)
-                    .fill(selected ? Color.primary.opacity(0.09) : Color.clear)
+                    .fill(selected ? accent.opacity(0.11) : (hovered ? Color.primary.opacity(0.05) : Color.clear))
             )
             .overlay(
                 RoundedRectangle(cornerRadius: 9, style: .continuous)
-                    .strokeBorder(selected ? Color.primary.opacity(0.10) : Color.clear, lineWidth: 1)
+                    .strokeBorder(selected ? accent.opacity(0.26) : Color.clear, lineWidth: 1)
             )
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .focusEffectDisabled()
+        .onHover { hovered = $0 }
         .padding(.horizontal, 10)
     }
 }
@@ -597,9 +688,9 @@ struct PageHeader: View {
 
     var body: some View {
         HStack(alignment: .center, spacing: 12) {
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: 3) {
                 Text(title)
-                    .font(.system(size: 20, weight: .bold))
+                    .font(.system(size: 21, weight: .bold))
                 Text(subtitle)
                     .font(.system(size: 12))
                     .foregroundStyle(.secondary)
@@ -618,11 +709,11 @@ struct SectionCard<Content: View>: View {
     @ViewBuilder let content: () -> Content
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 11) {
+        VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .firstTextBaseline) {
-                VStack(alignment: .leading, spacing: 1) {
+                VStack(alignment: .leading, spacing: 2) {
                     Text(title)
-                        .font(.system(size: 13, weight: .semibold))
+                        .font(.system(size: 13.5, weight: .semibold))
                     if let subtitle {
                         Text(subtitle)
                             .font(.system(size: 11))
@@ -634,16 +725,16 @@ struct SectionCard<Content: View>: View {
             }
             content()
         }
-        .padding(14)
+        .padding(16)
         .background(
-            RoundedRectangle(cornerRadius: 13, style: .continuous)
-                .fill(Color(nsColor: .controlBackgroundColor).opacity(0.72))
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .fill(Color(nsColor: .controlBackgroundColor).opacity(0.76))
         )
         .overlay(
-            RoundedRectangle(cornerRadius: 13, style: .continuous)
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
                 .strokeBorder(
                     LinearGradient(
-                        colors: [Color.white.opacity(0.13), Color.primary.opacity(0.06)],
+                        colors: [Color.white.opacity(0.13), Color.primary.opacity(0.055)],
                         startPoint: .top,
                         endPoint: .bottom
                     ),
@@ -655,14 +746,22 @@ struct SectionCard<Content: View>: View {
 
 struct SwitchRow: View {
     let title: String
+    var subtitle: String? = nil
     @Binding var isOn: Bool
     @Environment(\.controlAccent) private var accent
 
     var body: some View {
-        HStack(spacing: 10) {
-            Text(title)
-                .font(.system(size: 12.5))
-                .foregroundStyle(.primary)
+        HStack(alignment: .center, spacing: 12) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(.system(size: 12.5, weight: .medium))
+                    .foregroundStyle(.primary)
+                if let subtitle, !subtitle.isEmpty {
+                    Text(subtitle)
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                }
+            }
             Spacer(minLength: 8)
             Toggle("", isOn: $isOn)
                 .labelsHidden()
@@ -670,6 +769,79 @@ struct SwitchRow: View {
                 .controlSize(.small)
                 .tint(accent)
         }
+    }
+}
+
+struct NestedOptionContainer<Content: View>: View {
+    @Environment(\.controlAccent) private var accent
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Capsule()
+                .fill(accent.opacity(0.45))
+                .frame(width: 2.5)
+                .padding(.vertical, 2)
+            content()
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .padding(.horizontal, 11)
+        .padding(.vertical, 9)
+        .background(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(Color.primary.opacity(0.038))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .strokeBorder(Color.primary.opacity(0.065), lineWidth: 1)
+        )
+        .padding(.leading, 4)
+        .padding(.top, -2)
+    }
+}
+
+struct CompactSegmentedPicker<Option: Hashable & Identifiable>: View {
+    let options: [Option]
+    let titleFor: (Option) -> String
+    @Binding var selection: Option
+    @Environment(\.controlAccent) private var accent
+
+    var body: some View {
+        HStack(spacing: 3) {
+            ForEach(options) { opt in
+                let isSelected = selection == opt
+                Button {
+                    withAnimation(.easeOut(duration: 0.14)) {
+                        selection = opt
+                    }
+                } label: {
+                    Text(titleFor(opt))
+                        .font(.system(size: 11.5, weight: isSelected ? .semibold : .medium))
+                        .foregroundStyle(isSelected ? accent : .secondary)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .background(
+                            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                .fill(isSelected ? accent.opacity(0.18) : Color.clear)
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                .strokeBorder(isSelected ? accent.opacity(0.45) : Color.clear, lineWidth: 1)
+                        )
+                }
+                .buttonStyle(.plain)
+                .focusEffectDisabled()
+            }
+        }
+        .padding(3)
+        .background(
+            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                .fill(Color.primary.opacity(0.055))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                .strokeBorder(Color.primary.opacity(0.07), lineWidth: 1)
+        )
     }
 }
 
@@ -1503,6 +1675,19 @@ extension CompanionDelegate {
         let chime: CardChime = muted ? .pop : .tink
         playCardChime(chime, volume: 0.32)
         updateStatusItemAppearance()
+    }
+
+    func openPetChatWindow() {
+        if petChatWindow == nil {
+            petChatWindow = PetChatWindowController(onOpenSettings: { [weak self] in
+                self?.openControlCenter(tab: .petLink)
+            })
+        }
+        petChatWindow?.show()
+    }
+
+    @objc func openPetChatAction() {
+        openPetChatWindow()
     }
 
     func playEffectFromUI(_ effect: Effect) {

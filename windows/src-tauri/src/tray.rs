@@ -1,7 +1,7 @@
 use crate::protocol::unix_now;
 use crate::settings::save_settings;
 use crate::window_ctrl::{
-    open_control_center, open_control_center_tab, set_main_visible, sync_main_window_position,
+    open_control_center, open_pet_chat_window, set_main_visible, sync_main_window_position,
     AppState, InnerState,
 };
 use std::sync::{Arc, Mutex};
@@ -61,7 +61,7 @@ pub fn build_companion_menu(app: &AppHandle, state: &InnerState) -> tauri::Resul
     let autostart_on = app.autolaunch().is_enabled().unwrap_or(false);
 
     let control_item = MenuItemBuilder::with_id("open_control", "Панель управления…").build(app)?;
-    let chat_item = MenuItemBuilder::with_id("open_chat", "Открыть чат").build(app)?;
+    let chat_item = MenuItemBuilder::with_id("open_chat", "Открыть чат с Dots").build(app)?;
     let vis_label = if state.settings.visible {
         format!("Спрятать {display_name}")
     } else {
@@ -292,7 +292,7 @@ pub fn build_companion_menu(app: &AppHandle, state: &InnerState) -> tauri::Resul
         root = root.item(&chat_item);
     }
     if state.settings.pet_link_enabled {
-        let pet_chat_item = MenuItemBuilder::with_id("open_pet_chat", "Питомцы / Мини-чат…").build(app)?;
+        let pet_chat_item = MenuItemBuilder::with_id("open_pet_chat", "Мини-чат питомцев…").build(app)?;
         root = root.item(&pet_chat_item);
     }
     root = root.item(&vis_item).item(&qt_item);
@@ -379,7 +379,7 @@ pub fn handle_menu_action(app: &AppHandle, id: &str) {
             open_control_center(app);
         }
         "open_pet_chat" => {
-            open_control_center_tab(app, Some("petlink"));
+            open_pet_chat_window(app);
         }
         "open_chat" => {
             if let Ok(settings) = state.inner.lock().map(|s| s.settings.clone()) {

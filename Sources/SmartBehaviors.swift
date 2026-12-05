@@ -196,6 +196,7 @@ struct SmartBehaviorCardView: View {
             VStack(alignment: .leading, spacing: 10) {
                 SwitchRow(
                     title: "Слежение за курсором",
+                    subtitle: "Питомец поворачивает голову и взгляд к курсору",
                     isOn: Binding(
                         get: { gazeTracking },
                         set: { val in
@@ -205,17 +206,19 @@ struct SmartBehaviorCardView: View {
                     )
                 )
                 if gazeTracking {
-                    SwitchRow(
-                        title: "Следить по всему экрану",
-                        isOn: Binding(
-                            get: { gazeEverywhere },
-                            set: { val in
-                                gazeEverywhere = val
-                                SmartBehaviorPrefs.gazeFollowEverywhere = val
-                            }
+                    NestedOptionContainer {
+                        SwitchRow(
+                            title: "Следить по всему экрану",
+                            subtitle: "Реагировать на курсор в любой точке экрана, не только рядом",
+                            isOn: Binding(
+                                get: { gazeEverywhere },
+                                set: { val in
+                                    gazeEverywhere = val
+                                    SmartBehaviorPrefs.gazeFollowEverywhere = val
+                                }
+                            )
                         )
-                    )
-                    .padding(.leading, 16)
+                    }
                 }
                 SwitchRow(
                     title: "Ночной режим визора (23:00–07:00)",
@@ -278,41 +281,48 @@ struct BehaviorTabView: View {
             SmartBehaviorCardView(onNightVisorToggle: { model.delegate.syncNightVisorState() })
 
             SectionCard(title: "Модули и интеграции", subtitle: "Включай только те функции, которыми пользуешься") {
-                VStack(alignment: .leading, spacing: 10) {
+                VStack(alignment: .leading, spacing: 11) {
                     SwitchRow(
-                        title: "Интеграция Dots / MCP (inbox и чат)",
+                        title: "Интеграция Dots / MCP",
+                        subtitle: "Приём карточек из inbox, статус «В работе» и быстрый переход в чат",
                         isOn: Binding(get: { model.dotsEnabled }, set: { model.setDotsEnabled($0) })
                     )
                     if model.dotsEnabled {
-                        HStack {
-                            Text("Открывать чат через")
-                                .font(.system(size: 12))
-                                .foregroundStyle(.secondary)
-                            Spacer()
-                            Picker("", selection: Binding(get: { model.chatOpenMode }, set: { model.setChatOpenMode($0) })) {
-                                ForEach(CompanionChatOpenMode.allCases) { mode in
-                                    Text(mode.title).tag(mode)
+                        NestedOptionContainer {
+                            HStack(spacing: 12) {
+                                VStack(alignment: .leading, spacing: 1) {
+                                    Text("Открывать чат через")
+                                        .font(.system(size: 12, weight: .medium))
+                                        .foregroundStyle(.primary)
+                                    Text("По двойному клику и из меню")
+                                        .font(.system(size: 10.5))
+                                        .foregroundStyle(.secondary)
                                 }
+                                Spacer(minLength: 8)
+                                CompactSegmentedPicker(
+                                    options: CompanionChatOpenMode.allCases,
+                                    titleFor: { $0.title },
+                                    selection: Binding(get: { model.chatOpenMode }, set: { model.setChatOpenMode($0) })
+                                )
                             }
-                            .pickerStyle(.segmented)
-                            .labelsHidden()
-                            .frame(width: 230)
                         }
-                        .padding(.leading, 16)
                     }
 
-                    Divider().opacity(0.45)
+                    Divider().opacity(0.35)
 
                     SwitchRow(
-                        title: "Модуль Lid Awake (работа с закрытой крышкой)",
+                        title: "Модуль Lid Awake",
+                        subtitle: "Работа Mac с закрытой крышкой и вкладка в боковом меню",
                         isOn: Binding(get: { model.lidAwakeModuleEnabled }, set: { model.setLidAwakeModule($0) })
                     )
                     SwitchRow(
-                        title: "Модуль MagSafe LED (управление диодом зарядки)",
+                        title: "Модуль MagSafe LED",
+                        subtitle: "Управление диодом зарядки и синхронизация с Помодоро",
                         isOn: Binding(get: { model.magSafeModuleEnabled }, set: { model.setMagSafeModule($0) })
                     )
                     SwitchRow(
-                        title: "Связь питомцев (Pet Link / Мини-чат)",
+                        title: "Связь питомцев (Pet Link)",
+                        subtitle: "Реакции, карточки и мини-чат между питомцами на разных компьютерах",
                         isOn: Binding(get: { model.petLink.enabled }, set: { model.setPetLinkEnabled($0) })
                     )
                 }

@@ -257,6 +257,46 @@ pub fn open_control_center_tab(app: &AppHandle, tab: Option<&str>) {
     });
 }
 
+pub fn open_pet_chat_window(app: &AppHandle) {
+    if let Some(win) = app.get_webview_window("petchat") {
+        let _ = win.unminimize();
+        let _ = win.show();
+        let _ = win.set_focus();
+        return;
+    }
+
+    let handle = app.clone();
+    tauri::async_runtime::spawn(async move {
+        if let Some(win) = handle.get_webview_window("petchat") {
+            let _ = win.unminimize();
+            let _ = win.show();
+            let _ = win.set_focus();
+            return;
+        }
+        if let Ok(win) = WebviewWindowBuilder::new(
+            &handle,
+            "petchat",
+            WebviewUrl::App("index.html?view=petchat".into()),
+        )
+        .title("Мини-чат питомцев — Dots Companion")
+        .inner_size(420.0, 580.0)
+        .min_inner_size(360.0, 470.0)
+        .center()
+        .resizable(true)
+        .decorations(false)
+        .build()
+        {
+            let win_clone = win.clone();
+            win.on_window_event(move |event| {
+                if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                    api.prevent_close();
+                    let _ = win_clone.hide();
+                }
+            });
+        }
+    });
+}
+
 pub fn start_cursor_tracker(app: AppHandle, inner: Arc<Mutex<InnerState>>) {
     std::thread::spawn(move || {
         let mut was_near_gaze = false;

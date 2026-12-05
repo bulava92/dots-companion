@@ -68,6 +68,11 @@ export async function openControlTab(tab: string): Promise<void> {
   await invoke("open_control_tab", { tab });
 }
 
+export async function openPetChat(): Promise<void> {
+  if (!isTauriEnv()) return;
+  await invoke("open_pet_chat");
+}
+
 export async function openChat(): Promise<void> {
   if (!isTauriEnv()) return;
   await invoke("open_chat");

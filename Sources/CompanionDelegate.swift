@@ -17,6 +17,7 @@ import IOKit.ps
     let pomodoroIntegration = PomodoroIntegrationController()
     let healthMonitor = SystemHealthMonitor()
     var controlCenter: ControlCenterWindowController?
+    var petChatWindow: PetChatWindowController?
     var panel: FloatingFigure?
     var receiver: Task<Void, Never>?
     var blinkLoop: Task<Void, Never>?
@@ -320,7 +321,35 @@ import IOKit.ps
         let ignore = !onFace
         if p.ignoresMouseEvents != ignore {p.ignoresMouseEvents=ignore}
     }
+    private func setupMainMenu() {
+        let mainMenu = NSMenu()
+
+        let appItem = NSMenuItem()
+        let appMenu = NSMenu()
+        appMenu.addItem(withTitle: "Закрыть окно", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        appMenu.addItem(.separator())
+        appMenu.addItem(withTitle: "Выйти", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        appItem.submenu = appMenu
+        mainMenu.addItem(appItem)
+
+        let editItem = NSMenuItem()
+        let editMenu = NSMenu(title: "Правка")
+        editMenu.addItem(withTitle: "Отменить", action: Selector(("undo:")), keyEquivalent: "z")
+        let redo = editMenu.addItem(withTitle: "Повторить", action: Selector(("redo:")), keyEquivalent: "Z")
+        redo.keyEquivalentModifierMask = [.command, .shift]
+        editMenu.addItem(.separator())
+        editMenu.addItem(withTitle: "Вырезать", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
+        editMenu.addItem(withTitle: "Копировать", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+        editMenu.addItem(withTitle: "Вставить", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+        editMenu.addItem(withTitle: "Выбрать всё", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+        editItem.submenu = editMenu
+        mainMenu.addItem(editItem)
+
+        NSApp.mainMenu = mainMenu
+    }
+
     func applicationDidFinishLaunching(_ note: Notification) {
+        setupMainMenu()
         UserDefaults.standard.register(defaults:[
             "figure-size":96.0,
             quietCardsKey:true,
@@ -596,7 +625,7 @@ import IOKit.ps
                 guard let self else { return }
                 self.figure.card = nil
                 self.bubble?.orderOut(nil)
-                self.openControlCenter(tab: .petLink)
+                self.openPetChatWindow()
             }
         }
         host.layoutSubtreeIfNeeded()
@@ -780,7 +809,7 @@ import IOKit.ps
             if CompanionModulePrefs.dotsEnabled {
                 openChat()
             } else if PetLinkManager.shared.enabled {
-                openControlCenter(tab: .petLink)
+                openPetChatWindow()
             }
         } else if singleTap {
             pendingSingleClick?.cancel()

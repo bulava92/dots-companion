@@ -99,13 +99,13 @@ extension CompanionDelegate {
         menu.addItem(controlItem)
 
         if CompanionModulePrefs.dotsEnabled {
-            let chat = NSMenuItem(title: "Открыть чат", action: #selector(openChatAction), keyEquivalent: "")
+            let chat = NSMenuItem(title: "Открыть чат с Dots", action: #selector(openChatAction), keyEquivalent: "")
             chat.target = self
             menu.addItem(chat)
         }
 
         if PetLinkManager.shared.enabled {
-            let petChat = NSMenuItem(title: "Питомцы / Мини-чат…", action: #selector(openPetLinkSettingsAction), keyEquivalent: "")
+            let petChat = NSMenuItem(title: "Мини-чат питомцев…", action: #selector(openPetChatAction), keyEquivalent: "")
             petChat.target = self
             menu.addItem(petChat)
         }
@@ -333,7 +333,7 @@ extension CompanionDelegate {
                     if CompanionModulePrefs.dotsEnabled {
                         self.openChat()
                     } else if PetLinkManager.shared.enabled {
-                        self.openControlCenter(tab: .petLink)
+                        self.openPetChatWindow()
                     }
                 case .toggleVisibility:
                     self.toggleVisibilityFromBar()

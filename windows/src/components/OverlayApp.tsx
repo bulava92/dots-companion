@@ -31,7 +31,7 @@ import {
   markSeenIds,
   openChat,
   openControlCenter,
-  openControlTab,
+  openPetChat,
   recordCardHistory,
   revealResultFile,
   setHitRects,
@@ -1292,7 +1292,7 @@ export const OverlayApp: React.FC = () => {
       if (settingsRef.current.dotsEnabled) {
         void openChat();
       } else if (settingsRef.current.petLinkEnabled) {
-        void openControlTab("petlink");
+        void openPetChat();
       }
     } else {
       clickTimerRef.current = window.setTimeout(() => {
@@ -1478,7 +1478,7 @@ export const OverlayApp: React.FC = () => {
               onDismiss={() => setActiveCard(null)}
               onReplyPeer={() => {
                 setActiveCard(null);
-                void openControlTab("petlink");
+                void openPetChat();
               }}
               onResultAction={() => {
                 const fn = activeCard.filename;

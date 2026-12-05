@@ -10,8 +10,9 @@ use crate::protocol::{
 use crate::settings::{save_settings, AppSettings, CardSnapshot};
 use crate::tray::{build_companion_menu, handle_menu_action, refresh_tray, setup_tray};
 use crate::window_ctrl::{
-    open_control_center, open_control_center_tab, set_main_visible, start_cursor_tracker,
-    sync_main_window_position, AppState, HitRect, MascotLocalPos, PomodoroTraySummary,
+    open_control_center, open_control_center_tab, open_pet_chat_window, set_main_visible,
+    start_cursor_tracker, sync_main_window_position, AppState, HitRect, MascotLocalPos,
+    PomodoroTraySummary,
 };
 use serde::Serialize;
 use std::path::PathBuf;
@@ -208,6 +209,11 @@ fn open_control(app: AppHandle) {
 fn open_control_tab(app: AppHandle, tab: String) {
     let clean = tab.trim();
     open_control_center_tab(&app, if clean.is_empty() { None } else { Some(clean) });
+}
+
+#[tauri::command]
+fn open_pet_chat(app: AppHandle) {
+    open_pet_chat_window(&app);
 }
 
 pub fn open_chat_with_settings(app: &AppHandle, settings: &AppSettings) -> Result<(), String> {
@@ -474,6 +480,7 @@ pub fn run() {
             show_context_menu,
             open_control,
             open_control_tab,
+            open_pet_chat,
             open_chat,
             reveal_result_file,
             record_card_history,

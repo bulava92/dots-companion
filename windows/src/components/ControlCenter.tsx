@@ -12,7 +12,6 @@ import {
   IconPause,
   IconPets,
   IconPlay,
-  IconSend,
   IconSliders,
   IconSparkles,
   IconStop,
@@ -30,7 +29,6 @@ import { playChime } from "../lib/audio";
 import {
   createPetLinkBridgeClient,
   generateInviteCode,
-  PET_LINK_REACTIONS,
   type PetLinkSnapshot,
 } from "../lib/petLink";
 import {
@@ -39,6 +37,7 @@ import {
   listenSelectTab,
   listenSettingsUpdated,
   openChat,
+  openPetChat,
   setAutostart,
   triggerAction,
   updateSettings,
@@ -52,7 +51,6 @@ import {
   type Bot3DPose,
   type BotSkin,
   type CardChime,
-  type CardStyle,
   type ChatOpenMode,
   type Effect,
   type SignatureMotion,
@@ -154,12 +152,6 @@ export const ControlCenter: React.FC = () => {
     messages: [],
     peerId: "",
   });
-  const [reactionCaption, setReactionCaption] = useState("");
-  const [cardTitle, setCardTitle] = useState("");
-  const [cardText, setCardText] = useState("");
-  const [cardStyle, setCardStyle] = useState<CardStyle>("note");
-  const [cardSpeak, setCardSpeak] = useState(false);
-  const [chatMsgDraft, setChatMsgDraft] = useState("");
   const [copiedCode, setCopiedCode] = useState(false);
 
   const bridgeRef = useRef<ReturnType<typeof createPetLinkBridgeClient> | null>(null);
@@ -445,21 +437,6 @@ export const ControlCenter: React.FC = () => {
     else if (action === "max") await win.toggleMaximize();
   };
 
-  const submitPetCard = () => {
-    const clean = cardText.trim();
-    if (!clean || petSnap.status !== "connected") return;
-    bridgeRef.current?.sendCard(cardTitle.trim() || null, clean, cardStyle, cardSpeak);
-    setCardTitle("");
-    setCardText("");
-  };
-
-  const submitPetChat = () => {
-    const clean = chatMsgDraft.trim();
-    if (!clean || petSnap.status !== "connected") return;
-    bridgeRef.current?.sendChat(clean);
-    setChatMsgDraft("");
-  };
-
   return (
     <div
       className="cc-shell"
@@ -540,7 +517,7 @@ export const ControlCenter: React.FC = () => {
               onClick={() => void openChat()}
             >
               <IconChat size={13} color="#0b0d12" />
-              <span>Открыть чат</span>
+              <span>Открыть чат с Dots</span>
             </button>
           )}
           <button
@@ -836,12 +813,13 @@ export const ControlCenter: React.FC = () => {
                   onChange={(v) => void patchSettings({ gazeTracking: v })}
                 />
                 {settings.gazeTracking && (
-                  <SwitchRow
-                    title="Следить по всему экрану"
-                    checked={settings.gazeEverywhere}
-                    indent
-                    onChange={(v) => void patchSettings({ gazeEverywhere: v })}
-                  />
+                  <div className="cc-sub-panel">
+                    <SwitchRow
+                      title="Следить по всему экрану"
+                      checked={settings.gazeEverywhere}
+                      onChange={(v) => void patchSettings({ gazeEverywhere: v })}
+                    />
+                  </div>
                 )}
                 <SwitchRow
                   title="Ночной режим визора (23:00–07:00)"
@@ -952,7 +930,7 @@ export const ControlCenter: React.FC = () => {
                 {settings.dotsEnabled && (
                   <div className="cc-shortcut-row">
                     <code>Ctrl + Alt + A</code>
-                    <span>Открыть чат</span>
+                    <span>Открыть чат с Dots</span>
                   </div>
                 )}
                 <div className="cc-shortcut-row">
@@ -1433,146 +1411,27 @@ export const ControlCenter: React.FC = () => {
             </section>
 
             {settings.petLinkEnabled && (
-              <>
-                <section className="cc-card">
-                  <div className="cc-card-head">
-                    <div>
-                      <h2 className="cc-card-title">Отправить реакцию</h2>
-                      <p className="cc-card-sub">Сразу проиграется у второго питомца</p>
-                    </div>
+              <section className="cc-card">
+                <div className="cc-card-head">
+                  <div>
+                    <h2 className="cc-card-title">Окно мини-чата</h2>
+                    <p className="cc-card-sub">
+                      Отдельное компактное окно для переписки, отправки анимаций и карточек
+                    </p>
                   </div>
-                  <input
-                    className="cc-input"
-                    placeholder="Короткая подпись (необязательно)"
-                    value={reactionCaption}
-                    onChange={(e) => setReactionCaption(e.target.value)}
-                  />
-                  <div className="cc-grid-3">
-                    {PET_LINK_REACTIONS.map((item) => (
-                      <button
-                        key={item.effect}
-                        type="button"
-                        className="cc-pill-btn is-full"
-                        disabled={petSnap.status !== "connected"}
-                        onClick={() => {
-                          bridgeRef.current?.sendReaction(item.effect, reactionCaption.trim() || null);
-                          setReactionCaption("");
-                        }}
-                      >
-                        {item.title}
-                      </button>
-                    ))}
-                  </div>
-                </section>
-
-                <section className="cc-card">
-                  <div className="cc-card-head">
-                    <div>
-                      <h2 className="cc-card-title">Отправить карточку</h2>
-                      <p className="cc-card-sub">Прилетит в визор-пузырь с твоим именем и кнопкой ответа</p>
-                    </div>
-                  </div>
-                  <div className="cc-inline-field">
-                    <input
-                      className="cc-input"
-                      placeholder="Заголовок (опционально)"
-                      value={cardTitle}
-                      onChange={(e) => setCardTitle(e.target.value)}
-                    />
-                    <select
-                      className="cc-select cc-select-compact"
-                      value={cardStyle}
-                      onChange={(e) => setCardStyle(e.target.value as CardStyle)}
-                    >
-                      <option value="note">Заметка</option>
-                      <option value="praise">Похвала</option>
-                      <option value="reminder">Напоминание</option>
-                      <option value="important">Важно</option>
-                    </select>
-                  </div>
-                  <div className="cc-inline-field">
-                    <input
-                      className="cc-input"
-                      placeholder="Текст карточки…"
-                      value={cardText}
-                      onChange={(e) => setCardText(e.target.value)}
-                      onKeyDown={(e) => {
-                        if (e.key === "Enter") submitPetCard();
-                      }}
-                    />
-                    <button
-                      type="button"
-                      className="cc-pill-btn is-accent"
-                      disabled={petSnap.status !== "connected" || !cardText.trim()}
-                      onClick={submitPetCard}
-                    >
-                      <IconSend size={11} />
-                      <span>Отправить</span>
-                    </button>
-                  </div>
-                  <SwitchRow
-                    title="Озвучить карточку у получателя"
-                    checked={cardSpeak}
-                    onChange={setCardSpeak}
-                  />
-                </section>
-
-                <section className="cc-card">
-                  <div className="cc-card-head">
-                    <h2 className="cc-card-title">Мини-чат ({petSnap.messages.length})</h2>
-                    {petSnap.messages.length > 0 && (
-                      <button
-                        type="button"
-                        className="cc-link-btn"
-                        onClick={() => bridgeRef.current?.clearHistory()}
-                      >
-                        Очистить
-                      </button>
-                    )}
-                  </div>
-
-                  {petSnap.messages.length === 0 ? (
-                    <div className="cc-muted">Сообщений пока нет. Подключись к комнате и отправь привет!</div>
-                  ) : (
-                    <div className="cc-chat-log">
-                      {petSnap.messages.slice(-20).map((m) => (
-                        <div key={m.id} className={`cc-chat-bubble ${m.direction === "out" ? "is-out" : "is-in"}`}>
-                          <div className="cc-chat-meta">
-                            <span>{m.direction === "out" ? "Ты" : m.senderName}</span>
-                            {m.kind !== "chat" && (
-                              <span className="cc-chat-tag">
-                                {m.kind === "reaction" ? "реакция" : "карточка"}
-                              </span>
-                            )}
-                          </div>
-                          <div className="cc-chat-text">{m.title ? `${m.title}: ${m.text}` : m.text}</div>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-
-                  <div className="cc-inline-field">
-                    <input
-                      className="cc-input"
-                      placeholder="Написать в мини-чат…"
-                      value={chatMsgDraft}
-                      onChange={(e) => setChatMsgDraft(e.target.value)}
-                      onKeyDown={(e) => {
-                        if (e.key === "Enter") submitPetChat();
-                      }}
-                    />
-                    <button
-                      type="button"
-                      className="cc-pill-btn is-accent"
-                      disabled={petSnap.status !== "connected" || !chatMsgDraft.trim()}
-                      onClick={submitPetChat}
-                    >
-                      <IconSend size={11} />
-                      <span>Отправить</span>
-                    </button>
-                  </div>
-                </section>
-              </>
+                </div>
+                <div className="cc-row-between">
+                  <button
+                    type="button"
+                    className="cc-cta-primary"
+                    onClick={() => void openPetChat()}
+                  >
+                    <IconPets size={13} />
+                    <span>Открыть мини-чат питомцев</span>
+                  </button>
+                  <span className="cc-muted">Также доступно по ПКМ на питомце</span>
+                </div>
+              </section>
             )}
           </div>
         )}
