@@ -124,13 +124,32 @@ struct PomodoroStateSnapshot: Codable, Equatable {
     @Published var paused: Bool = false
     @Published var remainingSeconds: Int = 0
     @Published var currentPeriod: Int = 0
+    @Published var phaseAlertActive: Bool = false
 
     var onPhaseTransition: ((_ entered: PomodoroPhase, _ completedPeriod: Int, _ totalPeriods: Int) -> Void)?
     var onStateChanged: (() -> Void)?
     var stateFileURL: URL?
 
     private var timerTask: Task<Void, Never>?
+    private var phaseAlertTask: Task<Void, Never>?
     private var defaults: UserDefaults
+
+    func triggerPhaseAlert(duration: TimeInterval = 10.0) {
+        phaseAlertTask?.cancel()
+        phaseAlertActive = true
+        phaseAlertTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(duration))
+            guard !Task.isCancelled, let self else { return }
+            self.phaseAlertActive = false
+            self.phaseAlertTask = nil
+        }
+    }
+
+    func clearPhaseAlert() {
+        phaseAlertTask?.cancel()
+        phaseAlertTask = nil
+        if phaseAlertActive { phaseAlertActive = false }
+    }
 
     init(defaults: UserDefaults = .standard, stateFileURL: URL? = nil) {
         self.defaults = defaults
@@ -212,6 +231,7 @@ struct PomodoroStateSnapshot: Codable, Equatable {
 
     func start() {
         timerTask?.cancel()
+        clearPhaseAlert()
         phase = .work
         paused = false
         currentPeriod = 1
@@ -224,6 +244,7 @@ struct PomodoroStateSnapshot: Codable, Equatable {
     func stop() {
         timerTask?.cancel()
         timerTask = nil
+        clearPhaseAlert()
         phase = .idle
         paused = false
         currentPeriod = 0
@@ -325,6 +346,7 @@ struct PomodoroStateSnapshot: Codable, Equatable {
             remainingSeconds = max(1, config.workMinutes * 60)
         }
         paused = false
+        triggerPhaseAlert(duration: 10.0)
         startLoop()
         writeStateFile()
         onPhaseTransition?(phase, completedPeriod, config.periods)
@@ -339,6 +361,7 @@ struct PomodoroHUDView: View {
     let onStop: () -> Void
     var onLayoutChange: (() -> Void)? = nil
     @State private var hovering = false
+    @State private var alertPulse = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private let ink = Color(red: 0.96, green: 0.97, blue: 0.99)
 
@@ -363,7 +386,7 @@ struct PomodoroHUDView: View {
         }
     }
 
-    private var finalMinute: Bool { pomodoro.isActive && !pomodoro.paused && pomodoro.remainingSeconds <= 60 }
+    private var finalMinute: Bool { pomodoro.phaseAlertActive || (pomodoro.isActive && !pomodoro.paused && pomodoro.remainingSeconds <= 60) }
 
     private var ring: some View {
         let fraction = pomodoro.progress
@@ -447,6 +470,8 @@ struct PomodoroHUDView: View {
 
     var body: some View {
         let capsule = Capsule(style: .continuous)
+        let alerting = pomodoro.phaseAlertActive
+        let pulsing = alerting && !reduceMotion
         ZStack {
             // Keeps the panel frame constant across hover so NSWindow never resizes or jitters.
             capsuleContent(showControls: true)
@@ -467,7 +492,7 @@ struct PomodoroHUDView: View {
                             )
                         )
                         RadialGradient(
-                            colors: [ledColor.opacity(pomodoro.paused ? 0.04 : 0.14), .clear],
+                            colors: [ledColor.opacity(alerting ? (alertPulse ? 0.34 : 0.14) : (pomodoro.paused ? 0.04 : 0.14)), .clear],
                             center: .topLeading,
                             startRadius: 2,
                             endRadius: 110
@@ -481,22 +506,57 @@ struct PomodoroHUDView: View {
                     .clipShape(capsule)
                     .overlay(
                         capsule.stroke(
-                            LinearGradient(
-                                colors: [Color.white.opacity(0.28), ledColor.opacity(0.24), Color.white.opacity(0.06)],
-                                startPoint: .topLeading,
-                                endPoint: .bottomTrailing
-                            ),
-                            lineWidth: 0.8
+                            alerting
+                                ? LinearGradient(
+                                    colors: [ledColor.opacity(alertPulse ? 0.95 : 0.35), Color.white.opacity(alertPulse ? 0.65 : 0.20)],
+                                    startPoint: .topLeading,
+                                    endPoint: .bottomTrailing
+                                )
+                                : LinearGradient(
+                                    colors: [Color.white.opacity(0.28), ledColor.opacity(0.24), Color.white.opacity(0.06)],
+                                    startPoint: .topLeading,
+                                    endPoint: .bottomTrailing
+                                ),
+                            lineWidth: alerting ? 1.5 : 0.8
                         )
                         .allowsHitTesting(false)
                     )
-                    .shadow(color: .black.opacity(0.45), radius: 5, y: 2)
+                    .shadow(color: alerting ? ledColor.opacity(alertPulse ? 0.65 : 0.15) : .black.opacity(0.45),
+                            radius: alerting ? (alertPulse ? 10 : 4) : 5,
+                            y: alerting ? 0 : 2)
                 }
+                .scaleEffect(pulsing && alertPulse ? 1.03 : 1.0)
                 .contentShape(capsule)
+                .onTapGesture {
+                    if pomodoro.phaseAlertActive {
+                        pomodoro.clearPhaseAlert()
+                        app.clearTimerAlert()
+                    }
+                }
                 .onHover { inside in
                     withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) {
                         hovering = inside
                     }
+                }
+                .onAppear {
+                    if pomodoro.phaseAlertActive && !reduceMotion {
+                        withAnimation(.easeInOut(duration: 0.65).repeatForever(autoreverses: true)) {
+                            alertPulse = true
+                        }
+                    }
+                }
+                .onChange(of: pomodoro.phaseAlertActive) { _, active in
+                    if active && !reduceMotion {
+                        withTransaction(Transaction(animation: nil)) { alertPulse = false }
+                        withAnimation(.easeInOut(duration: 0.65).repeatForever(autoreverses: true)) {
+                            alertPulse = true
+                        }
+                    } else {
+                        withTransaction(Transaction(animation: nil)) { alertPulse = false }
+                    }
+                }
+                .onDisappear {
+                    withTransaction(Transaction(animation: nil)) { alertPulse = false }
                 }
         }
         .fixedSize()

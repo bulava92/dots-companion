@@ -347,13 +347,32 @@ enum CompanionRuntime {
         isWorking = false
         workingStatus = nil
     }
+    @Published var timerAlertLabel: String? = nil
+    private var timerAlertTask: Task<Void, Never>?
+    var timerAlertActive: Bool { timerAlertLabel != nil }
+    func triggerTimerAlert(label: String, duration: TimeInterval = 8.0) {
+        timerAlertTask?.cancel()
+        timerAlertLabel = label
+        timerAlertTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(duration))
+            guard !Task.isCancelled, let self else { return }
+            self.timerAlertLabel = nil
+            self.timerAlertTask = nil
+        }
+    }
+    func clearTimerAlert() {
+        timerAlertTask?.cancel()
+        timerAlertTask = nil
+        timerAlertLabel = nil
+    }
     var activeVisorLabel: String? {
+        if let timerAlertLabel { return timerAlertLabel }
         if lowBattery { return "LOW" }
         if micMuted { return "MUTE" }
         if onCallIndicator { return "MIC" }
         return nil
     }
-    var ringAlertActive: Bool { lowBattery || onCallIndicator || micMuted }
+    var ringAlertActive: Bool { timerAlertActive || lowBattery || onCallIndicator || micMuted }
     func setMusicPlaying(_ playing: Bool) {
         musicFadeTask?.cancel()
         musicFadeTask = nil

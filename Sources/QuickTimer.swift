@@ -84,15 +84,20 @@ func parseQuickTimerInput(_ raw: String, now: Date = Date(), calendar: Calendar 
 @MainActor
 final class QuickTimerController: ObservableObject {
     @Published var isActive = false
+    @Published var isFinished = false
     @Published var paused = false
     @Published var remainingSeconds = 0
     @Published var totalSeconds = 1
     @Published var label: String? = nil
 
+    var isVisibleInHUD: Bool { isActive || isFinished }
+
     var onFinish: ((String?) -> Void)?
     var onStateChange: (() -> Void)?
+    var onDismissAlert: (() -> Void)?
 
     private var timer: Timer?
+    private var finishDismissTimer: Timer?
 
     var formattedTime: String {
         let s = max(0, remainingSeconds)
@@ -103,6 +108,7 @@ final class QuickTimerController: ObservableObject {
     }
 
     var progress: Double {
+        if isFinished { return 1 }
         guard isActive, totalSeconds > 0 else { return 0 }
         return min(1, max(0, Double(remainingSeconds) / Double(totalSeconds)))
     }
@@ -110,10 +116,12 @@ final class QuickTimerController: ObservableObject {
     func start(seconds: Int, label: String?) {
         let clamped = max(5, min(86400, seconds))
         stopTimer()
+        stopFinishDismissTimer()
         totalSeconds = clamped
         remainingSeconds = clamped
         self.label = label
         paused = false
+        isFinished = false
         isActive = true
         startTimer()
         onStateChange?()
@@ -132,10 +140,13 @@ final class QuickTimerController: ObservableObject {
 
     func stop() {
         stopTimer()
+        stopFinishDismissTimer()
         isActive = false
+        isFinished = false
         paused = false
         remainingSeconds = 0
         label = nil
+        onDismissAlert?()
         onStateChange?()
     }
 
@@ -156,6 +167,24 @@ final class QuickTimerController: ObservableObject {
         timer = nil
     }
 
+    private func startFinishDismissTimer() {
+        stopFinishDismissTimer()
+        let t = Timer(timeInterval: 60.0, repeats: false) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self, self.isFinished else { return }
+                self.stop()
+            }
+        }
+        t.tolerance = 1.0
+        RunLoop.main.add(t, forMode: .common)
+        finishDismissTimer = t
+    }
+
+    private func stopFinishDismissTimer() {
+        finishDismissTimer?.invalidate()
+        finishDismissTimer = nil
+    }
+
     private func tick() {
         guard isActive, !paused else { return }
         if remainingSeconds > 1 {
@@ -164,9 +193,11 @@ final class QuickTimerController: ObservableObject {
             let finishedLabel = label
             stopTimer()
             isActive = false
+            isFinished = true
             paused = false
             remainingSeconds = 0
-            label = nil
+            label = finishedLabel
+            startFinishDismissTimer()
             onStateChange?()
             onFinish?(finishedLabel)
         }
@@ -283,20 +314,33 @@ struct QuickTimerHUDView: View {
     @ObservedObject var app: Companion
     @ObservedObject var timer: QuickTimerController
     @State private var hovering = false
+    @State private var alertPulse = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private let ink = Color(red: 0.96, green: 0.97, blue: 0.99)
+    private let alertRed = Color(red: 1.0, green: 0.42, blue: 0.36)
 
     private var accent: Color {
-        timer.paused ? Color(red: 0.58, green: 0.63, blue: 0.72) : app.effectiveEyeColor.swiftUIColor
+        if timer.isFinished { return alertRed }
+        return timer.paused ? Color(red: 0.58, green: 0.63, blue: 0.72) : app.effectiveEyeColor.swiftUIColor
     }
 
     private var subtitle: String {
+        if timer.isFinished {
+            if let raw = timer.label, !raw.isEmpty {
+                let upper = raw.uppercased()
+                let clipped = upper.count > 10 ? String(upper.prefix(9)) + "…" : upper
+                return "\(clipped) · ГОТОВО"
+            }
+            return "ВРЕМЯ ВЫШЛО"
+        }
         if timer.paused { return "ПАУЗА" }
         let raw = (timer.label?.isEmpty == false ? timer.label! : "ТАЙМЕР").uppercased()
         return raw.count > 14 ? String(raw.prefix(13)) + "…" : raw
     }
 
-    private var finalMinute: Bool { timer.isActive && !timer.paused && timer.remainingSeconds <= 60 }
+    private var shouldPulseRing: Bool {
+        timer.isFinished || (timer.isActive && !timer.paused && timer.remainingSeconds <= 60)
+    }
 
     private var ring: some View {
         let fraction = timer.progress
@@ -306,15 +350,15 @@ struct QuickTimerHUDView: View {
                 .trim(from: 0, to: max(0.001, fraction))
                 .stroke(accent, style: StrokeStyle(lineWidth: 2.4, lineCap: .round))
                 .rotationEffect(.degrees(-90))
-                .shadow(color: accent.opacity(timer.paused ? 0 : 0.8), radius: 2.5)
+                .shadow(color: accent.opacity(timer.paused ? 0 : 0.85), radius: timer.isFinished ? 4 : 2.5)
                 .animation(reduceMotion ? nil : .linear(duration: 0.9), value: fraction)
-            Image(systemName: timer.paused ? "pause.fill" : "timer")
-                .font(.system(size: 7.5, weight: .bold))
+            Image(systemName: timer.isFinished ? "bell.badge.fill" : (timer.paused ? "pause.fill" : "timer"))
+                .font(.system(size: timer.isFinished ? 8.5 : 7.5, weight: .bold))
                 .foregroundStyle(accent)
         }
         .frame(width: 22, height: 22)
         .overlay {
-            if finalMinute && !reduceMotion { PomodoroPulseRing(color: accent) }
+            if shouldPulseRing && !reduceMotion { PomodoroPulseRing(color: accent) }
         }
     }
 
@@ -326,29 +370,31 @@ struct QuickTimerHUDView: View {
                 Text(timer.formattedTime)
                     .font(.system(size: 13.5, weight: .semibold, design: .rounded))
                     .monospacedDigit()
-                    .foregroundStyle(timer.paused ? ink.opacity(0.6) : ink)
+                    .foregroundStyle(timer.isFinished ? alertRed : (timer.paused ? ink.opacity(0.6) : ink))
                 Text(subtitle)
                     .font(.system(size: 8, weight: .bold, design: .rounded))
                     .tracking(0.8)
-                    .foregroundStyle(accent.opacity(0.9))
+                    .foregroundStyle(accent.opacity(timer.isFinished ? 1.0 : 0.9))
                     .lineLimit(1)
                     .fixedSize()
             }
             if showControls {
                 HStack(spacing: 5) {
+                    if !timer.isFinished {
+                        HudCircleButton(
+                            systemName: timer.paused ? "play.fill" : "pause.fill",
+                            tint: accent,
+                            action: { timer.togglePause() }
+                        )
+                        .help(timer.paused ? "Продолжить" : "Пауза")
+                    }
                     HudCircleButton(
-                        systemName: timer.paused ? "play.fill" : "pause.fill",
-                        tint: accent,
-                        action: { timer.togglePause() }
-                    )
-                    .help(timer.paused ? "Продолжить" : "Пауза")
-                    HudCircleButton(
-                        systemName: "stop.fill",
-                        tint: Color(red: 1.0, green: 0.48, blue: 0.48),
-                        iconSize: 8,
+                        systemName: timer.isFinished ? "checkmark" : "stop.fill",
+                        tint: timer.isFinished ? alertRed : Color(red: 1.0, green: 0.48, blue: 0.48),
+                        iconSize: timer.isFinished ? 9 : 8,
                         action: { timer.stop() }
                     )
-                    .help("Остановить")
+                    .help(timer.isFinished ? "Закрыть" : "Остановить")
                 }
                 .transition(.opacity.combined(with: .scale(scale: 0.85, anchor: .leading)))
             }
@@ -360,12 +406,13 @@ struct QuickTimerHUDView: View {
 
     var body: some View {
         let capsule = Capsule(style: .continuous)
+        let pulsing = timer.isFinished && !reduceMotion
         ZStack {
             capsuleContent(showControls: true)
                 .hidden()
                 .allowsHitTesting(false)
 
-            capsuleContent(showControls: hovering)
+            capsuleContent(showControls: hovering || timer.isFinished)
                 .background {
                     ZStack {
                         capsule.fill(
@@ -379,7 +426,7 @@ struct QuickTimerHUDView: View {
                             )
                         )
                         RadialGradient(
-                            colors: [accent.opacity(timer.paused ? 0.04 : 0.14), .clear],
+                            colors: [accent.opacity(timer.isFinished ? (alertPulse ? 0.34 : 0.14) : (timer.paused ? 0.04 : 0.14)), .clear],
                             center: .topLeading,
                             startRadius: 2,
                             endRadius: 110
@@ -393,20 +440,52 @@ struct QuickTimerHUDView: View {
                     .clipShape(capsule)
                     .overlay(
                         capsule.stroke(
-                            LinearGradient(
-                                colors: [Color.white.opacity(0.28), accent.opacity(0.24), Color.white.opacity(0.06)],
-                                startPoint: .topLeading,
-                                endPoint: .bottomTrailing
-                            ),
-                            lineWidth: 0.8
+                            timer.isFinished
+                                ? LinearGradient(
+                                    colors: [alertRed.opacity(alertPulse ? 0.95 : 0.35), Color.white.opacity(alertPulse ? 0.65 : 0.20)],
+                                    startPoint: .topLeading,
+                                    endPoint: .bottomTrailing
+                                )
+                                : LinearGradient(
+                                    colors: [Color.white.opacity(0.28), accent.opacity(0.24), Color.white.opacity(0.06)],
+                                    startPoint: .topLeading,
+                                    endPoint: .bottomTrailing
+                                ),
+                            lineWidth: timer.isFinished ? 1.5 : 0.8
                         )
                         .allowsHitTesting(false)
                     )
-                    .shadow(color: .black.opacity(0.45), radius: 5, y: 2)
+                    .shadow(color: timer.isFinished ? alertRed.opacity(alertPulse ? 0.65 : 0.15) : .black.opacity(0.45),
+                            radius: timer.isFinished ? (alertPulse ? 10 : 4) : 5,
+                            y: timer.isFinished ? 0 : 2)
                 }
+                .scaleEffect(pulsing && alertPulse ? 1.03 : 1.0)
                 .contentShape(capsule)
+                .onTapGesture {
+                    if timer.isFinished { timer.stop() }
+                }
                 .onHover { inside in
                     withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) { hovering = inside }
+                }
+                .onAppear {
+                    if timer.isFinished && !reduceMotion {
+                        withAnimation(.easeInOut(duration: 0.65).repeatForever(autoreverses: true)) {
+                            alertPulse = true
+                        }
+                    }
+                }
+                .onChange(of: timer.isFinished) { _, finished in
+                    if finished && !reduceMotion {
+                        withTransaction(Transaction(animation: nil)) { alertPulse = false }
+                        withAnimation(.easeInOut(duration: 0.65).repeatForever(autoreverses: true)) {
+                            alertPulse = true
+                        }
+                    } else {
+                        withTransaction(Transaction(animation: nil)) { alertPulse = false }
+                    }
+                }
+                .onDisappear {
+                    withTransaction(Transaction(animation: nil)) { alertPulse = false }
                 }
         }
         .fixedSize()
@@ -421,21 +500,34 @@ final class QuickTimerManager {
     static let shared = QuickTimerManager()
     let controller = QuickTimerController()
 
+    private weak var boundDelegate: CompanionDelegate?
     private var inputPanel: QuickTimerInputPanel?
     private var hudWindow: FloatingFigure?
     private var hudHost: NSHostingView<QuickTimerHUDView>?
     private var resignObserver: NSObjectProtocol?
 
     func bind(to delegate: CompanionDelegate) {
-        controller.onStateChange = { [weak delegate] in
-            guard let delegate else { return }
+        boundDelegate = delegate
+        controller.onStateChange = { [weak self, weak delegate] in
+            guard let self, let delegate else { return }
             self.syncHUD(for: delegate)
         }
-        controller.onFinish = { [weak delegate] finishedLabel in
-            guard let delegate else { return }
+        controller.onDismissAlert = { [weak delegate] in
+            delegate?.figure.clearTimerAlert()
+        }
+        controller.onFinish = { [weak self, weak delegate] finishedLabel in
+            guard let self, let delegate else { return }
+            if !delegate.figure.active { delegate.revealPet() }
+            if delegate.isTucked { delegate.moveDock(tucked: false, animated: true) }
             let quiet = delegate.shouldSuppressIncomingCards()
             if !quiet { delegate.playCardChime(CardChime.selected(), volume: 0.50) }
-            _ = delegate.figure.playOriginal(.wave)
+            delegate.figure.triggerTimerAlert(label: "TIME!", duration: 10.0)
+            delegate.figure.act(Command(
+                id: UUID(),
+                kind: .confetti,
+                text: nil,
+                expiresAt: Date().timeIntervalSince1970 + 15
+            ))
             let msg = (finishedLabel?.isEmpty == false)
                 ? "Время вышло: \(finishedLabel!)"
                 : "Быстрый таймер завершён!"
@@ -444,8 +536,9 @@ final class QuickTimerManager {
                 kind: .card,
                 text: msg,
                 expiresAt: Date().timeIntervalSince1970 + 30,
-                style: .reminder
+                style: .important
             ))
+            self.syncHUD(for: delegate)
         }
     }
 
@@ -516,7 +609,8 @@ final class QuickTimerManager {
     }
 
     func syncHUD(for delegate: CompanionDelegate) {
-        guard controller.isActive else {
+        if boundDelegate !== delegate { bind(to: delegate) }
+        guard controller.isVisibleInHUD else {
             hudWindow?.orderOut(nil)
             return
         }
@@ -536,10 +630,14 @@ final class QuickTimerManager {
         }
         alignHUD(for: delegate, fastMove: false)
         hudWindow?.orderFrontRegardless()
+        DispatchQueue.main.async { [weak self, weak delegate] in
+            guard let self, let delegate, self.controller.isVisibleInHUD else { return }
+            self.alignHUD(for: delegate, fastMove: false)
+        }
     }
 
     func alignHUD(for delegate: CompanionDelegate, fastMove: Bool) {
-        guard let w = hudWindow, let host = hudHost, controller.isActive else { return }
+        guard let w = hudWindow, let host = hudHost, controller.isVisibleInHUD else { return }
         let size: CGSize
         if fastMove && w.frame.width >= 48 && w.frame.height >= 22 {
             size = w.frame.size

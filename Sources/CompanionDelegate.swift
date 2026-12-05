@@ -356,20 +356,28 @@ import IOKit.ps
         figure.setVisible={ [weak self] in self?.setVisibility($0) }
         figure.onExtendedCommand={ [weak self] cmd in self?.handleExtendedCommand(cmd) }
         figure.revealOnScreen={ [weak self] in self?.revealPet() }
+        QuickTimerManager.shared.bind(to: self)
         figure.pomodoro.onPhaseTransition = { [weak self] entered, completedPeriod, totalPeriods in
             guard let self else { return }
+            if entered != .idle {
+                if !self.figure.active { self.revealPet() }
+                if self.isTucked { self.moveDock(tucked: false, animated: true) }
+            }
             let quiet = self.isDNDCurrentlyActive() || (UserDefaults.standard.bool(forKey: quietCallsKey) && self.isCallActive())
             switch entered {
             case .work:
                 if !quiet { playCardChime(self.figure.pomodoro.config.workSound, volume: 0.45) }
+                self.figure.triggerTimerAlert(label: "WORK", duration: 8.0)
                 self.figure.act(Command(id: UUID(), kind: .hop, text: nil, expiresAt: Date().timeIntervalSince1970 + 15))
-                self.figure.act(Command(id: UUID(), kind: .card, text: "Перерыв окончен — период \(self.figure.pomodoro.currentPeriod)/\(totalPeriods), поехали!", expiresAt: Date().timeIntervalSince1970 + 30, style: .reminder))
+                self.figure.act(Command(id: UUID(), kind: .card, text: "Перерыв окончен — период \(self.figure.pomodoro.currentPeriod)/\(totalPeriods), поехали!", expiresAt: Date().timeIntervalSince1970 + 30, style: .important))
             case .shortBreak:
                 if !quiet { playCardChime(self.figure.pomodoro.config.breakSound, volume: 0.45) }
+                self.figure.triggerTimerAlert(label: "BREAK", duration: 8.0)
                 self.figure.act(Command(id: UUID(), kind: .confetti, text: nil, expiresAt: Date().timeIntervalSince1970 + 15))
                 self.figure.act(Command(id: UUID(), kind: .card, text: "Период \(completedPeriod)/\(totalPeriods) готов! Перерыв \(self.figure.pomodoro.config.breakMinutes) мин.", expiresAt: Date().timeIntervalSince1970 + 30, style: .praise))
             case .longBreak:
                 if !quiet { playCardChime(self.figure.pomodoro.config.breakSound, volume: 0.50) }
+                self.figure.triggerTimerAlert(label: "BREAK", duration: 10.0)
                 self.figure.act(Command(id: UUID(), kind: .coffee, text: nil, expiresAt: Date().timeIntervalSince1970 + 15))
                 self.figure.act(Command(id: UUID(), kind: .card, text: "Все \(totalPeriods) периода сделаны! Большой перерыв \(self.figure.pomodoro.config.longBreakMinutes) мин.", expiresAt: Date().timeIntervalSince1970 + 35, style: .praise))
             case .idle:
@@ -624,8 +632,15 @@ import IOKit.ps
             let host = NSHostingView(rootView: PomodoroHUDView(
                 app: figure,
                 pomodoro: figure.pomodoro,
-                onTogglePause: { [weak self] in self?.figure.pomodoro.togglePause() },
-                onStop: { [weak self] in self?.figure.pomodoro.stop() },
+                onTogglePause: { [weak self] in
+                    self?.figure.clearTimerAlert()
+                    self?.figure.pomodoro.clearPhaseAlert()
+                    self?.figure.pomodoro.togglePause()
+                },
+                onStop: { [weak self] in
+                    self?.figure.clearTimerAlert()
+                    self?.figure.pomodoro.stop()
+                },
                 onLayoutChange: { [weak self] in self?.alignPomodoroHUD() }
             ))
             w.contentView = host
