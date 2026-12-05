@@ -114,6 +114,7 @@ final class PetLinkManager: ObservableObject {
     static let e2eeKey = "pet-link-e2ee"
     static let peerIdKey = "pet-link-peer-id"
     static let historyKey = "pet-link-history-v1"
+    static let statusKey = "pet-link-presence-status"
     static let defaultServerURL = "ws://127.0.0.1:8787/ws"
 
     @Published var enabled: Bool {
@@ -135,12 +136,28 @@ final class PetLinkManager: ObservableObject {
     @Published var status: PetLinkStatus = .disabled
     @Published var peers: [PetLinkPeer] = []
     @Published var messages: [PetLinkMessage] = []
+    @Published var myStatus: PetLinkPresenceStatus = .free {
+        didSet {
+            UserDefaults.standard.set(myStatus.rawValue, forKey: Self.statusKey)
+            broadcastMyStatus()
+        }
+    }
+    @Published var peerStatuses: [String: PetLinkPresenceStatus] = [:]
+    @Published var typingPeers: [String: String] = [:]
+    @Published var unreadCount: Int = 0
+
+    var isChatWindowVisible: Bool = false {
+        didSet {
+            if isChatWindowVisible { unreadCount = 0 }
+        }
+    }
 
     let peerId: String
 
     var onIncomingReaction: ((_ fromName: String, _ effect: String, _ caption: String?) -> Void)?
     var onIncomingCard: ((_ fromName: String, _ title: String?, _ text: String, _ style: CardStyle, _ speak: Bool?) -> Void)?
     var onIncomingChat: ((_ fromName: String, _ text: String) -> Void)?
+    var onPeerTyping: ((_ fromName: String, _ active: Bool) -> Void)?
     var profileProvider: (() -> (name: String, skin: String, eyeColor: String))?
 
     private var session: URLSession?
@@ -149,6 +166,9 @@ final class PetLinkManager: ObservableObject {
     private var reconnectTask: Task<Void, Never>?
     private var pingTask: Task<Void, Never>?
     private var reconnectAttempt = 0
+    private var lastTypingSentAt: Date = .distantPast
+    private var typingStopTask: Task<Void, Never>?
+    private var peerTypingTimers: [String: Task<Void, Never>] = [:]
 
     static let reactions: [(title: String, symbol: String, effect: String)] = [
         ("Подмигнуть", "eye", "wink"),
@@ -176,8 +196,41 @@ final class PetLinkManager: ObservableObject {
         self.serverURL = savedURL.isEmpty ? Self.defaultServerURL : savedURL
         self.roomCode = d.string(forKey: Self.roomCodeKey) ?? ""
         self.e2eeEnabled = d.object(forKey: Self.e2eeKey) == nil ? true : d.bool(forKey: Self.e2eeKey)
+        if let rawSt = d.string(forKey: Self.statusKey), let st = PetLinkPresenceStatus(rawValue: rawSt) {
+            self.myStatus = st
+        }
         self.status = enabled ? .disconnected : .disabled
         loadHistory()
+    }
+
+    func markAllRead() {
+        unreadCount = 0
+    }
+
+    func notifyTyping(_ active: Bool) {
+        guard isConnected else { return }
+        if active {
+            if Date().timeIntervalSince(lastTypingSentAt) >= 1.8 {
+                lastTypingSentAt = Date()
+                sendEphemeralRelay(["kind": "typing", "active": true])
+            }
+            typingStopTask?.cancel()
+            typingStopTask = Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .seconds(3.2))
+                guard !Task.isCancelled, let self else { return }
+                self.sendEphemeralRelay(["kind": "typing", "active": false])
+            }
+        } else {
+            typingStopTask?.cancel()
+            typingStopTask = nil
+            lastTypingSentAt = .distantPast
+            sendEphemeralRelay(["kind": "typing", "active": false])
+        }
+    }
+
+    func broadcastMyStatus() {
+        guard isConnected else { return }
+        sendEphemeralRelay(["kind": "status", "status": myStatus.rawValue])
     }
 
     var otherPeers: [PetLinkPeer] {
@@ -350,8 +403,10 @@ final class PetLinkManager: ObservableObject {
         case "joined":
             reconnectAttempt = 0
             status = .connected
+            broadcastMyStatus()
         case "peers":
             if let list = json["peers"] as? [[String: Any]] {
+                let prevIds = Set(peers.map(\.peerId))
                 peers = list.compactMap { item in
                     guard let pid = item["peerId"] as? String else { return nil }
                     return PetLinkPeer(
@@ -361,6 +416,10 @@ final class PetLinkManager: ObservableObject {
                         eyeColor: (item["eyeColor"] as? String) ?? "ice",
                         platform: (item["platform"] as? String) ?? "unknown"
                     )
+                }
+                let nextIds = Set(peers.map(\.peerId))
+                if !nextIds.subtracting(prevIds).isEmpty {
+                    broadcastMyStatus()
                 }
             }
         case "error":
@@ -375,6 +434,7 @@ final class PetLinkManager: ObservableObject {
 
     private func handleIncomingRelay(_ envelope: [String: Any]) {
         let msgId = (envelope["id"] as? String) ?? UUID().uuidString
+        let fromPeerId = (envelope["fromPeerId"] as? String) ?? ""
         let fromName = (envelope["fromName"] as? String) ?? "Питомец"
         let fromPlatform = (envelope["fromPlatform"] as? String) ?? "unknown"
         let at = (envelope["at"] as? TimeInterval) ?? Date().timeIntervalSince1970
@@ -398,6 +458,7 @@ final class PetLinkManager: ObservableObject {
             let effect = (body["effect"] as? String) ?? "wink"
             let caption = (body["caption"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
             let display = (caption?.isEmpty == false) ? caption! : reactionTitle(for: effect)
+            if !isChatWindowVisible { unreadCount += 1 }
             recordMessage(PetLinkMessage(
                 id: msgId,
                 direction: "in",
@@ -419,6 +480,8 @@ final class PetLinkManager: ObservableObject {
             let styleRaw = (body["style"] as? String) ?? "note"
             let style = CardStyle(rawValue: styleRaw) ?? .note
             let speak = body["speak"] as? Bool
+            if !isChatWindowVisible { unreadCount += 1 }
+            if !fromPeerId.isEmpty { typingPeers.removeValue(forKey: fromPeerId) }
             recordMessage(PetLinkMessage(
                 id: msgId,
                 direction: "in",
@@ -436,6 +499,8 @@ final class PetLinkManager: ObservableObject {
         case "chat":
             let text = (body["text"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             guard !text.isEmpty else { return }
+            if !isChatWindowVisible { unreadCount += 1 }
+            if !fromPeerId.isEmpty { typingPeers.removeValue(forKey: fromPeerId) }
             recordMessage(PetLinkMessage(
                 id: msgId,
                 direction: "in",
@@ -450,9 +515,49 @@ final class PetLinkManager: ObservableObject {
             ))
             onIncomingChat?(fromName, text)
 
+        case "typing":
+            let active = (body["active"] as? Bool) ?? false
+            let key = fromPeerId.isEmpty ? fromName : fromPeerId
+            peerTypingTimers[key]?.cancel()
+            if active {
+                typingPeers[key] = fromName
+                peerTypingTimers[key] = Task { @MainActor [weak self] in
+                    try? await Task.sleep(for: .seconds(4.5))
+                    guard !Task.isCancelled, let self else { return }
+                    self.typingPeers.removeValue(forKey: key)
+                }
+            } else {
+                typingPeers.removeValue(forKey: key)
+            }
+            onPeerTyping?(fromName, active)
+
+        case "status":
+            if let raw = body["status"] as? String,
+               let st = PetLinkPresenceStatus(rawValue: raw),
+               !fromPeerId.isEmpty {
+                peerStatuses[fromPeerId] = st
+            }
+
         default:
             break
         }
+    }
+
+    private func sendEphemeralRelay(_ body: [String: Any]) {
+        guard let task = socketTask, isConnected else { return }
+        var envelope: [String: Any] = [
+            "type": "relay",
+            "id": UUID().uuidString.lowercased(),
+            "at": Date().timeIntervalSince1970,
+            "encrypted": e2eeEnabled
+        ]
+        if e2eeEnabled {
+            guard let enc = PetLinkCrypto.encrypt(jsonObject: body, code: roomCode) else { return }
+            envelope["payload"] = enc
+        } else {
+            envelope["payload"] = body
+        }
+        sendRawJSON(envelope, on: task)
     }
 
     private func sendRelayBody(_ body: [String: Any], message: PetLinkMessage) {
@@ -763,10 +868,20 @@ final class PetChatWindowController: NSObject, NSWindowDelegate {
         }
         NSApp.activate(ignoringOtherApps: true)
         window?.makeKeyAndOrderFront(nil)
+        PetLinkManager.shared.isChatWindowVisible = true
     }
 
     func hide() {
         window?.orderOut(nil)
+        PetLinkManager.shared.isChatWindowVisible = false
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        PetLinkManager.shared.isChatWindowVisible = false
+    }
+
+    func windowDidBecomeKey(_ notification: Notification) {
+        PetLinkManager.shared.isChatWindowVisible = true
     }
 }
 
@@ -781,8 +896,11 @@ struct PetChatWindowView: View {
     @State private var cardText = ""
     @State private var cardStyle: CardStyle = .note
     @State private var cardSpeak = false
+    @FocusState private var chatFocused: Bool
 
     private var accent: Color { BotEyeColor.selected().swiftUIColor }
+    private var skin: BotSkin { BotSkin.selected() }
+    private var eyeColor: BotEyeColor { BotEyeColor.selected() }
 
     private static let timeFmt: DateFormatter = {
         let f = DateFormatter()
@@ -790,15 +908,41 @@ struct PetChatWindowView: View {
         return f
     }()
 
+    private static let styleOptions: [(style: CardStyle, title: String, color: Color)] = [
+        (.note, "Заметка", Color(red: 0.78, green: 0.66, blue: 1.0)),
+        (.praise, "Похвала", Color(red: 0.40, green: 0.95, blue: 0.76)),
+        (.reminder, "Напоминание", Color(red: 0.56, green: 0.80, blue: 1.0)),
+        (.important, "Важно", Color(red: 1.0, green: 0.68, blue: 0.32)),
+    ]
+
+    private func styleColor(_ s: CardStyle) -> Color {
+        Self.styleOptions.first(where: { $0.style == s })?.color ?? accent
+    }
+
     var body: some View {
-        ZStack(alignment: .topTrailing) {
-            Color(nsColor: .windowBackgroundColor)
+        ZStack {
+            LinearGradient(
+                colors: [
+                    Color(red: 0.075, green: 0.082, blue: 0.115),
+                    Color(red: 0.060, green: 0.065, blue: 0.095),
+                ],
+                startPoint: .top,
+                endPoint: .bottom
+            )
 
             RadialGradient(
-                colors: [accent.opacity(0.11), .clear],
+                colors: [accent.opacity(0.14), .clear],
                 center: .topTrailing,
-                startRadius: 16,
-                endRadius: 320
+                startRadius: 10,
+                endRadius: 340
+            )
+            .allowsHitTesting(false)
+
+            RadialGradient(
+                colors: [accent.opacity(0.06), .clear],
+                center: .bottomLeading,
+                startRadius: 20,
+                endRadius: 280
             )
             .allowsHitTesting(false)
 
@@ -809,23 +953,7 @@ struct PetChatWindowView: View {
                     connectionBanner
                 }
 
-                HStack {
-                    CompactSegmentedPicker(
-                        options: PetChatMode.allCases,
-                        titleFor: { $0.title },
-                        selection: $mode
-                    )
-                    Spacer()
-                    if mode == .chat && !link.messages.isEmpty {
-                        Button("Очистить") { link.clearHistory() }
-                            .buttonStyle(.borderless)
-                            .font(.system(size: 11))
-                            .foregroundStyle(.secondary)
-                    }
-                }
-                .padding(.horizontal, 16)
-                .padding(.top, 10)
-                .padding(.bottom, 8)
+                modeBar
 
                 Group {
                     switch mode {
@@ -843,35 +971,91 @@ struct PetChatWindowView: View {
         .ignoresSafeArea(.container, edges: .top)
         .environment(\.controlAccent, accent)
         .tint(accent)
-        .frame(minWidth: 360, minHeight: 470)
+        .preferredColorScheme(.dark)
+        .frame(minWidth: 370, minHeight: 490)
     }
 
     private var headerBar: some View {
         VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 8) {
-                Spacer().frame(width: 66)
-                Image(systemName: "bubble.left.and.bubble.right.fill")
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(accent)
-                Text("Мини-чат питомцев")
-                    .font(.system(size: 13, weight: .semibold))
-                Spacer()
-                InfoChip(
-                    symbol: link.isConnected ? "circle.fill" : "circle",
-                    text: link.status.label,
-                    tint: link.status.color
+            HStack(spacing: 10) {
+                Spacer().frame(width: 64)
+
+                BotBodyFace(
+                    size: 28,
+                    mood: .neutral(blink: 0, lookX: 0.1, lookY: 0, sly: 0.2),
+                    skin: skin,
+                    eyeColor: eyeColor,
+                    yaw: 10,
+                    pitch: -4
                 )
+                .frame(width: 28, height: 28)
+                .background(
+                    Circle()
+                        .fill(accent.opacity(0.22))
+                        .blur(radius: 6)
+                )
+
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("Мини-чат питомцев")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(.white)
+                    HStack(spacing: 5) {
+                        Circle()
+                            .fill(link.status.color)
+                            .frame(width: 6, height: 6)
+                            .shadow(color: link.status.color.opacity(0.75), radius: 3)
+                        Text(link.isConnected && !link.otherPeers.isEmpty
+                             ? "\(link.otherPeers.count) онлайн"
+                             : link.status.label)
+                            .font(.system(size: 10.5, weight: .medium))
+                            .foregroundStyle(.white.opacity(0.62))
+                    }
+                }
+
+                Spacer()
+
+                Menu {
+                    ForEach(PetLinkPresenceStatus.allCases) { st in
+                        Button {
+                            link.myStatus = st
+                        } label: {
+                            Label(st.title, systemImage: st.symbol)
+                        }
+                    }
+                } label: {
+                    HStack(spacing: 5) {
+                        Circle()
+                            .fill(link.myStatus.color)
+                            .frame(width: 6.5, height: 6.5)
+                        Text(link.myStatus.shortTitle)
+                            .font(.system(size: 10.5, weight: .medium))
+                            .foregroundStyle(.white.opacity(0.85))
+                    }
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 5)
+                    .background(Capsule().fill(Color.white.opacity(0.07)))
+                    .overlay(Capsule().strokeBorder(link.myStatus.color.opacity(0.35), lineWidth: 1))
+                }
+                .menuStyle(.borderlessButton)
+                .fixedSize()
+                .help("Твой статус для собеседника")
+
                 Button(action: onOpenSettings) {
-                    Image(systemName: "gearshape")
-                        .font(.system(size: 12.5, weight: .medium))
-                        .foregroundStyle(.secondary)
-                        .frame(width: 26, height: 26)
+                    Image(systemName: "gearshape.fill")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(.white.opacity(0.72))
+                        .frame(width: 28, height: 28)
                         .background(
-                            RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                .fill(Color.primary.opacity(0.06))
+                            Circle()
+                                .fill(Color.white.opacity(0.07))
+                        )
+                        .overlay(
+                            Circle()
+                                .strokeBorder(Color.white.opacity(0.10), lineWidth: 1)
                         )
                 }
                 .buttonStyle(.plain)
+                .focusEffectDisabled()
                 .help("Настройки комнаты и сервера")
             }
             .padding(.top, 10)
@@ -881,36 +1065,117 @@ struct PetChatWindowView: View {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 6) {
                         ForEach(link.otherPeers) { peer in
-                            InfoChip(
-                                symbol: peer.platform == "windows" ? "pc" : "laptopcomputer",
-                                text: peer.name,
-                                tint: .green
+                            let st = link.peerStatuses[peer.peerId] ?? .free
+                            HStack(spacing: 5) {
+                                Circle()
+                                    .fill(st.color)
+                                    .frame(width: 6, height: 6)
+                                    .shadow(color: st.color.opacity(0.7), radius: 3)
+                                Text(peer.name)
+                                    .font(.system(size: 11, weight: .semibold))
+                                    .foregroundStyle(.white.opacity(0.92))
+                                Text(st.shortTitle)
+                                    .font(.system(size: 9.5, weight: .medium))
+                                    .foregroundStyle(st.color.opacity(0.9))
+                            }
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 4)
+                            .background(
+                                Capsule()
+                                    .fill(st.color.opacity(0.12))
+                            )
+                            .overlay(
+                                Capsule()
+                                    .strokeBorder(st.color.opacity(0.28), lineWidth: 1)
                             )
                         }
                     }
                     .padding(.horizontal, 16)
                 }
-                .padding(.bottom, 6)
+                .padding(.bottom, 8)
             } else {
-                Spacer().frame(height: 4)
+                Spacer().frame(height: 6)
             }
         }
-        .background(Color(nsColor: .windowBackgroundColor).opacity(0.92))
+        .background(Color.white.opacity(0.025))
         .overlay(alignment: .bottom) {
             Rectangle()
-                .fill(Color.primary.opacity(0.07))
+                .fill(Color.white.opacity(0.07))
                 .frame(height: 1)
         }
     }
 
+    private var modeBar: some View {
+        HStack(spacing: 8) {
+            HStack(spacing: 3) {
+                ForEach(PetChatMode.allCases) { item in
+                    let active = mode == item
+                    let icon: String = {
+                        switch item {
+                        case .chat: return "bubble.left.fill"
+                        case .reactions: return "sparkles"
+                        case .card: return "rectangle.text.magnifyingglass"
+                        }
+                    }()
+                    Button {
+                        withAnimation(.easeOut(duration: 0.15)) { mode = item }
+                    } label: {
+                        HStack(spacing: 5) {
+                            Image(systemName: icon)
+                                .font(.system(size: 10.5, weight: .semibold))
+                            Text(item.title)
+                                .font(.system(size: 11.5, weight: active ? .semibold : .medium))
+                        }
+                        .foregroundStyle(active ? accent : .white.opacity(0.62))
+                        .padding(.horizontal, 11)
+                        .padding(.vertical, 6)
+                        .background(
+                            Capsule()
+                                .fill(active ? accent.opacity(0.18) : Color.clear)
+                        )
+                        .overlay(
+                            Capsule()
+                                .strokeBorder(active ? accent.opacity(0.42) : Color.clear, lineWidth: 1)
+                        )
+                    }
+                    .buttonStyle(.plain)
+                    .focusEffectDisabled()
+                }
+            }
+            .padding(3)
+            .background(Capsule().fill(Color.white.opacity(0.05)))
+            .overlay(Capsule().strokeBorder(Color.white.opacity(0.07), lineWidth: 1))
+
+            Spacer()
+
+            if mode == .chat && !link.messages.isEmpty {
+                Button {
+                    link.clearHistory()
+                } label: {
+                    Image(systemName: "trash")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(.white.opacity(0.45))
+                        .frame(width: 26, height: 26)
+                        .background(Circle().fill(Color.white.opacity(0.045)))
+                }
+                .buttonStyle(.plain)
+                .focusEffectDisabled()
+                .help("Очистить историю")
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.top, 10)
+        .padding(.bottom, 8)
+    }
+
     private var connectionBanner: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: 9) {
             Image(systemName: link.enabled ? "wifi.exclamationmark" : "bolt.slash")
                 .font(.system(size: 12, weight: .semibold))
                 .foregroundStyle(.orange)
             Text(link.enabled ? "Нет подключения к комнате" : "Связь питомцев выключена")
                 .font(.system(size: 11.5, weight: .medium))
-                .foregroundStyle(.primary)
+                .foregroundStyle(.white.opacity(0.9))
             Spacer()
             if link.enabled {
                 PillButton(title: "Подключить", compact: true) { link.connect() }
@@ -918,10 +1183,10 @@ struct PetChatWindowView: View {
             PillButton(title: "Настройки", compact: true, action: onOpenSettings)
         }
         .padding(.horizontal, 14)
-        .padding(.vertical, 9)
-        .background(Color.orange.opacity(0.10))
+        .padding(.vertical, 8)
+        .background(Color.orange.opacity(0.11))
         .overlay(alignment: .bottom) {
-            Rectangle().fill(Color.orange.opacity(0.22)).frame(height: 1)
+            Rectangle().fill(Color.orange.opacity(0.24)).frame(height: 1)
         }
     }
 
@@ -929,63 +1194,113 @@ struct PetChatWindowView: View {
         VStack(spacing: 0) {
             ScrollViewReader { proxy in
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 8) {
+                    VStack(alignment: .leading, spacing: 9) {
                         if link.messages.isEmpty {
-                            VStack(spacing: 8) {
-                                Image(systemName: "sparkles")
-                                    .font(.system(size: 24))
-                                    .foregroundStyle(accent.opacity(0.75))
-                                Text("Сообщений пока нет")
-                                    .font(.system(size: 13, weight: .semibold))
-                                Text("Напиши привет или отправь быструю реакцию ниже")
+                            VStack(spacing: 10) {
+                                BotBodyFace(
+                                    size: 56,
+                                    mood: .happy(0.7),
+                                    skin: skin,
+                                    eyeColor: eyeColor,
+                                    yaw: 10,
+                                    pitch: -4
+                                )
+                                .frame(width: 56, height: 56)
+                                .background(
+                                    Circle()
+                                        .fill(accent.opacity(0.18))
+                                        .blur(radius: 14)
+                                )
+                                Text("Чат пока пуст")
+                                    .font(.system(size: 14, weight: .semibold))
+                                    .foregroundStyle(.white)
+                                Text("Напиши сообщение или нажми быструю реакцию ниже — второй питомец сразу оживёт на экране")
                                     .font(.system(size: 11.5))
-                                    .foregroundStyle(.secondary)
+                                    .foregroundStyle(.white.opacity(0.55))
                                     .multilineTextAlignment(.center)
+                                    .frame(maxWidth: 250)
                             }
                             .frame(maxWidth: .infinity)
-                            .padding(.vertical, 52)
+                            .padding(.vertical, 60)
                         } else {
                             ForEach(link.messages.suffix(40)) { msg in
-                                HStack(alignment: .top, spacing: 8) {
-                                    VStack(alignment: msg.direction == "out" ? .trailing : .leading, spacing: 3) {
+                                let isOut = msg.direction == "out"
+                                let shape = UnevenRoundedRectangle(
+                                    topLeadingRadius: 15,
+                                    bottomLeadingRadius: isOut ? 15 : 5,
+                                    bottomTrailingRadius: isOut ? 5 : 15,
+                                    topTrailingRadius: 15,
+                                    style: .continuous
+                                )
+                                HStack {
+                                    if isOut { Spacer(minLength: 42) }
+                                    VStack(alignment: isOut ? .trailing : .leading, spacing: 4) {
                                         HStack(spacing: 5) {
-                                            Text(msg.direction == "out" ? "Ты" : msg.senderName)
+                                            if msg.kind == "reaction" {
+                                                Image(systemName: "sparkles")
+                                                    .font(.system(size: 9.5, weight: .semibold))
+                                                    .foregroundStyle(accent)
+                                            } else if msg.kind == "card" {
+                                                Image(systemName: "rectangle.portrait.and.arrow.right")
+                                                    .font(.system(size: 9.5, weight: .semibold))
+                                                    .foregroundStyle(accent)
+                                            }
+                                            Text(isOut ? "Ты" : msg.senderName)
                                                 .font(.system(size: 10.5, weight: .semibold))
-                                                .foregroundStyle(msg.direction == "out" ? accent : .secondary)
+                                                .foregroundStyle(isOut ? accent : .white.opacity(0.72))
                                             if msg.kind != "chat" {
                                                 Text(msg.kind == "reaction" ? "реакция" : "карточка")
-                                                    .font(.system(size: 9.5, weight: .medium))
+                                                    .font(.system(size: 9, weight: .semibold))
                                                     .padding(.horizontal, 5)
                                                     .padding(.vertical, 1)
-                                                    .background(Capsule().fill(Color.primary.opacity(0.08)))
-                                                    .foregroundStyle(.secondary)
+                                                    .background(Capsule().fill(Color.white.opacity(0.09)))
+                                                    .foregroundStyle(.white.opacity(0.65))
                                             }
                                             Text(Self.timeFmt.string(from: Date(timeIntervalSince1970: msg.at)))
                                                 .font(.system(size: 9.5, design: .monospaced))
-                                                .foregroundStyle(.tertiary)
+                                                .foregroundStyle(.white.opacity(0.38))
                                         }
-                                        Text(msg.title.map { "\($0): \(msg.text)" } ?? msg.text)
+
+                                        if let title = msg.title, !title.isEmpty {
+                                            Text(title)
+                                                .font(.system(size: 12, weight: .semibold))
+                                                .foregroundStyle(.white)
+                                        }
+                                        Text(msg.text)
                                             .font(.system(size: 12.5))
-                                            .foregroundStyle(.primary)
+                                            .foregroundStyle(.white.opacity(0.94))
                                             .textSelection(.enabled)
                                     }
-                                    .padding(.horizontal, 11)
-                                    .padding(.vertical, 7)
+                                    .padding(.horizontal, 12)
+                                    .padding(.vertical, 8)
                                     .background(
-                                        RoundedRectangle(cornerRadius: 11, style: .continuous)
-                                            .fill(msg.direction == "out" ? accent.opacity(0.16) : Color.primary.opacity(0.06))
+                                        shape.fill(
+                                            isOut
+                                                ? LinearGradient(
+                                                    colors: [accent.opacity(0.24), accent.opacity(0.14)],
+                                                    startPoint: .topLeading,
+                                                    endPoint: .bottomTrailing
+                                                )
+                                                : LinearGradient(
+                                                    colors: [Color.white.opacity(0.08), Color.white.opacity(0.05)],
+                                                    startPoint: .top,
+                                                    endPoint: .bottom
+                                                )
+                                        )
                                     )
                                     .overlay(
-                                        RoundedRectangle(cornerRadius: 11, style: .continuous)
-                                            .strokeBorder(msg.direction == "out" ? accent.opacity(0.26) : Color.primary.opacity(0.06), lineWidth: 1)
+                                        shape.strokeBorder(
+                                            isOut ? accent.opacity(0.35) : Color.white.opacity(0.08),
+                                            lineWidth: 1
+                                        )
                                     )
+                                    if !isOut { Spacer(minLength: 42) }
                                 }
-                                .frame(maxWidth: .infinity, alignment: msg.direction == "out" ? .trailing : .leading)
                                 .id(msg.id)
                             }
                         }
                     }
-                    .padding(.horizontal, 16)
+                    .padding(.horizontal, 14)
                     .padding(.vertical, 10)
                 }
                 .onChange(of: link.messages.count) { _, _ in
@@ -997,67 +1312,147 @@ struct PetChatWindowView: View {
                 }
             }
 
-            // Quick reactions bar
+            if !link.typingPeers.isEmpty {
+                let names = Array(link.typingPeers.values).sorted().joined(separator: ", ")
+                HStack(spacing: 6) {
+                    Image(systemName: "ellipsis.bubble.fill")
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(accent)
+                    Text("\(names) печатает…")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(.white.opacity(0.68))
+                    Spacer()
+                }
+                .padding(.horizontal, 16)
+                .padding(.top, 4)
+            }
+
+            // Quick reactions dock
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 6) {
                     ForEach(PetLinkManager.reactions.prefix(6), id: \.effect) { item in
                         Button {
                             link.sendReaction(effect: item.effect, caption: nil)
                         } label: {
-                            HStack(spacing: 4) {
+                            HStack(spacing: 5) {
                                 Image(systemName: item.symbol)
                                     .font(.system(size: 10.5, weight: .semibold))
+                                    .foregroundStyle(accent)
                                 Text(item.title)
                                     .font(.system(size: 11, weight: .medium))
+                                    .foregroundStyle(.white.opacity(0.86))
                             }
-                            .padding(.horizontal, 9)
-                            .padding(.vertical, 5)
-                            .background(Capsule().fill(Color.primary.opacity(0.065)))
-                            .overlay(Capsule().strokeBorder(Color.primary.opacity(0.08), lineWidth: 1))
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 5.5)
+                            .background(Capsule().fill(Color.white.opacity(0.06)))
+                            .overlay(Capsule().strokeBorder(Color.white.opacity(0.09), lineWidth: 1))
                         }
                         .buttonStyle(.plain)
+                        .focusEffectDisabled()
                         .disabled(!link.isConnected)
+                        .opacity(link.isConnected ? 1 : 0.45)
                     }
                 }
-                .padding(.horizontal, 16)
+                .padding(.horizontal, 14)
             }
-            .padding(.vertical, 7)
+            .padding(.top, 7)
+            .padding(.bottom, 6)
 
-            Divider().opacity(0.35)
-
+            // Capsule composer
             HStack(spacing: 8) {
                 TextField("Написать питомцу…", text: $chatDraft)
-                    .textFieldStyle(.roundedBorder)
-                    .font(.system(size: 12.5))
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 13))
+                    .foregroundStyle(.white)
+                    .focused($chatFocused)
+                    .onChange(of: chatDraft) { _, val in
+                        link.notifyTyping(!val.trimmingCharacters(in: .whitespaces).isEmpty)
+                    }
                     .onSubmit(submitChat)
-                PillButton(title: "Отправить", symbol: "arrow.up.circle.fill", active: true, tint: accent, compact: true) {
-                    submitChat()
+                    .padding(.leading, 12)
+                    .padding(.vertical, 8)
+
+                let canSend = link.isConnected && !chatDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                Button(action: submitChat) {
+                    Image(systemName: "arrow.up")
+                        .font(.system(size: 12.5, weight: .bold))
+                        .foregroundStyle(canSend ? Color.black.opacity(0.88) : Color.white.opacity(0.35))
+                        .frame(width: 28, height: 28)
+                        .background(
+                            Circle()
+                                .fill(canSend ? accent : Color.white.opacity(0.08))
+                        )
                 }
-                .disabled(!link.isConnected || chatDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .buttonStyle(.plain)
+                .focusEffectDisabled()
+                .disabled(!canSend)
+                .padding(.trailing, 5)
             }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 12)
+            .background(
+                Capsule()
+                    .fill(Color.white.opacity(0.065))
+            )
+            .overlay(
+                Capsule()
+                    .strokeBorder(chatFocused ? accent.opacity(0.55) : Color.white.opacity(0.11), lineWidth: 1)
+            )
+            .padding(.horizontal, 14)
+            .padding(.top, 4)
+            .padding(.bottom, 14)
         }
     }
 
     private var reactionsBody: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 12) {
-                SectionCard(title: "Анимация у другого питомца", subtitle: "Сразу проиграется на экране собеседника") {
-                    VStack(alignment: .leading, spacing: 10) {
-                        TextField("Короткая подпись (необязательно)", text: $reactionCaption)
-                            .textFieldStyle(.roundedBorder)
-                            .font(.system(size: 12.5))
+            VStack(alignment: .leading, spacing: 14) {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Подпись к реакции")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(.white.opacity(0.55))
+                    TextField("Необязательно — всплывёт над питомцем", text: $reactionCaption)
+                        .textFieldStyle(.plain)
+                        .font(.system(size: 12.5))
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 9)
+                        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.white.opacity(0.06)))
+                        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Color.white.opacity(0.10), lineWidth: 1))
+                }
 
-                        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 3), spacing: 8) {
-                            ForEach(PetLinkManager.reactions, id: \.effect) { item in
-                                PillButton(title: item.title, symbol: item.symbol, compact: false, fullWidth: true) {
-                                    link.sendReaction(effect: item.effect, caption: reactionCaption)
-                                    reactionCaption = ""
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: 3), spacing: 10) {
+                    ForEach(PetLinkManager.reactions, id: \.effect) { item in
+                        Button {
+                            link.sendReaction(effect: item.effect, caption: reactionCaption)
+                            reactionCaption = ""
+                        } label: {
+                            VStack(spacing: 7) {
+                                ZStack {
+                                    Circle()
+                                        .fill(accent.opacity(0.15))
+                                        .frame(width: 36, height: 36)
+                                    Image(systemName: item.symbol)
+                                        .font(.system(size: 15, weight: .semibold))
+                                        .foregroundStyle(accent)
                                 }
-                                .disabled(!link.isConnected)
+                                Text(item.title)
+                                    .font(.system(size: 11.5, weight: .medium))
+                                    .foregroundStyle(.white.opacity(0.9))
+                                    .lineLimit(1)
                             }
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 12)
+                            .background(
+                                RoundedRectangle(cornerRadius: 13, style: .continuous)
+                                    .fill(Color.white.opacity(0.05))
+                            )
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 13, style: .continuous)
+                                    .strokeBorder(Color.white.opacity(0.08), lineWidth: 1)
+                            )
                         }
+                        .buttonStyle(.plain)
+                        .focusEffectDisabled()
+                        .disabled(!link.isConnected)
+                        .opacity(link.isConnected ? 1 : 0.45)
                     }
                 }
             }
@@ -1067,44 +1462,121 @@ struct PetChatWindowView: View {
 
     private var cardBody: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 12) {
-                SectionCard(title: "Отправить карточку", subtitle: "Прилетит в стандартный визор-пузырь с твоим именем и кнопкой «Ответить»") {
-                    VStack(alignment: .leading, spacing: 10) {
-                        TextField("Заголовок (опционально)", text: $cardTitle)
-                            .textFieldStyle(.roundedBorder)
-                            .font(.system(size: 12.5))
+            VStack(alignment: .leading, spacing: 14) {
+                // Live mini-preview of outgoing visor card
+                VStack(alignment: .leading, spacing: 5) {
+                    HStack(spacing: 6) {
+                        Circle()
+                            .fill(styleColor(cardStyle))
+                            .frame(width: 7, height: 7)
+                        Text(CompanionBranding.name().uppercased())
+                            .font(.system(size: 10, weight: .bold))
+                            .tracking(0.6)
+                            .foregroundStyle(styleColor(cardStyle))
+                        Spacer()
+                        Text("ПРЕВЬЮ")
+                            .font(.system(size: 9, weight: .semibold))
+                            .foregroundStyle(.white.opacity(0.35))
+                    }
+                    if !cardTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        Text(cardTitle)
+                            .font(.system(size: 12.5, weight: .semibold))
+                            .foregroundStyle(.white)
+                    }
+                    Text(cardText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                         ? "Здесь появится текст твоей карточки…"
+                         : cardText)
+                        .font(.system(size: 12))
+                        .foregroundStyle(cardText.isEmpty ? .white.opacity(0.38) : .white.opacity(0.88))
+                        .lineLimit(3)
+                }
+                .padding(12)
+                .background(
+                    RoundedRectangle(cornerRadius: 13, style: .continuous)
+                        .fill(Color.black.opacity(0.35))
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 13, style: .continuous)
+                        .strokeBorder(styleColor(cardStyle).opacity(0.45), lineWidth: 1)
+                )
 
-                        TextField("Текст карточки…", text: $cardText, axis: .vertical)
-                            .lineLimit(3...6)
-                            .textFieldStyle(.roundedBorder)
-                            .font(.system(size: 12.5))
-
-                        HStack {
-                            Text("Стиль")
-                                .font(.system(size: 12, weight: .medium))
-                                .foregroundStyle(.secondary)
-                            Spacer()
-                            Picker("", selection: $cardStyle) {
-                                Text("Заметка").tag(CardStyle.note)
-                                Text("Похвала").tag(CardStyle.praise)
-                                Text("Напоминание").tag(CardStyle.reminder)
-                                Text("Важно").tag(CardStyle.important)
+                // Style pills
+                HStack(spacing: 6) {
+                    ForEach(Self.styleOptions, id: \.style) { opt in
+                        let selected = cardStyle == opt.style
+                        Button {
+                            withAnimation(.easeOut(duration: 0.14)) { cardStyle = opt.style }
+                        } label: {
+                            HStack(spacing: 5) {
+                                Circle().fill(opt.color).frame(width: 6.5, height: 6.5)
+                                Text(opt.title)
+                                    .font(.system(size: 11, weight: selected ? .semibold : .medium))
+                                    .foregroundStyle(selected ? .white : .white.opacity(0.62))
+                                    .lineLimit(1)
                             }
-                            .labelsHidden()
-                            .fixedSize()
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 7)
+                            .background(
+                                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                    .fill(selected ? opt.color.opacity(0.18) : Color.white.opacity(0.045))
+                            )
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                    .strokeBorder(selected ? opt.color.opacity(0.55) : Color.white.opacity(0.07), lineWidth: 1)
+                            )
                         }
-
-                        SwitchRow(title: "Озвучить карточку у получателя", isOn: $cardSpeak)
-
-                        HStack {
-                            Spacer()
-                            PillButton(title: "Отправить карточку", symbol: "paperplane.fill", active: true, tint: accent) {
-                                submitCard()
-                            }
-                            .disabled(!link.isConnected || cardText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                        }
+                        .buttonStyle(.plain)
+                        .focusEffectDisabled()
                     }
                 }
+
+                VStack(spacing: 9) {
+                    TextField("Заголовок (опционально)", text: $cardTitle)
+                        .textFieldStyle(.plain)
+                        .font(.system(size: 12.5))
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 9)
+                        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.white.opacity(0.06)))
+                        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Color.white.opacity(0.10), lineWidth: 1))
+
+                    TextField("Текст карточки…", text: $cardText, axis: .vertical)
+                        .lineLimit(3...6)
+                        .textFieldStyle(.plain)
+                        .font(.system(size: 12.5))
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 9)
+                        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.white.opacity(0.06)))
+                        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Color.white.opacity(0.10), lineWidth: 1))
+                }
+
+                SwitchRow(
+                    title: "Озвучить карточку у получателя",
+                    subtitle: "Питомец произнесёт текст голосом",
+                    isOn: $cardSpeak
+                )
+                .padding(.horizontal, 12)
+                .padding(.vertical, 9)
+                .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.white.opacity(0.045)))
+
+                let canSendCard = link.isConnected && !cardText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                Button(action: submitCard) {
+                    HStack(spacing: 7) {
+                        Image(systemName: "paperplane.fill")
+                            .font(.system(size: 12, weight: .semibold))
+                        Text("Отправить карточку")
+                            .font(.system(size: 13, weight: .semibold))
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 10)
+                    .background(
+                        RoundedRectangle(cornerRadius: 11, style: .continuous)
+                            .fill(canSendCard ? accent.gradient : Color.white.opacity(0.08).gradient)
+                    )
+                    .foregroundStyle(canSendCard ? Color.black.opacity(0.88) : Color.white.opacity(0.38))
+                }
+                .buttonStyle(.plain)
+                .focusEffectDisabled()
+                .disabled(!canSendCard)
             }
             .padding(16)
         }
@@ -1121,6 +1593,7 @@ struct PetChatWindowView: View {
     private func submitChat() {
         let clean = chatDraft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !clean.isEmpty, link.isConnected else { return }
+        link.notifyTyping(false)
         link.sendChat(text: clean)
         chatDraft = ""
     }

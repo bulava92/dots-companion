@@ -76,7 +76,7 @@ func shouldSuppressCards(quietChatGPT:Bool, quietCalls:Bool, dndUntil:Double, fr
     return false
 }
 enum CardChime:String,CaseIterable {
-    case silent, pop, tink, glass, purr, ping
+    case silent, pop, tink, glass, purr, ping, hero, submarine, bottle, blow, morse, frog, funk, basso
     static let key = "card-chime"
     static func selected(in defaults:UserDefaults = .standard)->Self {
         defaults.string(forKey:key).flatMap(Self.init(rawValue:)) ?? .silent
@@ -89,6 +89,14 @@ enum CardChime:String,CaseIterable {
         case .glass: return "Стекло"
         case .purr: return "Мурчание"
         case .ping: return "Сигнал"
+        case .hero: return "Триумф"
+        case .submarine: return "Глубина"
+        case .bottle: return "Бутылочка"
+        case .blow: return "Ветерок"
+        case .morse: return "Морзе"
+        case .frog: return "Квак"
+        case .funk: return "Фанк"
+        case .basso: return "Бас"
         }
     }
     var url:URL? {

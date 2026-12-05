@@ -105,7 +105,9 @@ extension CompanionDelegate {
         }
 
         if PetLinkManager.shared.enabled {
-            let petChat = NSMenuItem(title: "Мини-чат питомцев…", action: #selector(openPetChatAction), keyEquivalent: "")
+            let unread = PetLinkManager.shared.unreadCount
+            let title = unread > 0 ? "Мини-чат питомцев… (\(unread))" : "Мини-чат питомцев…"
+            let petChat = NSMenuItem(title: title, action: #selector(openPetChatAction), keyEquivalent: "")
             petChat.target = self
             menu.addItem(petChat)
         }

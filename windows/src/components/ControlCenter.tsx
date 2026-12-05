@@ -423,8 +423,16 @@ export const ControlCenter: React.FC = () => {
     {
       id: "petlink",
       title: "Питомцы",
-      subtitle: petStatusLabel,
-      badge: settings.petLinkEnabled ? petStatusColor : null,
+      subtitle:
+        (petSnap.unreadCount ?? 0) > 0
+          ? `Новых: ${petSnap.unreadCount}`
+          : petStatusLabel,
+      badge:
+        (petSnap.unreadCount ?? 0) > 0
+          ? "#fb923c"
+          : settings.petLinkEnabled
+          ? petStatusColor
+          : null,
       icon: <IconPets size={13} />,
     },
   ];

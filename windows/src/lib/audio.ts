@@ -71,6 +71,40 @@ export function playChime(chime: CardChime, volume = 0.42): void {
     case "ping":
       playTone(880, 880, 0, 0.26, "sine", 0.8);
       break;
+    case "hero":
+      playTone(523.25, 523.25, 0, 0.16, "triangle", 0.65);
+      playTone(659.25, 659.25, 0.08, 0.18, "triangle", 0.7);
+      playTone(783.99, 783.99, 0.16, 0.28, "sine", 0.8);
+      playTone(1046.5, 1046.5, 0.22, 0.36, "sine", 0.6);
+      break;
+    case "submarine":
+      playTone(392, 370, 0, 0.42, "sine", 0.75);
+      playTone(784, 740, 0.02, 0.3, "sine", 0.28);
+      break;
+    case "bottle":
+      playTone(620, 740, 0, 0.11, "sine", 0.85);
+      playTone(1240, 1480, 0.01, 0.07, "sine", 0.3);
+      break;
+    case "blow":
+      playTone(440, 660, 0, 0.26, "sine", 0.55);
+      playTone(660, 880, 0.09, 0.24, "triangle", 0.35);
+      break;
+    case "morse":
+      playTone(980, 980, 0, 0.07, "sine", 0.7);
+      playTone(980, 980, 0.11, 0.16, "sine", 0.7);
+      break;
+    case "frog":
+      playTone(210, 340, 0, 0.08, "sawtooth", 0.35);
+      playTone(260, 420, 0.09, 0.1, "triangle", 0.45);
+      break;
+    case "funk":
+      playTone(196, 146.8, 0, 0.12, "triangle", 0.8);
+      playTone(392, 293.6, 0.01, 0.1, "sine", 0.45);
+      break;
+    case "basso":
+      playTone(130.8, 98, 0, 0.28, "triangle", 0.85);
+      playTone(196, 146.8, 0.02, 0.2, "sine", 0.3);
+      break;
   }
 }
 

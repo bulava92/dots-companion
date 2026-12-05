@@ -3,6 +3,8 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
   createPetLinkBridgeClient,
   PET_LINK_REACTIONS,
+  PET_LINK_STATUSES,
+  PetLinkPresenceStatus,
   PetLinkSnapshot,
 } from "../lib/petLink";
 import { getBootstrap, listenSettingsUpdated, openControlTab } from "../lib/tauri";
@@ -56,9 +58,18 @@ export const PetChatWindow: React.FC = () => {
 
     const bridge = createPetLinkBridgeClient((snap) => setPetSnap(snap));
     bridgeRef.current = bridge;
+    bridge.setChatWindowActive(true);
+
+    const onFocus = () => bridge.setChatWindowActive(true);
+    const onBlur = () => bridge.setChatWindowActive(false);
+    window.addEventListener("focus", onFocus);
+    window.addEventListener("blur", onBlur);
 
     return () => {
+      window.removeEventListener("focus", onFocus);
+      window.removeEventListener("blur", onBlur);
       if (unlisten) unlisten();
+      bridge.setChatWindowActive(false);
       bridge.close();
       bridgeRef.current = null;
     };
@@ -97,6 +108,7 @@ export const PetChatWindow: React.FC = () => {
   const submitChat = () => {
     const clean = chatDraft.trim();
     if (!clean || !connected) return;
+    bridgeRef.current?.notifyTyping(false);
     bridgeRef.current?.sendChat(clean);
     setChatDraft("");
   };
@@ -164,6 +176,20 @@ export const PetChatWindow: React.FC = () => {
           <span>Мини-чат питомцев</span>
         </div>
         <div className="pc-header-right">
+          <select
+            className="pc-status-select"
+            value={petSnap.myStatus ?? "free"}
+            title="Твой статус для собеседника"
+            onChange={(e) =>
+              bridgeRef.current?.setMyStatus(e.target.value as PetLinkPresenceStatus)
+            }
+          >
+            {PET_LINK_STATUSES.map((s) => (
+              <option key={s.id} value={s.id}>
+                {s.title}
+              </option>
+            ))}
+          </select>
           <span className="pc-status-pill" style={{ color: statusColor }}>
             <span className="pc-status-dot" style={{ background: statusColor }} />
             {statusLabel}
@@ -181,13 +207,24 @@ export const PetChatWindow: React.FC = () => {
 
       {otherPeers.length > 0 && (
         <div className="pc-peers-bar">
-          {otherPeers.map((peer) => (
-            <span key={peer.peerId} className="pc-peer-chip">
-              <span className="pc-peer-dot" />
-              {peer.name}
-              <span className="pc-peer-plat">{peer.platform}</span>
-            </span>
-          ))}
+          {otherPeers.map((peer) => {
+            const stId = petSnap.peerStatuses?.[peer.peerId] ?? "free";
+            const stMeta =
+              PET_LINK_STATUSES.find((s) => s.id === stId) ?? PET_LINK_STATUSES[0];
+            return (
+              <span
+                key={peer.peerId}
+                className="pc-peer-chip"
+                style={{ borderColor: `${stMeta.color}44` }}
+              >
+                <span className="pc-peer-dot" style={{ background: stMeta.color }} />
+                {peer.name}
+                <span className="pc-peer-plat" style={{ color: stMeta.color }}>
+                  {stMeta.shortTitle}
+                </span>
+              </span>
+            );
+          })}
         </div>
       )}
 
@@ -283,6 +320,12 @@ export const PetChatWindow: React.FC = () => {
             <div ref={chatEndRef} />
           </div>
 
+          {petSnap.typingPeers && Object.keys(petSnap.typingPeers).length > 0 && (
+            <div className="pc-typing-row">
+              {Object.values(petSnap.typingPeers).join(", ")} печатает…
+            </div>
+          )}
+
           <div className="pc-quick-reactions">
             {PET_LINK_REACTIONS.slice(0, 6).map((r) => (
               <button
@@ -298,23 +341,30 @@ export const PetChatWindow: React.FC = () => {
           </div>
 
           <div className="pc-composer">
-            <input
-              className="cc-input"
-              placeholder="Написать питомцу…"
-              value={chatDraft}
-              onChange={(e) => setChatDraft(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter") submitChat();
-              }}
-            />
-            <button
-              type="button"
-              className="cc-pill-btn is-accent"
-              disabled={!connected || !chatDraft.trim()}
-              onClick={submitChat}
-            >
-              <IconSend size={13} />
-            </button>
+            <div className="pc-composer-capsule">
+              <input
+                className="pc-composer-input"
+                placeholder="Написать питомцу…"
+                value={chatDraft}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setChatDraft(val);
+                  bridgeRef.current?.notifyTyping(val.trim().length > 0);
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") submitChat();
+                }}
+              />
+              <button
+                type="button"
+                className="pc-send-circle"
+                disabled={!connected || !chatDraft.trim()}
+                onClick={submitChat}
+                aria-label="Отправить"
+              >
+                <IconSend size={13} />
+              </button>
+            </div>
           </div>
         </div>
       )}
@@ -336,7 +386,7 @@ export const PetChatWindow: React.FC = () => {
                 <button
                   key={r.effect}
                   type="button"
-                  className="cc-pill-btn is-full"
+                  className="pc-reaction-tile"
                   disabled={!connected}
                   onClick={() => {
                     bridgeRef.current?.sendReaction(
@@ -346,7 +396,7 @@ export const PetChatWindow: React.FC = () => {
                     setReactionCaption("");
                   }}
                 >
-                  {r.title}
+                  <span className="pc-reaction-title">{r.title}</span>
                 </button>
               ))}
             </div>

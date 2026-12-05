@@ -581,6 +581,7 @@ struct ControlCenterRootView: View {
         case .pomodoro:
             return model.pomodoro.isActive ? model.pomodoro.phase.accentColor : nil
         case .petLink:
+            if model.petLink.unreadCount > 0 { return .orange }
             return model.petLink.enabled ? model.petLink.status.color : nil
         case .lidAwake:
             guard model.utilities.lidAwake.installed else { return nil }
@@ -606,6 +607,7 @@ struct ControlCenterRootView: View {
             return model.pomodoro.isActive ? model.pomodoro.formattedTime : "\(model.pomodoro.config.workMinutes)/\(model.pomodoro.config.breakMinutes) мин"
         case .petLink:
             if !model.petLink.enabled { return "Выкл" }
+            if model.petLink.unreadCount > 0 { return "Новых: \(model.petLink.unreadCount)" }
             return model.petLink.isConnected ? "Онлайн (\(model.petLink.peers.count))" : model.petLink.status.label
         case .lidAwake:
             return model.utilities.lidAwake.installed ? model.utilities.lidAwake.shortStatusLabel : nil
@@ -1684,6 +1686,16 @@ extension CompanionDelegate {
             })
         }
         petChatWindow?.show()
+    }
+
+    func showQuickReplyPopup(recipientName: String) {
+        if quickReplyPopup == nil {
+            quickReplyPopup = PetQuickReplyPopupController()
+        }
+        let anchor = panel?.frame ?? NSRect(x: 400, y: 200, width: 140, height: 140)
+        quickReplyPopup?.show(near: anchor, recipientName: recipientName) { [weak self] in
+            self?.openPetChatWindow()
+        }
     }
 
     @objc func openPetChatAction() {

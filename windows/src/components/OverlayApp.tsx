@@ -832,22 +832,26 @@ export const OverlayApp: React.FC = () => {
           setPetHearts(true);
           window.setTimeout(() => setPetHearts(false), 1550);
           if (!playOriginal("eye_smile")) playOriginal("hop");
-          if (!isDndActive(cfg)) playChime("purr", 0.25);
+          if (!isDndActive(cfg)) playChime("purr", 0.38);
         } else if (effect === "confetti") {
           setBurst(true);
           window.setTimeout(() => setBurst(false), 1750);
           playOriginal("hop");
+          if (!isDndActive(cfg)) playChime(cfg.chime !== "silent" ? cfg.chime : "hero", 0.42);
         } else if (SIGNATURE_MOTIONS.has(effect as SignatureMotion)) {
           playSignature(effect as SignatureMotion);
+          if (!isDndActive(cfg)) playChime(cfg.chime !== "silent" ? cfg.chime : "tink", 0.36);
         } else if (ORIGINAL_MOTIONS.has(effect as Effect)) {
           playOriginal(effect as Effect);
+          if (!isDndActive(cfg)) playChime(cfg.chime !== "silent" ? cfg.chime : "tink", 0.36);
         } else {
-          playOriginal("wink");
+          playOriginal("hop");
+          if (!isDndActive(cfg)) playChime("tink", 0.36);
         }
-        if (caption && !isDndActive(cfg)) {
+        if (!isDndActive(cfg)) {
           showCard({
             id: crypto.randomUUID(),
-            text: caption,
+            text: caption || `Прислал реакцию: ${effect}`,
             style: "praise",
             filename: null,
             speakOverride: false,
@@ -860,6 +864,12 @@ export const OverlayApp: React.FC = () => {
         const cfg = settingsRef.current;
         if (isDndActive(cfg)) return;
         if (!cfg.visible) void setMascotVisible(true);
+        if (style === "important") {
+          setBurst(true);
+          window.setTimeout(() => setBurst(false), 1750);
+        }
+        playOriginal("hop");
+        playChime(cfg.chime !== "silent" ? cfg.chime : style === "important" ? "hero" : "glass", 0.42);
         showCard({
           id: crypto.randomUUID(),
           text: title ? `${title}\n${text}` : text,
@@ -874,15 +884,22 @@ export const OverlayApp: React.FC = () => {
         const cfg = settingsRef.current;
         if (isDndActive(cfg)) return;
         if (!cfg.visible) void setMascotVisible(true);
+        playOriginal("hop");
+        playChime(cfg.chime !== "silent" ? cfg.chime : "tink", 0.4);
         showCard({
           id: crypto.randomUUID(),
           text,
-          style: "note",
+          style: "praise",
           filename: null,
           speakOverride: false,
           senderName: fromName,
           fromPeer: true,
         });
+      },
+      onPeerTyping: (_fromName, active) => {
+        if (active && settingsRef.current.visible) {
+          playOriginal("typing");
+        }
       },
     });
     petLinkHostRef.current = host;
@@ -1479,6 +1496,14 @@ export const OverlayApp: React.FC = () => {
               onReplyPeer={() => {
                 setActiveCard(null);
                 void openPetChat();
+              }}
+              onQuickReplyPeer={(replyText) => {
+                void petLinkHostRef.current?.sendChat(replyText);
+                void setInputFocusable(false);
+                setActiveCard(null);
+              }}
+              onQuickReplyFocus={(focused) => {
+                void setInputFocusable(focused);
               }}
               onResultAction={() => {
                 const fn = activeCard.filename;

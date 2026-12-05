@@ -8,6 +8,7 @@ import {
   IconCopy,
   IconFolder,
   IconReply,
+  IconSend,
   IconSpeaker,
   IconStop,
 } from "./Icons";
@@ -39,6 +40,8 @@ interface NotificationCardProps {
   onDismiss: () => void;
   onResultAction: () => void;
   onReplyPeer?: () => void;
+  onQuickReplyPeer?: (text: string) => void;
+  onQuickReplyFocus?: (focused: boolean) => void;
   cardRef: React.RefObject<HTMLDivElement>;
 }
 
@@ -131,10 +134,13 @@ export const NotificationCard: React.FC<NotificationCardProps> = ({
   onDismiss,
   onResultAction,
   onReplyPeer,
+  onQuickReplyPeer,
+  onQuickReplyFocus,
   cardRef,
 }) => {
   const [hovering, setHovering] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [quickDraft, setQuickDraft] = useState("");
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [drained, setDrained] = useState(false);
   const [boxH, setBoxH] = useState(110);
@@ -315,19 +321,52 @@ export const NotificationCard: React.FC<NotificationCardProps> = ({
       ) : (
         <div className="visor-card-body">
           <div className="visor-card-primary">{card.text}</div>
-          {card.fromPeer && onReplyPeer && (
-            <button
-              type="button"
-              className="visor-reply-btn"
-              style={{ ["--btn-accent" as string]: accent }}
-              onClick={(e) => {
-                e.stopPropagation();
-                onReplyPeer();
-              }}
-            >
-              <IconReply size={11} />
-              <span>Ответить</span>
-            </button>
+          {card.fromPeer && (onQuickReplyPeer || onReplyPeer) && (
+            <div className="visor-quick-reply-row" onClick={(e) => e.stopPropagation()}>
+              {onQuickReplyPeer && (
+                <div className="visor-quick-reply-box">
+                  <input
+                    className="visor-quick-reply-input"
+                    placeholder="Быстрый ответ…"
+                    value={quickDraft}
+                    onFocus={() => onQuickReplyFocus?.(true)}
+                    onBlur={() => onQuickReplyFocus?.(false)}
+                    onChange={(e) => setQuickDraft(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" && quickDraft.trim()) {
+                        onQuickReplyPeer(quickDraft.trim());
+                        setQuickDraft("");
+                      }
+                    }}
+                  />
+                  <button
+                    type="button"
+                    className="visor-quick-send-btn"
+                    disabled={!quickDraft.trim()}
+                    onClick={() => {
+                      if (!quickDraft.trim()) return;
+                      onQuickReplyPeer(quickDraft.trim());
+                      setQuickDraft("");
+                    }}
+                    title="Отправить"
+                  >
+                    <IconSend size={10} />
+                  </button>
+                </div>
+              )}
+              {onReplyPeer && (
+                <button
+                  type="button"
+                  className="visor-reply-btn"
+                  style={{ ["--btn-accent" as string]: accent }}
+                  onClick={onReplyPeer}
+                  title="Открыть мини-чат"
+                >
+                  <IconReply size={11} />
+                  <span>Чат</span>
+                </button>
+              )}
+            </div>
           )}
         </div>
       )}

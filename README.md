@@ -4,10 +4,10 @@
 
 [![Dots Companion — macOS 3D Desktop Companion](docs/preview.webp)](docs/Dots_Companion_Flyby_16x9.mp4)
 
-A lightweight floating 3D macOS desktop companion for **OpenAI Dots** that lives above all windows and Spaces (`NSPanel`, Apple Silicon `arm64`, macOS 14+, SceneKit + Metal PBR, 4× MSAA Retina), with a native **Control Center** window and built-in autonomous **Lid Awake** and **MagSafe 3 LED** utilities.
+A lightweight floating 3D desktop companion for **macOS** (`NSPanel`, Apple Silicon `arm64`, macOS 14+, SceneKit + Metal PBR) and **Windows 10/11** (Tauri v2 + Three.js PBR), with a native-style **Control Center**, optional **Dots / MCP** integration, cross-platform **Pet-to-Pet Link & Mini-Chat** (E2EE WebSocket relay), and optional autonomous macOS **Lid Awake** and **MagSafe 3 LED** utilities.
 
-- App bundle: `Аля.app` (`guru.shd.alya.companion`, default display name: **Dots**, customizable in settings)
-- Source code: `Sources/` (16 modular Swift files, each under 1,500 lines) + `Daemon/` (unified C + Swift root helper)
+- macOS app bundle: `Аля.app` (`guru.shd.alya.companion`, default display name: **Dots**, customizable in settings)
+- Source code: `Sources/` (18 modular Swift files), `Daemon/` (macOS root helper), `windows/` (Tauri v2 + React + Three.js port), `relay/` (zero-dependency Node.js WebSocket relay)
 - Mascot assets: `Аля.app/Contents/Resources/BotAssets/` (~60 KB, 100% original procedural 3D mascot, zero third-party assets)
 
 ---
@@ -34,6 +34,9 @@ A lightweight floating 3D macOS desktop companion for **OpenAI Dots** that lives
 | `Sources/MainAndSelfTest.swift` | `@main struct AlyaApp` entry point (respecting Dock icon policy) and built-in `--self-test` suite (300-frame 3D benchmark, Lid Awake/MagSafe policies, schedules, Pomodoro, DND, hotkeys). |
 | `Daemon/` | Unified privileged helper (`dots-system-daemon.swift` + `SMCHelper.c/h`) serving `/var/run/dots-companion.sock` for `pmset disablesleep` and AppleSMC `ACLC` MagSafe LED control. |
 | `scripts/` | `install-daemon.sh`, `uninstall-daemon.sh`, and CLI wrappers `dots-led` & `codex-led` (also bundled in `Аля.app/Contents/Helpers/`). |
+| `Sources/PetLink.swift`, `Sources/PetQuickReply.swift` | Cross-platform **Pet Link** client (`URLSessionWebSocketTask`, `CryptoKit` AES-256-GCM E2EE), standalone **Pet Mini-Chat** window (chat, 9 reactions, visor cards, presence statuses, typing indicator, unread counter), and floating quick-reply popup. |
+| `relay/` | Zero-dependency Node.js WebSocket relay (`server.mjs`, `test.mjs`, `README.md`) for connecting pets across macOS and Windows. |
+| `windows/` | Native Windows 10/11 port (Tauri v2 + Rust + React + Three.js PBR mascot, frameless macOS-style Control Center, standalone Pet Mini-Chat window, inline quick-reply cards). |
 | `relay.mjs`, `relay-test.mjs` | Local Node.js HTTP relay prototype (`/enqueue` + `/api/companion/v1/poll` with Bearer auth and rate limiting) and its 17 tests (`node relay-test.mjs`). |
 
 > Compiled binaries (`Аля.app/Contents/MacOS/AlyaCompanion`, `_CodeSignature/`, local backups) are excluded via `.gitignore`.
@@ -49,10 +52,22 @@ All settings live in a native macOS **Control Center** window (`⌘,` from the m
 - One-click buttons for all built-in animations and 6 signature 3D tricks.
 - Recent card history with one-click reopen and clear.
 
-### 2. Appearance, Behavior & Voice/Sound
+### 2. Appearance, Behavior, Modules & Voice/Sound
 - **Appearance**: live 3D `BotBodyFace` preview, 4 PBR chassis skins (`Obsidian`, `Ceramic`, `Copper`, `Smoked`), 4 LED eye colors (`Ice`, `Amber`, `Mint`, `Lavender`), warm **Night Visor** mode, 5 sizes (`36`–`156`), custom companion name (defaults to **Dots**), and independent **Dock Icon** / **Menu Bar Icon** toggles.
-- **Behavior**: touch-edge-only **4-Edge Docking**, **Cursor Gaze** toggle, **Auto-Dock on Calls**, **Battery Reactions**, **Music Reaction** (Apple Music / Spotify), **Global Hotkeys** (`⌃⌥A` chat / `⌃⌥H` show-hide / `⌃⌥M` global mic mute with `MUTE` visor badge / `⌃⌥T` quick timer), **Launch at Login** (`SMAppService`), **Do Not Disturb** (Off / 30 min / 1 h / Until cancelled + Quiet on Calls + Quiet in ChatGPT), and **System Health Monitor** (smoked-glass alert cards on Mac overheating, VPN disconnect, or internet loss/recovery).
-- **Voice & Sound**: card chime selector + optional **Voice TTS** (`OpenAI` `gpt-4o-mini-tts` / `tts-1` / `tts-1-hd`, `Google Gemini` TTS, or offline macOS `AVSpeechSynthesizer`), 24-phrase cache, automatic suppression during calls/DND, per-card 🔊/⏹ play/stop button, and **Auto-Speak Cards** toggle (overridable per card via MCP `speak: true | false`).
+- **Behavior & Modules**:
+  - **Cursor Gaze**: radius mode (default) + optional **Follow Across Entire Screen** child toggle with smooth nonlinear clamp and CPU-friendly polling.
+  - **Optional Dots / MCP**: disable to run as a fully standalone desktop companion (stops `companion-inbox.json` watcher, hides Dots chat & working indicators). Configurable chat launch mode (**App** vs **Website (Browser)**) on both macOS and Windows.
+  - **Optional Lid Awake & MagSafe LED** (macOS): disable unused modules to hide their tabs/menus and stop background polling without altering system settings.
+  - **4-Edge Docking**, **Auto-Dock on Calls**, **Battery Reactions**, **Music Reaction** (Apple Music / Spotify), **Global Hotkeys**, **Launch at Login**, **Do Not Disturb**, and **System Health Monitor**.
+- **Voice & Sound**: **14 chime presets** (Silent + 13 system/synthesized sounds: Pop, Tink, Glass, Purr, Ping, Hero, Submarine, Bottle, Blow, Morse, Frog, Funk, Basso) + optional **Voice TTS** (`OpenAI`, `Google Gemini`, or offline OS speech).
+
+### 3. Pet-to-Pet Link & Standalone Mini-Chat (macOS ↔ Windows)
+Connect two or more pets across macOS and Windows with no registration:
+- **Settings in Control Center → Pets**: toggle on/off, custom WebSocket relay URL (`wss://` or LAN `ws://`), invite room code (`Generate` / `Copy`), and **AES-256-GCM E2EE** (enabled by default).
+- **Standalone Mini-Chat Window** (opens via right-click on the pet → **Pet Mini-Chat…**, from the menu bar/tray, or from Control Center):
+  - **Chat**: real-time messages with live **«typing…»** indicator (and `typing` mascot animation), **unread counter** in menus/sidebar, and **presence statuses** (`Free`, `Busy`, `On a call`, `Getting coffee`).
+  - **Reactions**: 9 instant 3D animations (`Wink`, `Hearts`, `Wave`, `Hop`, `Pet`, `Sleep`, `Coffee`, `Comet`, `Confetti`) with optional caption.
+  - **Cards**: send styled visor cards (`Note`, `Praise`, `Reminder`, `Important`) with live preview and optional TTS; incoming messages wake the pet with a hop/confetti + chime and support **inline Quick Reply** right on the desktop card.
 
 ### 3. Pomodoro
 - Live glowing progress ring, `Start / Stop`, `Pause / Resume`, `Next Phase`, and **Mini-Visor HUD** toggle.

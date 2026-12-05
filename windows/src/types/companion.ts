@@ -34,7 +34,21 @@ export type Effect =
 export type CardStyle = "note" | "praise" | "reminder" | "important" | "result";
 export type BotSkin = "obsidian" | "ceramic" | "copper" | "smoked";
 export type BotEyeColor = "ice" | "amber" | "mint" | "lavender";
-export type CardChime = "silent" | "pop" | "tink" | "glass" | "purr" | "ping";
+export type CardChime =
+  | "silent"
+  | "pop"
+  | "tink"
+  | "glass"
+  | "purr"
+  | "ping"
+  | "hero"
+  | "submarine"
+  | "bottle"
+  | "blow"
+  | "morse"
+  | "frog"
+  | "funk"
+  | "basso";
 export type PomodoroPhase = "idle" | "work" | "break" | "long_break";
 export type VoiceProvider = "local" | "openai" | "gemini";
 export type ChatOpenMode = "browser" | "app";
@@ -318,6 +332,14 @@ export const CHIME_OPTIONS: { id: CardChime; title: string }[] = [
   { id: "glass", title: "Стекло" },
   { id: "purr", title: "Мурчание" },
   { id: "ping", title: "Сигнал" },
+  { id: "hero", title: "Триумф" },
+  { id: "submarine", title: "Глубина" },
+  { id: "bottle", title: "Бутылочка" },
+  { id: "blow", title: "Ветерок" },
+  { id: "morse", title: "Морзе" },
+  { id: "frog", title: "Квак" },
+  { id: "funk", title: "Фанк" },
+  { id: "basso", title: "Бас" },
 ];
 
 export const CARD_STYLE_META: Record<

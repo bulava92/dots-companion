@@ -23,11 +23,21 @@ node relay/test.mjs
 ## Nginx reverse proxy (пример под `wss://relay.example.com/pet-relay`)
 
 ```nginx
-location /ws {
+location = /pet-relay {
     proxy_pass http://127.0.0.1:8787/ws;
     proxy_http_version 1.1;
     proxy_set_header Upgrade $http_upgrade;
     proxy_set_header Connection "upgrade";
-    proxy_read_timeout 120s;
+    proxy_set_header Host $host;
+    proxy_read_timeout 3600s;
+    proxy_send_timeout 3600s;
 }
 ```
+
+## Поддерживаемые события (прозрачно ретранслируются внутри комнаты)
+
+- `chat` — текстовые сообщения мини-чата
+- `reaction` — 3D-реакции с опциональной подписью
+- `card` — стилизованные карточки с опциональной озвучкой
+- `typing` — индикатор «печатает…»
+- `status` — статус присутствия (`free` / `busy` / `call` / `coffee`)

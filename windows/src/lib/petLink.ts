@@ -2,7 +2,22 @@ import type { CardStyle, PetLinkMessage, PetLinkPeer, PetLinkStatus } from "../t
 
 const PEER_ID_KEY = "dots-pet-link-peer-id";
 const HISTORY_KEY = "dots-pet-link-history-v1";
+const STATUS_KEY = "dots-pet-link-presence-status";
 const CHANNEL_NAME = "dots-pet-link-bridge";
+
+export type PetLinkPresenceStatus = "free" | "busy" | "call" | "coffee";
+
+export const PET_LINK_STATUSES: {
+  id: PetLinkPresenceStatus;
+  title: string;
+  shortTitle: string;
+  color: string;
+}[] = [
+  { id: "free", title: "Свободен", shortTitle: "Свободен", color: "#4ade80" },
+  { id: "busy", title: "Занят", shortTitle: "Занят", color: "#fb923c" },
+  { id: "call", title: "На созвоне", shortTitle: "Созвон", color: "#f87171" },
+  { id: "coffee", title: "Ушёл за кофе", shortTitle: "Кофе", color: "#fbbf24" },
+];
 
 export const PET_LINK_REACTIONS: { title: string; effect: string }[] = [
   { title: "Подмигнуть", effect: "wink" },
@@ -97,6 +112,10 @@ export interface PetLinkSnapshot {
   peers: PetLinkPeer[];
   messages: PetLinkMessage[];
   peerId: string;
+  myStatus?: PetLinkPresenceStatus;
+  peerStatuses?: Record<string, PetLinkPresenceStatus>;
+  typingPeers?: Record<string, string>;
+  unreadCount?: number;
 }
 
 export interface PetLinkConfig {
@@ -113,6 +132,8 @@ export interface PetLinkHandlers {
   onReaction: (fromName: string, effect: string, caption: string | null) => void;
   onCard: (fromName: string, title: string | null, text: string, style: CardStyle, speak: boolean | null) => void;
   onChat: (fromName: string, text: string) => void;
+  onPeerTyping?: (fromName: string, active: boolean) => void;
+  onUnreadChange?: (count: number) => void;
 }
 
 function getOrCreatePeerId(): string {
@@ -159,6 +180,22 @@ export class PetLinkHost {
   private errorText: string | null = null;
   private peers: PetLinkPeer[] = [];
   private messages: PetLinkMessage[] = loadHistory();
+  private myStatus: PetLinkPresenceStatus = (() => {
+    try {
+      const s = localStorage.getItem(STATUS_KEY);
+      if (s === "free" || s === "busy" || s === "call" || s === "coffee") return s;
+    } catch {
+      // ignore
+    }
+    return "free";
+  })();
+  private peerStatuses: Record<string, PetLinkPresenceStatus> = {};
+  private typingPeers: Record<string, string> = {};
+  private typingTimers: Record<string, number> = {};
+  private lastTypingSentMs = 0;
+  private typingStopTimer: number | null = null;
+  private unreadCount = 0;
+  private chatWindowActive = false;
   private reconnectTimer: number | null = null;
   private pingTimer: number | null = null;
   private reconnectAttempt = 0;
@@ -192,6 +229,17 @@ export class PetLinkHost {
           this.messages = [];
           saveHistory([]);
           this.broadcastState();
+        } else if (msg.cmd === "notifyTyping") {
+          this.notifyTyping(Boolean(msg.active));
+        } else if (msg.cmd === "setMyStatus") {
+          const st = String(msg.status ?? "free");
+          if (st === "free" || st === "busy" || st === "call" || st === "coffee") {
+            this.setMyStatus(st);
+          }
+        } else if (msg.cmd === "setChatWindowActive") {
+          this.setChatWindowActive(Boolean(msg.active));
+        } else if (msg.cmd === "markAllRead") {
+          this.markAllRead();
         }
       };
     }
@@ -204,7 +252,62 @@ export class PetLinkHost {
       peers: this.peers,
       messages: this.messages,
       peerId: this.peerId,
+      myStatus: this.myStatus,
+      peerStatuses: { ...this.peerStatuses },
+      typingPeers: { ...this.typingPeers },
+      unreadCount: this.unreadCount,
     };
+  }
+
+  setChatWindowActive(active: boolean) {
+    this.chatWindowActive = active;
+    if (active && this.unreadCount > 0) {
+      this.unreadCount = 0;
+      this.handlers.onUnreadChange?.(0);
+    }
+    this.broadcastState();
+  }
+
+  markAllRead() {
+    if (this.unreadCount > 0) {
+      this.unreadCount = 0;
+      this.handlers.onUnreadChange?.(0);
+      this.broadcastState();
+    }
+  }
+
+  setMyStatus(next: PetLinkPresenceStatus) {
+    this.myStatus = next;
+    try {
+      localStorage.setItem(STATUS_KEY, next);
+    } catch {
+      // ignore
+    }
+    void this.sendEphemeralRelay({ kind: "status", status: next });
+    this.broadcastState();
+  }
+
+  notifyTyping(active: boolean) {
+    if (this.status !== "connected") return;
+    if (active) {
+      const now = Date.now();
+      if (now - this.lastTypingSentMs >= 1800) {
+        this.lastTypingSentMs = now;
+        void this.sendEphemeralRelay({ kind: "typing", active: true });
+      }
+      if (this.typingStopTimer !== null) window.clearTimeout(this.typingStopTimer);
+      this.typingStopTimer = window.setTimeout(() => {
+        this.typingStopTimer = null;
+        void this.sendEphemeralRelay({ kind: "typing", active: false });
+      }, 3200);
+    } else {
+      if (this.typingStopTimer !== null) {
+        window.clearTimeout(this.typingStopTimer);
+        this.typingStopTimer = null;
+      }
+      this.lastTypingSentMs = 0;
+      void this.sendEphemeralRelay({ kind: "typing", active: false });
+    }
   }
 
   private broadcastState() {
@@ -387,9 +490,14 @@ export class PetLinkHost {
       this.reconnectAttempt = 0;
       this.status = "connected";
       this.errorText = null;
+      void this.sendEphemeralRelay({ kind: "status", status: this.myStatus });
       this.broadcastState();
     } else if (msg.type === "peers" && Array.isArray(msg.peers)) {
+      const prevIds = new Set(this.peers.map((p) => p.peerId));
       this.peers = msg.peers as PetLinkPeer[];
+      if (this.peers.some((p) => !prevIds.has(p.peerId))) {
+        void this.sendEphemeralRelay({ kind: "status", status: this.myStatus });
+      }
       this.broadcastState();
     } else if (msg.type === "error") {
       this.status = "error";
@@ -404,6 +512,7 @@ export class PetLinkHost {
     const cfg = this.config;
     if (!cfg) return;
     const id = String(env.id ?? crypto.randomUUID());
+    const fromPeerId = String(env.fromPeerId ?? "");
     const fromName = String(env.fromName ?? "Питомец");
     const fromPlatform = String(env.fromPlatform ?? "unknown");
     const at = typeof env.at === "number" ? env.at : Date.now() / 1000;
@@ -421,6 +530,10 @@ export class PetLinkHost {
       const effect = String(body.effect ?? "wink");
       const caption = typeof body.caption === "string" && body.caption.trim() ? body.caption.trim() : null;
       const reactionMeta = PET_LINK_REACTIONS.find((r) => r.effect === effect);
+      if (!this.chatWindowActive) {
+        this.unreadCount += 1;
+        this.handlers.onUnreadChange?.(this.unreadCount);
+      }
       this.record({
         id,
         direction: "in",
@@ -440,6 +553,11 @@ export class PetLinkHost {
         ? body.style
         : "note") as CardStyle;
       const speak = typeof body.speak === "boolean" ? body.speak : null;
+      if (!this.chatWindowActive) {
+        this.unreadCount += 1;
+        this.handlers.onUnreadChange?.(this.unreadCount);
+      }
+      if (fromPeerId) delete this.typingPeers[fromPeerId];
       this.record({
         id,
         direction: "in",
@@ -455,6 +573,11 @@ export class PetLinkHost {
     } else if (body.kind === "chat") {
       const text = typeof body.text === "string" ? body.text.trim() : "";
       if (!text) return;
+      if (!this.chatWindowActive) {
+        this.unreadCount += 1;
+        this.handlers.onUnreadChange?.(this.unreadCount);
+      }
+      if (fromPeerId) delete this.typingPeers[fromPeerId];
       this.record({
         id,
         direction: "in",
@@ -465,7 +588,47 @@ export class PetLinkHost {
         at,
       });
       this.handlers.onChat(fromName, text);
+    } else if (body.kind === "typing") {
+      const active = Boolean(body.active);
+      const key = fromPeerId || fromName;
+      if (this.typingTimers[key]) {
+        window.clearTimeout(this.typingTimers[key]);
+        delete this.typingTimers[key];
+      }
+      if (active) {
+        this.typingPeers[key] = fromName;
+        this.typingTimers[key] = window.setTimeout(() => {
+          delete this.typingPeers[key];
+          delete this.typingTimers[key];
+          this.broadcastState();
+        }, 4500);
+      } else {
+        delete this.typingPeers[key];
+      }
+      this.broadcastState();
+      this.handlers.onPeerTyping?.(fromName, active);
+    } else if (body.kind === "status") {
+      const st = String(body.status ?? "");
+      if (fromPeerId && (st === "free" || st === "busy" || st === "call" || st === "coffee")) {
+        this.peerStatuses[fromPeerId] = st;
+        this.broadcastState();
+      }
     }
+  }
+
+  private async sendEphemeralRelay(body: Record<string, unknown>) {
+    const cfg = this.config;
+    if (!cfg || !this.ws || this.ws.readyState !== WebSocket.OPEN) return;
+    const payload = cfg.e2ee ? await encryptPayload(cfg.roomCode, body) : body;
+    this.ws.send(
+      JSON.stringify({
+        type: "relay",
+        id: crypto.randomUUID().toLowerCase(),
+        at: Date.now() / 1000,
+        encrypted: cfg.e2ee,
+        payload,
+      })
+    );
   }
 
   private async sendRelay(body: Record<string, unknown>, message: PetLinkMessage) {
@@ -571,6 +734,10 @@ export function createPetLinkBridgeClient(onSnapshot: (snap: PetLinkSnapshot) =>
     sendCard: (title: string | null, text: string, style: CardStyle, speak: boolean) =>
       ch?.postMessage({ cmd: "sendCard", title, text, style, speak }),
     sendChat: (text: string) => ch?.postMessage({ cmd: "sendChat", text }),
+    notifyTyping: (active: boolean) => ch?.postMessage({ cmd: "notifyTyping", active }),
+    setMyStatus: (status: PetLinkPresenceStatus) => ch?.postMessage({ cmd: "setMyStatus", status }),
+    setChatWindowActive: (active: boolean) => ch?.postMessage({ cmd: "setChatWindowActive", active }),
+    markAllRead: () => ch?.postMessage({ cmd: "markAllRead" }),
     clearHistory: () => ch?.postMessage({ cmd: "clearHistory" }),
     close: () => ch?.close(),
   };
