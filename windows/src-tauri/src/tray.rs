@@ -1,7 +1,8 @@
 use crate::protocol::unix_now;
 use crate::settings::save_settings;
 use crate::window_ctrl::{
-    open_control_center, set_main_visible, sync_main_window_position, AppState, InnerState,
+    open_control_center, open_control_center_tab, set_main_visible, sync_main_window_position,
+    AppState, InnerState,
 };
 use std::sync::{Arc, Mutex};
 use tauri::{
@@ -11,7 +12,6 @@ use tauri::{
     AppHandle, Emitter, Manager, Wry,
 };
 use tauri_plugin_autostart::ManagerExt;
-use tauri_plugin_opener::OpenerExt;
 
 const TRAY_ID: &str = "main-tray";
 
@@ -287,13 +287,17 @@ pub fn build_companion_menu(app: &AppHandle, state: &InnerState) -> tauri::Resul
         .build(app)?;
     let quit_item = MenuItemBuilder::with_id("quit", "Выйти").build(app)?;
 
-    let mut root = MenuBuilder::new(app)
-        .item(&control_item)
-        .item(&chat_item)
-        .item(&vis_item)
-        .item(&qt_item);
+    let mut root = MenuBuilder::new(app).item(&control_item);
+    if state.settings.dots_enabled {
+        root = root.item(&chat_item);
+    }
+    if state.settings.pet_link_enabled {
+        let pet_chat_item = MenuItemBuilder::with_id("open_pet_chat", "Питомцы / Мини-чат…").build(app)?;
+        root = root.item(&pet_chat_item);
+    }
+    root = root.item(&vis_item).item(&qt_item);
 
-    if state.is_working {
+    if state.settings.dots_enabled && state.is_working {
         let reset_work =
             MenuItemBuilder::with_id("reset_working", "Сбросить статус «В работе»").build(app)?;
         root = root.item(&reset_work);
@@ -374,15 +378,12 @@ pub fn handle_menu_action(app: &AppHandle, id: &str) {
         "open_control" => {
             open_control_center(app);
         }
+        "open_pet_chat" => {
+            open_control_center_tab(app, Some("petlink"));
+        }
         "open_chat" => {
-            let url = state
-                .inner
-                .lock()
-                .map(|s| s.settings.chat_url.clone())
-                .unwrap_or_else(|_| "https://chatgpt.com/".to_string());
-            let clean = url.trim();
-            if clean.starts_with("https://") || clean.starts_with("http://") {
-                let _ = app.opener().open_url(clean, None::<&str>);
+            if let Ok(settings) = state.inner.lock().map(|s| s.settings.clone()) {
+                let _ = crate::open_chat_with_settings(app, &settings);
             }
         }
         "toggle_visibility" => {

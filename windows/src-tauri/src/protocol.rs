@@ -507,31 +507,18 @@ pub fn start_inbox_watcher(
     seen_store: Arc<Mutex<Vec<String>>>,
     pending_store: Arc<Mutex<Vec<IncomingInboxItem>>>,
     frontend_ready: Arc<std::sync::atomic::AtomicBool>,
+    dots_enabled: Arc<std::sync::atomic::AtomicBool>,
 ) {
     ensure_runtime_dir(&primary_dir);
     let paths = inbox_paths(&primary_dir);
 
     std::thread::spawn(move || {
-        let (tx, rx) = channel();
-        let mut watcher: Option<RecommendedWatcher> =
-            RecommendedWatcher::new(tx, Config::default()).ok();
-        let mut watched_dirs: Vec<PathBuf> = Vec::new();
         let mut stamps: HashMap<PathBuf, FileStamp> = HashMap::new();
 
-        let attach_missing = |watcher: &mut Option<RecommendedWatcher>, watched: &mut Vec<PathBuf>| {
-            let Some(w) = watcher.as_mut() else { return };
-            for p in &paths {
-                if let Some(parent) = p.parent() {
-                    if parent.is_dir() && !watched.iter().any(|d| d == parent) {
-                        if w.watch(parent, RecursiveMode::NonRecursive).is_ok() {
-                            watched.push(parent.to_path_buf());
-                        }
-                    }
-                }
-            }
-        };
-
         let mut scan_all = || {
+            if !dots_enabled.load(std::sync::atomic::Ordering::SeqCst) {
+                return;
+            }
             for p in &paths {
                 if let Some(cmds) = read_inbox_if_changed(p, &mut stamps) {
                     let source_dir = p
@@ -566,25 +553,68 @@ pub fn start_inbox_watcher(
             }
         };
 
-        attach_missing(&mut watcher, &mut watched_dirs);
-        scan_all();
+        let mut watcher: Option<RecommendedWatcher> = None;
+        let mut rx_opt: Option<std::sync::mpsc::Receiver<notify::Result<notify::Event>>> = None;
+        let mut watched_dirs: Vec<PathBuf> = Vec::new();
+
+        let attach_missing = |watcher: &mut Option<RecommendedWatcher>, watched: &mut Vec<PathBuf>| {
+            let Some(w) = watcher.as_mut() else { return };
+            for p in &paths {
+                if let Some(parent) = p.parent() {
+                    if parent.is_dir() && !watched.iter().any(|d| d == parent) {
+                        if w.watch(parent, RecursiveMode::NonRecursive).is_ok() {
+                            watched.push(parent.to_path_buf());
+                        }
+                    }
+                }
+            }
+        };
 
         loop {
-            match rx.recv_timeout(Duration::from_millis(1500)) {
-                Ok(_event) => {
-                    // Coalesce bursty writes into a single quick read after 25ms.
-                    std::thread::sleep(Duration::from_millis(25));
-                    while rx.try_recv().is_ok() {}
-                    attach_missing(&mut watcher, &mut watched_dirs);
-                    scan_all();
+            if !dots_enabled.load(std::sync::atomic::Ordering::SeqCst) {
+                if watcher.is_some() {
+                    watcher = None;
+                    rx_opt = None;
+                    watched_dirs.clear();
                 }
-                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
-                    attach_missing(&mut watcher, &mut watched_dirs);
-                    scan_all();
+                std::thread::sleep(Duration::from_millis(600));
+                continue;
+            }
+
+            if watcher.is_none() {
+                let (tx, rx) = channel();
+                watcher = RecommendedWatcher::new(tx, Config::default()).ok();
+                rx_opt = Some(rx);
+                watched_dirs.clear();
+                attach_missing(&mut watcher, &mut watched_dirs);
+                scan_all();
+            }
+
+            if let Some(ref rx) = rx_opt {
+                match rx.recv_timeout(Duration::from_millis(1200)) {
+                    Ok(_event) => {
+                        std::thread::sleep(Duration::from_millis(25));
+                        while rx.try_recv().is_ok() {}
+                        if dots_enabled.load(std::sync::atomic::Ordering::SeqCst) {
+                            attach_missing(&mut watcher, &mut watched_dirs);
+                            scan_all();
+                        }
+                    }
+                    Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                        if dots_enabled.load(std::sync::atomic::Ordering::SeqCst) {
+                            attach_missing(&mut watcher, &mut watched_dirs);
+                            scan_all();
+                        }
+                    }
+                    Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                        watcher = None;
+                        rx_opt = None;
+                        watched_dirs.clear();
+                    }
                 }
-                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
-                    break;
-                }
+            } else {
+                std::thread::sleep(Duration::from_millis(800));
+                scan_all();
             }
         }
     });

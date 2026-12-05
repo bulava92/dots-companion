@@ -202,6 +202,8 @@ enum CompanionRuntime {
     var cardStyle:CardStyle = .note
     var resultFile:String?
     var cardSpeakOverride: Bool?
+    var cardSenderName: String?
+    var cardFromPeer: Bool = false
     @Published var burst = false
     @Published var petHearts = false
     private var petHeartsGeneration = UUID()
@@ -446,7 +448,7 @@ enum CompanionRuntime {
         generation[command.kind] = mark
         switch command.kind {
         case .wink: flashExpression(.wink,seconds:0.6)
-        case .card: cardStyle = command.style ?? .note; resultFile = command.filename; cardSpeakOverride = command.speak; card = command.text
+        case .card: cardStyle = command.style ?? .note; resultFile = command.filename; cardSpeakOverride = command.speak; cardSenderName = nil; cardFromPeer = false; card = command.text
         case .confetti:
             burst = true
             if !originalMotionBusy { _ = playOriginal(.hop) }
@@ -465,11 +467,29 @@ enum CompanionRuntime {
             }
         }
     }
+    func presentPeerCard(sender: String, text: String, style: CardStyle, speak: Bool?) {
+        if !active { setVisible?(true) }
+        let mark = UUID()
+        generation[.card] = mark
+        cardStyle = style
+        resultFile = nil
+        cardSpeakOverride = speak
+        cardSenderName = sender
+        cardFromPeer = true
+        card = text
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 10_000_000_000)
+            guard generation[.card] == mark else { return }
+            card = nil
+        }
+    }
     func restoreCard(text:String,style:CardStyle,filename:String?) {
         generation[.card]=nil
         cardStyle=style
         resultFile=filename
         cardSpeakOverride=nil
+        cardSenderName=nil
+        cardFromPeer=false
         card=text
     }
     func preview(_ effect: Effect) {
@@ -659,8 +679,15 @@ enum CompanionRuntime {
         }
     }
 
+    func stopInboxWatchers() {
+        for watcher in inboxWatchers { watcher.stop() }
+        inboxWatchers.removeAll()
+        inboxLastVersions.removeAll()
+    }
+
     func poll() async {
         CompanionRuntime.ensureDefaultDir()
+        stopInboxWatchers()
         let watchers = CompanionRuntime.inboxPaths.map { path in
             InboxWatcher(filePath: path) { [weak self] in
                 Task { @MainActor [weak self] in

@@ -16,36 +16,46 @@ interface Bot3DCanvasProps {
 }
 
 function createStudioEnvTexture(renderer: THREE.WebGLRenderer): THREE.Texture {
-  const w = 256;
-  const h = 128;
+  const w = 512;
+  const h = 256;
   const canvas = document.createElement("canvas");
   canvas.width = w;
   canvas.height = h;
   const ctx = canvas.getContext("2d")!;
 
   const grad = ctx.createLinearGradient(0, 0, 0, h);
-  grad.addColorStop(0, "#242938");
-  grad.addColorStop(1, "#0d0f17");
+  grad.addColorStop(0, "#23293a");
+  grad.addColorStop(0.55, "#11141e");
+  grad.addColorStop(1, "#080a10");
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, w, h);
 
-  // Soft overhead key softbox
-  ctx.fillStyle = "rgba(242, 247, 255, 0.92)";
-  ctx.beginPath();
-  ctx.ellipse(34 + 39, h - (82 + 14), 39, 14, 0, 0, Math.PI * 2);
-  ctx.fill();
+  const softEllipse = (cx: number, cy: number, rx: number, ry: number, inner: string, outer: string) => {
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.scale(1, ry / rx);
+    const rg = ctx.createRadialGradient(0, 0, rx * 0.1, 0, 0, rx);
+    rg.addColorStop(0, inner);
+    rg.addColorStop(0.55, inner);
+    rg.addColorStop(1, outer);
+    ctx.fillStyle = rg;
+    ctx.beginPath();
+    ctx.arc(0, 0, rx, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  };
 
-  // Cool titanium rim strip
-  ctx.fillStyle = "rgba(184, 214, 255, 0.85)";
-  ctx.beginPath();
-  ctx.ellipse(162 + 33, h - (74 + 11), 33, 11, 0, 0, Math.PI * 2);
-  ctx.fill();
+  // Soft overhead key softbox (left-top, matching macOS SceneKit)
+  softEllipse(148, 64, 96, 36, "rgba(248, 250, 255, 0.94)", "rgba(248, 250, 255, 0)");
 
-  // Warm lower bounce
-  ctx.fillStyle = "rgba(140, 122, 191, 0.35)";
-  ctx.beginPath();
-  ctx.ellipse(80 + 48, h - (12 + 12), 48, 12, 0, 0, Math.PI * 2);
-  ctx.fill();
+  // Cool titanium rim strip (right-upper)
+  softEllipse(388, 86, 88, 28, "rgba(182, 218, 255, 0.88)", "rgba(182, 218, 255, 0)");
+
+  // Subtle top specular streak for visor dome highlight
+  softEllipse(256, 36, 130, 18, "rgba(225, 238, 255, 0.52)", "rgba(225, 238, 255, 0)");
+
+  // Soft violet-lavender lower bounce
+  softEllipse(256, 218, 128, 30, "rgba(138, 122, 198, 0.34)", "rgba(138, 122, 198, 0)");
 
   const src = new THREE.CanvasTexture(canvas);
   src.mapping = THREE.EquirectangularReflectionMapping;
@@ -88,6 +98,8 @@ function drawVisorCanvas(
 ) {
   const w = 256;
   const h = 192;
+  ctx.save();
+  ctx.setTransform(2, 0, 0, 2, 0, 0);
   ctx.clearRect(0, 0, w, h);
 
   const palette = EYE_COLORS.find((e) => e.id === eyeColor) ?? EYE_COLORS[0];
@@ -287,10 +299,12 @@ function drawVisorCanvas(
     ctx.fillText(label, w / 2, h - 14);
     ctx.restore();
   }
+  ctx.restore();
 }
 
 export const Bot3DCanvas: React.FC<Bot3DCanvasProps> = ({ size, poseRef }) => {
   const hostRef = useRef<HTMLDivElement | null>(null);
+  const rendererRef = useRef<THREE.WebGLRenderer | null>(null);
 
   useEffect(() => {
     const host = hostRef.current;
@@ -300,60 +314,73 @@ export const Bot3DCanvas: React.FC<Bot3DCanvasProps> = ({ size, poseRef }) => {
       alpha: true,
       antialias: true,
       powerPreference: "high-performance",
+      premultipliedAlpha: true,
     });
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2.5));
     renderer.setClearColor(0x000000, 0);
+    renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.05;
+    renderer.toneMappingExposure = 1.0;
+    rendererRef.current = renderer;
     host.appendChild(renderer.domElement);
 
     const scene = new THREE.Scene();
     const envTex = createStudioEnvTexture(renderer);
     scene.environment = envTex;
-    scene.environmentIntensity = 0.78;
+    scene.environmentIntensity = 0.88;
 
     const camera = new THREE.PerspectiveCamera(30, 1, 0.5, 22);
     camera.position.set(0, 0.08, 5.45);
 
-    const keyLight = new THREE.DirectionalLight(0xfaf7ff, 2.2);
-    keyLight.position.set(2.4, 3.4, 3.6);
+    // Calibrated studio lights matching macOS SceneKit (Bot3DEngine.swift)
+    const keyLight = new THREE.DirectionalLight(0xfaf8ff, 1.35);
+    keyLight.position.set(-2.6, 3.6, 3.8);
     scene.add(keyLight);
 
-    const rimRight = new THREE.DirectionalLight(0xbddbff, 2.5);
-    rimRight.position.set(3.2, 1.8, -2.5);
+    const rimRight = new THREE.DirectionalLight(0xb8d8ff, 1.85);
+    rimRight.position.set(3.4, 1.8, -2.6);
     scene.add(rimRight);
 
-    const rimLeft = new THREE.DirectionalLight(0xc7d1ff, 1.8);
-    rimLeft.position.set(-3.2, 1.4, -2.6);
+    const rimLeft = new THREE.DirectionalLight(0xc6d0ff, 1.15);
+    rimLeft.position.set(-3.4, 1.5, -2.5);
     scene.add(rimLeft);
 
-    const ambient = new THREE.AmbientLight(0x292e3d, 1.1);
+    const ambient = new THREE.AmbientLight(0x1f2433, 0.42);
     scene.add(ambient);
 
-    // Materials
-    const ceramicMat = new THREE.MeshStandardMaterial({
+    // Physical PBR Materials
+    const ceramicMat = new THREE.MeshPhysicalMaterial({
       color: 0x16171d,
-      roughness: 0.66,
+      roughness: 0.62,
       metalness: 0.06,
+      clearcoat: 0.22,
+      clearcoatRoughness: 0.34,
+      envMapIntensity: 1.05,
     });
     const titaniumMat = new THREE.MeshStandardMaterial({
       color: 0x575e6e,
-      roughness: 0.34,
-      metalness: 0.82,
+      roughness: 0.32,
+      metalness: 0.84,
+      envMapIntensity: 1.35,
     });
     const darkScreenMat = new THREE.MeshStandardMaterial({
-      color: 0x040507,
-      roughness: 0.9,
+      color: 0x030407,
+      roughness: 0.92,
       metalness: 0.0,
+      envMapIntensity: 0.15,
     });
+    // Additive specular glass dome — never muddies LED eyes, catches crisp studio highlights
     const glassDomeMat = new THREE.MeshPhysicalMaterial({
-      color: 0x04060a,
-      roughness: 0.06,
-      metalness: 0.12,
+      color: 0x060a14,
+      roughness: 0.04,
+      metalness: 0.08,
       clearcoat: 1.0,
-      clearcoatRoughness: 0.04,
+      clearcoatRoughness: 0.03,
+      reflectivity: 1.0,
+      envMapIntensity: 1.9,
+      blending: THREE.AdditiveBlending,
       transparent: true,
-      opacity: 0.28,
+      opacity: 0.5,
       depthWrite: false,
     });
     const amberMat = new THREE.MeshStandardMaterial({
@@ -364,13 +391,14 @@ export const Bot3DCanvas: React.FC<Bot3DCanvasProps> = ({ size, poseRef }) => {
     });
 
     const visorCanvas = document.createElement("canvas");
-    visorCanvas.width = 256;
-    visorCanvas.height = 192;
+    visorCanvas.width = 512;
+    visorCanvas.height = 384;
     const visorCtx = visorCanvas.getContext("2d")!;
     const visorTex = new THREE.CanvasTexture(visorCanvas);
     visorTex.colorSpace = THREE.SRGBColorSpace;
-    visorTex.minFilter = THREE.LinearFilter;
+    visorTex.minFilter = THREE.LinearMipmapLinearFilter;
     visorTex.magFilter = THREE.LinearFilter;
+    visorTex.anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
 
     const visorEyeMat = new THREE.MeshBasicMaterial({
       map: visorTex,
@@ -549,19 +577,23 @@ export const Bot3DCanvas: React.FC<Bot3DCanvasProps> = ({ size, poseRef }) => {
       switch (skin) {
         case "obsidian":
           ceramicMat.color.setRGB(0.085, 0.092, 0.115);
-          ceramicMat.roughness = 0.66;
+          ceramicMat.roughness = 0.62;
           ceramicMat.metalness = 0.06;
+          ceramicMat.clearcoat = 0.22;
+          ceramicMat.clearcoatRoughness = 0.34;
           ceramicMat.transparent = false;
           ceramicMat.opacity = 1.0;
-          titaniumMat.color.setRGB(0.34, 0.37, 0.43);
-          titaniumMat.metalness = 0.82;
-          titaniumMat.roughness = 0.34;
+          titaniumMat.color.setRGB(0.36, 0.39, 0.46);
+          titaniumMat.metalness = 0.84;
+          titaniumMat.roughness = 0.32;
           innerCore.visible = false;
           break;
         case "ceramic":
           ceramicMat.color.setRGB(0.88, 0.88, 0.86);
-          ceramicMat.roughness = 0.48;
+          ceramicMat.roughness = 0.46;
           ceramicMat.metalness = 0.02;
+          ceramicMat.clearcoat = 0.35;
+          ceramicMat.clearcoatRoughness = 0.22;
           ceramicMat.transparent = false;
           ceramicMat.opacity = 1.0;
           titaniumMat.color.setRGB(0.68, 0.71, 0.76);
@@ -571,24 +603,28 @@ export const Bot3DCanvas: React.FC<Bot3DCanvasProps> = ({ size, poseRef }) => {
           break;
         case "copper":
           ceramicMat.color.setRGB(0.13, 0.095, 0.085);
-          ceramicMat.roughness = 0.58;
+          ceramicMat.roughness = 0.56;
           ceramicMat.metalness = 0.14;
+          ceramicMat.clearcoat = 0.25;
+          ceramicMat.clearcoatRoughness = 0.3;
           ceramicMat.transparent = false;
           ceramicMat.opacity = 1.0;
-          titaniumMat.color.setRGB(0.74, 0.44, 0.26);
+          titaniumMat.color.setRGB(0.76, 0.45, 0.26);
           titaniumMat.metalness = 0.88;
-          titaniumMat.roughness = 0.28;
+          titaniumMat.roughness = 0.26;
           innerCore.visible = false;
           break;
         case "smoked":
           ceramicMat.color.setRGB(0.14, 0.16, 0.22);
-          ceramicMat.roughness = 0.18;
+          ceramicMat.roughness = 0.16;
           ceramicMat.metalness = 0.12;
+          ceramicMat.clearcoat = 0.9;
+          ceramicMat.clearcoatRoughness = 0.08;
           ceramicMat.transparent = true;
           ceramicMat.opacity = 0.54;
           titaniumMat.color.setRGB(0.56, 0.6, 0.68);
           titaniumMat.metalness = 0.85;
-          titaniumMat.roughness = 0.28;
+          titaniumMat.roughness = 0.26;
           innerCore.visible = true;
           break;
       }
@@ -806,15 +842,16 @@ export const Bot3DCanvas: React.FC<Bot3DCanvasProps> = ({ size, poseRef }) => {
       rafId = requestAnimationFrame(renderFrame);
     };
 
-    const canvasSide = Math.max(140, Math.round(size * 1.65));
-    renderer.setSize(canvasSide, canvasSide, false);
-    renderer.domElement.style.width = `${canvasSide}px`;
-    renderer.domElement.style.height = `${canvasSide}px`;
+    const initSide = Math.max(128, Math.round(size * 1.52));
+    renderer.setSize(initSide, initSide, false);
+    renderer.domElement.style.width = `${initSide}px`;
+    renderer.domElement.style.height = `${initSide}px`;
 
     rafId = requestAnimationFrame(renderFrame);
 
     return () => {
       cancelAnimationFrame(rafId);
+      rendererRef.current = null;
       envTex.dispose();
       visorTex.dispose();
       renderer.dispose();
@@ -822,9 +859,18 @@ export const Bot3DCanvas: React.FC<Bot3DCanvasProps> = ({ size, poseRef }) => {
         host.removeChild(renderer.domElement);
       }
     };
-  }, [size, poseRef]);
+  }, [poseRef]);
 
-  const canvasSide = Math.max(140, Math.round(size * 1.65));
+  useEffect(() => {
+    const r = rendererRef.current;
+    if (!r) return;
+    const side = Math.max(128, Math.round(size * 1.52));
+    r.setSize(side, side, false);
+    r.domElement.style.width = `${side}px`;
+    r.domElement.style.height = `${side}px`;
+  }, [size]);
+
+  const canvasSide = Math.max(128, Math.round(size * 1.52));
   return (
     <div
       ref={hostRef}

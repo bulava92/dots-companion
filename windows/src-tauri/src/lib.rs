@@ -10,8 +10,8 @@ use crate::protocol::{
 use crate::settings::{save_settings, AppSettings, CardSnapshot};
 use crate::tray::{build_companion_menu, handle_menu_action, refresh_tray, setup_tray};
 use crate::window_ctrl::{
-    open_control_center, set_main_visible, start_cursor_tracker, sync_main_window_position,
-    AppState, HitRect, MascotLocalPos, PomodoroTraySummary,
+    open_control_center, open_control_center_tab, set_main_visible, start_cursor_tracker,
+    sync_main_window_position, AppState, HitRect, MascotLocalPos, PomodoroTraySummary,
 };
 use serde::Serialize;
 use std::path::PathBuf;
@@ -80,13 +80,16 @@ fn update_settings(
 ) -> Result<AppSettings, String> {
     let prev_hotkeys: bool;
     let prev_visible: bool;
+    let prev_dots: bool;
     let next_hotkeys: bool;
     let next_visible: bool;
+    let next_dots: bool;
     let saved_out: AppSettings;
     {
         let mut inner = state.inner.lock().map_err(|_| "lock poisoned".to_string())?;
         prev_hotkeys = inner.settings.hot_keys_enabled;
         prev_visible = inner.settings.visible;
+        prev_dots = inner.settings.dots_enabled;
 
         let mut merged = settings;
         if merged.seen_command_ids.is_empty() && !inner.settings.seen_command_ids.is_empty() {
@@ -101,6 +104,11 @@ fn update_settings(
 
         next_hotkeys = merged.hot_keys_enabled;
         next_visible = merged.visible;
+        next_dots = merged.dots_enabled;
+        if !next_dots {
+            inner.is_working = false;
+            inner.working_status = None;
+        }
         inner.settings = merged.clone();
         save_settings(&inner.runtime_dir, &inner.settings);
         let pos = sync_main_window_position(&app, &mut inner);
@@ -108,6 +116,14 @@ fn update_settings(
         saved_out = inner.settings.clone();
     }
 
+    if prev_dots != next_dots {
+        state
+            .dots_enabled
+            .store(next_dots, std::sync::atomic::Ordering::SeqCst);
+        if !next_dots {
+            let _ = app.emit("companion://action", serde_json::json!({ "type": "stopWorking" }));
+        }
+    }
     if prev_hotkeys != next_hotkeys {
         sync_hotkeys(&app, next_hotkeys);
     }
@@ -189,19 +205,61 @@ fn open_control(app: AppHandle) {
 }
 
 #[tauri::command]
-fn open_chat(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
-    let url = state
-        .inner
-        .lock()
-        .map(|s| s.settings.chat_url.clone())
-        .unwrap_or_else(|_| "https://chatgpt.com/".to_string());
-    let clean = url.trim();
+fn open_control_tab(app: AppHandle, tab: String) {
+    let clean = tab.trim();
+    open_control_center_tab(&app, if clean.is_empty() { None } else { Some(clean) });
+}
+
+pub fn open_chat_with_settings(app: &AppHandle, settings: &AppSettings) -> Result<(), String> {
+    if !settings.dots_enabled {
+        return Ok(());
+    }
+    let clean = settings.chat_url.trim();
     if !(clean.starts_with("https://") || clean.starts_with("http://")) {
         return Err("Chat URL must start with http:// or https://".into());
     }
+
+    if settings.chat_open_mode == "app" {
+        let custom = settings.chat_app_path.trim();
+        if !custom.is_empty() {
+            if std::process::Command::new(custom).arg(clean).spawn().is_ok() {
+                return Ok(());
+            }
+            if app.opener().open_url(clean, Some(custom)).is_ok() {
+                return Ok(());
+            }
+        }
+
+        #[cfg(target_os = "windows")]
+        {
+            if let Ok(local_app) = std::env::var("LOCALAPPDATA") {
+                let candidates = [
+                    PathBuf::from(&local_app).join("Programs").join("Codex").join("Codex.exe"),
+                    PathBuf::from(&local_app).join("Programs").join("ChatGPT").join("ChatGPT.exe"),
+                    PathBuf::from(&local_app).join("Microsoft").join("WindowsApps").join("ChatGPT.exe"),
+                ];
+                for exe in candidates {
+                    if exe.is_file() && std::process::Command::new(&exe).arg(clean).spawn().is_ok() {
+                        return Ok(());
+                    }
+                }
+            }
+        }
+    }
+
     app.opener()
         .open_url(clean, None::<&str>)
         .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn open_chat(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
+    let settings = state
+        .inner
+        .lock()
+        .map(|s| s.settings.clone())
+        .map_err(|_| "lock poisoned".to_string())?;
+    open_chat_with_settings(&app, &settings)
 }
 
 #[tauri::command]
@@ -398,6 +456,7 @@ pub fn run() {
                 state.seen_ids.clone(),
                 state.pending_commands.clone(),
                 state.frontend_ready.clone(),
+                state.dots_enabled.clone(),
             );
             start_cursor_tracker(handle, state.inner.clone());
 
@@ -414,6 +473,7 @@ pub fn run() {
             set_mascot_visible,
             show_context_menu,
             open_control,
+            open_control_tab,
             open_chat,
             reveal_result_file,
             record_card_history,

@@ -37,6 +37,7 @@ pub struct CursorTelemetry {
     pub dist: f64,
     pub inside_face: bool,
     pub active: bool,
+    pub everywhere: bool,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -72,11 +73,13 @@ pub struct AppState {
     pub seen_ids: Arc<Mutex<Vec<String>>>,
     pub pending_commands: Arc<Mutex<Vec<IncomingInboxItem>>>,
     pub frontend_ready: Arc<AtomicBool>,
+    pub dots_enabled: Arc<AtomicBool>,
 }
 
 impl AppState {
     pub fn new(runtime_dir: PathBuf) -> Self {
         let settings = load_settings(&runtime_dir);
+        let dots_on = settings.dots_enabled;
         let seen = settings.seen_command_ids.clone();
         let mascot_phys = match (settings.mascot_x, settings.mascot_y) {
             (Some(x), Some(y)) => Some((x, y)),
@@ -106,6 +109,7 @@ impl AppState {
             seen_ids: Arc::new(Mutex::new(seen)),
             pending_commands: Arc::new(Mutex::new(Vec::new())),
             frontend_ready: Arc::new(AtomicBool::new(false)),
+            dots_enabled: Arc::new(AtomicBool::new(dots_on)),
         }
     }
 }
@@ -199,6 +203,13 @@ pub fn set_main_visible(app: &AppHandle, inner: &Arc<Mutex<InnerState>>, visible
 }
 
 pub fn open_control_center(app: &AppHandle) {
+    open_control_center_tab(app, None);
+}
+
+pub fn open_control_center_tab(app: &AppHandle, tab: Option<&str>) {
+    if let Some(t) = tab {
+        let _ = app.emit("companion://select-tab", t.to_string());
+    }
     if let Some(win) = app.get_webview_window("control") {
         let _ = win.unminimize();
         let _ = win.show();
@@ -207,24 +218,32 @@ pub fn open_control_center(app: &AppHandle) {
     }
 
     let handle = app.clone();
+    let initial_tab = tab.map(|s| s.to_string());
     tauri::async_runtime::spawn(async move {
         if let Some(win) = handle.get_webview_window("control") {
             let _ = win.unminimize();
             let _ = win.show();
             let _ = win.set_focus();
+            if let Some(ref t) = initial_tab {
+                let _ = handle.emit("companion://select-tab", t.clone());
+            }
             return;
         }
+        let url_str = match initial_tab {
+            Some(ref t) if !t.is_empty() => format!("index.html?view=control&tab={t}"),
+            _ => "index.html?view=control".to_string(),
+        };
         if let Ok(win) = WebviewWindowBuilder::new(
             &handle,
             "control",
-            WebviewUrl::App("index.html?view=control".into()),
+            WebviewUrl::App(url_str.into()),
         )
         .title("Панель управления — Dots Companion")
-        .inner_size(780.0, 580.0)
-        .min_inner_size(640.0, 480.0)
+        .inner_size(840.0, 620.0)
+        .min_inner_size(700.0, 520.0)
         .center()
         .resizable(true)
-        .decorations(true)
+        .decorations(false)
         .build()
         {
             let win_clone = win.clone();
@@ -242,124 +261,187 @@ pub fn start_cursor_tracker(app: AppHandle, inner: Arc<Mutex<InnerState>>) {
     std::thread::spawn(move || {
         let mut was_near_gaze = false;
         let mut last_emit = Instant::now();
+        let mut last_cursor_phys: Option<(f64, f64)> = None;
+        let mut last_moved_at = Instant::now();
 
         loop {
-            let (is_visible, is_dragging, mascot_size, gaze_on) = {
-                if let Ok(st) = inner.lock() {
-                    (
-                        st.settings.visible,
-                        st.dragging,
-                        st.settings.size,
-                        st.settings.gaze_tracking,
-                    )
-                } else {
-                    (false, false, 96.0, true)
-                }
+            let handle = app.clone();
+            let state = inner.clone();
+            let (finished, wait) = std::sync::mpsc::sync_channel(1);
+            // Tauri window getters wait for the UI thread when called across threads.
+            // Run the entire tick on that thread before taking the shared state lock.
+            if app
+                .run_on_main_thread(move || {
+                    let delay = track_cursor(
+                        &handle,
+                        &state,
+                        &mut was_near_gaze,
+                        &mut last_emit,
+                        &mut last_cursor_phys,
+                        &mut last_moved_at,
+                    );
+                    let _ = finished.send((delay, was_near_gaze, last_emit, last_cursor_phys, last_moved_at));
+                })
+                .is_err()
+            {
+                break;
+            }
+            let Ok((delay, near, emitted, prev_cursor, prev_moved)) = wait.recv() else {
+                break;
             };
-
-            if !is_visible {
-                std::thread::sleep(Duration::from_millis(120));
-                continue;
-            }
-
-            let Some(win) = app.get_webview_window("main") else {
-                std::thread::sleep(Duration::from_millis(150));
-                continue;
-            };
-
-            let Ok(cursor) = win.cursor_position() else {
-                std::thread::sleep(Duration::from_millis(60));
-                continue;
-            };
-
-            let mut emit_pos: Option<MascotLocalPos> = None;
-            let mut emit_cursor: Option<CursorTelemetry> = None;
-            let mut set_ignore: Option<bool> = None;
-            let mut sleep_ms = 40;
-
-            if let Ok(mut st) = inner.lock() {
-                if is_dragging {
-                    let nx = cursor.x - st.drag_offset_phys.0;
-                    let ny = cursor.y - st.drag_offset_phys.1;
-                    st.mascot_phys = Some((nx, ny));
-                    let local = sync_main_window_position(&app, &mut st);
-                    emit_pos = Some(local);
-                    if st.last_ignore_cursor != Some(false) {
-                        st.last_ignore_cursor = Some(false);
-                        set_ignore = Some(false);
-                    }
-                    sleep_ms = 16;
-                } else {
-                    if let Ok(outer) = win.outer_position() {
-                        st.win_origin_phys = (outer.x as f64, outer.y as f64);
-                    }
-                    if let Ok(sf) = win.scale_factor() {
-                        if sf > 0.4 {
-                            st.scale_factor = sf;
-                        }
-                    }
-
-                    let lx = (cursor.x - st.win_origin_phys.0) / st.scale_factor;
-                    let ly = (cursor.y - st.win_origin_phys.1) / st.scale_factor;
-
-                    let mut inside_face = false;
-                    let mut hit_any = false;
-                    for r in &st.hit_rects {
-                        let pad = if r.id == "face" { 4.0 } else { 2.0 };
-                        if lx >= r.x - pad
-                            && lx <= r.x + r.width + pad
-                            && ly >= r.y - pad
-                            && ly <= r.y + r.height + pad
-                        {
-                            hit_any = true;
-                            if r.id == "face" {
-                                inside_face = true;
-                            }
-                        }
-                    }
-
-                    let ignore = !hit_any;
-                    if st.last_ignore_cursor != Some(ignore) {
-                        st.last_ignore_cursor = Some(ignore);
-                        set_ignore = Some(ignore);
-                    }
-
-                    let dx = lx - st.mascot_local.x;
-                    let dy = ly - st.mascot_local.y;
-                    let dist = dx.hypot(dy);
-                    let gaze_radius = 170.0 + mascot_size * 2.5;
-                    let near = gaze_on && dist <= gaze_radius;
-
-                    if near || was_near_gaze || hit_any {
-                        if last_emit.elapsed() >= Duration::from_millis(24) || near != was_near_gaze {
-                            emit_cursor = Some(CursorTelemetry {
-                                local_x: lx,
-                                local_y: ly,
-                                mascot_x: st.mascot_local.x,
-                                mascot_y: st.mascot_local.y,
-                                dist,
-                                inside_face,
-                                active: near,
-                            });
-                            last_emit = Instant::now();
-                        }
-                        sleep_ms = 20;
-                    }
-                    was_near_gaze = near;
-                }
-            }
-
-            if let Some(ignore) = set_ignore {
-                let _ = win.set_ignore_cursor_events(ignore);
-            }
-            if let Some(pos) = emit_pos {
-                let _ = app.emit("companion://mascot-pos", pos);
-            }
-            if let Some(telemetry) = emit_cursor {
-                let _ = app.emit("companion://cursor", telemetry);
-            }
-
-            std::thread::sleep(Duration::from_millis(sleep_ms));
+            was_near_gaze = near;
+            last_emit = emitted;
+            last_cursor_phys = prev_cursor;
+            last_moved_at = prev_moved;
+            std::thread::sleep(Duration::from_millis(delay));
         }
     });
+}
+
+fn track_cursor(
+    app: &AppHandle,
+    inner: &Arc<Mutex<InnerState>>,
+    was_near_gaze: &mut bool,
+    last_emit: &mut Instant,
+    last_cursor_phys: &mut Option<(f64, f64)>,
+    last_moved_at: &mut Instant,
+) -> u64 {
+    let (is_visible, is_dragging, mascot_size, gaze_on, gaze_everywhere) = {
+        if let Ok(st) = inner.lock() {
+            (
+                st.settings.visible,
+                st.dragging,
+                st.settings.size,
+                st.settings.gaze_tracking,
+                st.settings.gaze_everywhere,
+            )
+        } else {
+            (false, false, 96.0, true, false)
+        }
+    };
+
+    if !is_visible {
+        return 120;
+    }
+
+    let Some(win) = app.get_webview_window("main") else {
+        return 150;
+    };
+
+    let Ok(cursor) = win.cursor_position() else {
+        return 60;
+    };
+
+    let moved = match *last_cursor_phys {
+        Some((px, py)) => (cursor.x - px).hypot(cursor.y - py) > 0.75,
+        None => true,
+    };
+    if moved {
+        *last_cursor_phys = Some((cursor.x, cursor.y));
+        *last_moved_at = Instant::now();
+    }
+    let recently_moved = last_moved_at.elapsed() < Duration::from_millis(650);
+
+    let mut emit_pos: Option<MascotLocalPos> = None;
+    let mut emit_cursor: Option<CursorTelemetry> = None;
+    let mut set_ignore: Option<bool> = None;
+    let mut sleep_ms = 40;
+
+    if let Ok(mut st) = inner.lock() {
+        if is_dragging {
+            let nx = cursor.x - st.drag_offset_phys.0;
+            let ny = cursor.y - st.drag_offset_phys.1;
+            st.mascot_phys = Some((nx, ny));
+            let local = sync_main_window_position(app, &mut st);
+            emit_pos = Some(local);
+            if st.last_ignore_cursor != Some(false) {
+                st.last_ignore_cursor = Some(false);
+                set_ignore = Some(false);
+            }
+            sleep_ms = 16;
+        } else {
+            if let Ok(outer) = win.outer_position() {
+                st.win_origin_phys = (outer.x as f64, outer.y as f64);
+            }
+            if let Ok(sf) = win.scale_factor() {
+                if sf > 0.4 {
+                    st.scale_factor = sf;
+                }
+            }
+
+            let lx = (cursor.x - st.win_origin_phys.0) / st.scale_factor;
+            let ly = (cursor.y - st.win_origin_phys.1) / st.scale_factor;
+
+            let mut inside_face = false;
+            let mut hit_any = false;
+            for r in &st.hit_rects {
+                let pad = if r.id == "face" { 4.0 } else { 2.0 };
+                if lx >= r.x - pad
+                    && lx <= r.x + r.width + pad
+                    && ly >= r.y - pad
+                    && ly <= r.y + r.height + pad
+                {
+                    hit_any = true;
+                    if r.id == "face" {
+                        inside_face = true;
+                    }
+                }
+            }
+
+            let ignore = !hit_any;
+            if st.last_ignore_cursor != Some(ignore) {
+                st.last_ignore_cursor = Some(ignore);
+                set_ignore = Some(ignore);
+            }
+
+            let dx = lx - st.mascot_local.x;
+            let dy = ly - st.mascot_local.y;
+            let dist = dx.hypot(dy);
+            let gaze_radius = 170.0 + mascot_size * 2.5;
+            let active = gaze_on && (gaze_everywhere || dist <= gaze_radius);
+
+            let should_emit = if gaze_on && gaze_everywhere {
+                recently_moved || active != *was_near_gaze || hit_any
+            } else {
+                active || *was_near_gaze || hit_any
+            };
+
+            if should_emit {
+                let min_interval = if gaze_everywhere && dist > gaze_radius {
+                    Duration::from_millis(33)
+                } else {
+                    Duration::from_millis(24)
+                };
+                if last_emit.elapsed() >= min_interval || active != *was_near_gaze {
+                    emit_cursor = Some(CursorTelemetry {
+                        local_x: lx,
+                        local_y: ly,
+                        mascot_x: st.mascot_local.x,
+                        mascot_y: st.mascot_local.y,
+                        dist,
+                        inside_face,
+                        active,
+                        everywhere: gaze_everywhere,
+                    });
+                    *last_emit = Instant::now();
+                }
+                sleep_ms = if recently_moved || hit_any { 24 } else { 64 };
+            } else if gaze_on && gaze_everywhere {
+                sleep_ms = 64;
+            }
+            *was_near_gaze = active;
+        }
+    }
+
+    if let Some(ignore) = set_ignore {
+        let _ = win.set_ignore_cursor_events(ignore);
+    }
+    if let Some(pos) = emit_pos {
+        let _ = app.emit("companion://mascot-pos", pos);
+    }
+    if let Some(telemetry) = emit_cursor {
+        let _ = app.emit("companion://cursor", telemetry);
+    }
+
+    sleep_ms
 }

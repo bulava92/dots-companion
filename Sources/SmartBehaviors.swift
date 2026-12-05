@@ -6,6 +6,7 @@ let autoDockOnCallsKey = "auto-dock-on-calls"
 let batteryReactionsKey = "battery-reactions-enabled"
 let nightVisorEnabledKey = "night-visor-enabled"
 let gazeTrackingEnabledKey = "gaze-tracking-enabled"
+let gazeFollowEverywhereKey = "gaze-follow-everywhere"
 
 enum SmartBehaviorPrefs {
     static func bool(forKey key: String, defaultValue: Bool = true, in defaults: UserDefaults = .standard) -> Bool {
@@ -30,6 +31,11 @@ enum SmartBehaviorPrefs {
     static var gazeTracking: Bool {
         get { bool(forKey: gazeTrackingEnabledKey, defaultValue: true) }
         set { UserDefaults.standard.set(newValue, forKey: gazeTrackingEnabledKey) }
+    }
+
+    static var gazeFollowEverywhere: Bool {
+        get { bool(forKey: gazeFollowEverywhereKey, defaultValue: false) }
+        set { UserDefaults.standard.set(newValue, forKey: gazeFollowEverywhereKey) }
     }
 
     static func isNightHour(_ date: Date = Date(), calendar: Calendar = .current) -> Bool {
@@ -179,6 +185,7 @@ struct SmartBehaviorCardView: View {
     @State private var autoDockCalls = SmartBehaviorPrefs.autoDockOnCalls
     @State private var batteryReactions = SmartBehaviorPrefs.batteryReactions
     @State private var gazeTracking = SmartBehaviorPrefs.gazeTracking
+    @State private var gazeEverywhere = SmartBehaviorPrefs.gazeFollowEverywhere
 
     private var nightActiveNow: Bool {
         nightVisor && SmartBehaviorPrefs.isNightHour()
@@ -197,6 +204,19 @@ struct SmartBehaviorCardView: View {
                         }
                     )
                 )
+                if gazeTracking {
+                    SwitchRow(
+                        title: "Следить по всему экрану",
+                        isOn: Binding(
+                            get: { gazeEverywhere },
+                            set: { val in
+                                gazeEverywhere = val
+                                SmartBehaviorPrefs.gazeFollowEverywhere = val
+                            }
+                        )
+                    )
+                    .padding(.leading, 16)
+                }
                 SwitchRow(
                     title: "Ночной режим визора (23:00–07:00)",
                     isOn: Binding(
@@ -257,10 +277,57 @@ struct BehaviorTabView: View {
 
             SmartBehaviorCardView(onNightVisorToggle: { model.delegate.syncNightVisorState() })
 
+            SectionCard(title: "Модули и интеграции", subtitle: "Включай только те функции, которыми пользуешься") {
+                VStack(alignment: .leading, spacing: 10) {
+                    SwitchRow(
+                        title: "Интеграция Dots / MCP (inbox и чат)",
+                        isOn: Binding(get: { model.dotsEnabled }, set: { model.setDotsEnabled($0) })
+                    )
+                    if model.dotsEnabled {
+                        HStack {
+                            Text("Открывать чат через")
+                                .font(.system(size: 12))
+                                .foregroundStyle(.secondary)
+                            Spacer()
+                            Picker("", selection: Binding(get: { model.chatOpenMode }, set: { model.setChatOpenMode($0) })) {
+                                ForEach(CompanionChatOpenMode.allCases) { mode in
+                                    Text(mode.title).tag(mode)
+                                }
+                            }
+                            .pickerStyle(.segmented)
+                            .labelsHidden()
+                            .frame(width: 230)
+                        }
+                        .padding(.leading, 16)
+                    }
+
+                    Divider().opacity(0.45)
+
+                    SwitchRow(
+                        title: "Модуль Lid Awake (работа с закрытой крышкой)",
+                        isOn: Binding(get: { model.lidAwakeModuleEnabled }, set: { model.setLidAwakeModule($0) })
+                    )
+                    SwitchRow(
+                        title: "Модуль MagSafe LED (управление диодом зарядки)",
+                        isOn: Binding(get: { model.magSafeModuleEnabled }, set: { model.setMagSafeModule($0) })
+                    )
+                    SwitchRow(
+                        title: "Связь питомцев (Pet Link / Мини-чат)",
+                        isOn: Binding(get: { model.petLink.enabled }, set: { model.setPetLinkEnabled($0) })
+                    )
+                }
+                .font(.system(size: 12.5))
+            }
+
             SectionCard(title: "Управление и система") {
                 VStack(spacing: 9) {
                     SwitchRow(title: "Прятки у края экрана", isOn: Binding(get: { model.edgeDock }, set: { model.setEdgeDock($0) }))
-                    SwitchRow(title: "Глобальные хоткеи (⌃⌥A чат / ⌃⌥H скрыть / ⌃⌥M микрофон / ⌃⌥T таймер)", isOn: Binding(get: { model.hotKeysEnabled }, set: { model.setHotKeys($0) }))
+                    SwitchRow(
+                        title: model.dotsEnabled
+                            ? "Глобальные хоткеи (⌃⌥A чат / ⌃⌥H скрыть / ⌃⌥M микрофон / ⌃⌥T таймер)"
+                            : "Глобальные хоткеи (⌃⌥H скрыть / ⌃⌥M микрофон / ⌃⌥T таймер)",
+                        isOn: Binding(get: { model.hotKeysEnabled }, set: { model.setHotKeys($0) })
+                    )
                     SwitchRow(title: "Реакция на музыку (Apple Music / Spotify)", isOn: Binding(get: { model.musicReaction }, set: { model.setMusicReaction($0) }))
                     SwitchRow(title: "Запускать при входе в систему", isOn: Binding(get: { model.loginItemEnabled }, set: { model.setLoginItem($0) }))
                 }

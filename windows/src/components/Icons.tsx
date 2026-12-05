@@ -1,0 +1,177 @@
+import React from "react";
+
+interface IconProps {
+  size?: number;
+  color?: string;
+  strokeWidth?: number;
+}
+
+const base = (size: number, color: string, strokeWidth: number) => ({
+  width: size,
+  height: size,
+  viewBox: "0 0 24 24",
+  fill: "none",
+  stroke: color,
+  strokeWidth,
+  strokeLinecap: "round" as const,
+  strokeLinejoin: "round" as const,
+  style: { flexShrink: 0 },
+});
+
+export const IconSparkles: React.FC<IconProps> = ({ size = 15, color = "currentColor", strokeWidth = 1.9 }) => (
+  <svg {...base(size, color, strokeWidth)}>
+    <path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3z" />
+    <path d="M19 3v3M20.5 4.5h-3M5 17v3M6.5 18.5h-3" />
+  </svg>
+);
+
+export const IconPalette: React.FC<IconProps> = ({ size = 15, color = "currentColor", strokeWidth = 1.9 }) => (
+  <svg {...base(size, color, strokeWidth)}>
+    <path d="M12 3a9 9 0 1 0 0 18h1.5a2.5 2.5 0 0 0 0-5H12a2 2 0 0 1 0-4h4.5A4.5 4.5 0 0 0 21 7.5 4.5 4.5 0 0 0 16.5 3H12z" />
+    <circle cx="7.5" cy="10.5" r="1" fill={color} stroke="none" />
+    <circle cx="10.5" cy="7.5" r="1" fill={color} stroke="none" />
+    <circle cx="15" cy="7.5" r="1" fill={color} stroke="none" />
+  </svg>
+);
+
+export const IconSliders: React.FC<IconProps> = ({ size = 15, color = "currentColor", strokeWidth = 1.9 }) => (
+  <svg {...base(size, color, strokeWidth)}>
+    <path d="M4 6h16M4 12h16M4 18h16" />
+    <circle cx="9" cy="6" r="2" fill="#12141c" />
+    <circle cx="15" cy="12" r="2" fill="#12141c" />
+    <circle cx="10" cy="18" r="2" fill="#12141c" />
+  </svg>
+);
+
+export const IconWaveform: React.FC<IconProps> = ({ size = 15, color = "currentColor", strokeWidth = 2 }) => (
+  <svg {...base(size, color, strokeWidth)}>
+    <path d="M4 10v4M8 7v10M12 4v16M16 8v8M20 10v4" />
+  </svg>
+);
+
+export const IconTimer: React.FC<IconProps> = ({ size = 15, color = "currentColor", strokeWidth = 1.9 }) => (
+  <svg {...base(size, color, strokeWidth)}>
+    <circle cx="12" cy="13" r="8" />
+    <path d="M12 9v4l2.6 1.8M9.5 3h5M12 3v2" />
+  </svg>
+);
+
+export const IconPets: React.FC<IconProps> = ({ size = 15, color = "currentColor", strokeWidth = 1.9 }) => (
+  <svg {...base(size, color, strokeWidth)}>
+    <path d="M4 6.5A2.5 2.5 0 0 1 6.5 4h7A2.5 2.5 0 0 1 16 6.5v4A2.5 2.5 0 0 1 13.5 13H9l-3 2.5V13h-.5A1.5 1.5 0 0 1 4 11.5v-5z" />
+    <path d="M16 9h1.5A2.5 2.5 0 0 1 20 11.5v4a2.5 2.5 0 0 1-2.5 2.5H17v2l-2.8-2H11a2 2 0 0 1-2-2v-1" />
+  </svg>
+);
+
+export const IconChat: React.FC<IconProps> = ({ size = 14, color = "currentColor", strokeWidth = 1.9 }) => (
+  <svg {...base(size, color, strokeWidth)}>
+    <path d="M4 6a2.5 2.5 0 0 1 2.5-2.5h11A2.5 2.5 0 0 1 20 6v8a2.5 2.5 0 0 1-2.5 2.5H9.5L5 20v-3.5H6.5A2.5 2.5 0 0 1 4 14V6z" />
+  </svg>
+);
+
+export const IconEye: React.FC<IconProps> = ({ size = 14, color = "currentColor", strokeWidth = 1.9 }) => (
+  <svg {...base(size, color, strokeWidth)}>
+    <path d="M2 12s3.8-6 10-6 10 6 10 6-3.8 6-10 6-10-6-10-6z" />
+    <circle cx="12" cy="12" r="2.8" />
+  </svg>
+);
+
+export const IconEyeOff: React.FC<IconProps> = ({ size = 14, color = "currentColor", strokeWidth = 1.9 }) => (
+  <svg {...base(size, color, strokeWidth)}>
+    <path d="M3 3l18 18M10.6 10.6A2.5 2.5 0 0 0 13.4 13.4M9.9 5.2A10.4 10.4 0 0 1 12 5c6.2 0 10 7 10 7a17 17 0 0 1-3.2 4.1M6.4 6.4A17 17 0 0 0 2 12s3.8 7 10 7a10.4 10.4 0 0 0 4-.8" />
+  </svg>
+);
+
+export const IconSpeaker: React.FC<IconProps> = ({ size = 11, color = "currentColor", strokeWidth = 2 }) => (
+  <svg {...base(size, color, strokeWidth)}>
+    <path d="M11 5L6 9H3v6h3l5 4V5z" />
+    <path d="M15.5 8.5a5 5 0 0 1 0 7M18.5 6a8.5 8.5 0 0 1 0 12" />
+  </svg>
+);
+
+export const IconStop: React.FC<IconProps> = ({ size = 10, color = "currentColor" }) => (
+  <svg width={size} height={size} viewBox="0 0 16 16" fill={color}>
+    <rect x="3" y="3" width="10" height="10" rx="2" />
+  </svg>
+);
+
+export const IconPlay: React.FC<IconProps> = ({ size = 10, color = "currentColor" }) => (
+  <svg width={size} height={size} viewBox="0 0 16 16" fill={color}>
+    <path d="M4.2 2.8l9.2 5.2-9.2 5.2V2.8z" />
+  </svg>
+);
+
+export const IconPause: React.FC<IconProps> = ({ size = 10, color = "currentColor" }) => (
+  <svg width={size} height={size} viewBox="0 0 16 16" fill={color}>
+    <rect x="3.5" y="2.5" width="3.2" height="11" rx="1" />
+    <rect x="9.3" y="2.5" width="3.2" height="11" rx="1" />
+  </svg>
+);
+
+export const IconCopy: React.FC<IconProps> = ({ size = 11, color = "currentColor", strokeWidth = 2 }) => (
+  <svg {...base(size, color, strokeWidth)}>
+    <rect x="9" y="9" width="11" height="11" rx="2" />
+    <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
+  </svg>
+);
+
+export const IconCheck: React.FC<IconProps> = ({ size = 11, color = "currentColor", strokeWidth = 2.4 }) => (
+  <svg {...base(size, color, strokeWidth)}>
+    <path d="M5 12.5l4.5 4.5L19 7.5" />
+  </svg>
+);
+
+export const IconClose: React.FC<IconProps> = ({ size = 11, color = "currentColor", strokeWidth = 2.2 }) => (
+  <svg {...base(size, color, strokeWidth)}>
+    <path d="M6 6l12 12M18 6L6 18" />
+  </svg>
+);
+
+export const IconReply: React.FC<IconProps> = ({ size = 11, color = "currentColor", strokeWidth = 2 }) => (
+  <svg {...base(size, color, strokeWidth)}>
+    <path d="M9 14L4 9l5-5" />
+    <path d="M20 20v-7a4 4 0 0 0-4-4H4" />
+  </svg>
+);
+
+export const IconFolder: React.FC<IconProps> = ({ size = 12, color = "currentColor", strokeWidth = 1.9 }) => (
+  <svg {...base(size, color, strokeWidth)}>
+    <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z" />
+  </svg>
+);
+
+export const IconBolt: React.FC<IconProps> = ({ size = 11, color = "currentColor" }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill={color}>
+    <path d="M13 2L4.5 13.5H11l-1 8.5 9.5-12H13l0-8z" />
+  </svg>
+);
+
+export const IconCoffee: React.FC<IconProps> = ({ size = 11, color = "currentColor", strokeWidth = 2 }) => (
+  <svg {...base(size, color, strokeWidth)}>
+    <path d="M17 8h1.5a3 3 0 0 1 0 6H17M4 8h13v7a4 4 0 0 1-4 4H8a4 4 0 0 1-4-4V8zM7 3v2M11 3v2" />
+  </svg>
+);
+
+export const IconMoon: React.FC<IconProps> = ({ size = 11, color = "currentColor", strokeWidth = 2 }) => (
+  <svg {...base(size, color, strokeWidth)}>
+    <path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z" />
+  </svg>
+);
+
+export const IconBell: React.FC<IconProps> = ({ size = 11, color = "currentColor", strokeWidth = 2 }) => (
+  <svg {...base(size, color, strokeWidth)}>
+    <path d="M18 8a6 6 0 0 0-12 0c0 7-3 8-3 8h18s-3-1-3-8M13.7 21a2 2 0 0 1-3.4 0" />
+  </svg>
+);
+
+export const IconSend: React.FC<IconProps> = ({ size = 13, color = "currentColor", strokeWidth = 2 }) => (
+  <svg {...base(size, color, strokeWidth)}>
+    <path d="M21 3L10 14M21 3l-6.5 18-3.5-7.5L3 10l18-7z" />
+  </svg>
+);
+
+export const IconChevronRight: React.FC<IconProps> = ({ size = 12, color = "currentColor", strokeWidth = 2.2 }) => (
+  <svg {...base(size, color, strokeWidth)}>
+    <path d="M9 6l6 6-6 6" />
+  </svg>
+);

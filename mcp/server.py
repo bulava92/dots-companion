@@ -42,7 +42,9 @@ def default_runtime_dir() -> Path:
 DEFAULT_RUNTIME_DIR = default_runtime_dir()
 LEGACY_GATEWAY_DIR = Path.home() / "Developer" / "AlyaGateway" / ".runtime"
 
-OPS = {
+IS_WINDOWS = os.name == "nt"
+
+BASE_OPS = {
     "companion_show_card": "card",
     "companion_wink": "wink",
     "companion_confetti": "confetti",
@@ -55,6 +57,13 @@ OPS = {
     "companion_dnd": "dnd",
     "companion_magsafe": "magsafe",
 }
+
+def active_ops() -> dict[str, str]:
+    if os.name == "nt":
+        return {k: v for k, v in BASE_OPS.items() if k != "companion_magsafe"}
+    return dict(BASE_OPS)
+
+OPS = BASE_OPS
 
 UUID_SCHEMA = {
     "type": "string",
@@ -100,7 +109,7 @@ def tool_schemas() -> list[dict]:
         "magsafe": "Set the MacBook MagSafe 3 LED mode (macOS only; system, off, green, orange, flash, blink-slow, blink-fast, blink-off), optionally as a temporary override for N minutes.",
     }
     tools: list[dict] = []
-    for name, kind in OPS.items():
+    for name, kind in active_ops().items():
         fields: dict[str, dict] = {"requestID": UUID_SCHEMA}
         required: list[str] = []
         if kind == "card":
@@ -484,6 +493,12 @@ class MCPDispatcher:
                 if args not in (None, {}):
                     return self._tool_result(req_id, {"error": "companion_status takes no arguments"}, is_error=True)
                 return self._tool_result(req_id, self.mailbox.read_status(), is_error=False)
+            if name == "companion_magsafe" and os.name == "nt":
+                return self._tool_result(
+                    req_id,
+                    {"status": "unsupported", "error": "companion_magsafe is macOS-only and not supported on Windows"},
+                    is_error=True,
+                )
             if name not in OPS:
                 return self._error(req_id, -32602, f"Unknown tool: {name}")
             try:

@@ -172,6 +172,7 @@ final class PomodoroIntegrationController: ObservableObject {
         }
 
         // 2. MagSafe LED sync for focus & break phases
+        guard utilities.magSafeModuleEnabled else { return }
         if syncMagSafeLED && activeWork {
             utilities.magSafe.automationMode = MagSafeLEDMode(rawValue: workLEDMode) ?? .orange
             utilities.magSafe.automationExpiresAt = nil

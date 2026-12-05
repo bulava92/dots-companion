@@ -1,9 +1,42 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import { Bot3DCanvas } from "./Bot3DCanvas";
-import { sampleOriginalMotion, sampleSignatureMotion, SIGNATURE_MOTIONS, getOriginalDuration, getSignatureDuration } from "../lib/animations";
+import {
+  IconChat,
+  IconCheck,
+  IconChevronRight,
+  IconCopy,
+  IconEye,
+  IconEyeOff,
+  IconPalette,
+  IconPause,
+  IconPets,
+  IconPlay,
+  IconSend,
+  IconSliders,
+  IconSparkles,
+  IconStop,
+  IconTimer,
+  IconWaveform,
+} from "./Icons";
+import {
+  getOriginalDuration,
+  getSignatureDuration,
+  sampleOriginalMotion,
+  sampleSignatureMotion,
+  SIGNATURE_MOTIONS,
+} from "../lib/animations";
 import { playChime } from "../lib/audio";
 import {
+  createPetLinkBridgeClient,
+  generateInviteCode,
+  PET_LINK_REACTIONS,
+  type PetLinkSnapshot,
+} from "../lib/petLink";
+import {
   getBootstrap,
+  isTauriEnv,
+  listenSelectTab,
   listenSettingsUpdated,
   openChat,
   setAutostart,
@@ -17,21 +50,16 @@ import {
   SKINS,
   type AppSettings,
   type Bot3DPose,
+  type BotSkin,
   type CardChime,
+  type CardStyle,
+  type ChatOpenMode,
   type Effect,
   type SignatureMotion,
   type VoiceProvider,
 } from "../types/companion";
 
-type TabId = "overview" | "appearance" | "behavior" | "voice" | "pomodoro";
-
-const TABS: { id: TabId; title: string; icon: string }[] = [
-  { id: "overview", title: "Обзор", icon: "✦" },
-  { id: "appearance", title: "Внешность", icon: "◐" },
-  { id: "behavior", title: "Поведение", icon: "⚙" },
-  { id: "voice", title: "Звук и голос", icon: "♪" },
-  { id: "pomodoro", title: "Помодоро", icon: "⏱" },
-];
+type TabId = "overview" | "appearance" | "behavior" | "voice" | "pomodoro" | "petlink";
 
 const BASIC_ANIMATIONS: { title: string; effect: Effect }[] = [
   { title: "Подмигнуть", effect: "wink" },
@@ -51,24 +79,124 @@ const SIG_ANIMATIONS: { title: string; effect: SignatureMotion }[] = [
   { title: "Кофе-брейк", effect: "coffee" },
 ];
 
+const SKIN_GRADIENTS: Record<BotSkin, string> = {
+  obsidian: "linear-gradient(135deg, #4d515e, #191b22)",
+  ceramic: "linear-gradient(135deg, #f5f5f2, #b8b8b2)",
+  copper: "linear-gradient(135deg, #cc7347, #572e1f)",
+  smoked: "linear-gradient(135deg, rgba(128,148,184,0.85), #2e323d)",
+};
+
+function SwitchRow({
+  title,
+  checked,
+  onChange,
+  indent = false,
+}: {
+  title: string;
+  checked: boolean;
+  onChange: (next: boolean) => void;
+  indent?: boolean;
+}) {
+  return (
+    <div
+      className={`cc-switch-row ${indent ? "is-indented" : ""}`}
+      role="switch"
+      aria-checked={checked}
+      tabIndex={0}
+      onClick={() => onChange(!checked)}
+      onKeyDown={(e) => {
+        if (e.key === " " || e.key === "Enter") {
+          e.preventDefault();
+          onChange(!checked);
+        }
+      }}
+    >
+      <span className="cc-switch-label">{title}</span>
+      <span className={`cc-switch ${checked ? "is-on" : ""}`}>
+        <span className="cc-switch-thumb" />
+      </span>
+    </div>
+  );
+}
+
+function initialTabFromUrl(): TabId {
+  const raw = new URLSearchParams(window.location.search).get("tab");
+  if (
+    raw === "overview" ||
+    raw === "appearance" ||
+    raw === "behavior" ||
+    raw === "voice" ||
+    raw === "pomodoro" ||
+    raw === "petlink"
+  ) {
+    return raw;
+  }
+  return "overview";
+}
+
 export const ControlCenter: React.FC = () => {
-  const [tab, setTab] = useState<TabId>("overview");
+  const [tab, setTab] = useState<TabId>(initialTabFromUrl);
   const [settings, setSettings] = useState<AppSettings | null>(null);
   const [runtimeDir, setRuntimeDir] = useState("");
   const [autostartOn, setAutostartOn] = useState(false);
   const [nameDraft, setNameDraft] = useState("Dots");
   const [chatDraft, setChatDraft] = useState("https://chatgpt.com/");
+  const [chatAppDraft, setChatAppDraft] = useState("");
+  const [serverDraft, setServerDraft] = useState("ws://127.0.0.1:8787/ws");
+  const [roomDraft, setRoomDraft] = useState("");
+  const [previewMoodIdx, setPreviewMoodIdx] = useState(0);
 
+  // Pet Link state bridged from OverlayApp
+  const [petSnap, setPetSnap] = useState<PetLinkSnapshot>({
+    status: "disabled",
+    errorText: null,
+    peers: [],
+    messages: [],
+    peerId: "",
+  });
+  const [reactionCaption, setReactionCaption] = useState("");
+  const [cardTitle, setCardTitle] = useState("");
+  const [cardText, setCardText] = useState("");
+  const [cardStyle, setCardStyle] = useState<CardStyle>("note");
+  const [cardSpeak, setCardSpeak] = useState(false);
+  const [chatMsgDraft, setChatMsgDraft] = useState("");
+  const [copiedCode, setCopiedCode] = useState(false);
+
+  const bridgeRef = useRef<ReturnType<typeof createPetLinkBridgeClient> | null>(null);
   const previewClipRef = useRef<{ kind: Effect; start: number; dur: number } | null>(null);
-  const poseRef = useRef<Bot3DPose>({
-    mood: { type: "neutral", blink: 0, lookX: 0, lookY: 0, sly: 0.35 },
+
+  const miniPoseRef = useRef<Bot3DPose>({
+    mood: { type: "neutral", blink: 0, lookX: 0.12, lookY: 0, sly: 0.25 },
     skin: "obsidian",
     eyeColor: "ice",
     prop: { type: "none" },
     visorLabel: null,
     ringAlert: false,
-    yaw: 0,
-    pitch: 0,
+    yaw: 12,
+    pitch: -4,
+    roll: 0,
+    scaleX: 1,
+    scaleY: 1,
+    scaleZ: 1,
+    dx: 0,
+    dy: 0,
+    workingGlow: 0,
+    nightDim: false,
+    earL: 0,
+    earR: 0,
+    armL: 0,
+    armR: 0,
+  });
+
+  const poseRef = useRef<Bot3DPose>({
+    mood: { type: "neutral", blink: 0, lookX: 0.15, lookY: -0.05, sly: 0.35 },
+    skin: "obsidian",
+    eyeColor: "ice",
+    prop: { type: "none" },
+    visorLabel: null,
+    ringAlert: false,
+    yaw: 14,
+    pitch: -4,
     roll: 0,
     scaleX: 1,
     scaleY: 1,
@@ -91,26 +219,55 @@ export const ControlCenter: React.FC = () => {
       setAutostartOn(boot.autostartEnabled);
       setNameDraft(boot.settings.companionName || "Dots");
       setChatDraft(boot.settings.chatUrl || "https://chatgpt.com/");
+      setChatAppDraft(boot.settings.chatAppPath || "");
+      setServerDraft(boot.settings.petLinkServerUrl || "ws://127.0.0.1:8787/ws");
+      setRoomDraft(boot.settings.petLinkRoomCode || "");
     } catch {
-      // ignore
+      // ignore in browser preview
     }
   };
 
   useEffect(() => {
     void refresh();
-    let unlisten: (() => void) | undefined;
+    const unlisteners: Array<() => void> = [];
     listenSettingsUpdated(() => void refresh())
-      .then((fn) => {
-        unlisten = fn;
-      })
+      .then((fn) => unlisteners.push(fn))
       .catch(() => {});
-    return () => unlisten?.();
+    listenSelectTab((t) => {
+      if (
+        t === "overview" ||
+        t === "appearance" ||
+        t === "behavior" ||
+        t === "voice" ||
+        t === "pomodoro" ||
+        t === "petlink"
+      ) {
+        setTab(t);
+      }
+    })
+      .then((fn) => unlisteners.push(fn))
+      .catch(() => {});
+
+    const bridge = createPetLinkBridgeClient((snap) => setPetSnap(snap));
+    bridgeRef.current = bridge;
+
+    return () => {
+      unlisteners.forEach((f) => f());
+      bridge.close();
+      bridgeRef.current = null;
+    };
   }, []);
 
   useEffect(() => {
     let raf = 0;
     const tick = (nowMs: number) => {
       if (settings) {
+        miniPoseRef.current = {
+          ...miniPoseRef.current,
+          skin: settings.skin,
+          eyeColor: settings.eyeColor,
+        };
+
         const clip = previewClipRef.current;
         if (clip) {
           const t = Math.min(1, (nowMs - clip.start) / 1000 / clip.dur);
@@ -136,21 +293,28 @@ export const ControlCenter: React.FC = () => {
         }
 
         const t = nowMs / 1000;
+        const mood: Bot3DPose["mood"] =
+          previewMoodIdx % 3 === 1
+            ? { type: "wink", amount: 1 }
+            : previewMoodIdx % 3 === 2
+            ? { type: "happy", amount: 1 }
+            : { type: "neutral", blink: 0, lookX: Math.sin(t * 0.7) * 0.22, lookY: -0.04, sly: 0.35 };
+
         poseRef.current = {
-          mood: { type: "neutral", blink: 0, lookX: Math.sin(t * 0.7) * 0.25, lookY: 0, sly: 0.35 },
+          mood,
           skin: settings.skin,
           eyeColor: settings.eyeColor,
           prop: { type: "none" },
           visorLabel: null,
           ringAlert: false,
-          yaw: Math.sin(t * 0.7) * 8,
-          pitch: Math.sin(t * 1.1) * 3,
-          roll: Math.sin(t * 0.9) * 1.5,
+          yaw: 10 + Math.sin(t * 0.7) * 7,
+          pitch: -3 + Math.sin(t * 1.1) * 2.5,
+          roll: Math.sin(t * 0.9) * 1.4,
           scaleX: 1,
           scaleY: 1,
           scaleZ: 1,
           dx: 0,
-          dy: Math.sin(t * 1.6) * 0.015,
+          dy: Math.sin(t * 1.6) * 0.014,
           workingGlow: 0,
           nightDim: false,
           earL: 0,
@@ -163,7 +327,7 @@ export const ControlCenter: React.FC = () => {
     };
     raf = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(raf);
-  }, [settings]);
+  }, [settings, previewMoodIdx]);
 
   const patchSettings = async (patch: Partial<AppSettings>) => {
     if (!settings) return;
@@ -186,111 +350,328 @@ export const ControlCenter: React.FC = () => {
     void triggerAction({ type: "animate", effect });
   };
 
+  const accentMeta = useMemo(() => {
+    const id = settings?.eyeColor ?? "ice";
+    return EYE_COLORS.find((c) => c.id === id) ?? EYE_COLORS[0];
+  }, [settings?.eyeColor]);
+
   if (!settings) {
     return <div className="cc-loading">Загрузка настроек…</div>;
   }
 
   const dndActive = settings.dndUntil < 0 || settings.dndUntil > Date.now() / 1000;
+  const displayName = settings.companionName?.trim() || "Dots";
+  const currentSkinTitle = SKINS.find((s) => s.id === settings.skin)?.title ?? "Обсидиан + Титан";
+  const currentSizeOpt =
+    SIZE_OPTIONS.find((o) => Math.abs(o.size - settings.size) < 1) ?? SIZE_OPTIONS[2];
+  const otherPeers = petSnap.peers.filter((p) => p.peerId !== petSnap.peerId);
+  const petStatusLabel =
+    !settings.petLinkEnabled
+      ? "Выкл"
+      : petSnap.status === "connected"
+      ? `Онлайн (${petSnap.peers.length})`
+      : petSnap.status === "connecting"
+      ? "Подключение…"
+      : petSnap.status === "error"
+      ? petSnap.errorText || "Ошибка"
+      : "Оффлайн";
+  const petStatusColor =
+    !settings.petLinkEnabled
+      ? "#7f8699"
+      : petSnap.status === "connected"
+      ? "#4be38f"
+      : petSnap.status === "connecting"
+      ? "#ffad52"
+      : petSnap.status === "error"
+      ? "#ff6b6b"
+      : "#7f8699";
+
+  const tabs: {
+    id: TabId;
+    title: string;
+    subtitle?: string;
+    badge?: string | null;
+    icon: React.ReactNode;
+  }[] = [
+    {
+      id: "overview",
+      title: "Обзор",
+      subtitle: settings.visible ? "На экране" : "Скрыт",
+      badge: settings.visible ? "#4be38f" : "#7f8699",
+      icon: <IconSparkles size={13} />,
+    },
+    {
+      id: "appearance",
+      title: "Внешность",
+      subtitle: currentSkinTitle,
+      badge: accentMeta.accent,
+      icon: <IconPalette size={13} />,
+    },
+    {
+      id: "behavior",
+      title: "Поведение",
+      subtitle: settings.dotsEnabled ? "Dots / MCP" : "Автономно",
+      badge: settings.gazeEverywhere ? accentMeta.accent : null,
+      icon: <IconSliders size={13} />,
+    },
+    {
+      id: "voice",
+      title: "Звук и голос",
+      subtitle: dndActive ? "Тихо" : settings.voiceEnabled ? settings.voiceProvider : "Выкл",
+      badge: dndActive ? "#ffad52" : settings.voiceEnabled ? "#4be38f" : null,
+      icon: <IconWaveform size={13} />,
+    },
+    {
+      id: "pomodoro",
+      title: "Помодоро",
+      subtitle: `${settings.pomodoro.workMinutes}/${settings.pomodoro.breakMinutes} мин`,
+      badge: null,
+      icon: <IconTimer size={13} />,
+    },
+    {
+      id: "petlink",
+      title: "Питомцы",
+      subtitle: petStatusLabel,
+      badge: settings.petLinkEnabled ? petStatusColor : null,
+      icon: <IconPets size={13} />,
+    },
+  ];
+
+  const handleWindowAction = async (action: "close" | "min" | "max") => {
+    if (!isTauriEnv()) return;
+    const win = getCurrentWindow();
+    if (action === "close") await win.hide();
+    else if (action === "min") await win.minimize();
+    else if (action === "max") await win.toggleMaximize();
+  };
+
+  const submitPetCard = () => {
+    const clean = cardText.trim();
+    if (!clean || petSnap.status !== "connected") return;
+    bridgeRef.current?.sendCard(cardTitle.trim() || null, clean, cardStyle, cardSpeak);
+    setCardTitle("");
+    setCardText("");
+  };
+
+  const submitPetChat = () => {
+    const clean = chatMsgDraft.trim();
+    if (!clean || petSnap.status !== "connected") return;
+    bridgeRef.current?.sendChat(clean);
+    setChatMsgDraft("");
+  };
 
   return (
-    <div className="cc-shell">
+    <div
+      className="cc-shell"
+      style={{
+        ["--cc-accent" as string]: accentMeta.accent,
+        ["--cc-accent-glow" as string]: accentMeta.glow,
+      }}
+    >
+      {/* macOS-style frameless titlebar overlay */}
+      <div className="cc-titlebar" data-tauri-drag-region>
+        <div className="cc-traffic-lights">
+          <button
+            type="button"
+            className="cc-tl cc-tl-close"
+            title="Закрыть"
+            onClick={() => void handleWindowAction("close")}
+          />
+          <button
+            type="button"
+            className="cc-tl cc-tl-min"
+            title="Свернуть"
+            onClick={() => void handleWindowAction("min")}
+          />
+          <button
+            type="button"
+            className="cc-tl cc-tl-max"
+            title="Развернуть"
+            onClick={() => void handleWindowAction("max")}
+          />
+        </div>
+        <div className="cc-titlebar-drag" data-tauri-drag-region />
+      </div>
+
+      {/* Sidebar */}
       <aside className="cc-sidebar">
         <div className="cc-brand">
-          <span className="cc-brand-dot" />
-          <div>
-            <div className="cc-brand-title">{settings.companionName || "Dots"}</div>
-            <div className="cc-brand-sub">Windows Edition</div>
+          <div className="cc-brand-avatar">
+            <div className="cc-brand-glow" />
+            <Bot3DCanvas size={32} poseRef={miniPoseRef} />
+          </div>
+          <div className="cc-brand-meta">
+            <div className="cc-brand-title">{displayName}</div>
+            <div className="cc-brand-sub">Companion v0.2.0</div>
           </div>
         </div>
 
         <nav className="cc-nav">
-          {TABS.map((t) => (
-            <button
-              key={t.id}
-              type="button"
-              className={`cc-nav-item ${tab === t.id ? "is-active" : ""}`}
-              onClick={() => setTab(t.id)}
-            >
-              <span className="cc-nav-icon">{t.icon}</span>
-              <span>{t.title}</span>
-            </button>
-          ))}
+          {tabs.map((t) => {
+            const active = tab === t.id;
+            return (
+              <button
+                key={t.id}
+                type="button"
+                className={`cc-nav-item ${active ? "is-active" : ""}`}
+                onClick={() => setTab(t.id)}
+              >
+                <span className="cc-nav-icon-box">{t.icon}</span>
+                <span className="cc-nav-text">
+                  <span className="cc-nav-title">{t.title}</span>
+                  {t.subtitle && <span className="cc-nav-sub">{t.subtitle}</span>}
+                </span>
+                {t.badge && (
+                  <span
+                    className="cc-nav-dot"
+                    style={{ backgroundColor: t.badge, boxShadow: `0 0 6px ${t.badge}` }}
+                  />
+                )}
+              </button>
+            );
+          })}
         </nav>
 
         <div className="cc-sidebar-footer">
+          {settings.dotsEnabled && (
+            <button
+              type="button"
+              className="cc-cta-primary"
+              onClick={() => void openChat()}
+            >
+              <IconChat size={13} color="#0b0d12" />
+              <span>Открыть чат</span>
+            </button>
+          )}
           <button
             type="button"
-            className="cc-btn cc-btn-secondary"
-            onClick={() => void openChat()}
-          >
-            Открыть чат
-          </button>
-          <button
-            type="button"
-            className="cc-btn cc-btn-ghost"
+            className="cc-cta-secondary"
             onClick={() => void patchSettings({ visible: !settings.visible })}
           >
-            {settings.visible ? "Спрятать маскота" : "Показать маскота"}
+            {settings.visible ? <IconEyeOff size={13} /> : <IconEye size={13} />}
+            <span>{settings.visible ? `Спрятать ${displayName}` : `Показать ${displayName}`}</span>
           </button>
         </div>
       </aside>
 
+      {/* Detail Pane */}
       <main className="cc-main">
+        <div className="cc-ambient-glow" />
+
         {tab === "overview" && (
           <div className="cc-page">
-            <h1 className="cc-h1">Обзор</h1>
-            <div className="cc-hero-card">
-              <div
-                className="cc-preview-box"
-                onClick={() => playPreviewAndMascot("wink")}
-                title="Нажми, чтобы подмигнуть"
-              >
-                <Bot3DCanvas size={118} poseRef={poseRef} />
+            <header className="cc-page-header">
+              <div>
+                <h1 className="cc-h1">Обзор</h1>
+                <p className="cc-subtitle">Статусы, анимации и последние карточки в одном месте</p>
               </div>
-              <div className="cc-hero-info">
-                <div className="cc-hero-title">{settings.companionName || "Dots"} Companion</div>
-                <div className="cc-hero-sub">
-                  Папка протокола (MCP / inbox):
-                  <code className="cc-code">{runtimeDir || "%APPDATA%\\dots-companion"}</code>
-                </div>
-                <div className="cc-pill-row">
-                  <button
-                    type="button"
-                    className="cc-btn"
-                    onClick={() => void triggerAction({ type: "toggleQuickTimer" })}
-                  >
-                    Быстрый таймер
-                  </button>
-                  <button
-                    type="button"
-                    className="cc-btn cc-btn-secondary"
-                    onClick={() => playPreviewAndMascot("confetti")}
-                  >
-                    Конфетти
-                  </button>
-                </div>
+              <div className="cc-header-actions">
+                <button
+                  type="button"
+                  className="cc-pill-btn"
+                  onClick={() => void triggerAction({ type: "toggleQuickTimer" })}
+                >
+                  <IconTimer size={12} />
+                  <span>Быстрый таймер</span>
+                </button>
+                <button
+                  type="button"
+                  className="cc-pill-btn is-accent"
+                  onClick={() => playPreviewAndMascot("confetti")}
+                >
+                  <IconSparkles size={12} />
+                  <span>Конфетти</span>
+                </button>
               </div>
+            </header>
+
+            <div className="cc-tile-grid">
+              <button type="button" className="cc-status-tile" onClick={() => setTab("appearance")}>
+                <span className="cc-tile-icon" style={{ color: settings.visible ? "#4be38f" : "#8b92a6", background: settings.visible ? "rgba(75,227,143,0.16)" : "rgba(255,255,255,0.06)" }}>
+                  <IconSparkles size={15} />
+                </span>
+                <span className="cc-tile-body">
+                  <span className="cc-tile-label">{displayName}</span>
+                  <span className="cc-tile-value">{settings.visible ? "На экране" : "Скрыт"}</span>
+                </span>
+                <IconChevronRight size={13} color="rgba(255,255,255,0.28)" />
+              </button>
+
+              <button type="button" className="cc-status-tile" onClick={() => setTab("pomodoro")}>
+                <span className="cc-tile-icon" style={{ color: "#ffad52", background: "rgba(255,173,82,0.16)" }}>
+                  <IconTimer size={15} />
+                </span>
+                <span className="cc-tile-body">
+                  <span className="cc-tile-label">Помодоро</span>
+                  <span className="cc-tile-value">
+                    {settings.pomodoro.workMinutes}/{settings.pomodoro.breakMinutes} мин
+                  </span>
+                </span>
+                <IconChevronRight size={13} color="rgba(255,255,255,0.28)" />
+              </button>
+
+              <button type="button" className="cc-status-tile" onClick={() => setTab("behavior")}>
+                <span className="cc-tile-icon" style={{ color: settings.dotsEnabled ? accentMeta.accent : "#8b92a6", background: settings.dotsEnabled ? "rgba(189,224,255,0.14)" : "rgba(255,255,255,0.06)" }}>
+                  <IconChat size={15} />
+                </span>
+                <span className="cc-tile-body">
+                  <span className="cc-tile-label">Dots / MCP</span>
+                  <span className="cc-tile-value">
+                    {settings.dotsEnabled ? (settings.chatOpenMode === "app" ? "Приложение" : "Браузер") : "Выключен"}
+                  </span>
+                </span>
+                <IconChevronRight size={13} color="rgba(255,255,255,0.28)" />
+              </button>
+
+              <button type="button" className="cc-status-tile" onClick={() => setTab("petlink")}>
+                <span className="cc-tile-icon" style={{ color: petStatusColor, background: "rgba(255,255,255,0.06)" }}>
+                  <IconPets size={15} />
+                </span>
+                <span className="cc-tile-body">
+                  <span className="cc-tile-label">Питомцы</span>
+                  <span className="cc-tile-value">{petStatusLabel}</span>
+                </span>
+                <IconChevronRight size={13} color="rgba(255,255,255,0.28)" />
+              </button>
             </div>
 
-            <div className="cc-section">
-              <h2 className="cc-h2">Анимации</h2>
-              <div className="cc-chip-grid">
-                {[...BASIC_ANIMATIONS, ...SIG_ANIMATIONS].map((a) => (
+            <section className="cc-card">
+              <div className="cc-card-head">
+                <div>
+                  <h2 className="cc-card-title">Анимации и фирменные трюки</h2>
+                  <p className="cc-card-sub">Нажми, чтобы {displayName} исполнил реакцию прямо на экране</p>
+                </div>
+              </div>
+              <div className="cc-grid-3">
+                {BASIC_ANIMATIONS.map((a) => (
                   <button
                     key={a.effect}
                     type="button"
-                    className="cc-chip"
+                    className="cc-pill-btn is-full"
                     onClick={() => playPreviewAndMascot(a.effect)}
                   >
                     {a.title}
                   </button>
                 ))}
               </div>
-            </div>
+              <div className="cc-divider" />
+              <div className="cc-grid-3">
+                {SIG_ANIMATIONS.map((a) => (
+                  <button
+                    key={a.effect}
+                    type="button"
+                    className="cc-pill-btn is-full"
+                    onClick={() => playPreviewAndMascot(a.effect)}
+                  >
+                    {a.title}
+                  </button>
+                ))}
+              </div>
+            </section>
 
-            <div className="cc-section">
-              <div className="cc-section-head">
-                <h2 className="cc-h2">История карточек ({settings.cardHistory.length})</h2>
+            <section className="cc-card">
+              <div className="cc-card-head">
+                <h2 className="cc-card-title">История карточек ({settings.cardHistory.length})</h2>
                 {settings.cardHistory.length > 0 && (
                   <button
                     type="button"
@@ -302,17 +683,15 @@ export const ControlCenter: React.FC = () => {
                 )}
               </div>
               {settings.cardHistory.length === 0 ? (
-                <div className="cc-muted">Пока нет ни одной карточки.</div>
+                <div className="cc-muted">Карточек пока не было</div>
               ) : (
                 <div className="cc-history-list">
-                  {settings.cardHistory.map((item, idx) => (
+                  {settings.cardHistory.slice(0, 6).map((item, idx) => (
                     <button
                       key={item.id}
                       type="button"
                       className="cc-history-item"
-                      onClick={() =>
-                        void triggerAction({ type: "reopenHistory", index: idx })
-                      }
+                      onClick={() => void triggerAction({ type: "reopenHistory", index: idx })}
                     >
                       <span className="cc-history-style">{item.style.toUpperCase()}</span>
                       <span className="cc-history-text">{item.text}</span>
@@ -320,211 +699,373 @@ export const ControlCenter: React.FC = () => {
                   ))}
                 </div>
               )}
-            </div>
+            </section>
           </div>
         )}
 
         {tab === "appearance" && (
           <div className="cc-page">
-            <h1 className="cc-h1">Внешность</h1>
-            <div className="cc-section">
-              <label className="cc-label">Имя компаньона</label>
-              <div className="cc-inline-row">
+            <header className="cc-page-header">
+              <div>
+                <h1 className="cc-h1">Внешность</h1>
+                <p className="cc-subtitle">Живой 3D-превью скина, LED-глаза, размер и имя</p>
+              </div>
+            </header>
+
+            <div className="cc-hero-preview">
+              <div
+                className="cc-preview-stage"
+                title="Нажми, чтобы сменить эмоцию"
+                onClick={() => setPreviewMoodIdx((n) => n + 1)}
+              >
+                <div className="cc-preview-halo" />
+                <Bot3DCanvas size={108} poseRef={poseRef} />
+              </div>
+              <div className="cc-hero-controls">
+                <div>
+                  <div className="cc-hero-title">{currentSkinTitle}</div>
+                  <div className="cc-hero-meta">
+                    Глаза: {accentMeta.title} · Размер: {currentSizeOpt.label} ({currentSizeOpt.size} pt)
+                  </div>
+                </div>
+                <div className="cc-grid-2">
+                  {EYE_COLORS.map((c) => (
+                    <button
+                      key={c.id}
+                      type="button"
+                      className={`cc-eye-btn ${settings.eyeColor === c.id ? "is-selected" : ""}`}
+                      style={{
+                        ["--eye-color" as string]: c.accent,
+                      }}
+                      onClick={() => void patchSettings({ eyeColor: c.id })}
+                    >
+                      <span
+                        className="cc-swatch"
+                        style={{ backgroundColor: c.accent, boxShadow: `0 0 8px ${c.glow}` }}
+                      />
+                      <span>{c.title}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+
+            <section className="cc-card">
+              <h2 className="cc-card-title">Скин корпуса и размер</h2>
+              <div className="cc-grid-2">
+                {SKINS.map((s) => (
+                  <button
+                    key={s.id}
+                    type="button"
+                    className={`cc-skin-btn ${settings.skin === s.id ? "is-selected" : ""}`}
+                    onClick={() => void patchSettings({ skin: s.id })}
+                  >
+                    <span className="cc-skin-orb" style={{ background: SKIN_GRADIENTS[s.id] }} />
+                    <span className="cc-skin-name">{s.title}</span>
+                    {settings.skin === s.id && (
+                      <span className="cc-skin-check">
+                        <IconCheck size={12} color={accentMeta.accent} />
+                      </span>
+                    )}
+                  </button>
+                ))}
+              </div>
+
+              <div className="cc-size-row">
+                {SIZE_OPTIONS.map((opt) => (
+                  <button
+                    key={opt.size}
+                    type="button"
+                    className={`cc-size-btn ${Math.abs(settings.size - opt.size) < 1 ? "is-selected" : ""}`}
+                    onClick={() => void patchSettings({ size: opt.size })}
+                  >
+                    <span className="cc-size-name">{opt.label}</span>
+                    <span className="cc-size-pt">{opt.size} pt</span>
+                  </button>
+                ))}
+              </div>
+            </section>
+
+            <section className="cc-card">
+              <h2 className="cc-card-title">Имя компаньона</h2>
+              <div className="cc-inline-field">
                 <input
                   className="cc-input"
                   value={nameDraft}
+                  placeholder="Dots"
                   onChange={(e) => setNameDraft(e.target.value)}
-                  onBlur={() =>
-                    void patchSettings({ companionName: nameDraft.trim() || "Dots" })
-                  }
+                  onBlur={() => void patchSettings({ companionName: nameDraft.trim() || "Dots" })}
                   onKeyDown={(e) => {
                     if (e.key === "Enter") {
                       void patchSettings({ companionName: nameDraft.trim() || "Dots" });
                     }
                   }}
                 />
-              </div>
-            </div>
-
-            <div className="cc-section">
-              <label className="cc-label">Корпус (Skin)</label>
-              <div className="cc-option-grid">
-                {SKINS.map((s) => (
+                {displayName !== "Dots" && (
                   <button
-                    key={s.id}
                     type="button"
-                    className={`cc-option-card ${settings.skin === s.id ? "is-selected" : ""}`}
-                    onClick={() => void patchSettings({ skin: s.id })}
+                    className="cc-pill-btn"
+                    onClick={() => {
+                      setNameDraft("Dots");
+                      void patchSettings({ companionName: "Dots" });
+                    }}
                   >
-                    {s.title}
+                    Сброс
                   </button>
-                ))}
+                )}
               </div>
-            </div>
-
-            <div className="cc-section">
-              <label className="cc-label">Цвет LED-глаз</label>
-              <div className="cc-option-grid">
-                {EYE_COLORS.map((c) => (
-                  <button
-                    key={c.id}
-                    type="button"
-                    className={`cc-option-card ${settings.eyeColor === c.id ? "is-selected" : ""}`}
-                    onClick={() => void patchSettings({ eyeColor: c.id })}
-                  >
-                    <span
-                      className="cc-swatch"
-                      style={{ backgroundColor: c.primary, boxShadow: `0 0 8px ${c.glow}` }}
-                    />
-                    {c.title}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <div className="cc-section">
-              <label className="cc-label">Размер маскота</label>
-              <div className="cc-pill-row">
-                {SIZE_OPTIONS.map((opt) => (
-                  <button
-                    key={opt.size}
-                    type="button"
-                    className={`cc-chip ${Math.abs(settings.size - opt.size) < 1 ? "is-selected" : ""}`}
-                    onClick={() => void patchSettings({ size: opt.size })}
-                  >
-                    {opt.label} ({opt.size})
-                  </button>
-                ))}
-              </div>
-            </div>
+            </section>
           </div>
         )}
 
         {tab === "behavior" && (
           <div className="cc-page">
-            <h1 className="cc-h1">Поведение и система</h1>
+            <header className="cc-page-header">
+              <div>
+                <h1 className="cc-h1">Поведение и система</h1>
+                <p className="cc-subtitle">Слежение за курсором, модули, чат и хоткеи Windows</p>
+              </div>
+            </header>
 
-            <div className="cc-section cc-toggle-list">
-              <label className="cc-toggle">
-                <span>Автозапуск при входе в Windows</span>
-                <input
-                  type="checkbox"
-                  checked={autostartOn}
-                  onChange={(e) => {
-                    void setAutostart(e.target.checked).then(setAutostartOn);
-                  }}
-                />
-              </label>
-              <label className="cc-toggle">
-                <span>Глобальные горячие клавиши</span>
-                <input
-                  type="checkbox"
-                  checked={settings.hotKeysEnabled}
-                  onChange={(e) => void patchSettings({ hotKeysEnabled: e.target.checked })}
-                />
-              </label>
-              <label className="cc-toggle">
-                <span>Следить взглядом за курсором</span>
-                <input
-                  type="checkbox"
+            <section className="cc-card">
+              <h2 className="cc-card-title">Умное поведение</h2>
+              <div className="cc-switch-stack">
+                <SwitchRow
+                  title="Слежение за курсором"
                   checked={settings.gazeTracking}
-                  onChange={(e) => void patchSettings({ gazeTracking: e.target.checked })}
+                  onChange={(v) => void patchSettings({ gazeTracking: v })}
                 />
-              </label>
-              <label className="cc-toggle">
-                <span>Ночной визор (янтарный димминг 23:00–07:00)</span>
-                <input
-                  type="checkbox"
+                {settings.gazeTracking && (
+                  <SwitchRow
+                    title="Следить по всему экрану"
+                    checked={settings.gazeEverywhere}
+                    indent
+                    onChange={(v) => void patchSettings({ gazeEverywhere: v })}
+                  />
+                )}
+                <SwitchRow
+                  title="Ночной режим визора (23:00–07:00)"
                   checked={settings.nightVisorEnabled}
-                  onChange={(e) => void patchSettings({ nightVisorEnabled: e.target.checked })}
+                  onChange={(v) => void patchSettings({ nightVisorEnabled: v })}
                 />
-              </label>
-              <label className="cc-toggle">
-                <span>Реакция на низкий заряд батареи</span>
-                <input
-                  type="checkbox"
+                <SwitchRow
+                  title="Реакции на низкий заряд батареи (≤ 15%)"
                   checked={settings.batteryReactions}
-                  onChange={(e) => void patchSettings({ batteryReactions: e.target.checked })}
+                  onChange={(v) => void patchSettings({ batteryReactions: v })}
                 />
-              </label>
-              <label className="cc-toggle">
-                <span>Тихо во время режима «Не беспокоить»</span>
-                <input
-                  type="checkbox"
-                  checked={settings.quietCalls}
-                  onChange={(e) => void patchSettings({ quietCalls: e.target.checked })}
+              </div>
+            </section>
+
+            <section className="cc-card">
+              <div className="cc-card-head">
+                <div>
+                  <h2 className="cc-card-title">Модули и интеграции</h2>
+                  <p className="cc-card-sub">Отключи Dots / MCP, чтобы питомец работал полностью автономно</p>
+                </div>
+              </div>
+              <div className="cc-switch-stack">
+                <SwitchRow
+                  title="Интеграция Dots / MCP (inbox и чат)"
+                  checked={settings.dotsEnabled}
+                  onChange={(v) => void patchSettings({ dotsEnabled: v })}
                 />
-              </label>
-            </div>
+                {settings.dotsEnabled && (
+                  <div className="cc-sub-panel">
+                    <div className="cc-row-between">
+                      <span className="cc-field-label">Открывать чат через</span>
+                      <div className="cc-segmented">
+                        {(
+                          [
+                            ["app", "Приложение"],
+                            ["browser", "Сайт (браузер)"],
+                          ] as [ChatOpenMode, string][]
+                        ).map(([mode, label]) => (
+                          <button
+                            key={mode}
+                            type="button"
+                            className={`cc-seg-btn ${settings.chatOpenMode === mode ? "is-active" : ""}`}
+                            onClick={() => void patchSettings({ chatOpenMode: mode })}
+                          >
+                            {label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
 
-            <div className="cc-section">
-              <label className="cc-label">Не беспокоить</label>
-              <div className="cc-pill-row">
-                <button
-                  type="button"
-                  className={`cc-chip ${!dndActive ? "is-selected" : ""}`}
-                  onClick={() => void patchSettings({ dndUntil: 0 })}
-                >
-                  Выключено
-                </button>
-                <button
-                  type="button"
-                  className="cc-chip"
-                  onClick={() => void patchSettings({ dndUntil: Date.now() / 1000 + 1800 })}
-                >
-                  30 минут
-                </button>
-                <button
-                  type="button"
-                  className="cc-chip"
-                  onClick={() => void patchSettings({ dndUntil: Date.now() / 1000 + 3600 })}
-                >
-                  1 час
-                </button>
-                <button
-                  type="button"
-                  className={`cc-chip ${settings.dndUntil < 0 ? "is-selected" : ""}`}
-                  onClick={() => void patchSettings({ dndUntil: -1 })}
-                >
-                  До отмены
-                </button>
+                    <div className="cc-field-group">
+                      <span className="cc-field-label">URL чата</span>
+                      <input
+                        className="cc-input"
+                        value={chatDraft}
+                        onChange={(e) => setChatDraft(e.target.value)}
+                        onBlur={() =>
+                          void patchSettings({ chatUrl: chatDraft.trim() || "https://chatgpt.com/" })
+                        }
+                      />
+                    </div>
+
+                    {settings.chatOpenMode === "app" && (
+                      <div className="cc-field-group">
+                        <span className="cc-field-label">Путь к приложению (опционально — автопоиск ChatGPT/Codex)</span>
+                        <input
+                          className="cc-input"
+                          placeholder="C:\\Users\\...\\ChatGPT.exe"
+                          value={chatAppDraft}
+                          onChange={(e) => setChatAppDraft(e.target.value)}
+                          onBlur={() => void patchSettings({ chatAppPath: chatAppDraft.trim() })}
+                        />
+                      </div>
+                    )}
+
+                    <div className="cc-field-group">
+                      <span className="cc-field-label">Папка протокола MCP</span>
+                      <code className="cc-code">{runtimeDir || "%APPDATA%\\dots-companion"}</code>
+                    </div>
+                  </div>
+                )}
+
+                <div className="cc-divider" />
+
+                <SwitchRow
+                  title="Связь питомцев (Pet Link / Мини-чат)"
+                  checked={settings.petLinkEnabled}
+                  onChange={(v) => void patchSettings({ petLinkEnabled: v })}
+                />
               </div>
-            </div>
+            </section>
 
-            <div className="cc-section">
-              <label className="cc-label">URL чата (открывается двойным кликом и Ctrl+Alt+A)</label>
-              <input
-                className="cc-input"
-                value={chatDraft}
-                onChange={(e) => setChatDraft(e.target.value)}
-                onBlur={() => void patchSettings({ chatUrl: chatDraft.trim() || "https://chatgpt.com/" })}
-              />
-            </div>
-
-            <div className="cc-section">
-              <label className="cc-label">Глобальные хоткеи Windows</label>
-              <div className="cc-shortcuts-box">
-                <div><code>Ctrl + Alt + A</code> — Открыть чат</div>
-                <div><code>Ctrl + Alt + H</code> — Показать / спрятать Dots</div>
-                <div><code>Ctrl + Alt + T</code> — Быстрый таймер</div>
-                <div><code>Ctrl + Alt + K</code> — Панель управления</div>
+            <section className="cc-card">
+              <h2 className="cc-card-title">Управление и система</h2>
+              <div className="cc-switch-stack">
+                <SwitchRow
+                  title="Запускать при входе в Windows"
+                  checked={autostartOn}
+                  onChange={(v) => void setAutostart(v).then(setAutostartOn)}
+                />
+                <SwitchRow
+                  title="Глобальные горячие клавиши"
+                  checked={settings.hotKeysEnabled}
+                  onChange={(v) => void patchSettings({ hotKeysEnabled: v })}
+                />
               </div>
-            </div>
+              <div className="cc-shortcuts-grid">
+                {settings.dotsEnabled && (
+                  <div className="cc-shortcut-row">
+                    <code>Ctrl + Alt + A</code>
+                    <span>Открыть чат</span>
+                  </div>
+                )}
+                <div className="cc-shortcut-row">
+                  <code>Ctrl + Alt + H</code>
+                  <span>Показать / спрятать</span>
+                </div>
+                <div className="cc-shortcut-row">
+                  <code>Ctrl + Alt + T</code>
+                  <span>Быстрый таймер</span>
+                </div>
+                <div className="cc-shortcut-row">
+                  <code>Ctrl + Alt + K</code>
+                  <span>Панель управления</span>
+                </div>
+              </div>
+            </section>
           </div>
         )}
 
         {tab === "voice" && (
           <div className="cc-page">
-            <h1 className="cc-h1">Звук и голос</h1>
+            <header className="cc-page-header">
+              <div>
+                <h1 className="cc-h1">Звук и голос</h1>
+                <p className="cc-subtitle">Озвучка карточек (OpenAI, Gemini, Windows), сигналы и «Не беспокоить»</p>
+              </div>
+            </header>
 
-            <div className="cc-section">
-              <label className="cc-label">Звук карточки</label>
+            <section className="cc-card">
+              <h2 className="cc-card-title">Озвучка (TTS)</h2>
+              <div className="cc-switch-stack">
+                <SwitchRow
+                  title="Включить озвучку голосом"
+                  checked={settings.voiceEnabled}
+                  onChange={(v) => void patchSettings({ voiceEnabled: v })}
+                />
+                {settings.voiceEnabled && (
+                  <>
+                    <SwitchRow
+                      title="Озвучивать карточки автоматически"
+                      checked={settings.autoSpeakCards}
+                      onChange={(v) => void patchSettings({ autoSpeakCards: v })}
+                    />
+                    <div className="cc-divider" />
+                    <div className="cc-row-between">
+                      <span className="cc-field-label">Провайдер</span>
+                      <div className="cc-segmented">
+                        {(
+                          [
+                            ["local", "Windows"],
+                            ["openai", "OpenAI"],
+                            ["gemini", "Gemini"],
+                          ] as [VoiceProvider, string][]
+                        ).map(([id, label]) => (
+                          <button
+                            key={id}
+                            type="button"
+                            className={`cc-seg-btn ${settings.voiceProvider === id ? "is-active" : ""}`}
+                            onClick={() => void patchSettings({ voiceProvider: id })}
+                          >
+                            {label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    {settings.voiceProvider !== "local" && (
+                      <div className="cc-sub-panel">
+                        <div className="cc-field-group">
+                          <span className="cc-field-label">
+                            {settings.voiceProvider === "openai" ? "OpenAI API Key" : "Gemini API Key"}
+                          </span>
+                          <input
+                            type="password"
+                            className="cc-input"
+                            placeholder="sk-... / AIza..."
+                            value={
+                              settings.voiceProvider === "openai"
+                                ? settings.apiKeyOpenAI
+                                : settings.apiKeyGemini
+                            }
+                            onChange={(e) =>
+                              void patchSettings(
+                                settings.voiceProvider === "openai"
+                                  ? { apiKeyOpenAI: e.target.value }
+                                  : { apiKeyGemini: e.target.value }
+                              )
+                            }
+                          />
+                        </div>
+                        <div className="cc-field-group">
+                          <span className="cc-field-label">Голос (например coral / Aoede)</span>
+                          <input
+                            className="cc-input"
+                            value={settings.voiceName}
+                            onChange={(e) => void patchSettings({ voiceName: e.target.value })}
+                          />
+                        </div>
+                      </div>
+                    )}
+                  </>
+                )}
+              </div>
+            </section>
+
+            <section className="cc-card">
+              <h2 className="cc-card-title">Звук карточек и «Не беспокоить»</h2>
               <div className="cc-pill-row">
                 {CHIME_OPTIONS.map((c) => (
                   <button
                     key={c.id}
                     type="button"
-                    className={`cc-chip ${settings.chime === c.id ? "is-selected" : ""}`}
+                    className={`cc-pill-btn ${settings.chime === c.id ? "is-accent" : ""}`}
                     onClick={() => {
                       playChime(c.id, 0.45);
                       void patchSettings({ chime: c.id });
@@ -534,224 +1075,505 @@ export const ControlCenter: React.FC = () => {
                   </button>
                 ))}
               </div>
-            </div>
-
-            <div className="cc-section cc-toggle-list">
-              <label className="cc-toggle">
-                <span>Включить озвучку (Voice TTS)</span>
-                <input
-                  type="checkbox"
-                  checked={settings.voiceEnabled}
-                  onChange={(e) => void patchSettings({ voiceEnabled: e.target.checked })}
-                />
-              </label>
-              <label className="cc-toggle">
-                <span>Автоматически озвучивать входящие карточки</span>
-                <input
-                  type="checkbox"
-                  checked={settings.autoSpeakCards}
-                  onChange={(e) => void patchSettings({ autoSpeakCards: e.target.checked })}
-                />
-              </label>
-            </div>
-
-            <div className="cc-section">
-              <label className="cc-label">Провайдер озвучки</label>
+              <div className="cc-divider" />
               <div className="cc-pill-row">
-                {(
-                  [
-                    ["local", "Windows (локальный)"],
-                    ["openai", "OpenAI TTS"],
-                    ["gemini", "Gemini TTS"],
-                  ] as [VoiceProvider, string][]
-                ).map(([id, label]) => (
-                  <button
-                    key={id}
-                    type="button"
-                    className={`cc-chip ${settings.voiceProvider === id ? "is-selected" : ""}`}
-                    onClick={() => void patchSettings({ voiceProvider: id })}
-                  >
-                    {label}
-                  </button>
-                ))}
+                <button
+                  type="button"
+                  className={`cc-pill-btn ${!dndActive ? "is-accent" : ""}`}
+                  onClick={() => void patchSettings({ dndUntil: 0 })}
+                >
+                  Выкл
+                </button>
+                <button
+                  type="button"
+                  className="cc-pill-btn"
+                  onClick={() => void patchSettings({ dndUntil: Date.now() / 1000 + 1800 })}
+                >
+                  30 мин
+                </button>
+                <button
+                  type="button"
+                  className="cc-pill-btn"
+                  onClick={() => void patchSettings({ dndUntil: Date.now() / 1000 + 3600 })}
+                >
+                  1 час
+                </button>
+                <button
+                  type="button"
+                  className={`cc-pill-btn ${settings.dndUntil < 0 ? "is-warn" : ""}`}
+                  onClick={() => void patchSettings({ dndUntil: -1 })}
+                >
+                  До отмены
+                </button>
               </div>
-            </div>
-
-            {settings.voiceProvider !== "local" && (
-              <div className="cc-section">
-                <label className="cc-label">
-                  {settings.voiceProvider === "openai" ? "OpenAI API Key" : "Gemini API Key"}
-                </label>
-                <input
-                  type="password"
-                  className="cc-input"
-                  placeholder="sk-... / AIza..."
-                  value={
-                    settings.voiceProvider === "openai"
-                      ? settings.apiKeyOpenAI
-                      : settings.apiKeyGemini
-                  }
-                  onChange={(e) =>
-                    void patchSettings(
-                      settings.voiceProvider === "openai"
-                        ? { apiKeyOpenAI: e.target.value }
-                        : { apiKeyGemini: e.target.value }
-                    )
-                  }
-                />
-                <label className="cc-label" style={{ marginTop: 10 }}>
-                  Голос (например coral / Aoede)
-                </label>
-                <input
-                  className="cc-input"
-                  value={settings.voiceName}
-                  onChange={(e) => void patchSettings({ voiceName: e.target.value })}
-                />
-              </div>
-            )}
+              <SwitchRow
+                title="Тихо во время режима «Не беспокоить»"
+                checked={settings.quietCalls}
+                onChange={(v) => void patchSettings({ quietCalls: v })}
+              />
+            </section>
           </div>
         )}
 
         {tab === "pomodoro" && (
           <div className="cc-page">
-            <h1 className="cc-h1">Помодоро</h1>
-
-            <div className="cc-section">
-              <div className="cc-pill-row">
-                <button
-                  type="button"
-                  className="cc-btn"
-                  onClick={() => void triggerAction({ type: "pomodoroToggle" })}
-                >
-                  Старт / Стоп
-                </button>
-                <button
-                  type="button"
-                  className="cc-btn cc-btn-secondary"
-                  onClick={() => void triggerAction({ type: "pomodoroPause" })}
-                >
-                  Пауза / Продолжить
-                </button>
-                <button
-                  type="button"
-                  className="cc-btn cc-btn-ghost"
-                  onClick={() => void triggerAction({ type: "pomodoroSkip" })}
-                >
-                  Следующий этап
-                </button>
+            <header className="cc-page-header">
+              <div>
+                <h1 className="cc-h1">Помодоро</h1>
+                <p className="cc-subtitle">Фокус-сессии, мини-визор у фигурки и раздельные звуки</p>
               </div>
-            </div>
+            </header>
 
-            <div className="cc-section">
-              <label className="cc-toggle">
-                <span>Показывать плавающий HUD-таймер</span>
-                <input
-                  type="checkbox"
-                  checked={settings.pomodoro.showTimer}
-                  onChange={(e) => void patchPomodoro({ showTimer: e.target.checked })}
+            <section className="cc-card">
+              <div className="cc-pom-hero">
+                <div className="cc-pom-ring">
+                  <svg width="108" height="108" viewBox="0 0 108 108">
+                    <circle cx="54" cy="54" r="46" fill="none" stroke="rgba(255,255,255,0.09)" strokeWidth="7" />
+                    <circle
+                      cx="54"
+                      cy="54"
+                      r="46"
+                      fill="none"
+                      stroke={accentMeta.accent}
+                      strokeWidth="7"
+                      strokeLinecap="round"
+                      strokeDasharray={2 * Math.PI * 46}
+                      strokeDashoffset={2 * Math.PI * 46 * 0.25}
+                      transform="rotate(-90 54 54)"
+                      style={{ filter: `drop-shadow(0 0 6px ${accentMeta.glow})` }}
+                    />
+                  </svg>
+                  <div className="cc-pom-ring-text">
+                    <div className="cc-pom-clock">
+                      {String(settings.pomodoro.workMinutes).padStart(2, "0")}:00
+                    </div>
+                    <div className="cc-pom-phase">Фокус</div>
+                  </div>
+                </div>
+
+                <div className="cc-pom-actions">
+                  <div className="cc-pill-row">
+                    <button
+                      type="button"
+                      className="cc-pill-btn is-accent"
+                      onClick={() => void triggerAction({ type: "pomodoroToggle" })}
+                    >
+                      <IconPlay size={10} />
+                      <span>Старт / Стоп</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="cc-pill-btn"
+                      onClick={() => void triggerAction({ type: "pomodoroPause" })}
+                    >
+                      <IconPause size={10} />
+                      <span>Пауза</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="cc-pill-btn"
+                      onClick={() => void triggerAction({ type: "pomodoroSkip" })}
+                    >
+                      <span>Дальше</span>
+                    </button>
+                  </div>
+                  <SwitchRow
+                    title="Показывать мини-визор у фигурки"
+                    checked={settings.pomodoro.showTimer}
+                    onChange={(v) => void patchPomodoro({ showTimer: v })}
+                  />
+                </div>
+              </div>
+            </section>
+
+            <section className="cc-card">
+              <h2 className="cc-card-title">Длительности и периоды</h2>
+              <div className="cc-preset-rows">
+                <div className="cc-row-between">
+                  <span className="cc-field-label">Работа</span>
+                  <div className="cc-pill-row">
+                    {[15, 20, 25, 30].map((m) => (
+                      <button
+                        key={m}
+                        type="button"
+                        className={`cc-pill-btn ${settings.pomodoro.workMinutes === m ? "is-accent" : ""}`}
+                        onClick={() => void patchPomodoro({ workMinutes: m })}
+                      >
+                        {m} мин
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <div className="cc-row-between">
+                  <span className="cc-field-label">Перерыв</span>
+                  <div className="cc-pill-row">
+                    {[5, 10, 15].map((m) => (
+                      <button
+                        key={m}
+                        type="button"
+                        className={`cc-pill-btn ${settings.pomodoro.breakMinutes === m ? "is-accent" : ""}`}
+                        onClick={() => void patchPomodoro({ breakMinutes: m })}
+                      >
+                        {m} мин
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <div className="cc-row-between">
+                  <span className="cc-field-label">Периодов до отдыха</span>
+                  <div className="cc-pill-row">
+                    {[2, 3, 4, 6].map((n) => (
+                      <button
+                        key={n}
+                        type="button"
+                        className={`cc-pill-btn ${settings.pomodoro.periods === n ? "is-accent" : ""}`}
+                        onClick={() => void patchPomodoro({ periods: n })}
+                      >
+                        {n}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <div className="cc-row-between">
+                  <span className="cc-field-label">Большой перерыв</span>
+                  <div className="cc-pill-row">
+                    {[15, 20, 25, 30].map((m) => (
+                      <button
+                        key={m}
+                        type="button"
+                        className={`cc-pill-btn ${settings.pomodoro.longBreakMinutes === m ? "is-accent" : ""}`}
+                        onClick={() => void patchPomodoro({ longBreakMinutes: m })}
+                      >
+                        {m} мин
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            </section>
+
+            <section className="cc-card">
+              <h2 className="cc-card-title">Звуки переходов</h2>
+              <div className="cc-grid-2">
+                <div className="cc-field-group">
+                  <span className="cc-field-label">Начало работы</span>
+                  <select
+                    className="cc-select"
+                    value={settings.pomodoro.workSound}
+                    onChange={(e) => {
+                      const c = e.target.value as CardChime;
+                      playChime(c, 0.4);
+                      void patchPomodoro({ workSound: c });
+                    }}
+                  >
+                    {CHIME_OPTIONS.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.title}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div className="cc-field-group">
+                  <span className="cc-field-label">Перерыв</span>
+                  <select
+                    className="cc-select"
+                    value={settings.pomodoro.breakSound}
+                    onChange={(e) => {
+                      const c = e.target.value as CardChime;
+                      playChime(c, 0.4);
+                      void patchPomodoro({ breakSound: c });
+                    }}
+                  >
+                    {CHIME_OPTIONS.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.title}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+            </section>
+          </div>
+        )}
+
+        {tab === "petlink" && (
+          <div className="cc-page">
+            <header className="cc-page-header">
+              <div>
+                <h1 className="cc-h1">Питомцы / Мини-чат</h1>
+                <p className="cc-subtitle">Связь питомцев macOS ↔ Windows: реакции, карточки и мини-чат</p>
+              </div>
+              <span className="cc-info-chip">
+                <span className="cc-chip-dot" style={{ backgroundColor: petStatusColor }} />
+                <span>{petStatusLabel}</span>
+              </span>
+            </header>
+
+            <section className="cc-card">
+              <div className="cc-card-head">
+                <div>
+                  <h2 className="cc-card-title">Подключение к комнате</h2>
+                  <p className="cc-card-sub">Без регистрации — общий код комнаты и опциональное E2EE (AES-256-GCM)</p>
+                </div>
+              </div>
+
+              <div className="cc-switch-stack">
+                <SwitchRow
+                  title="Включить связь питомцев"
+                  checked={settings.petLinkEnabled}
+                  onChange={(v) => void patchSettings({ petLinkEnabled: v })}
                 />
-              </label>
-            </div>
 
-            <div className="cc-section">
-              <label className="cc-label">Работа (мин)</label>
-              <div className="cc-pill-row">
-                {[15, 20, 25, 30].map((m) => (
-                  <button
-                    key={m}
-                    type="button"
-                    className={`cc-chip ${settings.pomodoro.workMinutes === m ? "is-selected" : ""}`}
-                    onClick={() => void patchPomodoro({ workMinutes: m })}
-                  >
-                    {m} мин
-                  </button>
-                ))}
-              </div>
-            </div>
+                {settings.petLinkEnabled && (
+                  <>
+                    <div className="cc-field-group">
+                      <span className="cc-field-label">Relay URL (ws:// или wss://)</span>
+                      <input
+                        className="cc-input cc-mono"
+                        value={serverDraft}
+                        placeholder="ws://127.0.0.1:8787/ws"
+                        onChange={(e) => setServerDraft(e.target.value)}
+                        onBlur={() =>
+                          void patchSettings({
+                            petLinkServerUrl: serverDraft.trim() || "ws://127.0.0.1:8787/ws",
+                          })
+                        }
+                      />
+                    </div>
 
-            <div className="cc-section">
-              <label className="cc-label">Короткий перерыв (мин)</label>
-              <div className="cc-pill-row">
-                {[5, 10, 15].map((m) => (
-                  <button
-                    key={m}
-                    type="button"
-                    className={`cc-chip ${settings.pomodoro.breakMinutes === m ? "is-selected" : ""}`}
-                    onClick={() => void patchPomodoro({ breakMinutes: m })}
-                  >
-                    {m} мин
-                  </button>
-                ))}
-              </div>
-            </div>
+                    <div className="cc-field-group">
+                      <span className="cc-field-label">Код комнаты / инвайт</span>
+                      <div className="cc-inline-field">
+                        <input
+                          className="cc-input cc-mono"
+                          value={roomDraft}
+                          placeholder="XXXX-XXXX-XXXX"
+                          onChange={(e) => setRoomDraft(e.target.value)}
+                          onBlur={() => void patchSettings({ petLinkRoomCode: roomDraft.trim() })}
+                        />
+                        <button
+                          type="button"
+                          className="cc-pill-btn"
+                          onClick={() => {
+                            const code = generateInviteCode();
+                            setRoomDraft(code);
+                            void patchSettings({ petLinkRoomCode: code });
+                          }}
+                        >
+                          Создать
+                        </button>
+                        {roomDraft.trim() && (
+                          <button
+                            type="button"
+                            className="cc-pill-btn"
+                            onClick={() => {
+                              void navigator.clipboard?.writeText(roomDraft.trim());
+                              setCopiedCode(true);
+                              setTimeout(() => setCopiedCode(false), 1200);
+                            }}
+                          >
+                            {copiedCode ? <IconCheck size={11} /> : <IconCopy size={11} />}
+                            <span>{copiedCode ? "Скопировано" : "Копировать"}</span>
+                          </button>
+                        )}
+                      </div>
+                    </div>
 
-            <div className="cc-section">
-              <label className="cc-label">Периодов до большого перерыва</label>
-              <div className="cc-pill-row">
-                {[2, 3, 4, 6].map((n) => (
-                  <button
-                    key={n}
-                    type="button"
-                    className={`cc-chip ${settings.pomodoro.periods === n ? "is-selected" : ""}`}
-                    onClick={() => void patchPomodoro({ periods: n })}
-                  >
-                    {n}
-                  </button>
-                ))}
-              </div>
-            </div>
+                    <SwitchRow
+                      title="Шифрование E2EE (AES-256-GCM из кода комнаты)"
+                      checked={settings.petLinkE2ee}
+                      onChange={(v) => void patchSettings({ petLinkE2ee: v })}
+                    />
 
-            <div className="cc-section">
-              <label className="cc-label">Большой перерыв (мин)</label>
-              <div className="cc-pill-row">
-                {[15, 20, 25, 30].map((m) => (
-                  <button
-                    key={m}
-                    type="button"
-                    className={`cc-chip ${settings.pomodoro.longBreakMinutes === m ? "is-selected" : ""}`}
-                    onClick={() => void patchPomodoro({ longBreakMinutes: m })}
-                  >
-                    {m} мин
-                  </button>
-                ))}
-              </div>
-            </div>
+                    <div className="cc-row-between">
+                      <div className="cc-pill-row">
+                        {petSnap.status === "connected" ? (
+                          <button
+                            type="button"
+                            className="cc-pill-btn"
+                            onClick={() => bridgeRef.current?.disconnect()}
+                          >
+                            <IconStop size={9} />
+                            <span>Отключиться</span>
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            className="cc-pill-btn is-accent"
+                            onClick={() => {
+                              void patchSettings({
+                                petLinkServerUrl: serverDraft.trim() || "ws://127.0.0.1:8787/ws",
+                                petLinkRoomCode: roomDraft.trim(),
+                              }).then(() => bridgeRef.current?.connect());
+                            }}
+                          >
+                            <IconPlay size={9} />
+                            <span>Подключиться</span>
+                          </button>
+                        )}
+                      </div>
+                      <span className="cc-muted">В комнате: {petSnap.peers.length}</span>
+                    </div>
 
-            <div className="cc-section">
-              <label className="cc-label">Звук работы / перерыва</label>
-              <div className="cc-inline-row">
-                <select
-                  className="cc-select"
-                  value={settings.pomodoro.workSound}
-                  onChange={(e) => {
-                    const c = e.target.value as CardChime;
-                    playChime(c, 0.4);
-                    void patchPomodoro({ workSound: c });
-                  }}
-                >
-                  {CHIME_OPTIONS.map((c) => (
-                    <option key={c.id} value={c.id}>
-                      Работа: {c.title}
-                    </option>
-                  ))}
-                </select>
-                <select
-                  className="cc-select"
-                  value={settings.pomodoro.breakSound}
-                  onChange={(e) => {
-                    const c = e.target.value as CardChime;
-                    playChime(c, 0.4);
-                    void patchPomodoro({ breakSound: c });
-                  }}
-                >
-                  {CHIME_OPTIONS.map((c) => (
-                    <option key={c.id} value={c.id}>
-                      Перерыв: {c.title}
-                    </option>
-                  ))}
-                </select>
+                    {otherPeers.length > 0 && (
+                      <div className="cc-peer-list">
+                        {otherPeers.map((peer) => (
+                          <span key={peer.peerId} className="cc-info-chip">
+                            <span className="cc-chip-dot" style={{ backgroundColor: "#4be38f" }} />
+                            <span>
+                              {peer.name} ({peer.platform})
+                            </span>
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                  </>
+                )}
               </div>
-            </div>
+            </section>
+
+            {settings.petLinkEnabled && (
+              <>
+                <section className="cc-card">
+                  <div className="cc-card-head">
+                    <div>
+                      <h2 className="cc-card-title">Отправить реакцию</h2>
+                      <p className="cc-card-sub">Сразу проиграется у второго питомца</p>
+                    </div>
+                  </div>
+                  <input
+                    className="cc-input"
+                    placeholder="Короткая подпись (необязательно)"
+                    value={reactionCaption}
+                    onChange={(e) => setReactionCaption(e.target.value)}
+                  />
+                  <div className="cc-grid-3">
+                    {PET_LINK_REACTIONS.map((item) => (
+                      <button
+                        key={item.effect}
+                        type="button"
+                        className="cc-pill-btn is-full"
+                        disabled={petSnap.status !== "connected"}
+                        onClick={() => {
+                          bridgeRef.current?.sendReaction(item.effect, reactionCaption.trim() || null);
+                          setReactionCaption("");
+                        }}
+                      >
+                        {item.title}
+                      </button>
+                    ))}
+                  </div>
+                </section>
+
+                <section className="cc-card">
+                  <div className="cc-card-head">
+                    <div>
+                      <h2 className="cc-card-title">Отправить карточку</h2>
+                      <p className="cc-card-sub">Прилетит в визор-пузырь с твоим именем и кнопкой ответа</p>
+                    </div>
+                  </div>
+                  <div className="cc-inline-field">
+                    <input
+                      className="cc-input"
+                      placeholder="Заголовок (опционально)"
+                      value={cardTitle}
+                      onChange={(e) => setCardTitle(e.target.value)}
+                    />
+                    <select
+                      className="cc-select cc-select-compact"
+                      value={cardStyle}
+                      onChange={(e) => setCardStyle(e.target.value as CardStyle)}
+                    >
+                      <option value="note">Заметка</option>
+                      <option value="praise">Похвала</option>
+                      <option value="reminder">Напоминание</option>
+                      <option value="important">Важно</option>
+                    </select>
+                  </div>
+                  <div className="cc-inline-field">
+                    <input
+                      className="cc-input"
+                      placeholder="Текст карточки…"
+                      value={cardText}
+                      onChange={(e) => setCardText(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") submitPetCard();
+                      }}
+                    />
+                    <button
+                      type="button"
+                      className="cc-pill-btn is-accent"
+                      disabled={petSnap.status !== "connected" || !cardText.trim()}
+                      onClick={submitPetCard}
+                    >
+                      <IconSend size={11} />
+                      <span>Отправить</span>
+                    </button>
+                  </div>
+                  <SwitchRow
+                    title="Озвучить карточку у получателя"
+                    checked={cardSpeak}
+                    onChange={setCardSpeak}
+                  />
+                </section>
+
+                <section className="cc-card">
+                  <div className="cc-card-head">
+                    <h2 className="cc-card-title">Мини-чат ({petSnap.messages.length})</h2>
+                    {petSnap.messages.length > 0 && (
+                      <button
+                        type="button"
+                        className="cc-link-btn"
+                        onClick={() => bridgeRef.current?.clearHistory()}
+                      >
+                        Очистить
+                      </button>
+                    )}
+                  </div>
+
+                  {petSnap.messages.length === 0 ? (
+                    <div className="cc-muted">Сообщений пока нет. Подключись к комнате и отправь привет!</div>
+                  ) : (
+                    <div className="cc-chat-log">
+                      {petSnap.messages.slice(-20).map((m) => (
+                        <div key={m.id} className={`cc-chat-bubble ${m.direction === "out" ? "is-out" : "is-in"}`}>
+                          <div className="cc-chat-meta">
+                            <span>{m.direction === "out" ? "Ты" : m.senderName}</span>
+                            {m.kind !== "chat" && (
+                              <span className="cc-chat-tag">
+                                {m.kind === "reaction" ? "реакция" : "карточка"}
+                              </span>
+                            )}
+                          </div>
+                          <div className="cc-chat-text">{m.title ? `${m.title}: ${m.text}` : m.text}</div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
+                  <div className="cc-inline-field">
+                    <input
+                      className="cc-input"
+                      placeholder="Написать в мини-чат…"
+                      value={chatMsgDraft}
+                      onChange={(e) => setChatMsgDraft(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") submitPetChat();
+                      }}
+                    />
+                    <button
+                      type="button"
+                      className="cc-pill-btn is-accent"
+                      disabled={petSnap.status !== "connected" || !chatMsgDraft.trim()}
+                      onClick={submitPetChat}
+                    >
+                      <IconSend size={11} />
+                      <span>Отправить</span>
+                    </button>
+                  </div>
+                </section>
+              </>
+            )}
           </div>
         )}
       </main>

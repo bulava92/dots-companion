@@ -37,6 +37,7 @@ export type BotEyeColor = "ice" | "amber" | "mint" | "lavender";
 export type CardChime = "silent" | "pop" | "tink" | "glass" | "purr" | "ping";
 export type PomodoroPhase = "idle" | "work" | "break" | "long_break";
 export type VoiceProvider = "local" | "openai" | "gemini";
+export type ChatOpenMode = "browser" | "app";
 
 export interface PomodoroConfig {
   workMinutes: number;
@@ -65,11 +66,19 @@ export interface AppSettings {
   chime: CardChime;
   hotKeysEnabled: boolean;
   gazeTracking: boolean;
+  gazeEverywhere: boolean;
   nightVisorEnabled: boolean;
   batteryReactions: boolean;
   dndUntil: number;
   quietCalls: boolean;
+  dotsEnabled: boolean;
+  chatOpenMode: ChatOpenMode;
+  chatAppPath: string;
   chatUrl: string;
+  petLinkEnabled: boolean;
+  petLinkServerUrl: string;
+  petLinkRoomCode: string;
+  petLinkE2ee: boolean;
   voiceEnabled: boolean;
   autoSpeakCards: boolean;
   voiceProvider: VoiceProvider;
@@ -146,7 +155,31 @@ export interface CursorTelemetry {
   dist: number;
   insideFace: boolean;
   active: boolean;
+  everywhere?: boolean;
 }
+
+export interface PetLinkPeer {
+  peerId: string;
+  name: string;
+  skin: string;
+  eyeColor: string;
+  platform: string;
+}
+
+export interface PetLinkMessage {
+  id: string;
+  direction: "in" | "out";
+  kind: "chat" | "reaction" | "card";
+  senderName: string;
+  senderPlatform: string;
+  text: string;
+  title?: string | null;
+  effect?: string | null;
+  style?: CardStyle | null;
+  at: number;
+}
+
+export type PetLinkStatus = "disabled" | "disconnected" | "connecting" | "connected" | "error";
 
 export interface BootstrapPayload {
   settings: AppSettings;

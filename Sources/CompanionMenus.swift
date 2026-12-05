@@ -91,14 +91,24 @@ extension CompanionDelegate {
         populatePetMenu(menu, fromMenuBar: true)
     }
     private func populatePetMenu(_ menu: NSMenu, fromMenuBar: Bool) {
-        systemUtilities.refreshFastFromDisk()
+        if systemUtilities.anyModuleEnabled {
+            systemUtilities.refreshFastFromDisk()
+        }
         let controlItem = NSMenuItem(title: "Панель управления…", action: #selector(openControlCenterAction), keyEquivalent: ",")
         controlItem.target = self
         menu.addItem(controlItem)
 
-        let chat = NSMenuItem(title: "Открыть чат", action: #selector(openChatAction), keyEquivalent: "")
-        chat.target = self
-        menu.addItem(chat)
+        if CompanionModulePrefs.dotsEnabled {
+            let chat = NSMenuItem(title: "Открыть чат", action: #selector(openChatAction), keyEquivalent: "")
+            chat.target = self
+            menu.addItem(chat)
+        }
+
+        if PetLinkManager.shared.enabled {
+            let petChat = NSMenuItem(title: "Питомцы / Мини-чат…", action: #selector(openPetLinkSettingsAction), keyEquivalent: "")
+            petChat.target = self
+            menu.addItem(petChat)
+        }
 
         let displayName = CompanionBranding.name()
         let toggleVis = NSMenuItem(
@@ -124,7 +134,7 @@ extension CompanionDelegate {
         qtItem.target = self
         menu.addItem(qtItem)
 
-        if figure.isWorking {
+        if CompanionModulePrefs.dotsEnabled && figure.isWorking {
             let stopWork = NSMenuItem(title: "Сбросить статус «В работе»", action: #selector(resetWorkingStatus), keyEquivalent: "")
             stopWork.target = self
             menu.addItem(stopWork)
@@ -132,10 +142,10 @@ extension CompanionDelegate {
 
         menu.addItem(.separator())
         menu.addItem(quickPomodoroMenuItem())
-        if systemUtilities.lidAwake.installed {
+        if systemUtilities.lidAwakeModuleEnabled && systemUtilities.lidAwake.installed {
             menu.addItem(quickLidAwakeMenuItem())
         }
-        if systemUtilities.magSafe.installed {
+        if systemUtilities.magSafeModuleEnabled && systemUtilities.magSafe.installed {
             menu.addItem(quickMagSafeMenuItem())
         }
         menu.addItem(dndMenuItem())
@@ -223,10 +233,12 @@ extension CompanionDelegate {
         quietCalls.target = self
         quietCalls.state = (defaults.object(forKey: quietCallsKey) == nil ? true : defaults.bool(forKey: quietCallsKey)) ? .on : .off
         menu.addItem(quietCalls)
-        let quietChat = NSMenuItem(title: "Тихо в ChatGPT", action: #selector(toggleQuietCards), keyEquivalent: "")
-        quietChat.target = self
-        quietChat.state = defaults.bool(forKey: quietCardsKey) ? .on : .off
-        menu.addItem(quietChat)
+        if CompanionModulePrefs.dotsEnabled {
+            let quietChat = NSMenuItem(title: "Тихо в ChatGPT", action: #selector(toggleQuietCards), keyEquivalent: "")
+            quietChat.target = self
+            quietChat.state = defaults.bool(forKey: quietCardsKey) ? .on : .off
+            menu.addItem(quietChat)
+        }
         item.submenu = menu
         return item
     }
@@ -318,7 +330,11 @@ extension CompanionDelegate {
                 guard let self else { return }
                 switch action {
                 case .openChat:
-                    self.openChat()
+                    if CompanionModulePrefs.dotsEnabled {
+                        self.openChat()
+                    } else if PetLinkManager.shared.enabled {
+                        self.openControlCenter(tab: .petLink)
+                    }
                 case .toggleVisibility:
                     self.toggleVisibilityFromBar()
                 case .toggleMicMute:

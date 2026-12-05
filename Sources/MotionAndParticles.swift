@@ -536,6 +536,9 @@ struct Bubble: View {
     var eyeColor:BotEyeColor = .ice
     var lifetime:Double?=nil
     var postedAt:Date?=nil
+    var senderName:String?=nil
+    var showReplyButton:Bool=false
+    var allowChatAction:Bool=true
     var opensFinder:Bool {targetName != nil}
     var messageLines:(primary:String,secondary:String?) {
         let parts=text.split(separator:"\n",maxSplits:1,omittingEmptySubsequences:false)
@@ -580,42 +583,44 @@ struct Bubble: View {
                 }
                 .padding(.top,1)
             }
-            HStack(spacing:0) {
-                HStack(spacing:7) {
-                    if opensFinder {
-                        Image(nsImage:NSWorkspace.shared.icon(forFile:"/System/Library/CoreServices/Finder.app"))
-                            .resizable().scaledToFit().frame(width:15,height:15)
-                            .saturation(0).opacity(0.88).accessibilityHidden(true)
-                    } else {
-                        Image(systemName:"bubble.left").font(.system(size:11)).accessibilityHidden(true)
+            if opensFinder || allowChatAction {
+                HStack(spacing:0) {
+                    HStack(spacing:7) {
+                        if opensFinder {
+                            Image(nsImage:NSWorkspace.shared.icon(forFile:"/System/Library/CoreServices/Finder.app"))
+                                .resizable().scaledToFit().frame(width:15,height:15)
+                                .saturation(0).opacity(0.88).accessibilityHidden(true)
+                        } else {
+                            Image(systemName:"bubble.left").font(.system(size:11)).accessibilityHidden(true)
+                        }
+                        Text(actionTitle).font(.system(size:11.5,weight:.medium)).lineLimit(1).layoutPriority(2)
+                        Spacer(minLength:1)
                     }
-                    Text(actionTitle).font(.system(size:11.5,weight:.medium)).lineLimit(1).layoutPriority(2)
-                    Spacer(minLength:1)
+                    .padding(.horizontal,10)
+                    .frame(width:min(resultButtonWidth,max(0,width-2*resultInset)),height:resultButtonHeight)
+                    .foregroundStyle(motion.hovering || motion.pressing ? Color.white : ink)
+                    .background {
+                        let btnShape = RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        let accent = eyeColor.swiftUIColor
+                        btnShape
+                            .fill(Color.white.opacity(motion.pressing ? 0.22 : motion.hovering ? 0.16 : 0.06))
+                            .overlay(btnShape.fill(accent.opacity(motion.pressing ? 0.24 : motion.hovering ? 0.16 : 0)))
+                    }
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .strokeBorder(
+                                (motion.hovering || motion.pressing ? eyeColor.swiftUIColor : Color.white)
+                                    .opacity(motion.pressing ? 0.78 : motion.hovering ? 0.62 : 0.18),
+                                lineWidth: motion.hovering || motion.pressing ? 1.0 : 0.8
+                            )
+                    )
+                    .shadow(color: eyeColor.swiftUIColor.opacity(motion.hovering || motion.pressing ? 0.38 : 0), radius: 5)
+                    .accessibilityElement(children:.combine)
+                    .accessibilityAddTraits(.isButton)
+                    Spacer(minLength:0)
                 }
-                .padding(.horizontal,10)
-                .frame(width:min(resultButtonWidth,max(0,width-2*resultInset)),height:resultButtonHeight)
-                .foregroundStyle(motion.hovering || motion.pressing ? Color.white : ink)
-                .background {
-                    let btnShape = RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    let accent = eyeColor.swiftUIColor
-                    btnShape
-                        .fill(Color.white.opacity(motion.pressing ? 0.22 : motion.hovering ? 0.16 : 0.06))
-                        .overlay(btnShape.fill(accent.opacity(motion.pressing ? 0.24 : motion.hovering ? 0.16 : 0)))
-                }
-                .overlay(
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .strokeBorder(
-                            (motion.hovering || motion.pressing ? eyeColor.swiftUIColor : Color.white)
-                                .opacity(motion.pressing ? 0.78 : motion.hovering ? 0.62 : 0.18),
-                            lineWidth: motion.hovering || motion.pressing ? 1.0 : 0.8
-                        )
-                )
-                .shadow(color: eyeColor.swiftUIColor.opacity(motion.hovering || motion.pressing ? 0.38 : 0), radius: 5)
-                .accessibilityElement(children:.combine)
-                .accessibilityAddTraits(.isButton)
-                Spacer(minLength:0)
+                .padding(.top,2)
             }
-            .padding(.top,2)
         }
         .padding(resultInset).frame(width:width)
         .padding(motion.tail.pointsDown ? .bottom : .top,resultTailHeight)
@@ -632,7 +637,7 @@ struct Bubble: View {
         if style == .result {
             resultCard.accessibilityIdentifier("companion-card")
         } else {
-            NoteCardView(text:text,width:width,style:style,accent:ledAccent,lifetime:lifetime,postedAt:postedAt,motion:motion)
+            NoteCardView(text:text,width:width,style:style,accent:ledAccent,lifetime:lifetime,postedAt:postedAt,senderName:senderName,showReplyButton:showReplyButton,motion:motion)
                 .accessibilityIdentifier("companion-card")
         }
     }

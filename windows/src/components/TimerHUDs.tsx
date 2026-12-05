@@ -1,6 +1,18 @@
 import React, { useEffect, useRef, useState } from "react";
 import { EYE_COLORS, type BotEyeColor, type PomodoroConfig, type PomodoroPhase } from "../types/companion";
 import { formatClock, parseQuickTimerInput } from "../lib/timers";
+import {
+  IconBell,
+  IconBolt,
+  IconCheck,
+  IconClose,
+  IconCoffee,
+  IconMoon,
+  IconPause,
+  IconPlay,
+  IconStop,
+  IconTimer,
+} from "./Icons";
 
 interface QuickTimerInputProps {
   eyeColor: BotEyeColor;
@@ -70,12 +82,12 @@ export const QuickTimerInputBubble: React.FC<QuickTimerInputProps> = ({
             className="visor-card-icon-badge"
             style={{ backgroundColor: `${accent}29`, color: accent }}
           >
-            ⏱
+            <IconTimer size={10} color={accent} />
           </span>
           <span className="visor-card-title">БЫСТРЫЙ ТАЙМЕР</span>
         </div>
         <button type="button" className="hud-circle-btn" onClick={onClose} title="Закрыть">
-          ✕
+          <IconClose size={10} />
         </button>
       </div>
 
@@ -140,7 +152,7 @@ function ProgressRing({
   accent: string;
   paused: boolean;
   pulse: boolean;
-  icon: string;
+  icon: React.ReactNode;
 }) {
   const r = 9;
   const circ = 2 * Math.PI * r;
@@ -248,7 +260,7 @@ export const QuickTimerHUD: React.FC<QuickTimerHUDProps> = ({
         accent={accent}
         paused={paused}
         pulse={shouldPulse}
-        icon={finished ? "🔔" : paused ? "⏸" : "⏱"}
+        icon={finished ? <IconBell size={9} color={accent} /> : paused ? <IconPause size={8} color={accent} /> : <IconTimer size={9} color={accent} />}
       />
       <div className="hud-text-col">
         <div
@@ -274,7 +286,7 @@ export const QuickTimerHUD: React.FC<QuickTimerHUDProps> = ({
                 onTogglePause();
               }}
             >
-              {paused ? "▶" : "⏸"}
+              {paused ? <IconPlay size={8} /> : <IconPause size={8} />}
             </button>
           )}
           <button
@@ -286,7 +298,7 @@ export const QuickTimerHUD: React.FC<QuickTimerHUDProps> = ({
               onStop();
             }}
           >
-            {finished ? "✓" : "■"}
+            {finished ? <IconCheck size={9} /> : <IconStop size={8} />}
           </button>
         </div>
       )}
@@ -366,7 +378,17 @@ export const PomodoroHUD: React.FC<PomodoroHUDProps> = ({
         accent={ledColor}
         paused={paused}
         pulse={finalMinute}
-        icon={paused ? "⏸" : phase === "work" ? "⚡" : phase === "break" ? "☕" : "🌙"}
+        icon={
+          paused ? (
+            <IconPause size={8} color={ledColor} />
+          ) : phase === "work" ? (
+            <IconBolt size={9} color={ledColor} />
+          ) : phase === "break" ? (
+            <IconCoffee size={9} color={ledColor} />
+          ) : (
+            <IconMoon size={9} color={ledColor} />
+          )
+        }
       />
       <div className="hud-text-col">
         <div
@@ -414,7 +436,7 @@ export const PomodoroHUD: React.FC<PomodoroHUDProps> = ({
               onTogglePause();
             }}
           >
-            {paused ? "▶" : "⏸"}
+            {paused ? <IconPlay size={8} /> : <IconPause size={8} />}
           </button>
           <button
             type="button"
@@ -425,7 +447,7 @@ export const PomodoroHUD: React.FC<PomodoroHUDProps> = ({
               onStop();
             }}
           >
-            ■
+            <IconStop size={8} />
           </button>
         </div>
       )}

@@ -12,6 +12,10 @@ import IOKit.ps
 
 
 let companionChatBundle = "com.openai.codex"
+let dotsIntegrationEnabledKey = "dots-integration-enabled"
+let companionChatOpenModeKey = "companion-chat-open-mode"
+let lidAwakeModuleEnabledKey = "module-lid-awake-enabled"
+let magSafeModuleEnabledKey = "module-magsafe-enabled"
 let quietCardsKey="quiet-cards-in-chatgpt"
 let quietCallsKey="quiet-cards-on-calls"
 let dndUntilKey="dnd-until-epoch"
@@ -96,6 +100,48 @@ enum CardChime:String,CaseIterable {
 func suppressPetCards(_ enabled:Bool, frontBundle:String?)->Bool {
     enabled && frontBundle==companionChatBundle
 }
+enum CompanionChatOpenMode: String, CaseIterable, Identifiable {
+    case app
+    case browser
+
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .app: return "Приложение"
+        case .browser: return "Сайт (браузер)"
+        }
+    }
+}
+
+enum CompanionModulePrefs {
+    static func bool(forKey key: String, defaultValue: Bool = true, in defaults: UserDefaults = .standard) -> Bool {
+        defaults.object(forKey: key) == nil ? defaultValue : defaults.bool(forKey: key)
+    }
+
+    static var dotsEnabled: Bool {
+        get { bool(forKey: dotsIntegrationEnabledKey, defaultValue: true) }
+        set { UserDefaults.standard.set(newValue, forKey: dotsIntegrationEnabledKey) }
+    }
+
+    static var chatOpenMode: CompanionChatOpenMode {
+        get {
+            UserDefaults.standard.string(forKey: companionChatOpenModeKey)
+                .flatMap(CompanionChatOpenMode.init(rawValue:)) ?? .app
+        }
+        set { UserDefaults.standard.set(newValue.rawValue, forKey: companionChatOpenModeKey) }
+    }
+
+    static var lidAwakeEnabled: Bool {
+        get { bool(forKey: lidAwakeModuleEnabledKey, defaultValue: true) }
+        set { UserDefaults.standard.set(newValue, forKey: lidAwakeModuleEnabledKey) }
+    }
+
+    static var magSafeEnabled: Bool {
+        get { bool(forKey: magSafeModuleEnabledKey, defaultValue: true) }
+        set { UserDefaults.standard.set(newValue, forKey: magSafeModuleEnabledKey) }
+    }
+}
+
 func companionChatURL(defaults: UserDefaults = .standard) -> URL? {
     if let raw = defaults.string(forKey: companionChatURLKey)?.trimmingCharacters(in: .whitespacesAndNewlines),
        !raw.isEmpty,

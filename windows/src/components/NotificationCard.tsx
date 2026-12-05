@@ -1,6 +1,16 @@
 import React, { useEffect, useState } from "react";
 import { CARD_STYLE_META, EYE_COLORS, type BotEyeColor, type CardStyle } from "../types/companion";
 import { formatRelativeTimeRu } from "../lib/timers";
+import {
+  IconChat,
+  IconCheck,
+  IconClose,
+  IconCopy,
+  IconFolder,
+  IconReply,
+  IconSpeaker,
+  IconStop,
+} from "./Icons";
 
 export interface ActiveCard {
   id: string;
@@ -10,6 +20,8 @@ export interface ActiveCard {
   postedAtMs: number;
   lifetimeMs: number | null;
   speakOverride?: boolean | null;
+  senderName?: string | null;
+  fromPeer?: boolean;
 }
 
 interface NotificationCardProps {
@@ -21,10 +33,12 @@ interface NotificationCardProps {
   tailPointsDown: boolean;
   isSpeakingThis: boolean;
   canSpeak: boolean;
+  allowChatAction?: boolean;
   onSpeak: () => void;
   onCopy: () => void;
   onDismiss: () => void;
   onResultAction: () => void;
+  onReplyPeer?: () => void;
   cardRef: React.RefObject<HTMLDivElement>;
 }
 
@@ -111,10 +125,12 @@ export const NotificationCard: React.FC<NotificationCardProps> = ({
   tailPointsDown,
   isSpeakingThis,
   canSpeak,
+  allowChatAction = true,
   onSpeak,
   onCopy,
   onDismiss,
   onResultAction,
+  onReplyPeer,
   cardRef,
 }) => {
   const [hovering, setHovering] = useState(false);
@@ -128,10 +144,11 @@ export const NotificationCard: React.FC<NotificationCardProps> = ({
     card.style === "note" || card.style === "result"
       ? eyeAccent
       : CARD_STYLE_META[card.style].accent;
-  const headerTitle =
-    card.style === "note"
-      ? companionName.toUpperCase()
-      : CARD_STYLE_META[card.style].label;
+  const headerTitle = card.senderName?.trim()
+    ? card.senderName.trim().toUpperCase()
+    : card.style === "note"
+    ? companionName.toUpperCase()
+    : CARD_STYLE_META[card.style].label;
   const emphasized = card.style === "important";
 
   useEffect(() => {
@@ -245,7 +262,7 @@ export const NotificationCard: React.FC<NotificationCardProps> = ({
                 title={isSpeakingThis ? "Остановить озвучку" : "Озвучить"}
                 onClick={onSpeak}
               >
-                {isSpeakingThis ? "■" : "🔊"}
+                {isSpeakingThis ? <IconStop size={8} /> : <IconSpeaker size={10} />}
               </button>
             )}
             <button
@@ -258,7 +275,7 @@ export const NotificationCard: React.FC<NotificationCardProps> = ({
                 setTimeout(() => setCopied(false), 1100);
               }}
             >
-              {copied ? "✓" : "⧉"}
+              {copied ? <IconCheck size={10} /> : <IconCopy size={10} />}
             </button>
             <button
               type="button"
@@ -266,7 +283,7 @@ export const NotificationCard: React.FC<NotificationCardProps> = ({
               title="Закрыть"
               onClick={onDismiss}
             >
-              ✕
+              <IconClose size={10} />
             </button>
           </div>
         </div>
@@ -279,25 +296,39 @@ export const NotificationCard: React.FC<NotificationCardProps> = ({
           {secondaryLine && <div className="visor-card-secondary">{secondaryLine}</div>}
           {card.filename && (
             <div className="visor-card-file-row" title={card.filename}>
-              <span className="visor-card-file-icon">
-                {card.filename.toLowerCase().endsWith(".zip") ? "🗜" : "📄"}
-              </span>
+              <IconFolder size={12} color="currentColor" />
               <span className="visor-card-file-name">{card.filename}</span>
             </div>
           )}
-          <button
-            type="button"
-            className="visor-result-btn"
-            style={{ ["--btn-accent" as string]: accent }}
-            onClick={onResultAction}
-          >
-            <span>{card.filename ? "📁" : "💬"}</span>
-            <span>{card.filename ? "Показать в Explorer" : "Открыть чат"}</span>
-          </button>
+          {(card.filename || allowChatAction) && (
+            <button
+              type="button"
+              className="visor-result-btn"
+              style={{ ["--btn-accent" as string]: accent }}
+              onClick={onResultAction}
+            >
+              {card.filename ? <IconFolder size={12} /> : <IconChat size={12} />}
+              <span>{card.filename ? "Показать в Explorer" : "Открыть чат"}</span>
+            </button>
+          )}
         </div>
       ) : (
         <div className="visor-card-body">
           <div className="visor-card-primary">{card.text}</div>
+          {card.fromPeer && onReplyPeer && (
+            <button
+              type="button"
+              className="visor-reply-btn"
+              style={{ ["--btn-accent" as string]: accent }}
+              onClick={(e) => {
+                e.stopPropagation();
+                onReplyPeer();
+              }}
+            >
+              <IconReply size={11} />
+              <span>Ответить</span>
+            </button>
+          )}
         </div>
       )}
 

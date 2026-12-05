@@ -265,7 +265,12 @@ import IOKit.ps
             let targetX: Double
             let targetY: Double
             let gazeOn = SmartBehaviorPrefs.gazeTracking
-            if gazeOn && dist <= radius {
+            let gazeEverywhere = SmartBehaviorPrefs.gazeFollowEverywhere
+            if gazeOn && gazeEverywhere {
+                let scale = max(140.0, Double(face.width) * 2.2)
+                targetX = tanh(dx / scale)
+                targetY = tanh(dy / scale)
+            } else if gazeOn && dist <= radius {
                 let falloff = dist <= inner ? 1.0 : max(0, 1.0 - (dist - inner) / (radius - inner))
                 let norm = max(48.0, Double(face.width) * 0.75)
                 targetX = max(-1.0, min(1.0, dx / norm)) * falloff
@@ -284,7 +289,12 @@ import IOKit.ps
                 figure.gaze.look = next
             }
             let gazeSettled = abs(targetX - finalX) < 0.012 && abs(targetY - finalY) < 0.012
-            let needFast = (dist <= fastRadius && (pointerRecentlyMoved || !gazeSettled)) || (dist > fastRadius && next != .zero)
+            let needFast: Bool
+            if gazeOn && gazeEverywhere {
+                needFast = pointerRecentlyMoved || !gazeSettled
+            } else {
+                needFast = (dist <= fastRadius && (pointerRecentlyMoved || !gazeSettled)) || (dist > fastRadius && next != .zero)
+            }
             setMouseTrackingFast(needFast)
         } else {
             if !busyAnimating && figure.gaze.look != .zero { figure.gaze.look = .zero }
@@ -398,7 +408,8 @@ import IOKit.ps
             self.figure.act(Command(id: UUID(), kind: .card, text: text, expiresAt: Date().timeIntervalSince1970 + 15, style: style, filename: nil))
         }
         healthMonitor.start()
-        receiver=Task {await figure.poll()}
+        syncDotsIntegration()
+        setupPetLink()
         workingToken=figure.$isWorking.dropFirst().removeDuplicates().sink { [weak self] working in
             Task { @MainActor [weak self] in
                 self?.updateStatusItemAppearance()
@@ -542,8 +553,11 @@ import IOKit.ps
         let downloads=FileManager.default.urls(for:.downloadsDirectory,in:.userDomainMask).first
         let target=figure.resultFile.flatMap { name in downloads.flatMap {containedDownload(name,in:$0)} }
         let host=CardHost(rootView:Bubble(text:text,width:width,style:figure.cardStyle,targetName:target?.lastPathComponent,eyeColor:figure.effectiveEyeColor,
-                                          lifetime:announce && figure.cardStyle != .result ? 8 : nil,
-                                          postedAt:announce ? Date() : lastPresentedCard?.at))
+                                          lifetime:announce && figure.cardStyle != .result ? (figure.cardFromPeer ? 10 : 8) : nil,
+                                          postedAt:announce ? Date() : lastPresentedCard?.at,
+                                          senderName:figure.cardSenderName,
+                                          showReplyButton:figure.cardFromPeer,
+                                          allowChatAction:CompanionModulePrefs.dotsEnabled))
         host.dismiss={ [weak self] in
             if VoiceTTSManager.shared.activeText == text { VoiceTTSManager.shared.stop() }
             self?.figure.card=nil;self?.bubble?.orderOut(nil)
@@ -566,14 +580,23 @@ import IOKit.ps
         }
         if figure.cardStyle == .result {
             let filename=figure.resultFile
-            host.showResult={ [weak self] in
-                guard let self else {return}
-                if let filename,
-                   let downloads=FileManager.default.urls(for:.downloadsDirectory,in:.userDomainMask).first,
-                   let result=containedDownload(filename,in:downloads) {
-                    NSWorkspace.shared.activateFileViewerSelecting([result])
-                } else {self.openChat()}
-                self.figure.card=nil; self.bubble?.orderOut(nil)
+            if filename != nil || CompanionModulePrefs.dotsEnabled {
+                host.showResult={ [weak self] in
+                    guard let self else {return}
+                    if let filename,
+                       let downloads=FileManager.default.urls(for:.downloadsDirectory,in:.userDomainMask).first,
+                       let result=containedDownload(filename,in:downloads) {
+                        NSWorkspace.shared.activateFileViewerSelecting([result])
+                    } else {self.openChat()}
+                    self.figure.card=nil; self.bubble?.orderOut(nil)
+                }
+            }
+        } else if figure.cardFromPeer {
+            host.showResult = { [weak self] in
+                guard let self else { return }
+                self.figure.card = nil
+                self.bubble?.orderOut(nil)
+                self.openControlCenter(tab: .petLink)
             }
         }
         host.layoutSubtreeIfNeeded()
@@ -754,7 +777,11 @@ import IOKit.ps
         if open {
             pendingSingleClick?.cancel()
             pendingSingleClick=nil
-            openChat()
+            if CompanionModulePrefs.dotsEnabled {
+                openChat()
+            } else if PetLinkManager.shared.enabled {
+                openControlCenter(tab: .petLink)
+            }
         } else if singleTap {
             pendingSingleClick?.cancel()
             let delay = UInt64(min(0.24, max(0.15, NSEvent.doubleClickInterval * 0.5)) * 1_000_000_000)
@@ -783,17 +810,81 @@ import IOKit.ps
         if !enabled {undock(restore:true);alignBubble()}
         updateTracking()
     }
+    func syncDotsIntegration() {
+        if CompanionModulePrefs.dotsEnabled {
+            if receiver == nil {
+                figure.connection = "Локальный режим"
+                receiver = Task { await figure.poll() }
+            }
+        } else {
+            receiver?.cancel()
+            receiver = nil
+            figure.stopInboxWatchers()
+            figure.stopWorking()
+            figure.connection = "Автономный режим"
+        }
+        updateStatusItemAppearance()
+    }
+
+    func setupPetLink() {
+        let link = PetLinkManager.shared
+        link.profileProvider = { [weak self] in
+            let name = CompanionBranding.name()
+            let skin = self?.figure.skin.rawValue ?? BotSkin.selected().rawValue
+            let eye = self?.figure.eyeColor.rawValue ?? BotEyeColor.selected().rawValue
+            return (name, skin, eye)
+        }
+        link.onIncomingReaction = { [weak self] fromName, effectRaw, caption in
+            guard let self else { return }
+            if !self.figure.active { self.revealPet() }
+            if self.isTucked { self.moveDock(tucked: false, animated: true) }
+            if effectRaw == "pet" {
+                self.figure.triggerPetReaction()
+                if !self.shouldSuppressIncomingCards() {
+                    self.playCardChime(.purr, volume: 0.28)
+                }
+            } else if let eff = Effect(rawValue: effectRaw) {
+                self.figure.act(Command(id: UUID(), kind: eff, text: nil, expiresAt: Date().timeIntervalSince1970 + 15))
+            } else {
+                self.figure.act(Command(id: UUID(), kind: .wink, text: nil, expiresAt: Date().timeIntervalSince1970 + 15))
+            }
+            if let caption, !caption.isEmpty, !self.shouldSuppressIncomingCards() {
+                self.figure.presentPeerCard(sender: fromName, text: caption, style: .praise, speak: false)
+            }
+        }
+        link.onIncomingCard = { [weak self] fromName, title, text, style, speak in
+            guard let self, !self.shouldSuppressIncomingCards() else { return }
+            if !self.figure.active { self.revealPet() }
+            if self.isTucked { self.moveDock(tucked: false, animated: true) }
+            let fullText = title.map { "\($0)\n\(text)" } ?? text
+            self.figure.presentPeerCard(sender: fromName, text: fullText, style: style, speak: speak)
+        }
+        link.onIncomingChat = { [weak self] fromName, text in
+            guard let self, !self.shouldSuppressIncomingCards() else { return }
+            if !self.figure.active { self.revealPet() }
+            if self.isTucked { self.moveDock(tucked: false, animated: true) }
+            self.figure.presentPeerCard(sender: fromName, text: text, style: .note, speak: false)
+        }
+        link.connectIfConfigured()
+    }
+
     func openChat() {
+        guard CompanionModulePrefs.dotsEnabled else { return }
         let workspace = NSWorkspace.shared
-        guard let url = companionChatURL(),
-              let appURL = workspace.urlForApplication(withBundleIdentifier:companionChatBundle),
-              Bundle(url:appURL)?.bundleIdentifier == companionChatBundle else { return }
-        workspace.open([url], withApplicationAt:appURL, configuration:NSWorkspace.OpenConfiguration())
+        guard let url = companionChatURL() else { return }
+        if CompanionModulePrefs.chatOpenMode == .app,
+           let appURL = workspace.urlForApplication(withBundleIdentifier:companionChatBundle),
+           Bundle(url:appURL)?.bundleIdentifier == companionChatBundle {
+            workspace.open([url], withApplicationAt:appURL, configuration:NSWorkspace.OpenConfiguration())
+            return
+        }
+        workspace.open(url)
     }
     func applicationWillTerminate(_ notification: Notification) {
         hotKeys?.unregister()
         hotKeys = nil
         healthMonitor.stop()
+        PetLinkManager.shared.disconnect(keepEnabled: true)
     }
     func handleExtendedCommand(_ command: Command) {
         switch command.kind {
@@ -829,6 +920,7 @@ import IOKit.ps
                 }
             }
         case .magsafe:
+            guard systemUtilities.magSafeModuleEnabled else { return }
             guard let m = command.magsafe, let mode = MagSafeLEDMode(rawValue: m.mode) else { return }
             if let minutes = m.minutes {
                 systemUtilities.magSafeSetTemporary(seconds: minutes * 60, mode: mode)

@@ -9,6 +9,7 @@ enum ControlCenterTab: String, CaseIterable, Identifiable {
     case behavior
     case voice
     case pomodoro
+    case petLink
     case lidAwake
     case magSafe
 
@@ -21,6 +22,7 @@ enum ControlCenterTab: String, CaseIterable, Identifiable {
         case .behavior: return "Поведение"
         case .voice: return "Звук и голос"
         case .pomodoro: return "Помодоро"
+        case .petLink: return "Питомцы"
         case .lidAwake: return "Lid Awake"
         case .magSafe: return "MagSafe LED"
         }
@@ -33,6 +35,7 @@ enum ControlCenterTab: String, CaseIterable, Identifiable {
         case .behavior: return "slider.horizontal.3"
         case .voice: return "waveform"
         case .pomodoro: return "timer"
+        case .petLink: return "bubble.left.and.bubble.right"
         case .lidAwake: return "laptopcomputer"
         case .magSafe: return "bolt.circle"
         }
@@ -47,9 +50,14 @@ final class ControlCenterModel: ObservableObject {
     let utilities: SystemUtilitiesStore
     let pomodoroIntegration: PomodoroIntegrationController
     let healthMonitor: SystemHealthMonitor
+    let petLink: PetLinkManager = .shared
 
     @Published var selectedTab: ControlCenterTab = .overview
     @Published var companionName: String = CompanionBranding.defaultName
+    @Published var dotsEnabled: Bool = true
+    @Published var chatOpenMode: CompanionChatOpenMode = .app
+    @Published var lidAwakeModuleEnabled: Bool = true
+    @Published var magSafeModuleEnabled: Bool = true
     @Published var skin: BotSkin = .obsidian
     @Published var eyeColor: BotEyeColor = .ice
     @Published var sizeIndex: Int = 2
@@ -106,11 +114,32 @@ final class ControlCenterModel: ObservableObject {
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in self?.objectWillChange.send() }
             .store(in: &cancellables)
+        petLink.objectWillChange
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.objectWillChange.send() }
+            .store(in: &cancellables)
+    }
+
+    var visibleTabs: [ControlCenterTab] {
+        ControlCenterTab.allCases.filter { tab in
+            switch tab {
+            case .lidAwake: return lidAwakeModuleEnabled
+            case .magSafe: return magSafeModuleEnabled
+            default: return true
+            }
+        }
     }
 
     func syncFromDelegate() {
         let d = UserDefaults.standard
         companionName = CompanionBranding.name(in: d)
+        dotsEnabled = CompanionModulePrefs.dotsEnabled
+        chatOpenMode = CompanionModulePrefs.chatOpenMode
+        lidAwakeModuleEnabled = utilities.lidAwakeModuleEnabled
+        magSafeModuleEnabled = utilities.magSafeModuleEnabled
+        if !visibleTabs.contains(selectedTab) {
+            selectedTab = .overview
+        }
         skin = BotSkin.selected(in: d)
         eyeColor = BotEyeColor.selected(in: d)
         sizeIndex = CompanionDelegate.sizes.firstIndex(of: companion.size) ?? 2
@@ -145,6 +174,32 @@ final class ControlCenterModel: ObservableObject {
         CompanionBranding.setName(raw)
         companionName = CompanionBranding.name()
         delegate.updateStatusItemAppearance()
+        petLink.refreshProfileOnServer()
+    }
+    func setDotsEnabled(_ enabled: Bool) {
+        guard enabled != dotsEnabled else { return }
+        CompanionModulePrefs.dotsEnabled = enabled
+        dotsEnabled = enabled
+        delegate.syncDotsIntegration()
+    }
+    func setChatOpenMode(_ mode: CompanionChatOpenMode) {
+        CompanionModulePrefs.chatOpenMode = mode
+        chatOpenMode = mode
+    }
+    func setLidAwakeModule(_ enabled: Bool) {
+        guard enabled != lidAwakeModuleEnabled else { return }
+        utilities.lidAwakeModuleEnabled = enabled
+        lidAwakeModuleEnabled = enabled
+        if !enabled && selectedTab == .lidAwake { selectedTab = .overview }
+    }
+    func setMagSafeModule(_ enabled: Bool) {
+        guard enabled != magSafeModuleEnabled else { return }
+        utilities.magSafeModuleEnabled = enabled
+        magSafeModuleEnabled = enabled
+        if !enabled && selectedTab == .magSafe { selectedTab = .overview }
+    }
+    func setPetLinkEnabled(_ enabled: Bool) {
+        petLink.enabled = enabled
     }
     func setDockIcon(_ enabled: Bool) {
         guard enabled != dockIconEnabled else { return }
@@ -155,8 +210,8 @@ final class ControlCenterModel: ObservableObject {
             NSApp.activate(ignoringOtherApps: true)
         }
     }
-    func pickSkin(_ next: BotSkin) { delegate.applySkin(next); syncFromDelegate() }
-    func pickEyeColor(_ next: BotEyeColor) { delegate.applyEyeColor(next); syncFromDelegate() }
+    func pickSkin(_ next: BotSkin) { delegate.applySkin(next); syncFromDelegate(); petLink.refreshProfileOnServer() }
+    func pickEyeColor(_ next: BotEyeColor) { delegate.applyEyeColor(next); syncFromDelegate(); petLink.refreshProfileOnServer() }
     func pickSize(index: Int) { delegate.applySizeIndex(index); syncFromDelegate() }
     func pickCardChime(_ next: CardChime) { delegate.applyCardChime(next); syncFromDelegate() }
     func setEdgeDock(_ enabled: Bool) { guard enabled != edgeDock else { return }; delegate.toggleEdgeDock(); syncFromDelegate() }
@@ -309,7 +364,7 @@ struct ControlCenterRootView: View {
             .padding(.horizontal, 14)
             .padding(.bottom, 14)
 
-            ForEach(ControlCenterTab.allCases) { tab in
+            ForEach(model.visibleTabs) { tab in
                 SidebarRow(
                     tab: tab,
                     selected: model.selectedTab == tab,
@@ -324,7 +379,7 @@ struct ControlCenterRootView: View {
                         NSApp.keyWindow?.makeFirstResponder(nil)
                     }
                     model.syncFromDelegate()
-                    if tab == .lidAwake || tab == .magSafe || tab == .overview {
+                    if (tab == .lidAwake && model.lidAwakeModuleEnabled) || (tab == .magSafe && model.magSafeModuleEnabled) || (tab == .overview && model.utilities.anyModuleEnabled) {
                         model.utilities.refreshAll()
                     }
                 }
@@ -333,25 +388,27 @@ struct ControlCenterRootView: View {
             Spacer()
 
             VStack(spacing: 7) {
-                Button {
-                    model.openChat()
-                } label: {
-                    HStack(spacing: 6) {
-                        Image(systemName: "bubble.left.and.bubble.right.fill")
-                            .font(.system(size: 11.5, weight: .semibold))
-                        Text("Открыть чат")
-                            .font(.system(size: 12.5, weight: .semibold))
+                if model.dotsEnabled {
+                    Button {
+                        model.openChat()
+                    } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: "bubble.left.and.bubble.right.fill")
+                                .font(.system(size: 11.5, weight: .semibold))
+                            Text("Открыть чат")
+                                .font(.system(size: 12.5, weight: .semibold))
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 8)
+                        .background(
+                            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                .fill(model.eyeColor.swiftUIColor.gradient)
+                        )
+                        .foregroundStyle(.black.opacity(0.85))
                     }
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 8)
-                    .background(
-                        RoundedRectangle(cornerRadius: 9, style: .continuous)
-                            .fill(model.eyeColor.swiftUIColor.gradient)
-                    )
-                    .foregroundStyle(.black.opacity(0.85))
+                    .buttonStyle(.plain)
+                    .focusEffectDisabled()
                 }
-                .buttonStyle(.plain)
-                .focusEffectDisabled()
 
                 Button {
                     model.toggleVisibility()
@@ -409,6 +466,8 @@ struct ControlCenterRootView: View {
                         VoiceAndSoundTabView(model: model)
                     case .pomodoro:
                         PomodoroTabView(model: model)
+                    case .petLink:
+                        PetLinkTabView(model: model)
                     case .lidAwake:
                         LidAwakeTabView(model: model)
                     case .magSafe:
@@ -437,6 +496,8 @@ struct ControlCenterRootView: View {
             return VoiceTTSPrefs.enabled ? .green : nil
         case .pomodoro:
             return model.pomodoro.isActive ? model.pomodoro.phase.accentColor : nil
+        case .petLink:
+            return model.petLink.enabled ? model.petLink.status.color : nil
         case .lidAwake:
             guard model.utilities.lidAwake.installed else { return nil }
             return model.utilities.lidAwake.isEnabled ? .green : .secondary
@@ -459,6 +520,9 @@ struct ControlCenterRootView: View {
             return VoiceTTSPrefs.enabled ? VoiceTTSPrefs.provider.title : "Выкл"
         case .pomodoro:
             return model.pomodoro.isActive ? model.pomodoro.formattedTime : "\(model.pomodoro.config.workMinutes)/\(model.pomodoro.config.breakMinutes) мин"
+        case .petLink:
+            if !model.petLink.enabled { return "Выкл" }
+            return model.petLink.isConnected ? "Онлайн (\(model.petLink.peers.count))" : model.petLink.status.label
         case .lidAwake:
             return model.utilities.lidAwake.installed ? model.utilities.lidAwake.shortStatusLabel : nil
         case .magSafe:
@@ -797,19 +861,32 @@ private struct OverviewTabView: View {
                     tint: model.pomodoro.isActive ? model.pomodoro.phase.accentColor : .secondary
                 ) { model.selectedTab = .pomodoro }
 
-                StatusTile(
-                    icon: "laptopcomputer",
-                    title: "Lid Awake",
-                    value: model.utilities.lidAwake.shortStatusLabel,
-                    tint: model.utilities.lidAwake.isEnabled ? .green : .secondary
-                ) { model.selectedTab = .lidAwake }
+                if model.lidAwakeModuleEnabled {
+                    StatusTile(
+                        icon: "laptopcomputer",
+                        title: "Lid Awake",
+                        value: model.utilities.lidAwake.shortStatusLabel,
+                        tint: model.utilities.lidAwake.isEnabled ? .green : .secondary
+                    ) { model.selectedTab = .lidAwake }
+                }
 
-                StatusTile(
-                    icon: "bolt.circle",
-                    title: "MagSafe LED",
-                    value: model.utilities.magSafe.shortStatusLabel,
-                    tint: model.utilities.magSafe.currentMode.tintColor
-                ) { model.selectedTab = .magSafe }
+                if model.magSafeModuleEnabled {
+                    StatusTile(
+                        icon: "bolt.circle",
+                        title: "MagSafe LED",
+                        value: model.utilities.magSafe.shortStatusLabel,
+                        tint: model.utilities.magSafe.currentMode.tintColor
+                    ) { model.selectedTab = .magSafe }
+                }
+
+                if model.petLink.enabled {
+                    StatusTile(
+                        icon: "bubble.left.and.bubble.right",
+                        title: "Питомцы",
+                        value: model.petLink.isConnected ? "Онлайн (\(model.petLink.peers.count))" : model.petLink.status.label,
+                        tint: model.petLink.status.color
+                    ) { model.selectedTab = .petLink }
+                }
             }
 
             SectionCard(title: "Анимации и фирменные трюки", subtitle: "Нажми, чтобы \(model.companionName) исполнил реакцию прямо на экране") {
@@ -1175,40 +1252,45 @@ private struct PomodoroTabView: View {
                 }
             }
 
-            SectionCard(title: "Автоматизация фокуса", subtitle: "Связка Помодоро с «Не беспокоить» и MagSafe LED") {
+            SectionCard(
+                title: "Автоматизация фокуса",
+                subtitle: model.magSafeModuleEnabled ? "Связка Помодоро с «Не беспокоить» и MagSafe LED" : "Связка Помодоро с режимом «Не беспокоить»"
+            ) {
                 VStack(spacing: 10) {
                     SwitchRow(title: "Авто-DND во время фокуса (снимается на перерыве)", isOn: Binding(
                         get: { model.pomodoroIntegration.autoDND },
                         set: { model.pomodoroIntegration.autoDND = $0 }
                     ))
-                    SwitchRow(title: "Подсвечивать MagSafe LED по фазе Помодоро", isOn: Binding(
-                        get: { model.pomodoroIntegration.syncMagSafeLED },
-                        set: { model.pomodoroIntegration.syncMagSafeLED = $0 }
-                    ))
-                    if model.pomodoroIntegration.syncMagSafeLED {
-                        HStack {
-                            Text("LED во время фокуса").font(.system(size: 12.5))
-                            Spacer()
-                            Picker("", selection: Binding(
-                                get: { model.pomodoroIntegration.workLEDMode },
-                                set: { model.pomodoroIntegration.workLEDMode = $0 }
-                            )) {
-                                ForEach(MagSafeLEDMode.allCases) { m in Text(m.title).tag(m.rawValue) }
+                    if model.magSafeModuleEnabled {
+                        SwitchRow(title: "Подсвечивать MagSafe LED по фазе Помодоро", isOn: Binding(
+                            get: { model.pomodoroIntegration.syncMagSafeLED },
+                            set: { model.pomodoroIntegration.syncMagSafeLED = $0 }
+                        ))
+                        if model.pomodoroIntegration.syncMagSafeLED {
+                            HStack {
+                                Text("LED во время фокуса").font(.system(size: 12.5))
+                                Spacer()
+                                Picker("", selection: Binding(
+                                    get: { model.pomodoroIntegration.workLEDMode },
+                                    set: { model.pomodoroIntegration.workLEDMode = $0 }
+                                )) {
+                                    ForEach(MagSafeLEDMode.allCases) { m in Text(m.title).tag(m.rawValue) }
+                                }
+                                .labelsHidden()
+                                .fixedSize()
                             }
-                            .labelsHidden()
-                            .fixedSize()
-                        }
-                        HStack {
-                            Text("LED во время перерыва").font(.system(size: 12.5))
-                            Spacer()
-                            Picker("", selection: Binding(
-                                get: { model.pomodoroIntegration.breakLEDMode },
-                                set: { model.pomodoroIntegration.breakLEDMode = $0 }
-                            )) {
-                                ForEach(MagSafeLEDMode.allCases) { m in Text(m.title).tag(m.rawValue) }
+                            HStack {
+                                Text("LED во время перерыва").font(.system(size: 12.5))
+                                Spacer()
+                                Picker("", selection: Binding(
+                                    get: { model.pomodoroIntegration.breakLEDMode },
+                                    set: { model.pomodoroIntegration.breakLEDMode = $0 }
+                                )) {
+                                    ForEach(MagSafeLEDMode.allCases) { m in Text(m.title).tag(m.rawValue) }
+                                }
+                                .labelsHidden()
+                                .fixedSize()
                             }
-                            .labelsHidden()
-                            .fixedSize()
                         }
                     }
                 }
@@ -1272,6 +1354,7 @@ extension CompanionDelegate {
 
     @objc func openControlCenterAction() { openControlCenter(tab: nil) }
     @objc func openPomodoroSettingsAction() { openControlCenter(tab: .pomodoro) }
+    @objc func openPetLinkSettingsAction() { openControlCenter(tab: .petLink) }
     @objc func openLidAwakeSettingsAction() { openControlCenter(tab: .lidAwake) }
     @objc func openMagSafeSettingsAction() { openControlCenter(tab: .magSafe) }
 

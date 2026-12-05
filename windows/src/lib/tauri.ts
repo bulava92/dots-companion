@@ -63,6 +63,11 @@ export async function openControlCenter(): Promise<void> {
   await invoke("open_control");
 }
 
+export async function openControlTab(tab: string): Promise<void> {
+  if (!isTauriEnv()) return;
+  await invoke("open_control_tab", { tab });
+}
+
 export async function openChat(): Promise<void> {
   if (!isTauriEnv()) return;
   await invoke("open_chat");
@@ -133,4 +138,8 @@ export function listenAction(
 
 export function listenSettingsUpdated(handler: () => void): Promise<UnlistenFn> {
   return listen("companion://settings-updated", () => handler());
+}
+
+export function listenSelectTab(handler: (tab: string) => void): Promise<UnlistenFn> {
+  return listen<string>("companion://select-tab", (e) => handler(e.payload));
 }

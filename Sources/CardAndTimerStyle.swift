@@ -189,11 +189,17 @@ struct CardHeaderRow: View {
     let style: CardStyle
     let accent: Color
     let postedAt: Date?
+    var senderName: String? = nil
     @ObservedObject var motion: ResultCardMotion
     @ObservedObject private var tts = VoiceTTSManager.shared
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    private var title: String { style == .note ? CompanionBranding.name().uppercased() : style.label }
+    private var title: String {
+        if let senderName, !senderName.isEmpty {
+            return senderName.uppercased()
+        }
+        return style == .note ? CompanionBranding.name().uppercased() : style.label
+    }
     private func stamp(at now: Date) -> String {
         guard let postedAt, now.timeIntervalSince(postedAt) > 50 else { return "сейчас" }
         let f = RelativeDateTimeFormatter()
@@ -246,6 +252,8 @@ struct NoteCardView: View {
     let accent: Color
     let lifetime: Double?
     let postedAt: Date?
+    var senderName: String? = nil
+    var showReplyButton: Bool = false
     @ObservedObject var motion: ResultCardMotion
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var drained = false
@@ -253,13 +261,33 @@ struct NoteCardView: View {
     var body: some View {
         let shape = SpeechBubbleShape(tail: motion.tail)
         VStack(alignment: .leading, spacing: 7) {
-            CardHeaderRow(style: style, accent: accent, postedAt: postedAt, motion: motion)
+            CardHeaderRow(style: style, accent: accent, postedAt: postedAt, senderName: senderName, motion: motion)
             Text(verbatim: text)
                 .font(.system(size: 13.5, weight: .medium, design: .rounded))
                 .foregroundStyle(cardInk)
                 .lineSpacing(2)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .fixedSize(horizontal: false, vertical: true)
+            if showReplyButton {
+                HStack(spacing: 6) {
+                    Image(systemName: "arrowshape.turn.up.left.fill")
+                        .font(.system(size: 10, weight: .semibold))
+                    Text("Ответить")
+                        .font(.system(size: 11.5, weight: .medium))
+                }
+                .padding(.horizontal, 10)
+                .frame(height: 28)
+                .foregroundStyle(motion.hovering || motion.pressing ? Color.white : cardInk)
+                .background(
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(accent.opacity(motion.pressing ? 0.30 : motion.hovering ? 0.22 : 0.12))
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .strokeBorder(accent.opacity(motion.hovering || motion.pressing ? 0.8 : 0.35), lineWidth: 0.9)
+                )
+                .padding(.top, 2)
+            }
         }
         .padding(.horizontal, 14)
         .padding(.top, 12)

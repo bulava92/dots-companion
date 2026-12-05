@@ -17,6 +17,7 @@ import {
 } from "../lib/animations";
 import { playChime, voiceTTS } from "../lib/audio";
 import { PetGestureDetector } from "../lib/petDetector";
+import { PetLinkHost } from "../lib/petLink";
 import {
   beginDrag,
   drainPendingCommands,
@@ -30,6 +31,7 @@ import {
   markSeenIds,
   openChat,
   openControlCenter,
+  openControlTab,
   recordCardHistory,
   revealResultFile,
   setHitRects,
@@ -66,11 +68,19 @@ const DEFAULT_SETTINGS: AppSettings = {
   chime: "tink",
   hotKeysEnabled: true,
   gazeTracking: true,
+  gazeEverywhere: false,
   nightVisorEnabled: true,
   batteryReactions: true,
   dndUntil: 0,
   quietCalls: true,
+  dotsEnabled: true,
+  chatOpenMode: "browser",
+  chatAppPath: "",
   chatUrl: "https://chatgpt.com/",
+  petLinkEnabled: false,
+  petLinkServerUrl: "ws://127.0.0.1:8787/ws",
+  petLinkRoomCode: "",
+  petLinkE2ee: true,
   voiceEnabled: true,
   autoSpeakCards: false,
   voiceProvider: "local",
@@ -321,6 +331,8 @@ export const OverlayApp: React.FC = () => {
       filename: string | null;
       speakOverride?: boolean | null;
       recordHistory?: boolean;
+      senderName?: string | null;
+      fromPeer?: boolean;
     }) => {
       if (cardTimerRef.current) {
         window.clearTimeout(cardTimerRef.current);
@@ -328,7 +340,7 @@ export const OverlayApp: React.FC = () => {
       }
       const cfg = settingsRef.current;
       const isResult = params.style === "result";
-      const lifetimeMs = isResult ? null : 8000;
+      const lifetimeMs = isResult ? null : params.fromPeer ? 10000 : 8000;
       const postedAtMs = Date.now();
       setActiveCard({
         id: params.id,
@@ -338,6 +350,8 @@ export const OverlayApp: React.FC = () => {
         postedAtMs,
         lifetimeMs,
         speakOverride: params.speakOverride,
+        senderName: params.senderName ?? null,
+        fromPeer: Boolean(params.fromPeer),
       });
 
       if (params.recordHistory !== false) {
@@ -807,6 +821,97 @@ export const OverlayApp: React.FC = () => {
     ]
   );
 
+  // Pet Link WebSocket Host
+  const petLinkHostRef = useRef<PetLinkHost | null>(null);
+  useEffect(() => {
+    const host = new PetLinkHost({
+      onReaction: (fromName, effect, caption) => {
+        const cfg = settingsRef.current;
+        if (!cfg.visible) void setMascotVisible(true);
+        if (effect === "pet") {
+          setPetHearts(true);
+          window.setTimeout(() => setPetHearts(false), 1550);
+          if (!playOriginal("eye_smile")) playOriginal("hop");
+          if (!isDndActive(cfg)) playChime("purr", 0.25);
+        } else if (effect === "confetti") {
+          setBurst(true);
+          window.setTimeout(() => setBurst(false), 1750);
+          playOriginal("hop");
+        } else if (SIGNATURE_MOTIONS.has(effect as SignatureMotion)) {
+          playSignature(effect as SignatureMotion);
+        } else if (ORIGINAL_MOTIONS.has(effect as Effect)) {
+          playOriginal(effect as Effect);
+        } else {
+          playOriginal("wink");
+        }
+        if (caption && !isDndActive(cfg)) {
+          showCard({
+            id: crypto.randomUUID(),
+            text: caption,
+            style: "praise",
+            filename: null,
+            speakOverride: false,
+            senderName: fromName,
+            fromPeer: true,
+          });
+        }
+      },
+      onCard: (fromName, title, text, style, speak) => {
+        const cfg = settingsRef.current;
+        if (isDndActive(cfg)) return;
+        if (!cfg.visible) void setMascotVisible(true);
+        showCard({
+          id: crypto.randomUUID(),
+          text: title ? `${title}\n${text}` : text,
+          style,
+          filename: null,
+          speakOverride: speak,
+          senderName: fromName,
+          fromPeer: true,
+        });
+      },
+      onChat: (fromName, text) => {
+        const cfg = settingsRef.current;
+        if (isDndActive(cfg)) return;
+        if (!cfg.visible) void setMascotVisible(true);
+        showCard({
+          id: crypto.randomUUID(),
+          text,
+          style: "note",
+          filename: null,
+          speakOverride: false,
+          senderName: fromName,
+          fromPeer: true,
+        });
+      },
+    });
+    petLinkHostRef.current = host;
+    return () => {
+      host.destroy();
+      petLinkHostRef.current = null;
+    };
+  }, [playOriginal, playSignature, showCard]);
+
+  useEffect(() => {
+    petLinkHostRef.current?.applyConfig({
+      enabled: settings.petLinkEnabled,
+      serverUrl: settings.petLinkServerUrl,
+      roomCode: settings.petLinkRoomCode,
+      e2ee: settings.petLinkE2ee,
+      name: settings.companionName || "Dots",
+      skin: settings.skin,
+      eyeColor: settings.eyeColor,
+    });
+  }, [
+    settings.petLinkEnabled,
+    settings.petLinkServerUrl,
+    settings.petLinkRoomCode,
+    settings.petLinkE2ee,
+    settings.companionName,
+    settings.skin,
+    settings.eyeColor,
+  ]);
+
   // Bootstrap & Event Listeners
   useEffect(() => {
     let active = true;
@@ -858,15 +963,25 @@ export const OverlayApp: React.FC = () => {
       listenCursor((c) => {
         setHoveringFace(c.insideFace);
         if (c.active) {
-          const norm = Math.max(48, settingsRef.current.size * 0.75);
-          const radius = 170 + settingsRef.current.size * 2.5;
-          const inner = radius * 0.5;
-          const falloff =
-            c.dist <= inner ? 1 : Math.max(0, 1 - (c.dist - inner) / (radius - inner));
-          gazeTargetRef.current = {
-            x: Math.max(-1, Math.min(1, (c.localX - c.mascotX) / norm)) * falloff,
-            y: Math.max(-1, Math.min(1, (c.localY - c.mascotY) / norm)) * falloff,
-          };
+          const dx = c.localX - c.mascotX;
+          const dy = c.localY - c.mascotY;
+          if (c.everywhere || settingsRef.current.gazeEverywhere) {
+            const scale = Math.max(140, settingsRef.current.size * 2.2);
+            gazeTargetRef.current = {
+              x: Math.tanh(dx / scale),
+              y: Math.tanh(dy / scale),
+            };
+          } else {
+            const norm = Math.max(48, settingsRef.current.size * 0.75);
+            const radius = 170 + settingsRef.current.size * 2.5;
+            const inner = radius * 0.5;
+            const falloff =
+              c.dist <= inner ? 1 : Math.max(0, 1 - (c.dist - inner) / (radius - inner));
+            gazeTargetRef.current = {
+              x: Math.max(-1, Math.min(1, dx / norm)) * falloff,
+              y: Math.max(-1, Math.min(1, dy / norm)) * falloff,
+            };
+          }
         } else {
           gazeTargetRef.current = { x: 0, y: 0 };
         }
@@ -1174,7 +1289,11 @@ export const OverlayApp: React.FC = () => {
     if (clickTimerRef.current) {
       window.clearTimeout(clickTimerRef.current);
       clickTimerRef.current = null;
-      void openChat();
+      if (settingsRef.current.dotsEnabled) {
+        void openChat();
+      } else if (settingsRef.current.petLinkEnabled) {
+        void openControlTab("petlink");
+      }
     } else {
       clickTimerRef.current = window.setTimeout(() => {
         clickTimerRef.current = null;
@@ -1292,7 +1411,7 @@ export const OverlayApp: React.FC = () => {
         <PetHeartsOverlay size={size} active={petHearts} />
         <Signature2DOverlay motion={activeSigMotion} size={size} />
 
-        {isWorking && (
+        {settings.dotsEnabled && isWorking && (
           <div className="working-badge">
             <span className="working-dot" />
             <span className="working-label">{workingStatus ?? "В работе"}</span>
@@ -1349,6 +1468,7 @@ export const OverlayApp: React.FC = () => {
               tailPointsDown={showCardAbove}
               isSpeakingThis={activeSpeechTarget}
               canSpeak={settings.voiceEnabled}
+              allowChatAction={settings.dotsEnabled}
               onSpeak={() => {
                 void voiceTTS.speak(activeCard.text, settings, { automatic: false });
               }}
@@ -1356,6 +1476,10 @@ export const OverlayApp: React.FC = () => {
                 void navigator.clipboard?.writeText(activeCard.text);
               }}
               onDismiss={() => setActiveCard(null)}
+              onReplyPeer={() => {
+                setActiveCard(null);
+                void openControlTab("petlink");
+              }}
               onResultAction={() => {
                 const fn = activeCard.filename;
                 setActiveCard(null);
