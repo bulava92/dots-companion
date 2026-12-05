@@ -362,6 +362,14 @@ import IOKit.ps
         ])
         figure.skin = BotSkin.selected()
         figure.eyeColor = BotEyeColor.selected()
+        _ = CustomPetStore.shared
+        NotificationCenter.default.addObserver(forName: .customPetDidChange, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                self.figure.objectWillChange.send()
+                self.updateStatusItemAppearance()
+            }
+        }
         loadCardHistory()
         figure.suppressCards={ [weak self] in self?.shouldSuppressIncomingCards() ?? false }
         let lockCenter=DistributedNotificationCenter.default()

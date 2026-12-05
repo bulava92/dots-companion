@@ -9,10 +9,20 @@ import {
   type SignatureMotion,
   type VisorMood,
 } from "../types/companion";
+import {
+  customPetSignature,
+  getActiveCustomPet,
+  subscribeCustomPets,
+  type CustomAccessoryStyle,
+  type CustomEarStyle,
+  type CustomEyeStyle,
+  type CustomPetSpec,
+} from "../lib/customPets";
 
 interface Bot3DCanvasProps {
   size: number;
   poseRef: React.MutableRefObject<Bot3DPose>;
+  customPetOverride?: CustomPetSpec | null;
 }
 
 function createStudioEnvTexture(renderer: THREE.WebGLRenderer): THREE.Texture {
@@ -94,7 +104,8 @@ function drawVisorCanvas(
   mood: VisorMood,
   eyeColor: BotEyeColor,
   label: string | null,
-  nightDim: boolean
+  nightDim: boolean,
+  customVisor?: { eyeColor: string; eyeGlow: string; eyeStyle?: CustomEyeStyle; blush: boolean } | null
 ) {
   const w = 256;
   const h = 192;
@@ -103,8 +114,9 @@ function drawVisorCanvas(
   ctx.clearRect(0, 0, w, h);
 
   const palette = EYE_COLORS.find((e) => e.id === eyeColor) ?? EYE_COLORS[0];
-  const eyeCol = nightDim ? "#eb803d" : palette.primary;
-  const glowCol = nightDim ? "rgba(235, 128, 61, 0.75)" : palette.glow;
+  const eyeCol = nightDim ? "#eb803d" : customVisor?.eyeColor || palette.primary;
+  const glowCol = nightDim ? "rgba(235, 128, 61, 0.75)" : customVisor?.eyeGlow || palette.glow;
+  const eyeStyle = customVisor?.eyeStyle ?? "led";
 
   const drawPill = (
     cx: number,
@@ -119,13 +131,48 @@ function drawVisorCanvas(
     const rx = cx - pw / 2;
     const ry = cy - ah / 2 + topCut;
     const rh = Math.max(5, ah - topCut);
-    const cr = Math.min(pw, rh) * 0.48;
+    const midY = ry + rh / 2;
     ctx.save();
     ctx.shadowColor = glow;
     ctx.shadowBlur = nightDim ? 8 : 16;
     ctx.fillStyle = color;
-    drawRoundedRectPath(ctx, rx, ry, pw, rh, cr);
-    ctx.fill();
+    if (ah > 14 && eyeStyle === "dots") {
+      const r = Math.min(pw, rh) * 0.46;
+      ctx.beginPath();
+      ctx.arc(cx, midY, r, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (ah > 14 && eyeStyle === "cat") {
+      const side = cx < w * 0.5 ? -1 : 1;
+      ctx.translate(cx, midY);
+      ctx.rotate(side * 0.22);
+      const ex = pw * 0.56;
+      const ey = rh * 0.54;
+      ctx.beginPath();
+      ctx.moveTo(-ex, 0);
+      ctx.quadraticCurveTo(0, -ey * 1.18, ex, 0);
+      ctx.quadraticCurveTo(0, ey * 0.85, -ex, 0);
+      ctx.closePath();
+      ctx.fill();
+    } else if (ah > 14 && eyeStyle === "star") {
+      const r = Math.min(pw, rh) * 0.68;
+      const ir = r * 0.34;
+      ctx.translate(cx, midY);
+      ctx.beginPath();
+      for (let i = 0; i < 8; i++) {
+        const ang = (i * Math.PI) / 4 - Math.PI / 2;
+        const rad = i % 2 === 0 ? r : ir;
+        const px = Math.cos(ang) * rad;
+        const py = Math.sin(ang) * rad;
+        if (i === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      }
+      ctx.closePath();
+      ctx.fill();
+    } else {
+      const cr = Math.min(pw, rh) * 0.48;
+      drawRoundedRectPath(ctx, rx, ry, pw, rh, cr);
+      ctx.fill();
+    }
     ctx.restore();
   };
 
@@ -287,6 +334,18 @@ function drawVisorCanvas(
     }
   }
 
+  if (customVisor?.blush) {
+    ctx.save();
+    ctx.fillStyle = "rgba(255, 108, 174, 0.42)";
+    ctx.shadowColor = "rgba(255, 108, 174, 0.6)";
+    ctx.shadowBlur = 10;
+    ctx.beginPath();
+    ctx.ellipse(59, 120, 17, 7.5, 0, 0, Math.PI * 2);
+    ctx.ellipse(w - 59, 120, 17, 7.5, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+
   if (label) {
     const isAlert = label === "MIC" || label === "LOW" || label === "MUTE" || label === "TIME!";
     ctx.save();
@@ -302,9 +361,11 @@ function drawVisorCanvas(
   ctx.restore();
 }
 
-export const Bot3DCanvas: React.FC<Bot3DCanvasProps> = ({ size, poseRef }) => {
+export const Bot3DCanvas: React.FC<Bot3DCanvasProps> = ({ size, poseRef, customPetOverride }) => {
   const hostRef = useRef<HTMLDivElement | null>(null);
   const rendererRef = useRef<THREE.WebGLRenderer | null>(null);
+  const customOverrideRef = useRef<CustomPetSpec | null | undefined>(customPetOverride);
+  customOverrideRef.current = customPetOverride;
 
   useEffect(() => {
     const host = hostRef.current;
@@ -430,18 +491,113 @@ export const Bot3DCanvas: React.FC<Bot3DCanvasProps> = ({ size, poseRef }) => {
     shell.position.set(0, 0.02, 0);
     rig.add(shell);
 
-    // Cat-owl ear ridges
+    // Cat-owl ear ridges (rebuilt dynamically for custom pets)
     const leftEarPivot = new THREE.Group();
     const rightEarPivot = new THREE.Group();
-    for (const side of [-1, 1]) {
-      const pivot = side < 0 ? leftEarPivot : rightEarPivot;
-      pivot.position.set(side * 0.42, 0.68, -0.02);
-      const ear = new THREE.Mesh(new RoundedBoxGeometry(0.4, 0.34, 0.28, 4, 0.1), ceramicMat);
-      ear.position.set(side * 0.04, 0.1, 0);
-      ear.rotation.set(-0.1, side * 0.2, -side * 0.34);
-      pivot.add(ear);
-      rig.add(pivot);
-    }
+    rig.add(leftEarPivot, rightEarPivot);
+
+    let appliedEarStyle: CustomEarStyle = "classic";
+    let appliedEarScale = 1.0;
+
+    const rebuildEars = (style: CustomEarStyle, scale: number) => {
+      appliedEarStyle = style;
+      appliedEarScale = scale;
+      for (const side of [-1, 1]) {
+        const pivot = side < 0 ? leftEarPivot : rightEarPivot;
+        while (pivot.children.length > 0) pivot.remove(pivot.children[0]);
+        pivot.position.set(side * 0.42, 0.68, -0.02);
+        pivot.scale.set(scale, scale, scale);
+        if (style === "none") continue;
+        if (style === "classic") {
+          const ear = new THREE.Mesh(new RoundedBoxGeometry(0.4, 0.34, 0.28, 4, 0.1), ceramicMat);
+          ear.position.set(side * 0.04, 0.1, 0);
+          ear.rotation.set(-0.1, side * 0.2, -side * 0.34);
+          pivot.add(ear);
+        } else if (style === "cat") {
+          const ear = new THREE.Mesh(new THREE.ConeGeometry(0.22, 0.5, 24), ceramicMat);
+          ear.position.set(side * 0.06, 0.18, 0);
+          ear.rotation.set(-0.08, side * 0.18, -side * 0.32);
+          const inner = new THREE.Mesh(new THREE.ConeGeometry(0.12, 0.32, 18), titaniumMat);
+          inner.position.set(side * 0.06, 0.15, 0.08);
+          inner.rotation.copy(ear.rotation);
+          pivot.add(ear, inner);
+        } else if (style === "bunny") {
+          const ear = new THREE.Mesh(new THREE.CapsuleGeometry(0.12, 0.62, 14, 24), ceramicMat);
+          ear.scale.set(0.95, 1.0, 0.58);
+          ear.position.set(side * 0.02, 0.36, -0.02);
+          ear.rotation.set(-0.08, side * 0.12, -side * 0.14);
+          pivot.add(ear);
+        } else if (style === "antenna") {
+          const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.026, 0.026, 0.42, 16), titaniumMat);
+          stem.position.set(side * 0.04, 0.18, 0);
+          stem.rotation.z = -side * 0.22;
+          const orb = new THREE.Mesh(new THREE.SphereGeometry(0.095, 20, 20), titaniumMat);
+          orb.position.set(side * 0.1, 0.38, 0);
+          pivot.add(stem, orb);
+        } else if (style === "headphones") {
+          const cup = new THREE.Mesh(new THREE.CylinderGeometry(0.26, 0.26, 0.16, 28), titaniumMat);
+          cup.position.set(side * 0.44, -0.52, 0.04);
+          cup.rotation.z = Math.PI / 2;
+          pivot.add(cup);
+        } else if (style === "fox") {
+          const ear = new THREE.Mesh(new THREE.ConeGeometry(0.23, 0.66, 24), ceramicMat);
+          ear.position.set(side * 0.1, 0.26, -0.02);
+          ear.rotation.set(-0.08, side * 0.16, -side * 0.42);
+          const tip = new THREE.Mesh(new THREE.ConeGeometry(0.12, 0.26, 18), titaniumMat);
+          tip.position.set(side * 0.18, 0.44, -0.01);
+          tip.rotation.copy(ear.rotation);
+          pivot.add(ear, tip);
+        } else if (style === "horns") {
+          const horn = new THREE.Mesh(new THREE.ConeGeometry(0.13, 0.42, 20), titaniumMat);
+          horn.position.set(side * 0.06, 0.16, 0.04);
+          horn.rotation.set(0.18, 0, -side * 0.46);
+          pivot.add(horn);
+        }
+      }
+    };
+    rebuildEars("classic", 1.0);
+
+    const accessoryGroup = new THREE.Group();
+    rig.add(accessoryGroup);
+    let appliedAccessory: CustomAccessoryStyle = "none";
+
+    const rebuildAccessory = (style: CustomAccessoryStyle) => {
+      appliedAccessory = style;
+      while (accessoryGroup.children.length > 0) accessoryGroup.remove(accessoryGroup.children[0]);
+      if (style === "halo") {
+        const mat = new THREE.MeshStandardMaterial({
+          color: 0xffe073,
+          emissive: 0xffd159,
+          emissiveIntensity: 1.5,
+        });
+        const ring = new THREE.Mesh(new THREE.TorusGeometry(0.42, 0.036, 16, 48), mat);
+        ring.position.set(0, 1.18, 0);
+        ring.rotation.x = Math.PI / 2 - 0.12;
+        accessoryGroup.add(ring);
+      } else if (style === "crown") {
+        const gold = new THREE.MeshStandardMaterial({ color: 0xffcc42, metalness: 0.9, roughness: 0.2 });
+        const band = new THREE.Mesh(new THREE.TorusGeometry(0.24, 0.048, 14, 36), gold);
+        band.position.set(0, 0.96, 0.02);
+        band.rotation.x = Math.PI / 2;
+        accessoryGroup.add(band);
+        for (let i = 0; i < 5; i++) {
+          const ang = (i * Math.PI * 2) / 5;
+          const sp = new THREE.Mesh(new THREE.ConeGeometry(0.07, 0.22, 12), gold);
+          sp.position.set(Math.sin(ang) * 0.22, 1.07, Math.cos(ang) * 0.22 + 0.02);
+          accessoryGroup.add(sp);
+        }
+      } else if (style === "bow") {
+        for (const side of [-1, 1]) {
+          const wing = new THREE.Mesh(new THREE.ConeGeometry(0.14, 0.24, 16), titaniumMat);
+          wing.position.set(side * 0.13, 0.96, 0.18);
+          wing.rotation.z = side * (Math.PI / 2);
+          accessoryGroup.add(wing);
+        }
+        const knot = new THREE.Mesh(new THREE.SphereGeometry(0.065, 16, 16), titaniumMat);
+        knot.position.set(0, 0.96, 0.18);
+        accessoryGroup.add(knot);
+      }
+    };
 
     // Side titanium pod-arms
     const leftArmPivot = new THREE.Group();
@@ -631,13 +787,60 @@ export const Bot3DCanvas: React.FC<Bot3DCanvasProps> = ({ size, poseRef }) => {
       ceramicMat.needsUpdate = true;
     };
 
+    let activeCustomPet: CustomPetSpec | null = getActiveCustomPet();
+    let lastCustomSig = "";
+    const unsubCustom = subscribeCustomPets(() => {
+      activeCustomPet = getActiveCustomPet();
+    });
+
+    const applyCustomPet = (spec: CustomPetSpec | null) => {
+      const sig = customPetSignature(spec);
+      if (sig === lastCustomSig) return;
+      lastCustomSig = sig;
+      if (!spec) {
+        shell.scale.set(1.04, 0.94, 0.86);
+        if (appliedEarStyle !== "classic" || appliedEarScale !== 1.0) rebuildEars("classic", 1.0);
+        if (appliedAccessory !== "none") rebuildAccessory("none");
+        if (appliedSkin) applySkin(appliedSkin);
+        return;
+      }
+      if (spec.body.shape === "round") shell.scale.set(1.12, 0.86, 0.96);
+      else if (spec.body.shape === "tall") shell.scale.set(0.96, 1.06, 0.84);
+      else if (spec.body.shape === "chibi") shell.scale.set(1.16, 0.82, 0.94);
+      else shell.scale.set(1.04, 0.94, 0.86);
+
+      if (appliedEarStyle !== spec.ears.style || appliedEarScale !== spec.ears.scale) {
+        rebuildEars(spec.ears.style, spec.ears.scale);
+      }
+      const nextAcc = spec.accessory ?? "none";
+      if (appliedAccessory !== nextAcc) rebuildAccessory(nextAcc);
+      ceramicMat.color.set(spec.body.color);
+      ceramicMat.roughness = spec.body.roughness;
+      ceramicMat.metalness = spec.body.metalness;
+      ceramicMat.clearcoat = spec.body.opacity < 0.9 ? 0.9 : 0.35;
+      ceramicMat.transparent = spec.body.opacity < 0.99;
+      ceramicMat.opacity = spec.body.opacity;
+      ceramicMat.needsUpdate = true;
+      titaniumMat.color.set(spec.body.trimColor);
+      titaniumMat.metalness = Math.max(0.55, spec.body.metalness);
+      titaniumMat.roughness = Math.min(0.36, spec.body.roughness);
+      innerCore.visible = spec.body.opacity <= 0.85;
+    };
+
     let lastVisorKey = "";
     let rafId = 0;
 
     const renderFrame = () => {
       const pose = poseRef.current;
-      if (appliedSkin !== pose.skin) {
-        applySkin(pose.skin);
+      const effectiveCustom =
+        customOverrideRef.current !== undefined ? customOverrideRef.current : activeCustomPet;
+      if (effectiveCustom) {
+        applyCustomPet(effectiveCustom);
+      } else {
+        if (lastCustomSig !== "") applyCustomPet(null);
+        if (appliedSkin !== pose.skin) {
+          applySkin(pose.skin);
+        }
       }
 
       rig.rotation.set(
@@ -764,7 +967,10 @@ export const Bot3DCanvas: React.FC<Bot3DCanvasProps> = ({ size, poseRef }) => {
         pose.mood.type === "neutral"
           ? `n:${Math.round(pose.mood.blink * 10)}:${Math.round(pose.mood.sly * 4)}`
           : JSON.stringify(pose.mood);
-      const visorKey = `${moodKey}|${pose.eyeColor}|${pose.visorLabel ?? ""}|${pose.nightDim ? 1 : 0}`;
+      const customVisorSig = effectiveCustom
+        ? `${effectiveCustom.visor.eyeColor}|${effectiveCustom.visor.eyeGlow}|${effectiveCustom.visor.eyeStyle ?? "led"}|${effectiveCustom.visor.blush ? 1 : 0}`
+        : "";
+      const visorKey = `${moodKey}|${pose.eyeColor}|${pose.visorLabel ?? ""}|${pose.nightDim ? 1 : 0}|${customVisorSig}`;
       if (visorKey !== lastVisorKey) {
         const quantizedMood: VisorMood =
           pose.mood.type === "neutral"
@@ -776,7 +982,14 @@ export const Bot3DCanvas: React.FC<Bot3DCanvasProps> = ({ size, poseRef }) => {
                 sly: Math.round(pose.mood.sly * 4) / 4,
               }
             : pose.mood;
-        drawVisorCanvas(visorCtx, quantizedMood, pose.eyeColor, pose.visorLabel, pose.nightDim);
+        drawVisorCanvas(
+          visorCtx,
+          quantizedMood,
+          pose.eyeColor,
+          pose.visorLabel,
+          pose.nightDim,
+          effectiveCustom?.visor ?? null
+        );
         visorTex.needsUpdate = true;
         lastVisorKey = visorKey;
       }
@@ -850,6 +1063,7 @@ export const Bot3DCanvas: React.FC<Bot3DCanvasProps> = ({ size, poseRef }) => {
     rafId = requestAnimationFrame(renderFrame);
 
     return () => {
+      unsubCustom();
       cancelAnimationFrame(rafId);
       rendererRef.current = null;
       envTex.dispose();

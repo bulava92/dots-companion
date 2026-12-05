@@ -977,8 +977,8 @@ struct PetChatWindowView: View {
 
     private var headerBar: some View {
         VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 10) {
-                Spacer().frame(width: 64)
+            HStack(spacing: 9) {
+                Spacer().frame(width: 58)
 
                 BotBodyFace(
                     size: 28,
@@ -999,6 +999,8 @@ struct PetChatWindowView: View {
                     Text("Мини-чат питомцев")
                         .font(.system(size: 13, weight: .semibold))
                         .foregroundStyle(.white)
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
                     HStack(spacing: 5) {
                         Circle()
                             .fill(link.status.color)

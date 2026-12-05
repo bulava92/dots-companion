@@ -210,7 +210,7 @@ final class ControlCenterModel: ObservableObject {
             NSApp.activate(ignoringOtherApps: true)
         }
     }
-    func pickSkin(_ next: BotSkin) { delegate.applySkin(next); syncFromDelegate(); petLink.refreshProfileOnServer() }
+    func pickSkin(_ next: BotSkin) { CustomPetStore.shared.select(id: nil); delegate.applySkin(next); syncFromDelegate(); petLink.refreshProfileOnServer() }
     func pickEyeColor(_ next: BotEyeColor) { delegate.applyEyeColor(next); syncFromDelegate(); petLink.refreshProfileOnServer() }
     func pickSize(index: Int) { delegate.applySizeIndex(index); syncFromDelegate() }
     func pickCardChime(_ next: CardChime) { delegate.applyCardChime(next); syncFromDelegate() }
@@ -1143,7 +1143,12 @@ private struct OverviewTabView: View {
 
 private struct AppearanceTabView: View {
     @ObservedObject var model: ControlCenterModel
+    @ObservedObject private var customStore = CustomPetStore.shared
     @State private var previewMoodIndex = 0
+    @State private var studioOpen = false
+    @State private var editingPet: CustomPetSpec? = nil
+    @State private var promptCopied = false
+    @State private var importFeedback: String? = nil
 
     private var previewMood: VisorMood {
         switch previewMoodIndex % 3 {
@@ -1181,6 +1186,7 @@ private struct AppearanceTabView: View {
                         yaw: 16,
                         pitch: -5
                     )
+                    .id(customStore.activePet?.signature ?? model.skin.rawValue)
                     .frame(width: 108, height: 108)
                 }
                 .contentShape(Circle())
@@ -1303,6 +1309,113 @@ private struct AppearanceTabView: View {
                             .focusEffectDisabled()
                         }
                     }
+                }
+            }
+
+            SectionCard(
+                title: "Конструктор и свои питомцы",
+                subtitle: "Создай своего питомца вручную или вставь JSON из ChatGPT / Claude / Gemini по подписке"
+            ) {
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack(spacing: 8) {
+                        PillButton(title: "Конструктор", symbol: "wand.and.stars", active: true, tint: model.eyeColor.swiftUIColor, compact: true) {
+                            editingPet = customStore.activePet ?? CustomPetSpec.presets[0]
+                            studioOpen = true
+                        }
+                        PillButton(title: promptCopied ? "Промпт скопирован!" : "Промпт для ИИ", symbol: "sparkles", compact: true) {
+                            NSPasteboard.general.clearContents()
+                            NSPasteboard.general.setString(CustomPetStore.aiPromptTemplate, forType: .string)
+                            promptCopied = true
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) { promptCopied = false }
+                        }
+                        PillButton(title: "Вставить из буфера", symbol: "doc.on.clipboard", compact: true) {
+                            let raw = NSPasteboard.general.string(forType: .string) ?? ""
+                            switch customStore.importFromJSONString(raw, activate: true) {
+                            case .success(let spec):
+                                importFeedback = "Применён питомец «\(spec.name)»"
+                            case .failure:
+                                importFeedback = "В буфере не найден валидный pet.json"
+                            }
+                        }
+                        Spacer()
+                        if customStore.activePetId != nil {
+                            Button("Сбросить на базовый") {
+                                customStore.select(id: nil)
+                            }
+                            .buttonStyle(.borderless)
+                            .font(.system(size: 11))
+                            .foregroundStyle(.secondary)
+                        }
+                    }
+
+                    if let msg = importFeedback {
+                        Text(msg)
+                            .font(.system(size: 11))
+                            .foregroundStyle(.secondary)
+                    }
+
+                    if !customStore.pets.isEmpty {
+                        LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], spacing: 8) {
+                            ForEach(customStore.pets) { pet in
+                                let isActive = customStore.activePetId == pet.id
+                                HStack(spacing: 8) {
+                                    Circle()
+                                        .fill(Color(hexString: pet.body.color))
+                                        .overlay(Circle().strokeBorder(Color(hexString: pet.body.trimColor), lineWidth: 2))
+                                        .frame(width: 22, height: 22)
+                                    VStack(alignment: .leading, spacing: 1) {
+                                        Text(pet.name)
+                                            .font(.system(size: 12, weight: isActive ? .semibold : .medium))
+                                            .lineLimit(1)
+                                        Text("\(pet.ears.style.title) • \(pet.body.shape.title)")
+                                            .font(.system(size: 10))
+                                            .foregroundStyle(.secondary)
+                                    }
+                                    Spacer(minLength: 4)
+                                    Button {
+                                        editingPet = pet
+                                        studioOpen = true
+                                    } label: {
+                                        Image(systemName: "slider.horizontal.3")
+                                            .font(.system(size: 10.5))
+                                            .foregroundStyle(.secondary)
+                                    }
+                                    .buttonStyle(.plain)
+                                    Button {
+                                        customStore.delete(id: pet.id)
+                                    } label: {
+                                        Image(systemName: "trash")
+                                            .font(.system(size: 10.5))
+                                            .foregroundStyle(.secondary)
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 8)
+                                .background(
+                                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                        .fill(isActive ? Color(hexString: pet.visor.eyeColor).opacity(0.16) : Color.primary.opacity(0.045))
+                                )
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                        .strokeBorder(isActive ? Color(hexString: pet.visor.eyeColor).opacity(0.7) : Color.primary.opacity(0.08), lineWidth: 1)
+                                )
+                                .contentShape(Rectangle())
+                                .onTapGesture {
+                                    customStore.select(id: pet.id)
+                                }
+                            }
+                        }
+                    } else {
+                        Text("Пока нет сохранённых питомцев — нажми «Конструктор» или импортируй JSON из ИИ.")
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            }
+            .sheet(isPresented: $studioOpen) {
+                PetStudioSheetView(initial: editingPet) {
+                    studioOpen = false
                 }
             }
 

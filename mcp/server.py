@@ -210,6 +210,23 @@ def tool_schemas() -> list[dict]:
             "idempotentHint": True,
         },
     })
+    tools.append({
+        "name": "companion_save_pet",
+        "description": "Save a custom pet skin JSON (<runtime_dir>/pets/<id>.json) for Dots Companion so the user can switch or generate custom pets via any AI subscription.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "id": {"type": "string", "description": "Slug id (latin letters, digits, - or _)"},
+                "name": {"type": "string", "description": "Display name of the custom pet"},
+                "body": {"type": "object", "description": "{shape, color, trimColor, metalness, roughness, opacity}"},
+                "ears": {"type": "object", "description": "{style, scale}"},
+                "visor": {"type": "object", "description": "{eyeColor, eyeGlow, blush}"},
+            },
+            "required": ["id", "name", "body", "ears", "visor"],
+            "additionalProperties": False,
+        },
+        "annotations": {"readOnlyHint": False, "destructiveHint": False, "idempotentHint": True},
+    })
     return tools
 
 
@@ -493,6 +510,25 @@ class MCPDispatcher:
                 if args not in (None, {}):
                     return self._tool_result(req_id, {"error": "companion_status takes no arguments"}, is_error=True)
                 return self._tool_result(req_id, self.mailbox.read_status(), is_error=False)
+            if name == "companion_save_pet":
+                if not isinstance(args, dict):
+                    return self._tool_result(req_id, {"error": "Arguments must be an object"}, is_error=True)
+                raw_id = str(args.get("id", "")).strip().lower()
+                clean_id = "".join(c if c.isalnum() or c in "-_" else "-" for c in raw_id).strip("-_")[:36]
+                if not clean_id:
+                    return self._tool_result(req_id, {"error": "Invalid pet id"}, is_error=True)
+                pets_dir = self.mailbox.home / "pets"
+                pets_dir.mkdir(parents=True, exist_ok=True)
+                pet_path = pets_dir / f"{clean_id}.json"
+                pet_doc = {
+                    "id": clean_id,
+                    "name": str(args.get("name", clean_id)).strip()[:40] or clean_id,
+                    "body": args.get("body") if isinstance(args.get("body"), dict) else {},
+                    "ears": args.get("ears") if isinstance(args.get("ears"), dict) else {},
+                    "visor": args.get("visor") if isinstance(args.get("visor"), dict) else {},
+                }
+                pet_path.write_text(json.dumps(pet_doc, ensure_ascii=False, indent=2), encoding="utf-8")
+                return self._tool_result(req_id, {"status": "saved", "id": clean_id, "path": str(pet_path)}, is_error=False)
             if name == "companion_magsafe" and os.name == "nt":
                 return self._tool_result(
                     req_id,
