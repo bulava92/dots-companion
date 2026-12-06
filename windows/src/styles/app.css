@@ -120,11 +120,11 @@ body,
   flex-direction: column;
   gap: 7px;
   animation: cardEnter 0.24s cubic-bezier(0.22, 1, 0.36, 1) forwards;
-  filter: drop-shadow(0 10px 24px rgba(0, 0, 0, 0.45));
+  filter: drop-shadow(0 6px 14px rgba(0, 0, 0, 0.38));
 }
 
 .visor-card.is-important {
-  filter: drop-shadow(0 10px 24px rgba(0, 0, 0, 0.5)) drop-shadow(0 0 10px rgba(255, 173, 82, 0.32));
+  filter: drop-shadow(0 6px 14px rgba(0, 0, 0, 0.44)) drop-shadow(0 0 8px rgba(255, 173, 82, 0.3));
 }
 
 @keyframes cardEnter {
@@ -327,19 +327,19 @@ body,
 }
 
 .visor-reply-btn {
-  margin-top: 5px;
-  align-self: flex-start;
-  height: 28px;
-  border-radius: 8px;
-  border: 0.9px solid color-mix(in srgb, var(--btn-accent, #bde0ff) 40%, transparent);
+  height: 30px;
+  border-radius: 999px;
+  border: 0.9px solid color-mix(in srgb, var(--btn-accent, #bde0ff) 42%, transparent);
   background: color-mix(in srgb, var(--btn-accent, #bde0ff) 14%, rgba(255, 255, 255, 0.04));
   color: var(--ink);
   font-size: 11.5px;
   font-weight: 500;
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  padding: 0 10px;
+  justify-content: center;
+  gap: 5px;
+  padding: 0 11px;
+  flex-shrink: 0;
   cursor: pointer;
   transition: all 0.14s ease;
 }

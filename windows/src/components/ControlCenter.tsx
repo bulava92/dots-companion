@@ -54,6 +54,7 @@ import {
   updateSettings,
 } from "../lib/tauri";
 import {
+  CARD_STYLE_META,
   CHIME_OPTIONS,
   EYE_COLORS,
   SIZE_OPTIONS,
@@ -661,7 +662,7 @@ export const ControlCenter: React.FC = () => {
                       className="cc-history-item"
                       onClick={() => void triggerAction({ type: "reopenHistory", index: idx })}
                     >
-                      <span className="cc-history-style">{item.style.toUpperCase()}</span>
+                      <span className="cc-history-style">{CARD_STYLE_META[item.style]?.label ?? item.style.toUpperCase()}</span>
                       <span className="cc-history-text">{item.text}</span>
                     </button>
                   ))}

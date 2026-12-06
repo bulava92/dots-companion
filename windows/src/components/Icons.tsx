@@ -175,3 +175,9 @@ export const IconChevronRight: React.FC<IconProps> = ({ size = 12, color = "curr
     <path d="M9 6l6 6-6 6" />
   </svg>
 );
+
+export const IconTrash: React.FC<IconProps> = ({ size = 12, color = "currentColor", strokeWidth = 2 }) => (
+  <svg {...base(size, color, strokeWidth)}>
+    <path d="M3 6h18M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6M10 11v6M14 11v6" />
+  </svg>
+);

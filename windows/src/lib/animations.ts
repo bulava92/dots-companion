@@ -474,3 +474,69 @@ export function sampleSignatureMotion(motion: SignatureMotion, t: number): Sampl
     armR,
   };
 }
+
+export interface SpringState {
+  v: number;
+  vel: number;
+}
+
+export interface OverlaySprings {
+  hoverScale: SpringState;
+  hoverDy: SpringState;
+  sly: SpringState;
+  dragTilt: SpringState;
+  bounceX: SpringState;
+  bounceY: SpringState;
+  popScale: SpringState;
+}
+
+export function createOverlaySprings(): OverlaySprings {
+  return {
+    hoverScale: { v: 1, vel: 0 },
+    hoverDy: { v: 0, vel: 0 },
+    sly: { v: 0.35, vel: 0 },
+    dragTilt: { v: 0, vel: 0 },
+    bounceX: { v: 1, vel: 0 },
+    bounceY: { v: 1, vel: 0 },
+    popScale: { v: 1, vel: 0 },
+  };
+}
+
+export function stepSpring(s: SpringState, target: number, dt: number, response: number, damping: number): number {
+  const clampedDt = Math.min(0.04, Math.max(0.001, dt));
+  const omega = (2 * Math.PI) / response;
+  const acc = omega * omega * (target - s.v) - 2 * damping * omega * s.vel;
+  s.vel += acc * clampedDt;
+  s.v += s.vel * clampedDt;
+  return s.v;
+}
+
+export function stepOverlaySprings(
+  s: OverlaySprings,
+  dt: number,
+  targets: {
+    hovered: boolean;
+    dropTargeted: boolean;
+    dragging: boolean;
+    dragTiltTarget: number;
+    landingBounce: boolean;
+    burst: boolean;
+  }
+) {
+  const targetScale = targets.dropTargeted ? 1.09 : !targets.dragging && targets.hovered ? 1.025 : targets.dragging ? 1.03 : 1.0;
+  const targetDy = targets.dropTargeted ? -0.055 : !targets.dragging && targets.hovered ? -0.028 : targets.dragging ? -0.035 : 0;
+  const targetSly = targets.hovered || targets.dropTargeted ? 0.92 : 0.35;
+  const targetBx = targets.landingBounce ? 1.06 : 1.0;
+  const targetBy = targets.landingBounce ? 0.93 : 1.0;
+  const targetPop = targets.burst ? 1.035 : 1.0;
+
+  return {
+    hoverScale: stepSpring(s.hoverScale, targetScale, dt, 0.3, 0.72),
+    hoverDy: stepSpring(s.hoverDy, targetDy, dt, 0.3, 0.72),
+    sly: stepSpring(s.sly, targetSly, dt, 0.28, 0.78),
+    dragTilt: stepSpring(s.dragTilt, targets.dragTiltTarget, dt, 0.2, 0.62),
+    bounceX: stepSpring(s.bounceX, targetBx, dt, 0.32, 0.46),
+    bounceY: stepSpring(s.bounceY, targetBy, dt, 0.32, 0.46),
+    popScale: stepSpring(s.popScale, targetPop, dt, 0.36, 0.55),
+  };
+}

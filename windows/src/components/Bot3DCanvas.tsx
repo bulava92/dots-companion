@@ -413,6 +413,7 @@ function drawVisorCanvas(
 export const Bot3DCanvas: React.FC<Bot3DCanvasProps> = ({ size, poseRef, customPetOverride }) => {
   const hostRef = useRef<HTMLDivElement | null>(null);
   const rendererRef = useRef<THREE.WebGLRenderer | null>(null);
+  const cameraRef = useRef<THREE.PerspectiveCamera | null>(null);
   const customOverrideRef = useRef<CustomPetSpec | null | undefined>(customPetOverride);
   customOverrideRef.current = customPetOverride;
 
@@ -441,6 +442,7 @@ export const Bot3DCanvas: React.FC<Bot3DCanvasProps> = ({ size, poseRef, customP
 
     const camera = new THREE.PerspectiveCamera(30, 1, 0.5, 22);
     camera.position.set(0, 0.08, 5.45);
+    cameraRef.current = camera;
 
     // Calibrated studio lights matching macOS SceneKit (Bot3DEngine.swift)
     const keyLight = new THREE.DirectionalLight(0xfaf8ff, 1.35);
@@ -1158,13 +1160,20 @@ export const Bot3DCanvas: React.FC<Bot3DCanvasProps> = ({ size, poseRef, customP
   useEffect(() => {
     const r = rendererRef.current;
     if (!r) return;
-    const side = Math.max(128, Math.round(size * 1.52));
+    const side = Math.max(96, Math.round(size * 1.52));
     r.setSize(side, side, false);
     r.domElement.style.width = `${side}px`;
     r.domElement.style.height = `${side}px`;
+    const cam = cameraRef.current;
+    if (cam) {
+      const ratio = side / Math.max(1, size);
+      const baseHalfRad = (15 * Math.PI) / 180;
+      cam.fov = (2 * Math.atan(Math.tan(baseHalfRad) * ratio) * 180) / Math.PI;
+      cam.updateProjectionMatrix();
+    }
   }, [size]);
 
-  const canvasSide = Math.max(128, Math.round(size * 1.52));
+  const canvasSide = Math.max(96, Math.round(size * 1.52));
   return (
     <div
       ref={hostRef}

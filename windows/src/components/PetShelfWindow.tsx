@@ -13,6 +13,7 @@ import {
 } from "../lib/petShelf";
 import { getBootstrap, listenSettingsUpdated } from "../lib/tauri";
 import { AppSettings, EYE_COLORS } from "../types/companion";
+import { IconTrash } from "./Icons";
 
 function formatShelfTime(sec: number): string {
   return new Date(sec * 1000).toLocaleTimeString("ru-RU", {
@@ -134,12 +135,11 @@ export const PetShelfWindow: React.FC = () => {
           {items.length > 0 && (
             <button
               type="button"
-              className="pc-icon-btn"
+              className="pc-icon-btn pc-icon-danger"
               title="Очистить кармашек"
               onClick={() => clearShelf()}
-              style={{ color: "#f87171" }}
             >
-              🗑
+              <IconTrash size={12} />
             </button>
           )}
         </div>

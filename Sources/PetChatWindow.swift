@@ -233,7 +233,7 @@ struct PetChatWindowView: View {
     private var headerBar: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 7) {
-                Spacer().frame(width: 56)
+                Spacer().frame(width: 52)
 
                 BotBodyFace(
                     size: 24,
@@ -266,6 +266,7 @@ struct PetChatWindowView: View {
                             .font(.system(size: 10.5, weight: .medium))
                             .foregroundStyle(.white.opacity(0.62))
                             .lineLimit(1)
+                            .minimumScaleFactor(0.82)
                     }
                 }
                 .layoutPriority(1)
@@ -293,8 +294,8 @@ struct PetChatWindowView: View {
                     .menuStyle(.borderlessButton)
                     .fixedSize()
                 }
-                .padding(.horizontal, 8)
-                .padding(.vertical, 4)
+                .padding(.horizontal, 7)
+                .padding(.vertical, 3.5)
                 .background {
                     Capsule()
                         .fill(Color.white.opacity(hoveredStatus ? 0.14 : 0.07))
@@ -1140,7 +1141,7 @@ private struct PetChatComposerView: View {
 
     var body: some View {
         let canSend = isConnected && !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        HStack(spacing: 8) {
+        HStack(alignment: .center, spacing: 8) {
             TextField(placeholder, text: $draft)
                 .textFieldStyle(.plain)
                 .font(.system(size: 13))
@@ -1150,8 +1151,7 @@ private struct PetChatComposerView: View {
                     onTypingChanged(!val.trimmingCharacters(in: .whitespaces).isEmpty)
                 }
                 .onSubmit(submit)
-                .padding(.leading, 12)
-                .padding(.vertical, 8)
+                .frame(minHeight: 28)
 
             Button(action: submit) {
                 Image(systemName: "arrow.up")
@@ -1163,7 +1163,7 @@ private struct PetChatComposerView: View {
                             .fill(canSend ? accent : Color.white.opacity(0.08))
                     )
                     .shadow(color: canSend && hoveredSend ? accent.opacity(0.6) : .clear, radius: 5)
-                    .scaleEffect(canSend && hoveredSend && !reduceMotion ? 1.07 : 1.0)
+                    .scaleEffect(canSend && hoveredSend && !reduceMotion ? 1.05 : 1.0)
             }
             .buttonStyle(.plain)
             .focusEffectDisabled()
@@ -1174,8 +1174,10 @@ private struct PetChatComposerView: View {
                 }
             }
             .modifier(SafePointingCursorModifier(active: canSend && hoveredSend))
-            .padding(.trailing, 5)
         }
+        .padding(.leading, 14)
+        .padding(.trailing, 4)
+        .padding(.vertical, 4)
         .background(
             Capsule()
                 .fill(Color.white.opacity(0.065))

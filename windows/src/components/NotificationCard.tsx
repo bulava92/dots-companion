@@ -50,24 +50,25 @@ interface NotificationCardProps {
 const TAIL_H = 8;
 
 function bubblePath(w: number, h: number, tailX: number, pointsDown: boolean): string {
+  const ins = 0.75;
   const bh = Math.max(36, h - TAIL_H);
   const r = 16;
   const x = Math.min(Math.max(tailX, 24), Math.max(24, w - 24));
   const pt = (xx: number, yy: number) => `${xx.toFixed(1)},${(pointsDown ? yy : h - yy).toFixed(1)}`;
   return [
-    `M ${pt(r, 0)}`,
-    `L ${pt(w - r, 0)}`,
-    `Q ${pt(w, 0)} ${pt(w, r)}`,
-    `L ${pt(w, bh - r)}`,
-    `Q ${pt(w, bh)} ${pt(w - r, bh)}`,
+    `M ${pt(r, ins)}`,
+    `L ${pt(w - r, ins)}`,
+    `Q ${pt(w - ins, ins)} ${pt(w - ins, r)}`,
+    `L ${pt(w - ins, bh - r)}`,
+    `Q ${pt(w - ins, bh)} ${pt(w - r, bh)}`,
     `L ${pt(x + 9, bh)}`,
-    `C ${pt(x + 5, bh)} ${pt(x + 4, bh + TAIL_H - 1)} ${pt(x + 2, bh + TAIL_H - 1)}`,
-    `Q ${pt(x, bh + TAIL_H + 1)} ${pt(x - 2, bh + TAIL_H - 1)}`,
-    `C ${pt(x - 4, bh + TAIL_H - 1)} ${pt(x - 4, bh)} ${pt(x - 8, bh)}`,
+    `C ${pt(x + 5, bh)} ${pt(x + 4, bh + TAIL_H - 1.5)} ${pt(x + 2, bh + TAIL_H - 1.5)}`,
+    `Q ${pt(x, bh + TAIL_H - ins)} ${pt(x - 2, bh + TAIL_H - 1.5)}`,
+    `C ${pt(x - 4, bh + TAIL_H - 1.5)} ${pt(x - 4, bh)} ${pt(x - 8, bh)}`,
     `L ${pt(r, bh)}`,
-    `Q ${pt(0, bh)} ${pt(0, bh - r)}`,
-    `L ${pt(0, r)}`,
-    `Q ${pt(0, 0)} ${pt(r, 0)}`,
+    `Q ${pt(ins, bh)} ${pt(ins, bh - r)}`,
+    `L ${pt(ins, r)}`,
+    `Q ${pt(ins, ins)} ${pt(r, ins)}`,
     "Z",
   ].join(" ");
 }
@@ -193,7 +194,7 @@ export const NotificationCard: React.FC<NotificationCardProps> = ({
       style={{
         width,
         paddingTop: tailPointsDown ? 12 : 12 + TAIL_H,
-        paddingBottom: (card.lifetimeMs ? 16 : 12) + (tailPointsDown ? TAIL_H : 0),
+        paddingBottom: (card.lifetimeMs ? 20 : 14) + (tailPointsDown ? TAIL_H : 0),
         paddingLeft: 15,
         paddingRight: 15,
         transformOrigin: `${tailX}px ${tailPointsDown ? "100%" : "0%"}`,

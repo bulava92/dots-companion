@@ -20,10 +20,12 @@ import {
 import {
   ORIGINAL_MOTIONS,
   SIGNATURE_MOTIONS,
+  createOverlaySprings,
   getOriginalDuration,
   getSignatureDuration,
   sampleOriginalMotion,
   sampleSignatureMotion,
+  stepOverlaySprings,
 } from "../lib/animations";
 import { playChime, voiceTTS } from "../lib/audio";
 import { useOverlayDropAndPaste, useOverlayPetLinkHost } from "./OverlayDropAndMute";
@@ -112,6 +114,9 @@ export const OverlayApp: React.FC = () => {
   const [hoveringFace, setHoveringFace] = useState(false);
   const [dragging, setDragging] = useState(false);
   const [landingBounce, setLandingBounce] = useState(false);
+  const liveFlagsRef = useRef({ burst: false, hoveringFace: false, dragging: false, landingBounce: false });
+  liveFlagsRef.current = { burst, hoveringFace, dragging, landingBounce };
+  const springsRef = useRef(createOverlaySprings());
   const [lowBattery, setLowBattery] = useState(false);
   const [nightVisor, setNightVisor] = useState(false);
   const [timerAlertLabel, setTimerAlertLabel] = useState<string | null>(null);
@@ -834,6 +839,15 @@ export const OverlayApp: React.FC = () => {
       }),
       listenCursor((c) => {
         setHoveringFace(c.insideFace);
+        if (liveFlagsRef.current.dragging) {
+          const now = performance.now();
+          const dt = Math.max(0.008, (now - dragMotionRef.current.lastT) / 1000);
+          const vx = (c.localX - dragMotionRef.current.lastScreenX) / dt;
+          dragMotionRef.current.lastScreenX = c.localX;
+          dragMotionRef.current.lastT = now;
+          const targetTilt = Math.max(-18, Math.min(18, vx * 0.022));
+          dragMotionRef.current.tilt += (targetTilt - dragMotionRef.current.tilt) * 0.45;
+        }
         if (c.active) {
           const dx = c.localX - c.mascotX;
           const dy = c.localY - c.mascotY;
@@ -1173,17 +1187,21 @@ export const OverlayApp: React.FC = () => {
       const eyeLeadX = eyeCur.x;
       const eyeLeadY = eyeCur.y;
       const ga = gazeAngles(lx, ly);
-      const hoverScale = drop.dropTargeted ? 1.09 : (!dragging && hoveringFace ? 1.02 : 1.0);
-      const popScale = burst ? 1.03 : 1.0;
-      const bounceX = landingBounce ? 1.06 : 1.0;
-      const bounceY = landingBounce ? 0.93 : 1.0;
 
-      // Smoothly decay drag tilt in rAF without restarting the animation loop
       if (Math.abs(dragMotionRef.current.tilt) > 0.04) {
-        dragMotionRef.current.tilt *= Math.exp(-dt * (dragging ? 8.5 : 12.0));
+        dragMotionRef.current.tilt *= Math.exp(-dt * (liveFlagsRef.current.dragging ? 7.5 : 14.0));
       } else {
         dragMotionRef.current.tilt = 0;
       }
+
+      const sp = stepOverlaySprings(springsRef.current, dt, {
+        hovered: liveFlagsRef.current.hoveringFace,
+        dropTargeted: drop.dropTargeted,
+        dragging: liveFlagsRef.current.dragging,
+        dragTiltTarget: dragMotionRef.current.tilt,
+        landingBounce: liveFlagsRef.current.landingBounce,
+        burst: liveFlagsRef.current.burst,
+      });
 
       poseRef.current = {
         mood: petHearts
@@ -1195,7 +1213,7 @@ export const OverlayApp: React.FC = () => {
               blink: blinkRef.current ? 1 : 0,
               lookX: eyeLeadX,
               lookY: eyeLeadY,
-              sly: hoveringFace || drop.dropTargeted ? 0.9 : 0.35,
+              sly: sp.sly,
             },
         skin: cfg.skin,
         eyeColor: effectiveEye,
@@ -1204,12 +1222,12 @@ export const OverlayApp: React.FC = () => {
         ringAlert,
         yaw: ga.yaw,
         pitch: ga.pitch + (lowBattery ? 8 : 0),
-        roll: swayRoll + dragMotionRef.current.tilt + ga.roll,
-        scaleX: (1 / breathScale) * hoverScale * popScale * bounceX,
-        scaleY: breathScale * hoverScale * popScale * bounceY,
-        scaleZ: hoverScale * popScale,
+        roll: swayRoll + sp.dragTilt + ga.roll,
+        scaleX: (1 / breathScale) * sp.hoverScale * sp.popScale * sp.bounceX,
+        scaleY: breathScale * sp.hoverScale * sp.popScale * sp.bounceY,
+        scaleZ: sp.hoverScale * sp.popScale,
         dx: 0,
-        dy: floatDy + (!dragging && hoveringFace ? -0.02 : 0),
+        dy: floatDy + sp.hoverDy,
         workingGlow: isWorkingRef.current ? 1 : 0,
         nightDim: nightVisor,
         earL: 0,
@@ -1222,7 +1240,7 @@ export const OverlayApp: React.FC = () => {
 
     raf = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(raf);
-  }, [burst, dragging, hoveringFace, landingBounce, lowBattery, nightVisor, petHearts, timerAlertLabel]);
+  }, [drop.dropTargeted, lowBattery, nightVisor, petHearts, timerAlertLabel]);
 
   // Click / Drag / ContextMenu on Mascot
   const handleFacePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -1257,8 +1275,10 @@ export const OverlayApp: React.FC = () => {
     setDragging(false);
     void endDrag();
     if (dragDistanceRef.current > 4) {
+      springsRef.current.bounceX.vel += 0.65;
+      springsRef.current.bounceY.vel -= 0.75;
       setLandingBounce(true);
-      window.setTimeout(() => setLandingBounce(false), 160);
+      window.setTimeout(() => setLandingBounce(false), 140);
       return;
     }
     // Click vs Double-click

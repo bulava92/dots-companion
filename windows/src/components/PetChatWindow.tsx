@@ -10,7 +10,7 @@ import {
 } from "../lib/petLink";
 import { getBootstrap, listenSettingsUpdated, openControlTab, openPathInExplorer } from "../lib/tauri";
 import { AppSettings, CardStyle, EYE_COLORS } from "../types/companion";
-import { IconPets, IconSend, IconSliders } from "./Icons";
+import { IconFolder, IconPets, IconSend, IconSliders, IconTrash } from "./Icons";
 
 type ChatMode = "chat" | "reactions" | "card";
 
@@ -176,9 +176,19 @@ export const PetChatWindow: React.FC = () => {
             aria-label="Развернуть"
           />
         </div>
-        <div className="pc-title-center" data-tauri-drag-region>
-          <IconPets size={13} />
-          <span>Мини-чат питомцев</span>
+        <div className="pc-title-stack" data-tauri-drag-region>
+          <div className="pc-title-row" data-tauri-drag-region>
+            <IconPets size={13} />
+            <span>Мини-чат</span>
+          </div>
+          <div className="pc-sub-row" data-tauri-drag-region>
+            <span className="pc-status-dot" style={{ background: statusColor }} />
+            <span>
+              {connected && otherPeers.length > 0
+                ? `${otherPeers.length} онлайн${lanPeerSet.size > 0 ? " · LAN" : ""}`
+                : statusLabel}
+            </span>
+          </div>
         </div>
         <div className="pc-header-right">
           <select
@@ -191,14 +201,20 @@ export const PetChatWindow: React.FC = () => {
           >
             {PET_LINK_STATUSES.map((s) => (
               <option key={s.id} value={s.id}>
-                {s.title}
+                {s.shortTitle}
               </option>
             ))}
           </select>
-          <span className="pc-status-pill" style={{ color: statusColor }}>
-            <span className="pc-status-dot" style={{ background: statusColor }} />
-            {statusLabel}
-          </span>
+          {petSnap.messages.length > 0 && (
+            <button
+              type="button"
+              className="pc-icon-btn pc-icon-danger"
+              title="Очистить историю чата"
+              onClick={() => bridgeRef.current?.clearHistory()}
+            >
+              <IconTrash size={12} />
+            </button>
+          )}
           <button
             type="button"
             className="pc-icon-btn"
@@ -283,7 +299,7 @@ export const PetChatWindow: React.FC = () => {
       )}
 
       <div className="pc-mode-bar">
-        <div className="cc-segmented">
+        <div className="pc-mode-segmented">
           {(
             [
               ["chat", "Чат"],
@@ -294,22 +310,13 @@ export const PetChatWindow: React.FC = () => {
             <button
               key={id}
               type="button"
-              className={`cc-seg-btn ${mode === id ? "is-active" : ""}`}
+              className={`pc-mode-btn ${mode === id ? "is-active" : ""}`}
               onClick={() => setMode(id)}
             >
               {label}
             </button>
           ))}
         </div>
-        {mode === "chat" && petSnap.messages.length > 0 && (
-          <button
-            type="button"
-            className="cc-link-btn"
-            onClick={() => bridgeRef.current?.clearHistory()}
-          >
-            Очистить
-          </button>
-        )}
       </div>
 
       {mode === "chat" && (
@@ -377,7 +384,7 @@ export const PetChatWindow: React.FC = () => {
                           title="Показать в Проводнике"
                           onClick={() => void openPathInExplorer(m.savedFilePath!, true)}
                         >
-                          📁 Показать
+                          <IconFolder size={12} />
                         </button>
                       )}
                     </div>
@@ -398,10 +405,11 @@ export const PetChatWindow: React.FC = () => {
                       {m.savedFilePath && (
                         <button
                           type="button"
-                          className="cc-pill-btn"
+                          className="pc-file-reveal-btn"
+                          title="Показать в Проводнике"
                           onClick={() => void openPathInExplorer(m.savedFilePath!, true)}
                         >
-                          Показать
+                          <IconFolder size={12} />
                         </button>
                       )}
                     </div>
