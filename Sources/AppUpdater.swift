@@ -1,0 +1,604 @@
+import AppKit
+import Foundation
+import SwiftUI
+
+struct AppUpdateRelease: Equatable {
+    let version: String
+    let tagName: String
+    let title: String
+    let notes: String
+    let htmlURL: URL
+    let assetURL: URL?
+    let assetSize: Int64
+}
+
+enum AppUpdateState: Equatable {
+    case idle
+    case checking
+    case upToDate(Date)
+    case available(AppUpdateRelease)
+    case downloading(AppUpdateRelease, progress: Double)
+    case installing(AppUpdateRelease)
+    case error(String)
+
+    var availableRelease: AppUpdateRelease? {
+        switch self {
+        case .available(let rel), .downloading(let rel, _), .installing(let rel):
+            return rel
+        default:
+            return nil
+        }
+    }
+
+    var isBusy: Bool {
+        switch self {
+        case .checking, .downloading, .installing:
+            return true
+        default:
+            return false
+        }
+    }
+}
+
+private final class UpdateDownloadDelegate: NSObject, URLSessionDownloadDelegate {
+    let onProgress: (Double) -> Void
+    private var continuation: CheckedContinuation<URL, Error>?
+    private var destinationURL: URL?
+
+    init(onProgress: @escaping (Double) -> Void) {
+        self.onProgress = onProgress
+    }
+
+    func download(from url: URL, to dest: URL, userAgent: String) async throws -> URL {
+        self.destinationURL = dest
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 180)
+        request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
+        let config = URLSessionConfiguration.ephemeral
+        let session = URLSession(configuration: config, delegate: self, delegateQueue: nil)
+        defer { session.finishTasksAndInvalidate() }
+        return try await withCheckedThrowingContinuation { cont in
+            self.continuation = cont
+            let task = session.downloadTask(with: request)
+            task.resume()
+        }
+    }
+
+    func urlSession(
+        _ session: URLSession,
+        downloadTask: URLSessionDownloadTask,
+        didWriteData bytesWritten: Int64,
+        totalBytesWritten: Int64,
+        totalBytesExpectedToWrite: Int64
+    ) {
+        guard totalBytesExpectedToWrite > 0 else { return }
+        let ratio = min(1.0, max(0.0, Double(totalBytesWritten) / Double(totalBytesExpectedToWrite)))
+        onProgress(ratio)
+    }
+
+    func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didFinishDownloadingTo location: URL) {
+        guard let dest = destinationURL else {
+            continuation?.resume(throwing: NSError(domain: "AppUpdater", code: 1, userInfo: [NSLocalizedDescriptionKey: "Не задан путь сохранения"]))
+            continuation = nil
+            return
+        }
+        if let http = downloadTask.response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
+            continuation?.resume(throwing: NSError(domain: "AppUpdater", code: http.statusCode, userInfo: [NSLocalizedDescriptionKey: "Сервер вернул HTTP \(http.statusCode)"]))
+            continuation = nil
+            return
+        }
+        do {
+            let fm = FileManager.default
+            if fm.fileExists(atPath: dest.path) { try fm.removeItem(at: dest) }
+            try fm.moveItem(at: location, to: dest)
+            continuation?.resume(returning: dest)
+            continuation = nil
+        } catch {
+            continuation?.resume(throwing: error)
+            continuation = nil
+        }
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+        guard let error else { return }
+        continuation?.resume(throwing: error)
+        continuation = nil
+    }
+}
+
+@MainActor
+final class AppUpdater: ObservableObject {
+    static let shared = AppUpdater()
+
+    static let repoSlug = "bulava92/dots-companion"
+    static let latestReleaseAPI = URL(string: "https://api.github.com/repos/\(repoSlug)/releases/latest")!
+    static let allowedDownloadPrefix = "https://github.com/\(repoSlug)/releases/download/"
+    static let macAssetName = "DotsCompanion-macOS.zip"
+
+    private let lastCheckKey = "dots.updater.lastCheckAt"
+    private let autoCheckKey = "dots.updater.autoCheck"
+    private let checkInterval: TimeInterval = 12 * 3600
+
+    @Published private(set) var state: AppUpdateState = .idle
+    @Published var bannerDismissed: Bool = false
+
+    private var backgroundLoop: Task<Void, Never>?
+
+    var currentVersion: String {
+        (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String)?
+            .trimmingCharacters(in: .whitespacesAndNewlines) ?? "0.5.6"
+    }
+
+    var autoCheckEnabled: Bool {
+        get {
+            if UserDefaults.standard.object(forKey: autoCheckKey) == nil { return true }
+            return UserDefaults.standard.bool(forKey: autoCheckKey)
+        }
+        set {
+            UserDefaults.standard.set(newValue, forKey: autoCheckKey)
+        }
+    }
+
+    func startBackgroundChecks() {
+        guard backgroundLoop == nil else { return }
+        backgroundLoop = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 12_000_000_000)
+            while !Task.isCancelled {
+                guard let self else { return }
+                if self.autoCheckEnabled {
+                    let last = UserDefaults.standard.double(forKey: self.lastCheckKey)
+                    if Date().timeIntervalSince1970 - last >= self.checkInterval {
+                        await self.checkForUpdates(userInitiated: false)
+                    }
+                }
+                try? await Task.sleep(nanoseconds: UInt64(self.checkInterval) * 1_000_000_000)
+            }
+        }
+    }
+
+    func triggerManualCheck() {
+        Task { await checkForUpdates(userInitiated: true) }
+    }
+
+    func dismissBanner() {
+        bannerDismissed = true
+        if case .error = state {
+            state = .idle
+        }
+    }
+
+    func checkForUpdates(userInitiated: Bool) async {
+        guard !state.isBusy else { return }
+        if userInitiated {
+            bannerDismissed = false
+            state = .checking
+        }
+        do {
+            var request = URLRequest(url: Self.latestReleaseAPI, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15)
+            request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
+            request.setValue("DotsCompanion/\(currentVersion)", forHTTPHeaderField: "User-Agent")
+            let (data, response) = try await URLSession.shared.data(for: request)
+            guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
+                let code = (response as? HTTPURLResponse)?.statusCode ?? 0
+                throw NSError(domain: "AppUpdater", code: code, userInfo: [NSLocalizedDescriptionKey: "Не удалось проверить релизы (HTTP \(code))"])
+            }
+            guard let json = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+                throw NSError(domain: "AppUpdater", code: 2, userInfo: [NSLocalizedDescriptionKey: "Некорректный ответ GitHub API"])
+            }
+            UserDefaults.standard.set(Date().timeIntervalSince1970, forKey: lastCheckKey)
+
+            let isDraft = (json["draft"] as? Bool) ?? false
+            let isPrerelease = (json["prerelease"] as? Bool) ?? false
+            guard !isDraft && !isPrerelease,
+                  let tagName = json["tag_name"] as? String,
+                  let htmlRaw = json["html_url"] as? String,
+                  let htmlURL = URL(string: htmlRaw) else {
+                state = userInitiated ? .upToDate(Date()) : .idle
+                return
+            }
+
+            let remoteVersion = Self.normalizeVersion(tagName)
+            if Self.isNewerVersion(remoteVersion, than: currentVersion) {
+                let assets = (json["assets"] as? [[String: Any]]) ?? []
+                let matched = assets.first { ($0["name"] as? String) == Self.macAssetName }
+                var assetURL: URL?
+                var assetSize: Int64 = 0
+                if let urlStr = matched?["browser_download_url"] as? String,
+                   urlStr.hasPrefix(Self.allowedDownloadPrefix),
+                   let parsed = URL(string: urlStr) {
+                    assetURL = parsed
+                    assetSize = (matched?["size"] as? NSNumber)?.int64Value ?? 0
+                }
+                let rawBody = (json["body"] as? String) ?? ""
+                let release = AppUpdateRelease(
+                    version: remoteVersion,
+                    tagName: tagName,
+                    title: (json["name"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? tagName,
+                    notes: Self.compactNotes(rawBody),
+                    htmlURL: htmlURL,
+                    assetURL: assetURL,
+                    assetSize: assetSize
+                )
+                bannerDismissed = false
+                state = .available(release)
+            } else {
+                state = userInitiated ? .upToDate(Date()) : .idle
+            }
+        } catch {
+            if userInitiated {
+                bannerDismissed = false
+                state = .error(error.localizedDescription)
+            } else {
+                state = .idle
+            }
+        }
+    }
+
+    func downloadAndInstall(_ release: AppUpdateRelease) {
+        guard !state.isBusy else { return }
+        guard let assetURL = release.assetURL,
+              assetURL.absoluteString.hasPrefix(Self.allowedDownloadPrefix) else {
+            NSWorkspace.shared.open(release.htmlURL)
+            return
+        }
+
+        let currentAppURL = Bundle.main.bundleURL
+        guard currentAppURL.pathExtension == "app" else {
+            state = .error("Обновление работает только для собранного .app бандла")
+            return
+        }
+        let parentDir = currentAppURL.deletingLastPathComponent()
+        guard FileManager.default.isWritableFile(atPath: parentDir.path) else {
+            state = .error("Нет прав записи в \(parentDir.path). Открой релиз и обнови вручную.")
+            return
+        }
+
+        bannerDismissed = false
+        state = .downloading(release, progress: 0)
+
+        let version = currentVersion
+        Task { [weak self] in
+            guard let self else { return }
+            let fm = FileManager.default
+            let workDir = fm.temporaryDirectory.appendingPathComponent("DotsCompanionUpdate-\(UUID().uuidString)", isDirectory: true)
+            do {
+                try fm.createDirectory(at: workDir, withIntermediateDirectories: true)
+                let zipURL = workDir.appendingPathComponent(Self.macAssetName)
+                let delegate = UpdateDownloadDelegate { [weak self] ratio in
+                    Task { @MainActor [weak self] in
+                        guard let self else { return }
+                        if case .downloading(let rel, _) = self.state {
+                            self.state = .downloading(rel, progress: ratio)
+                        }
+                    }
+                }
+                _ = try await delegate.download(from: assetURL, to: zipURL, userAgent: "DotsCompanion/\(version)")
+
+                state = .installing(release)
+                let extractDir = workDir.appendingPathComponent("extracted", isDirectory: true)
+                try fm.createDirectory(at: extractDir, withIntermediateDirectories: true)
+
+                let newAppURL: URL = try await Task.detached(priority: .userInitiated) {
+                    try Self.runProcess("/usr/bin/ditto", ["-xk", zipURL.path, extractDir.path])
+                    let entries = try fm.contentsOfDirectory(at: extractDir, includingPropertiesForKeys: nil)
+                    guard let appBundle = entries.first(where: { $0.lastPathComponent == "Аля.app" })
+                            ?? entries.first(where: { $0.pathExtension == "app" }) else {
+                        throw NSError(domain: "AppUpdater", code: 3, userInfo: [NSLocalizedDescriptionKey: "В архиве не найден .app бандл"])
+                    }
+                    let execPath = appBundle.appendingPathComponent("Contents/MacOS/AlyaCompanion").path
+                    let plistPath = appBundle.appendingPathComponent("Contents/Info.plist").path
+                    guard fm.isExecutableFile(atPath: execPath), fm.fileExists(atPath: plistPath) else {
+                        throw NSError(domain: "AppUpdater", code: 4, userInfo: [NSLocalizedDescriptionKey: "Повреждённый архив обновления"])
+                    }
+                    _ = try? Self.runProcess("/usr/bin/xattr", ["-dr", "com.apple.quarantine", appBundle.path])
+                    return appBundle
+                }.value
+
+                try Self.launchSwapScript(
+                    oldPID: ProcessInfo.processInfo.processIdentifier,
+                    targetAppPath: currentAppURL.path,
+                    newAppPath: newAppURL.path,
+                    workDirPath: workDir.path
+                )
+                NSApp.terminate(nil)
+            } catch {
+                try? fm.removeItem(at: workDir)
+                state = .error(error.localizedDescription)
+            }
+        }
+    }
+
+    nonisolated private static func runProcess(_ launchPath: String, _ args: [String]) throws {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: launchPath)
+        process.arguments = args
+        let stderr = Pipe()
+        process.standardError = stderr
+        try process.run()
+        process.waitUntilExit()
+        guard process.terminationStatus == 0 else {
+            let msg = String(data: stderr.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8)?
+                .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            throw NSError(
+                domain: "AppUpdater",
+                code: Int(process.terminationStatus),
+                userInfo: [NSLocalizedDescriptionKey: msg.isEmpty ? "Ошибка команды \(launchPath)" : msg]
+            )
+        }
+    }
+
+    nonisolated private static func launchSwapScript(
+        oldPID: Int32,
+        targetAppPath: String,
+        newAppPath: String,
+        workDirPath: String
+    ) throws {
+        let scriptURL = URL(fileURLWithPath: workDirPath).appendingPathComponent("apply-update.sh")
+        let script = """
+        #!/bin/sh
+        OLD_PID="$1"
+        TARGET="$2"
+        NEW_APP="$3"
+        WORK_DIR="$4"
+        BACKUP="${WORK_DIR}/backup.app"
+
+        i=0
+        while kill -0 "$OLD_PID" 2>/dev/null && [ "$i" -lt 100 ]; do
+          sleep 0.1
+          i=$((i + 1))
+        done
+
+        if [ -d "$TARGET" ]; then
+          mv "$TARGET" "$BACKUP" || exit 1
+        fi
+        if mv "$NEW_APP" "$TARGET"; then
+          rm -rf "$BACKUP" "$WORK_DIR"
+          open -n "$TARGET"
+        else
+          if [ -d "$BACKUP" ]; then
+            mv "$BACKUP" "$TARGET"
+          fi
+          rm -rf "$WORK_DIR"
+          exit 1
+        fi
+        """
+        try script.write(to: scriptURL, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: scriptURL.path)
+
+        let launcher = Process()
+        launcher.executableURL = URL(fileURLWithPath: "/bin/sh")
+        launcher.arguments = [scriptURL.path, "\(oldPID)", targetAppPath, newAppPath, workDirPath]
+        launcher.standardOutput = FileHandle.nullDevice
+        launcher.standardError = FileHandle.nullDevice
+        try launcher.run()
+    }
+
+    static func normalizeVersion(_ raw: String) -> String {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.hasPrefix("v") || trimmed.hasPrefix("V") {
+            return String(trimmed.dropFirst())
+        }
+        return trimmed
+    }
+
+    static func isNewerVersion(_ remote: String, than local: String) -> Bool {
+        let rParts = normalizeVersion(remote).split(separator: ".").map { Int($0.prefix { $0.isNumber }) ?? 0 }
+        let lParts = normalizeVersion(local).split(separator: ".").map { Int($0.prefix { $0.isNumber }) ?? 0 }
+        let count = max(rParts.count, lParts.count)
+        for i in 0..<count {
+            let rv = i < rParts.count ? rParts[i] : 0
+            let lv = i < lParts.count ? lParts[i] : 0
+            if rv != lv { return rv > lv }
+        }
+        return false
+    }
+
+    private static func compactNotes(_ raw: String) -> String {
+        let lines = raw
+            .components(separatedBy: .newlines)
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty && !$0.hasPrefix("#") && !$0.hasPrefix("![") }
+        let joined = lines.prefix(3).joined(separator: " • ")
+        if joined.count > 180 {
+            return String(joined.prefix(177)) + "…"
+        }
+        return joined
+    }
+}
+
+struct UpdateTopBarBadge: View {
+    @ObservedObject private var updater = AppUpdater.shared
+    let accent: Color
+
+    var body: some View {
+        HStack(spacing: 6) {
+            switch updater.state {
+            case .checking:
+                ProgressView()
+                    .controlSize(.mini)
+                    .scaleEffect(0.75)
+                Text("Проверка…")
+                    .font(.system(size: 10.5, weight: .medium))
+                    .foregroundStyle(.secondary)
+            case .available(let release):
+                Button {
+                    updater.bannerDismissed = false
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "arrow.down.circle.fill")
+                            .font(.system(size: 10.5))
+                        Text("v\(release.version)")
+                            .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                    }
+                    .foregroundStyle(accent)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 2.5)
+                    .background(accent.opacity(0.14), in: Capsule())
+                    .overlay(Capsule().stroke(accent.opacity(0.35), lineWidth: 0.75))
+                }
+                .buttonStyle(.plain)
+                .help("Доступно обновление v\(release.version)")
+            case .downloading(_, let progress):
+                Text("Загрузка \(Int(progress * 100))%")
+                    .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                    .foregroundStyle(accent)
+            case .installing:
+                Text("Установка…")
+                    .font(.system(size: 10.5, weight: .medium))
+                    .foregroundStyle(accent)
+            case .upToDate:
+                Button {
+                    updater.triggerManualCheck()
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "checkmark.circle.fill")
+                            .font(.system(size: 10))
+                            .foregroundStyle(.green)
+                        Text("v\(updater.currentVersion)")
+                            .font(.system(size: 10.5, design: .monospaced))
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .buttonStyle(.plain)
+                .help("Установлена последняя версия. Нажми, чтобы проверить снова.")
+            case .idle, .error:
+                Button {
+                    updater.triggerManualCheck()
+                } label: {
+                    HStack(spacing: 4) {
+                        Text("v\(updater.currentVersion)")
+                            .font(.system(size: 10.5, design: .monospaced))
+                            .foregroundStyle(.tertiary)
+                        Image(systemName: "arrow.clockwise")
+                            .font(.system(size: 9.5))
+                            .foregroundStyle(.tertiary)
+                    }
+                }
+                .buttonStyle(.plain)
+                .help("Проверить обновления")
+            }
+        }
+    }
+}
+
+struct UpdateBannerView: View {
+    @ObservedObject private var updater = AppUpdater.shared
+    let accent: Color
+
+    var body: some View {
+        if !updater.bannerDismissed {
+            switch updater.state {
+            case .available(let release):
+                bannerCard(
+                    icon: "arrow.down.circle.fill",
+                    iconColor: accent,
+                    title: "Доступно обновление v\(release.version)",
+                    subtitle: release.notes.isEmpty ? "Новая версия Dots Companion готова к установке" : release.notes
+                ) {
+                    HStack(spacing: 8) {
+                        Button("Релиз") {
+                            NSWorkspace.shared.open(release.htmlURL)
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+
+                        Button("Обновить") {
+                            updater.downloadAndInstall(release)
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .tint(accent)
+                        .controlSize(.small)
+
+                        Button {
+                            updater.dismissBanner()
+                        } label: {
+                            Image(systemName: "xmark")
+                                .font(.system(size: 10, weight: .semibold))
+                                .foregroundStyle(.secondary)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            case .downloading(let release, let progress):
+                bannerCard(
+                    icon: "arrow.down.circle",
+                    iconColor: accent,
+                    title: "Скачиваю Dots Companion v\(release.version)…",
+                    subtitle: "\(Int(progress * 100))%"
+                ) {
+                    ProgressView(value: progress)
+                        .frame(width: 110)
+                        .tint(accent)
+                }
+            case .installing(let release):
+                bannerCard(
+                    icon: "sparkles",
+                    iconColor: accent,
+                    title: "Устанавливаю v\(release.version) и перезапускаю…",
+                    subtitle: "Приложение перезапустится автоматически"
+                ) {
+                    ProgressView()
+                        .controlSize(.small)
+                }
+            case .error(let message):
+                bannerCard(
+                    icon: "exclamationmark.triangle.fill",
+                    iconColor: .orange,
+                    title: "Не удалось обновить",
+                    subtitle: message
+                ) {
+                    HStack(spacing: 8) {
+                        Button("Повторить") {
+                            updater.triggerManualCheck()
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+
+                        Button {
+                            updater.dismissBanner()
+                        } label: {
+                            Image(systemName: "xmark")
+                                .font(.system(size: 10, weight: .semibold))
+                                .foregroundStyle(.secondary)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            default:
+                EmptyView()
+            }
+        }
+    }
+
+    private func bannerCard<Actions: View>(
+        icon: String,
+        iconColor: Color,
+        title: String,
+        subtitle: String,
+        @ViewBuilder actions: () -> Actions
+    ) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: icon)
+                .font(.system(size: 16, weight: .semibold))
+                .foregroundStyle(iconColor)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(.system(size: 12.5, weight: .semibold))
+                Text(subtitle)
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(2)
+            }
+            Spacer(minLength: 8)
+            actions()
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .background(iconColor.opacity(0.09), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .stroke(iconColor.opacity(0.28), lineWidth: 1)
+        )
+        .padding(.horizontal, 24)
+        .padding(.top, 12)
+    }
+}

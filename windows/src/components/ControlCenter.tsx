@@ -4,6 +4,7 @@ import { Bot3DCanvas } from "./Bot3DCanvas";
 import { CustomPetSection } from "./CustomPetSection";
 import { SmartFeaturesCard } from "./SmartFeaturesCard";
 import { SwitchRow } from "./SwitchRow";
+import { UpdateBanner, UpdateVersionTrigger } from "./UpdateBanner";
 import {
   IconChat,
   IconCheck,
@@ -29,6 +30,7 @@ import {
   SIGNATURE_MOTIONS,
 } from "../lib/animations";
 import { playChime } from "../lib/audio";
+import { useAppUpdater } from "../lib/updater";
 import {
   createPetLinkBridgeClient,
   generateInviteCode,
@@ -133,6 +135,7 @@ export const ControlCenter: React.FC = () => {
   });
   const [copiedCode, setCopiedCode] = useState(false);
   const [activeCustomId, setActiveCustomId] = useState<string | null>(() => getActiveCustomPetId());
+  const updater = useAppUpdater();
 
   const bridgeRef = useRef<ReturnType<typeof createPetLinkBridgeClient> | null>(null);
   const previewClipRef = useRef<{ kind: Effect; start: number; dur: number } | null>(null);
@@ -474,7 +477,12 @@ export const ControlCenter: React.FC = () => {
           </div>
           <div className="cc-brand-meta">
             <div className="cc-brand-title">{displayName}</div>
-            <div className="cc-brand-sub">Companion v0.2.0</div>
+            <UpdateVersionTrigger
+              currentVersion={updater.currentVersion}
+              state={updater.state}
+              onCheck={() => void updater.checkForUpdates(true)}
+              onShowBanner={updater.showBanner}
+            />
           </div>
         </div>
 
@@ -529,6 +537,14 @@ export const ControlCenter: React.FC = () => {
       {/* Detail Pane */}
       <main className="cc-main">
         <div className="cc-ambient-glow" />
+        <UpdateBanner
+          state={updater.state}
+          dismissed={updater.dismissed}
+          onInstall={(rel) => void updater.installUpdate(rel)}
+          onOpenRelease={(url) => void updater.openReleasePage(url)}
+          onRetry={() => void updater.checkForUpdates(true)}
+          onDismiss={updater.dismissBanner}
+        />
 
         {tab === "overview" && (
           <div className="cc-page">

@@ -532,9 +532,7 @@ struct ControlCenterRootView: View {
                 .font(.system(size: 12, weight: .semibold))
                 .foregroundStyle(.secondary)
             Spacer()
-            Text("v\(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.5.6")")
-                .font(.system(size: 10.5, design: .monospaced))
-                .foregroundStyle(.tertiary)
+            UpdateTopBarBadge(accent: uiAccent)
         }
         .padding(.horizontal, 24)
         .frame(height: 36)
@@ -561,6 +559,8 @@ struct ControlCenterRootView: View {
 
             VStack(spacing: 0) {
                 detailTopBar
+
+                UpdateBannerView(accent: uiAccent)
 
                 ScrollView {
                     VStack(alignment: .leading, spacing: 16) {

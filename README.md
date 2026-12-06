@@ -7,8 +7,27 @@
 A lightweight floating 3D desktop companion for **macOS** (`NSPanel`, Apple Silicon `arm64`, macOS 14+, SceneKit + Metal PBR) and **Windows 10/11** (Tauri v2 + Three.js PBR), with a native-style **Control Center**, built-in **3D Pet Studio** (`pet.json` custom skins), optional **Dots / MCP** integration, cross-platform **Pet-to-Pet Link & Mini-Chat** (E2EE WebSocket relay), and optional autonomous macOS **Lid Awake** and **MagSafe 3 LED** utilities.
 
 - macOS app bundle: `Аля.app` (`guru.shd.alya.companion`, default display name: **Dots**, customizable in settings)
-- Source code: `Sources/` (24 modular Swift files), `Daemon/` (macOS root helper), `windows/` (Tauri v2 + React + Three.js port), `relay/` (zero-dependency Node.js WebSocket relay), `mcp/` (zero-dependency Python 3 MCP server)
+- Source code: `Sources/` (28 modular Swift files), `Daemon/` (macOS root helper), `windows/` (Tauri v2 + React + Three.js port), `relay/` (zero-dependency Node.js WebSocket relay), `mcp/` (zero-dependency Python 3 MCP server)
 - Mascot assets: `Аля.app/Contents/Resources/BotAssets/` (~60 KB, 100% original procedural 3D mascot, zero third-party assets)
+
+---
+
+## Screenshots
+
+| Overview & Animations | Appearance & HDR (EDR) |
+|---|---|
+| ![Control Center — Overview](docs/screenshots/01-overview.webp) | ![Control Center — Appearance & HDR](docs/screenshots/02-appearance-hdr.webp) |
+
+| 3D Pet Studio | Pomodoro & Focus Automation |
+|---|---|
+| ![3D Pet Studio](docs/screenshots/03-pet-studio.webp) | ![Control Center — Pomodoro](docs/screenshots/04-pomodoro.webp) |
+
+<details>
+<summary>More: Behavior, Night Visor & Modules</summary>
+
+![Control Center — Behavior & System](docs/screenshots/05-behavior.webp)
+
+</details>
 
 ---
 
@@ -32,12 +51,13 @@ A lightweight floating 3D desktop companion for **macOS** (`NSPanel`, Apple Sili
 | `Sources/ControlCenterUtilitiesViews.swift` | Control Center tabs for **Lid Awake** and **MagSafe LED** (stylized MagSafe 3 LED preview, timers, Codex CLI profiles, diagnostics sheet). |
 | `Sources/ScheduleEditorSheet.swift` | Built-in SwiftUI weekly schedule editor sheet (day chips, midnight-crossing intervals, fallback actions) shared by Lid Awake and MagSafe LED. |
 | `Sources/CompanionDelegate.swift` | App lifecycle, `FloatingFigure`, menu bar `NSStatusItem`, compact menu, `InboxWatcher`, cursor gaze tracking with `latencyCritical` battery saving, and Apple Music / Spotify listeners. |
+| `Sources/AppUpdater.swift` | Automatic & manual update checker against GitHub Releases (`bulava92/dots-companion`), download progress bar, `ditto` extraction, quarantine removal, atomic `.app` swap & relaunch, and Control Center update badge/banner. |
 | `Sources/MainAndSelfTest.swift` | `@main struct AlyaApp` entry point (respecting Dock icon policy) and built-in `--self-test` suite (300-frame 3D benchmark, Lid Awake/MagSafe policies, schedules, Pomodoro, DND, hotkeys). |
 | `Daemon/` | Unified privileged helper (`dots-system-daemon.swift` + `SMCHelper.c/h`) serving `/var/run/dots-companion.sock` for `pmset disablesleep` and AppleSMC `ACLC` MagSafe LED control. |
 | `scripts/` | `install-daemon.sh`, `uninstall-daemon.sh`, and CLI wrappers `dots-led` & `codex-led` (also bundled in `Аля.app/Contents/Helpers/`). |
 | `Sources/PetLink.swift`, `Sources/PetChatWindow.swift`, `Sources/PetQuickReply.swift` | Cross-platform **Pet Link** client (`URLSessionWebSocketTask`, `CryptoKit` AES-256-GCM E2EE), standalone **Pet Mini-Chat** window (chat, 9 reactions, visor cards, presence statuses, typing indicator, unread counter), and floating quick-reply popup. |
 | `relay/` | Zero-dependency Node.js WebSocket relay (`server.mjs`, `test.mjs`, `README.md`) for connecting pets across macOS and Windows. |
-| `windows/` | Native Windows 10/11 port (Tauri v2 + Rust + React + Three.js PBR mascot & 3D Pet Studio, frameless macOS-style Control Center, standalone Pet Mini-Chat window, inline quick-reply cards). |
+| `windows/` | Native Windows 10/11 port (Tauri v2 + Rust + React + Three.js PBR mascot & 3D Pet Studio, HDR mode, built-in GitHub Releases updater `updater.rs`/`updater.ts`, frameless macOS-style Control Center, standalone Pet Mini-Chat window, inline quick-reply cards). |
 | `docs/CUSTOM_PETS.md` | Guide and `pet.json` schema for the 3D Pet Studio, AI subscription import, and MCP `companion_save_pet`. |
 | `relay.mjs`, `relay-test.mjs` | Local Node.js HTTP relay prototype (`/enqueue` + `/api/companion/v1/poll` with Bearer auth and rate limiting) and its 17 tests (`node relay-test.mjs`). |
 
@@ -55,7 +75,7 @@ All settings live in a native macOS **Control Center** window (`⌘,` from the m
 - Recent card history with one-click reopen and clear.
 
 ### 2. Appearance, 3D Pet Studio, Behavior, Modules & Voice/Sound
-- **Appearance**: live 3D `BotBodyFace` preview, 4 stock PBR chassis skins (`Obsidian`, `Ceramic`, `Copper`, `Smoked`), 4 LED eye colors (`Ice`, `Amber`, `Mint`, `Lavender`), warm **Night Visor** mode, 5 sizes (`36`–`156`), custom companion name (defaults to **Dots**), and independent **Dock Icon** / **Menu Bar Icon** toggles.
+- **Appearance**: live 3D `BotBodyFace` preview, 4 stock PBR chassis skins (`Obsidian`, `Ceramic`, `Copper`, `Smoked`), 4 LED eye colors (`Ice`, `Amber`, `Mint`, `Lavender`), **HDR mode** (macOS EDR `CAMetalLayer` `.rgba16Float` / `extendedLinearDisplayP3` and Windows Display-P3 boost, auto-dimmed in Night Visor), warm **Night Visor** mode, 5 sizes (`36`–`156`), custom companion name (defaults to **Dots**), and independent **Dock Icon** / **Menu Bar Icon** toggles.
 - **3D Pet Studio & Custom Skins (`pet.json`)** (macOS & Windows): interactive 360° turntable preview with camera angle presets, 4 body shapes (`classic`, `round`, `tall`, `chibi`), 9 ear/headgear styles (`classic`, `cat`, `bunny`, `fox`, `bear`, `antenna`, `headphones`, `horns`, `none`), 6 accessories (`none`, `halo`, `crown`, `bow`, `glasses`, `sprout`), 4 visor eye styles (`led`, `cat`, `dots`, `star`) + soft gradient blush, full PBR controls (`metalness`, `roughness`, `opacity`, finish presets), 8 curated presets, randomizer, and one-click **AI Prompt + Paste JSON** import (works with any AI subscription, no API keys needed). See [docs/CUSTOM_PETS.md](docs/CUSTOM_PETS.md).
 - **Behavior & Modules**:
   - **Cursor Gaze**: radius mode (default) + optional **Follow Across Entire Screen** child toggle with smooth nonlinear clamp and CPU-friendly polling.
@@ -63,6 +83,7 @@ All settings live in a native macOS **Control Center** window (`⌘,` from the m
   - **Optional Lid Awake & MagSafe LED** (macOS): disable unused modules to hide their tabs/menus and stop background polling without altering system settings.
   - **4-Edge Docking**, **Auto-Dock on Calls**, **Click-to-Mute Mic on Calls**, **Battery Reactions**, **Music Reaction** (Apple Music / Spotify), **Global Hotkeys**, **Launch at Login**, **Do Not Disturb**, and **System Health Monitor**.
 - **Voice & Sound**: **14 chime presets** (Silent + 13 system/synthesized sounds: Pop, Tink, Glass, Purr, Ping, Hero, Submarine, Bottle, Blow, Morse, Frog, Funk, Basso) + optional **Voice TTS** (`OpenAI`, `Google Gemini`, or offline OS speech).
+- **Auto-Updates (macOS & Windows)**: checks GitHub Releases automatically on launch and every 12 hours, plus manual check from the Control Center header or menu; downloads verified release assets (`DotsCompanion-macOS.zip` / `DotsCompanion-win-x64.exe` / `DotsCompanion-win-arm64.exe`) and installs with one click.
 
 ### 3. Pet-to-Pet Link & Standalone Mini-Chat (macOS ↔ Windows)
 Connect two or more pets across macOS and Windows with no registration:

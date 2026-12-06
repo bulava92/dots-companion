@@ -558,6 +558,7 @@ import IOKit.ps
         syncStatusItem()
         syncHotKeys()
         scheduleDNDTimer()
+        AppUpdater.shared.startBackgroundChecks()
         cardToken=figure.$card.sink { [weak self] text in
             guard let self, !self.restoringLastCard else {return}
             self.manualCardVisible=false

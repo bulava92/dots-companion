@@ -2,6 +2,7 @@ mod pet_extras;
 mod protocol;
 mod settings;
 mod tray;
+mod updater;
 mod win_monitors;
 mod window_ctrl;
 
@@ -542,6 +543,8 @@ pub fn run() {
             pet_extras::toggle_system_mic_mute,
             pet_extras::get_system_media_playing,
             pet_extras::get_system_health,
+            updater::get_update_platform,
+            updater::download_and_install_update,
             set_edge_dock_state,
         ])
         .run(tauri::generate_context!())

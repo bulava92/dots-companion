@@ -1091,3 +1091,91 @@
   cursor: pointer;
 }
 
+.cc-update-version-btn {
+  border: 0;
+  background: transparent;
+  padding: 0;
+  font-size: 10.5px;
+  color: rgba(173, 180, 198, 0.68);
+  cursor: pointer;
+  text-align: left;
+  transition: color 0.15s ease;
+}
+
+.cc-update-version-btn:hover {
+  color: rgba(235, 240, 250, 0.92);
+}
+
+.cc-update-version-btn.is-available {
+  color: var(--cc-accent, #7ce8c8);
+  font-weight: 600;
+}
+
+.cc-update-version-btn.is-ok {
+  color: #6ee7b7;
+}
+
+.cc-brand-sub.is-accent {
+  color: var(--cc-accent, #7ce8c8);
+}
+
+.cc-update-banner {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 14px 24px 0;
+  padding: 10px 14px;
+  border-radius: 10px;
+  border: 1px solid rgba(124, 232, 200, 0.32);
+  background: rgba(124, 232, 200, 0.09);
+}
+
+.cc-update-banner.is-error {
+  border-color: rgba(251, 146, 60, 0.35);
+  background: rgba(251, 146, 60, 0.1);
+}
+
+.cc-update-banner-text {
+  min-width: 0;
+  flex: 1;
+}
+
+.cc-update-banner-title {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #f3f6fb;
+}
+
+.cc-update-banner-sub {
+  margin-top: 2px;
+  font-size: 11px;
+  color: rgba(196, 203, 220, 0.78);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cc-update-banner-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.cc-update-close {
+  border: 0;
+  background: transparent;
+  color: rgba(196, 203, 220, 0.7);
+  font-size: 16px;
+  line-height: 1;
+  padding: 2px 4px;
+  cursor: pointer;
+}
+
+.cc-update-close:hover {
+  color: #fff;
+}
+

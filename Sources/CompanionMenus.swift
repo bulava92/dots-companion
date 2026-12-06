@@ -160,6 +160,16 @@ extension CompanionDelegate {
         menu.addItem(.separator())
         menu.addItem(lastCardMenuItem())
         menu.addItem(.separator())
+        let updateTitle: String
+        if let rel = AppUpdater.shared.state.availableRelease {
+            updateTitle = "Обновить до v\(rel.version)…"
+        } else {
+            updateTitle = "Проверить обновления…"
+        }
+        let updateItem = NSMenuItem(title: updateTitle, action: #selector(checkForUpdatesAction), keyEquivalent: "")
+        updateItem.target = self
+        menu.addItem(updateItem)
+
         let close = NSMenuItem(title: "Выйти", action: #selector(quit), keyEquivalent: "q")
         close.target = self
         menu.addItem(close)
@@ -545,4 +555,13 @@ extension CompanionDelegate {
     @objc private func setDND30Minutes() { applyDND(until: Date().timeIntervalSince1970 + 1800) }
     @objc private func setDND1Hour() { applyDND(until: Date().timeIntervalSince1970 + 3600) }
     @objc private func setDNDForever() { applyDND(until: -1) }
+    @objc func checkForUpdatesAction() {
+        openControlCenter(tab: .overview)
+        if let rel = AppUpdater.shared.state.availableRelease {
+            AppUpdater.shared.bannerDismissed = false
+            _ = rel
+        } else {
+            AppUpdater.shared.triggerManualCheck()
+        }
+    }
 }
