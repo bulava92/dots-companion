@@ -675,11 +675,30 @@ struct PetStudioSheetView: View {
                     }
 
                     // Emotion preview bar
-                    HStack(spacing: 5) {
+                    HStack(spacing: 4) {
                         ForEach([(0, "Обычный"), (1, "Радость"), (2, "Подмиг"), (3, "Сердца"), (4, "Сон")], id: \.0) { idx, label in
-                            PillButton(title: label, active: moodIdx == idx, tint: eyeColor, compact: true) {
+                            let active = moodIdx == idx
+                            Button {
                                 moodIdx = idx
+                            } label: {
+                                Text(label)
+                                    .font(.system(size: 10.5, weight: active ? .semibold : .medium))
+                                    .lineLimit(1)
+                                    .minimumScaleFactor(0.85)
+                                    .padding(.vertical, 5.5)
+                                    .frame(maxWidth: .infinity)
+                                    .background(
+                                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                            .fill(active ? eyeColor.opacity(0.24) : Color.white.opacity(0.06))
+                                    )
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                            .strokeBorder(active ? eyeColor.opacity(0.75) : Color.white.opacity(0.09), lineWidth: 1)
+                                    )
+                                    .foregroundStyle(active ? eyeColor : .white.opacity(0.78))
                             }
+                            .buttonStyle(.plain)
+                            .focusEffectDisabled()
                         }
                     }
 
@@ -913,6 +932,7 @@ struct PetStudioSheetView: View {
             .padding(.vertical, 12)
         }
         .frame(width: 760, height: 640)
+        .background(Color(red: 0.082, green: 0.088, blue: 0.118))
         .preferredColorScheme(.dark)
         .onChange(of: bodyColor) { _, _ in syncColorsIntoDraft() }
         .onChange(of: trimColor) { _, _ in syncColorsIntoDraft() }

@@ -6,11 +6,16 @@ import SwiftUI
 struct AppearanceTabView: View {
     @ObservedObject var model: ControlCenterModel
     @ObservedObject private var customStore = CustomPetStore.shared
+    @Environment(\.colorScheme) private var colorScheme
     @State private var previewMoodIndex = 0
     @State private var studioOpen = false
     @State private var editingPet: CustomPetSpec? = nil
     @State private var promptCopied = false
     @State private var importFeedback: String? = nil
+
+    private var uiAccent: Color {
+        model.eyeColor.uiAccent(for: colorScheme)
+    }
 
     private var previewMood: VisorMood {
         switch previewMoodIndex % 3 {
@@ -24,7 +29,7 @@ struct AppearanceTabView: View {
         VStack(alignment: .leading, spacing: 14) {
             PageHeader(
                 title: "Внешность",
-                subtitle: "Живой 3D-превью скина, LED-глаза, размер и отображение"
+                subtitle: "Живое 3D-превью скина, LED-глаза, размер и отображение"
             )
 
             // Live 3D Hero Preview Card
@@ -131,17 +136,17 @@ struct AppearanceTabView: View {
                                     Spacer()
                                     if isStockSelected {
                                         Image(systemName: "checkmark.circle.fill")
-                                            .foregroundStyle(model.eyeColor.swiftUIColor)
+                                            .foregroundStyle(uiAccent)
                                     }
                                 }
                                 .padding(10)
                                 .background(
                                     RoundedRectangle(cornerRadius: 9, style: .continuous)
-                                        .fill(isStockSelected ? model.eyeColor.swiftUIColor.opacity(0.14) : Color.primary.opacity(0.04))
+                                        .fill(isStockSelected ? uiAccent.opacity(0.14) : Color.primary.opacity(0.04))
                                 )
                                 .overlay(
                                     RoundedRectangle(cornerRadius: 9, style: .continuous)
-                                        .strokeBorder(isStockSelected ? model.eyeColor.swiftUIColor.opacity(0.6) : Color.primary.opacity(0.06), lineWidth: 1)
+                                        .strokeBorder(isStockSelected ? uiAccent.opacity(0.6) : Color.primary.opacity(0.06), lineWidth: 1)
                                 )
                             }
                             .buttonStyle(.plain)
@@ -165,11 +170,11 @@ struct AppearanceTabView: View {
                                 .frame(maxWidth: .infinity)
                                 .background(
                                     RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                        .fill(model.sizeIndex == idx ? model.eyeColor.swiftUIColor.opacity(0.18) : Color.primary.opacity(0.045))
+                                        .fill(model.sizeIndex == idx ? uiAccent.opacity(0.16) : Color.primary.opacity(0.045))
                                 )
                                 .overlay(
                                     RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                        .strokeBorder(model.sizeIndex == idx ? model.eyeColor.swiftUIColor.opacity(0.65) : Color.clear, lineWidth: 1)
+                                        .strokeBorder(model.sizeIndex == idx ? uiAccent.opacity(0.65) : Color.clear, lineWidth: 1)
                                 )
                             }
                             .buttonStyle(.plain)
@@ -185,7 +190,7 @@ struct AppearanceTabView: View {
             ) {
                 VStack(alignment: .leading, spacing: 10) {
                     HStack(spacing: 8) {
-                        PillButton(title: "Конструктор", symbol: "wand.and.stars", active: true, tint: model.eyeColor.swiftUIColor, compact: true) {
+                        PillButton(title: "Конструктор", symbol: "wand.and.stars", active: true, tint: uiAccent, compact: true) {
                             editingPet = customStore.activePet ?? CustomPetSpec.presets[0]
                             studioOpen = true
                         }
@@ -330,6 +335,11 @@ struct AppearanceTabView: View {
 
 struct PomodoroTabView: View {
     @ObservedObject var model: ControlCenterModel
+    @Environment(\.colorScheme) private var colorScheme
+
+    private var uiAccent: Color {
+        model.eyeColor.uiAccent(for: colorScheme)
+    }
 
     var body: some View {
         let p = model.pomodoro
@@ -365,7 +375,7 @@ struct PomodoroTabView: View {
                                 title: p.isActive ? "Стоп" : "Старт",
                                 symbol: p.isActive ? "stop.fill" : "play.fill",
                                 active: true,
-                                tint: p.isActive ? .red : model.eyeColor.swiftUIColor
+                                tint: p.isActive ? .red : uiAccent
                             ) {
                                 model.togglePomodoro()
                             }
@@ -487,7 +497,7 @@ struct PomodoroTabView: View {
             Spacer()
             HStack(spacing: 6) {
                 ForEach(values, id: \.self) { v in
-                    PillButton(title: "\(v)\(suffix)", active: current == v, tint: model.eyeColor.swiftUIColor, compact: true) {
+                    PillButton(title: "\(v)\(suffix)", active: current == v, tint: uiAccent, compact: true) {
                         onPick(v)
                     }
                 }

@@ -1100,6 +1100,16 @@ export const OverlayApp: React.FC = () => {
       const swayRoll = Math.sin((tSec / 3.15) * Math.PI) * 1.1;
       const breathScale = 1 + Math.sin((tSec / 1.8) * Math.PI) * 0.01;
 
+      const gazeAngles = (gx: number, gy: number) => {
+        const r = Math.min(1, Math.hypot(gx, gy));
+        const boost = 1 + 0.45 * r * r;
+        return {
+          yaw: gx * 18.5 * boost,
+          pitch: gy * 11.5 * boost,
+          roll: -gx * 3.5 * r,
+        };
+      };
+
       const sig = signatureClipRef.current;
       const orig = originalClipRef.current;
 
@@ -1116,6 +1126,7 @@ export const OverlayApp: React.FC = () => {
           const baseMix = 1 - fade;
           const gx = gazeCurrentRef.current.x;
           const gy = gazeCurrentRef.current.y;
+          const ga = gazeAngles(gx, gy);
           const blendedMood =
             p.mood.type === "neutral"
               ? {
@@ -1127,9 +1138,9 @@ export const OverlayApp: React.FC = () => {
           poseRef.current = {
             ...p,
             mood: blendedMood,
-            yaw: p.yaw + gx * 18 * baseMix,
-            pitch: p.pitch + gy * 11 * baseMix,
-            roll: p.roll + swayRoll * baseMix,
+            yaw: p.yaw + ga.yaw * baseMix,
+            pitch: p.pitch + ga.pitch * baseMix,
+            roll: p.roll + (swayRoll + ga.roll) * baseMix,
             dy: p.dy + floatDy * baseMix,
             skin: cfg.skin,
             eyeColor: effectiveEye,
@@ -1156,6 +1167,7 @@ export const OverlayApp: React.FC = () => {
           const baseMix = 1 - fade;
           const gx = gazeCurrentRef.current.x;
           const gy = gazeCurrentRef.current.y;
+          const ga = gazeAngles(gx, gy);
           const blendedMood =
             p.mood.type === "neutral"
               ? {
@@ -1167,9 +1179,9 @@ export const OverlayApp: React.FC = () => {
           poseRef.current = {
             ...p,
             mood: blendedMood,
-            yaw: p.yaw + gx * 18 * baseMix,
-            pitch: p.pitch + gy * 11 * baseMix,
-            roll: p.roll + swayRoll * baseMix,
+            yaw: p.yaw + ga.yaw * baseMix,
+            pitch: p.pitch + ga.pitch * baseMix,
+            roll: p.roll + (swayRoll + ga.roll) * baseMix,
             dy: p.dy + floatDy * baseMix,
             skin: cfg.skin,
             eyeColor: effectiveEye,
@@ -1186,6 +1198,7 @@ export const OverlayApp: React.FC = () => {
 
       const lx = gazeCurrentRef.current.x;
       const ly = gazeCurrentRef.current.y;
+      const ga = gazeAngles(lx, ly);
       const hoverScale = !dragging && hoveringFace ? 1.02 : 1.0;
       const popScale = burst ? 1.03 : 1.0;
       const bounceX = landingBounce ? 1.06 : 1.0;
@@ -1208,9 +1221,9 @@ export const OverlayApp: React.FC = () => {
         prop: { type: "none" },
         visorLabel,
         ringAlert,
-        yaw: lx * 18,
-        pitch: ly * 11 + (lowBattery ? 8 : 0),
-        roll: swayRoll + dragTilt,
+        yaw: ga.yaw,
+        pitch: ga.pitch + (lowBattery ? 8 : 0),
+        roll: swayRoll + dragTilt + ga.roll,
         scaleX: (1 / breathScale) * hoverScale * popScale * bounceX,
         scaleY: breathScale * hoverScale * popScale * bounceY,
         scaleZ: hoverScale * popScale,

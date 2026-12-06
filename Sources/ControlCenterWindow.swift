@@ -308,6 +308,11 @@ struct SidebarVisualEffect: NSViewRepresentable {
 
 struct ControlCenterRootView: View {
     @ObservedObject var model: ControlCenterModel
+    @Environment(\.colorScheme) private var colorScheme
+
+    private var uiAccent: Color {
+        model.eyeColor.uiAccent(for: colorScheme)
+    }
 
     var body: some View {
         HStack(spacing: 0) {
@@ -318,8 +323,8 @@ struct ControlCenterRootView: View {
             detailPane
         }
         .ignoresSafeArea(.container, edges: .top)
-        .environment(\.controlAccent, model.eyeColor.swiftUIColor)
-        .tint(model.eyeColor.swiftUIColor)
+        .environment(\.controlAccent, uiAccent)
+        .tint(uiAccent)
         .frame(minWidth: 740, minHeight: 540)
         .sheet(isPresented: Binding(
             get: { model.utilities.diagnosticsText != nil },
@@ -413,7 +418,7 @@ struct ControlCenterRootView: View {
                                 SidebarRow(
                                     tab: tab,
                                     selected: model.selectedTab == tab,
-                                    accent: model.eyeColor.swiftUIColor,
+                                    accent: uiAccent,
                                     badgeColor: badgeColor(for: tab),
                                     subtitle: badgeSubtitle(for: tab)
                                 ) {
@@ -501,12 +506,12 @@ struct ControlCenterRootView: View {
         HStack(spacing: 8) {
             Image(systemName: model.selectedTab.symbol)
                 .font(.system(size: 11.5, weight: .semibold))
-                .foregroundStyle(model.eyeColor.swiftUIColor)
+                .foregroundStyle(uiAccent)
             Text(model.selectedTab.title)
                 .font(.system(size: 12, weight: .semibold))
                 .foregroundStyle(.secondary)
             Spacer()
-            Text("v\(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.4.9")")
+            Text("v\(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.5.6")")
                 .font(.system(size: 10.5, design: .monospaced))
                 .foregroundStyle(.tertiary)
         }

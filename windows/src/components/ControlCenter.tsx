@@ -77,7 +77,7 @@ const BASIC_ANIMATIONS: { title: string; effect: Effect }[] = [
 const SIG_ANIMATIONS: { title: string; effect: SignatureMotion }[] = [
   { title: "Блин в полёте", effect: "skillet" },
   { title: "Карманная комета", effect: "comet" },
-  { title: "Клюнула носом", effect: "doze" },
+  { title: "Клюнуть носом", effect: "doze" },
   { title: "Воздушный поцелуй", effect: "heart" },
   { title: "В наушниках", effect: "music" },
   { title: "Кофе-брейк", effect: "coffee" },
@@ -704,7 +704,7 @@ export const ControlCenter: React.FC = () => {
             <header className="cc-page-header">
               <div>
                 <h1 className="cc-h1">Внешность</h1>
-                <p className="cc-subtitle">Живой 3D-превью скина, LED-глаза, размер и имя</p>
+                <p className="cc-subtitle">Живое 3D-превью скина, LED-глаза, размер и имя</p>
               </div>
             </header>
 

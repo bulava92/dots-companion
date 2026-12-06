@@ -278,6 +278,15 @@ enum BotEyeColor: String, CaseIterable {
         case .lavender: return Color(red: 0.78, green: 0.66, blue: 1.0)
         }
     }
+    func uiAccent(for scheme: ColorScheme) -> Color {
+        guard scheme == .light else { return swiftUIColor }
+        switch self {
+        case .ice: return Color(red: 0.14, green: 0.44, blue: 0.86)
+        case .amber: return Color(red: 0.78, green: 0.44, blue: 0.04)
+        case .mint: return Color(red: 0.04, green: 0.56, blue: 0.46)
+        case .lavender: return Color(red: 0.48, green: 0.28, blue: 0.82)
+        }
+    }
 }
 
 enum Bot3DProp: Hashable {

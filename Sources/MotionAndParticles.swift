@@ -57,6 +57,7 @@ struct OriginalMotionFace: View {
             let baseMix = 1.0 - fade
             let gx = Double(gaze?.look.x ?? 0)
             let gy = Double(gaze?.look.y ?? 0)
+            let gAngles = botGazeAngles(lookX: gx, lookY: gy)
             let pose = Self.sample(clip.kind, t: t, fade: fade)
             let blendedMood: VisorMood = {
                 if case .neutral(let b, let lx, let ly, let s) = pose.mood {
@@ -71,9 +72,9 @@ struct OriginalMotionFace: View {
                 eyeColor: eyeColor,
                 visorLabel: visorLabel,
                 ringAlert: ringAlert,
-                yaw: pose.yaw + gx * 18.0 * baseMix,
-                pitch: pose.pitch + gy * 11.0 * baseMix,
-                roll: pose.roll,
+                yaw: pose.yaw + gAngles.yaw * baseMix,
+                pitch: pose.pitch + gAngles.pitch * baseMix,
+                roll: pose.roll + gAngles.roll * baseMix,
                 scaleX: pose.scaleX,
                 scaleY: pose.scaleY,
                 dx: pose.dx,
@@ -429,7 +430,10 @@ struct OverlayView: View {
                     if let run=app.signature { SignatureFace(run:run,size:app.size,skin:app.skin,eyeColor:app.effectiveEyeColor,visorLabel:app.activeVisorLabel,ringAlert:app.ringAlertActive,nightDim:app.nightVisorActive,gaze:app.gaze).id(run.id).transition(.identity) }
                     else if let clip=app.originalClip { OriginalMotionFace(clip:clip,size:app.size,skin:app.skin,eyeColor:app.effectiveEyeColor,visorLabel:app.activeVisorLabel,ringAlert:app.ringAlertActive,workingGlow:app.isWorking ? 1 : 0,nightDim:app.nightVisorActive,gaze:app.gaze).id(clip.marker).transition(.identity) }
                     else if let e=app.stillExpression { ExpressionFace(expression:e,size:app.size).transition(.identity) }
-                    else if app.petHearts { BotBodyFace(size:app.size,mood:.happy(1),skin:app.skin,eyeColor:app.effectiveEyeColor,visorLabel:app.activeVisorLabel,ringAlert:app.ringAlertActive,yaw:Double(app.gaze.look.x)*18.0,pitch:Double(app.gaze.look.y)*11.0,workingGlow:app.isWorking ? 1 : 0,nightDim:app.nightVisorActive).transition(.identity) }
+                    else if app.petHearts {
+                        let a = botGazeAngles(lookX: Double(app.gaze.look.x), lookY: Double(app.gaze.look.y))
+                        BotBodyFace(size:app.size,mood:.happy(1),skin:app.skin,eyeColor:app.effectiveEyeColor,visorLabel:app.activeVisorLabel,ringAlert:app.ringAlertActive,yaw:a.yaw,pitch:a.pitch,roll:a.roll,workingGlow:app.isWorking ? 1 : 0,nightDim:app.nightVisorActive).transition(.identity)
+                    }
                     else if app.musicVisible && !app.onCallIndicator && !app.lowBattery {
                         MusicGrooveFace(size:app.size,skin:app.skin,eyeColor:app.effectiveEyeColor,visorLabel:app.activeVisorLabel,ringAlert:app.ringAlertActive,workingGlow:app.isWorking ? 1 : 0,playing:app.musicPlaying,entryLook:app.musicEntryLook,nightDim:app.nightVisorActive).transition(.identity)
                     }
@@ -815,7 +819,7 @@ enum SignatureMotion:String,CaseIterable {
         switch self {
         case .skillet: "Блин в полёте"
         case .comet: "Карманная комета"
-        case .doze: "Клюнула носом"
+        case .doze: "Клюнуть носом"
         case .heart: "Воздушный поцелуй"
         case .music: "В наушниках"
         case .coffee: "Кофе-брейк"
@@ -971,7 +975,8 @@ struct SignatureFace:View {
                                 return (0.18 * beat, -0.18 * beat, 0.25 * f.amount + 0.22 * beat, 0.25 * f.amount - 0.22 * beat)
                             }
                         }()
-                        BotBodyFace(size:size, mood: visorMood, skin: skin, eyeColor: eyeColor, prop: prop3D, visorLabel: visorLabel, ringAlert: ringAlert, yaw: sigYaw + gx * 18.0 * baseMix, pitch: sigPitch + gy * 11.0 * baseMix, roll: -f.angle, scaleX: 1+(1-f.scale)*0.4, scaleY: f.scale, dy: f.rise, nightDim: nightDim, earL: sigEarL, earR: sigEarR, armL: sigArmL, armR: sigArmR)
+                        let sigGaze = botGazeAngles(lookX: gx, lookY: gy)
+                        BotBodyFace(size:size, mood: visorMood, skin: skin, eyeColor: eyeColor, prop: prop3D, visorLabel: visorLabel, ringAlert: ringAlert, yaw: sigYaw + sigGaze.yaw * baseMix, pitch: sigPitch + sigGaze.pitch * baseMix, roll: -f.angle + sigGaze.roll * baseMix, scaleX: 1+(1-f.scale)*0.4, scaleY: f.scale, dy: f.rise, nightDim: nightDim, earL: sigEarL, earR: sigEarR, armL: sigArmL, armR: sigArmR)
                         if prop3D == .none {
                             Canvas { ctx,extent in drawProps(ctx,extent,f,behind:false) }
                                 .frame(width:canvasW,height:canvasH).allowsHitTesting(false)

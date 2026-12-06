@@ -3,6 +3,17 @@ import SwiftUI
 import Combine
 import QuartzCore
 
+func botGazeAngles(lookX lx: Double, lookY ly: Double) -> (yaw: Double, pitch: Double, roll: Double) {
+    let r = hypot(lx, ly)
+    let clampedR = min(1.0, r)
+    let boost = 1.0 + 0.45 * clampedR * clampedR
+    return (
+        yaw: lx * 18.5 * boost,
+        pitch: ly * 11.5 * boost,
+        roll: -lx * 3.5 * clampedR
+    )
+}
+
 struct BotBodyFace: View {
     let size: Double
     let mood: VisorMood
@@ -100,6 +111,7 @@ struct MusicGrooveFace: View {
                 let mood: VisorMood = mix < 0.20
                     ? .neutral(blink: 0, lookX: Double(entryLook.x) * entryRem, lookY: Double(entryLook.y) * entryRem, sly: 0.35)
                     : .music(dt)
+                let entryAngles = botGazeAngles(lookX: Double(entryLook.x), lookY: Double(entryLook.y))
                 BotBodyFace(
                     size: size,
                     mood: mood,
@@ -107,9 +119,9 @@ struct MusicGrooveFace: View {
                     eyeColor: eyeColor,
                     visorLabel: visorLabel,
                     ringAlert: ringAlert,
-                    yaw: Double(entryLook.x) * 18.0 * entryRem + 11.0 * sway * mix,
-                    pitch: Double(entryLook.y) * 11.0 * entryRem - 4.5 * abs(beat) * mix,
-                    roll: -5.0 * sway * mix,
+                    yaw: entryAngles.yaw * entryRem + 11.0 * sway * mix,
+                    pitch: entryAngles.pitch * entryRem - 4.5 * abs(beat) * mix,
+                    roll: entryAngles.roll * entryRem - 5.0 * sway * mix,
                     scaleY: 1 + 0.025 * abs(beat) * mix,
                     workingGlow: workingGlow,
                     nightDim: nightDim
@@ -197,14 +209,16 @@ struct LiveGazeFace: NSViewRepresentable {
             guard let layer = targetLayer else { return }
             let lx = Double(look.x)
             let ly = Double(look.y)
+            let angles = botGazeAngles(lookX: lx, lookY: ly)
             let pose = Bot3DPose(
                 mood: config.sleepy ? .sleepy(0.72) : .neutral(blink: config.blink ? 1.0 : 0.0, lookX: lx, lookY: ly, sly: config.sly),
                 skin: config.skin,
                 eyeColor: config.eyeColor,
                 visorLabel: config.visorLabel,
                 ringAlert: config.ringAlert,
-                yaw: lx * 18.0,
-                pitch: ly * 11.0 + (config.sleepy ? 8.0 : 0.0),
+                yaw: angles.yaw,
+                pitch: angles.pitch + (config.sleepy ? 8.0 : 0.0),
+                roll: angles.roll,
                 workingGlow: config.workingGlow,
                 nightDim: config.nightDim
             )
@@ -260,6 +274,7 @@ struct OriginalNeutralFace: View {
     var body: some View {
         let lx = Double(gaze.look.x)
         let ly = Double(gaze.look.y)
+        let angles = botGazeAngles(lookX: lx, lookY: ly)
         BotBodyFace(
             size: size,
             mood: sleepy ? .sleepy(0.72) : .neutral(blink: blink ? 1.0 : 0.0, lookX: lx, lookY: ly, sly: sly),
@@ -267,8 +282,9 @@ struct OriginalNeutralFace: View {
             eyeColor: eyeColor,
             visorLabel: visorLabel,
             ringAlert: ringAlert,
-            yaw: lx * 18.0,
-            pitch: ly * 11.0 + (sleepy ? 8.0 : 0.0),
+            yaw: angles.yaw,
+            pitch: angles.pitch + (sleepy ? 8.0 : 0.0),
+            roll: angles.roll,
             workingGlow: workingGlow,
             nightDim: nightDim
         )

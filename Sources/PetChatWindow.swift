@@ -312,8 +312,9 @@ struct PetChatWindowView: View {
                                 .font(.system(size: 11.5, weight: active ? .semibold : .medium))
                         }
                         .foregroundStyle(active ? accent : .white.opacity(0.62))
-                        .padding(.horizontal, 11)
+                        .padding(.horizontal, 10)
                         .padding(.vertical, 6)
+                        .frame(maxWidth: .infinity)
                         .background(
                             Capsule()
                                 .fill(active ? accent.opacity(0.18) : Color.clear)
@@ -328,10 +329,9 @@ struct PetChatWindowView: View {
                 }
             }
             .padding(3)
+            .frame(maxWidth: .infinity)
             .background(Capsule().fill(Color.white.opacity(0.05)))
             .overlay(Capsule().strokeBorder(Color.white.opacity(0.07), lineWidth: 1))
-
-            Spacer()
 
             if mode == .chat && !link.messages.isEmpty {
                 Button {
