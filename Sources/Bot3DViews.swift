@@ -2,6 +2,164 @@ import AppKit
 import SwiftUI
 import Combine
 import QuartzCore
+import SceneKit
+import Metal
+
+enum BotHDRMode {
+    static let key = "bot-hdr-glow"
+    static func isEnabled(in defaults: UserDefaults = .standard) -> Bool {
+        defaults.bool(forKey: key)
+    }
+}
+
+@MainActor
+final class HDRMetalBotView: NSView {
+    private let device: MTLDevice
+    private let commandQueue: MTLCommandQueue
+    private let bot = Bot3DScene()
+    private let renderer: SCNRenderer
+    private let metalLayer = CAMetalLayer()
+    private var msaaColorTex: MTLTexture?
+    private var msaaDepthTex: MTLTexture?
+    private var lastTexSize: (Int, Int) = (0, 0)
+    private var lastPose: Bot3DPose?
+    private var lastCustomPet: CustomPetSpec?
+
+    init?(metal: Void) {
+        guard let dev = MTLCreateSystemDefaultDevice(),
+              let q = dev.makeCommandQueue() else { return nil }
+        self.device = dev
+        self.commandQueue = q
+        self.renderer = SCNRenderer(device: dev, options: nil)
+        self.renderer.scene = bot.scene
+        bot.scene.lightingEnvironment.intensity = 1.18
+        for node in bot.scene.rootNode.childNodes {
+            if let light = node.light, light.type == .directional {
+                light.intensity *= 1.55
+            }
+        }
+        super.init(frame: .zero)
+
+        wantsLayer = true
+        layer = metalLayer
+        metalLayer.device = dev
+        metalLayer.isOpaque = false
+        metalLayer.backgroundColor = CGColor.clear
+        metalLayer.pixelFormat = .rgba16Float
+        metalLayer.colorspace = CGColorSpace(name: CGColorSpace.extendedLinearDisplayP3)
+        metalLayer.wantsExtendedDynamicRangeContent = true
+        metalLayer.contentsScale = NSScreen.main?.backingScaleFactor ?? 2.0
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    override func layout() {
+        super.layout()
+        let scale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2.0
+        metalLayer.contentsScale = scale
+        let w = max(1, Int(bounds.width * scale))
+        let h = max(1, Int(bounds.height * scale))
+        metalLayer.drawableSize = CGSize(width: w, height: h)
+        if let pose = lastPose {
+            render(pose: pose, customPet: lastCustomPet)
+        }
+    }
+
+    private func ensureAttachments(width: Int, height: Int) {
+        if lastTexSize.0 == width && lastTexSize.1 == height && msaaColorTex != nil { return }
+        lastTexSize = (width, height)
+        let cDesc = MTLTextureDescriptor.texture2DDescriptor(
+            pixelFormat: .rgba16Float,
+            width: width,
+            height: height,
+            mipmapped: false
+        )
+        cDesc.textureType = .type2DMultisample
+        cDesc.sampleCount = 4
+        cDesc.usage = .renderTarget
+        cDesc.storageMode = .private
+        msaaColorTex = device.makeTexture(descriptor: cDesc)
+
+        let dDesc = MTLTextureDescriptor.texture2DDescriptor(
+            pixelFormat: .depth32Float,
+            width: width,
+            height: height,
+            mipmapped: false
+        )
+        dDesc.textureType = .type2DMultisample
+        dDesc.sampleCount = 4
+        dDesc.usage = .renderTarget
+        dDesc.storageMode = .private
+        msaaDepthTex = device.makeTexture(descriptor: dDesc)
+    }
+
+    func render(pose: Bot3DPose, customPet: CustomPetSpec? = nil) {
+        lastPose = pose
+        lastCustomPet = customPet
+        let scale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2.0
+        if metalLayer.contentsScale != scale { metalLayer.contentsScale = scale }
+        let w = max(1, Int(bounds.width * scale))
+        let h = max(1, Int(bounds.height * scale))
+        if w <= 4 || h <= 4 { return }
+        if Int(metalLayer.drawableSize.width) != w || Int(metalLayer.drawableSize.height) != h {
+            metalLayer.drawableSize = CGSize(width: w, height: h)
+        }
+        ensureAttachments(width: w, height: h)
+        guard let drawable = metalLayer.nextDrawable(),
+              let msaaColor = msaaColorTex,
+              let msaaDepth = msaaDepthTex,
+              let cmd = commandQueue.makeCommandBuffer() else { return }
+
+        let effectiveCustom = customPet ?? CustomPetStore.currentOverride
+        bot.apply(pose, customPet: effectiveCustom)
+
+        if !pose.nightDim {
+            let maxEDR = Double(window?.screen?.maximumExtendedDynamicRangeColorComponentValue ?? NSScreen.main?.maximumExtendedDynamicRangeColorComponentValue ?? 2.0)
+            let boost = min(3.0, max(1.45, maxEDR * 1.15))
+            SCNTransaction.begin()
+            SCNTransaction.disableActions = true
+            bot.visorEyeMaterial.emission.intensity = CGFloat(1.25 * boost)
+            bot.amberMaterial.emission.intensity = CGFloat((1.4 + pose.workingGlow * 2.0) * boost)
+            bot.emissiveAccentMaterial.emission.intensity = CGFloat(1.65 * boost)
+            SCNTransaction.commit()
+        }
+
+        let rp = MTLRenderPassDescriptor()
+        rp.colorAttachments[0].texture = msaaColor
+        rp.colorAttachments[0].resolveTexture = drawable.texture
+        rp.colorAttachments[0].loadAction = .clear
+        rp.colorAttachments[0].clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 0)
+        rp.colorAttachments[0].storeAction = .multisampleResolve
+        rp.depthAttachment.texture = msaaDepth
+        rp.depthAttachment.loadAction = .clear
+        rp.depthAttachment.clearDepth = 1.0
+        rp.depthAttachment.storeAction = .dontCare
+
+        renderer.render(
+            atTime: CACurrentMediaTime(),
+            viewport: CGRect(x: 0, y: 0, width: w, height: h),
+            commandBuffer: cmd,
+            passDescriptor: rp
+        )
+        cmd.present(drawable)
+        cmd.commit()
+    }
+}
+
+private struct HDRBotPoseView: NSViewRepresentable {
+    let pose: Bot3DPose
+    let customPet: CustomPetSpec?
+
+    func makeNSView(context: Context) -> NSView {
+        let v = HDRMetalBotView(metal: ()) ?? NSView()
+        (v as? HDRMetalBotView)?.render(pose: pose, customPet: customPet)
+        return v
+    }
+
+    func updateNSView(_ nsView: NSView, context: Context) {
+        (nsView as? HDRMetalBotView)?.render(pose: pose, customPet: customPet)
+    }
+}
 
 func botGazeAngles(lookX lx: Double, lookY ly: Double) -> (yaw: Double, pitch: Double, roll: Double) {
     let r = hypot(lx, ly)
@@ -36,6 +194,7 @@ struct BotBodyFace: View {
     var armL: Double = 0
     var armR: Double = 0
     var customPet: CustomPetSpec? = nil
+    var hdrEnabled: Bool = false
     var body: some View {
         let pose = Bot3DPose(
             mood: mood,
@@ -61,7 +220,9 @@ struct BotBodyFace: View {
         )
         let px = size <= 66 ? 192 : (size <= 96 ? 256 : (size <= 126 ? 320 : (size <= 165 ? 384 : 480)))
         Group {
-            if let snap = Bot3DSnapshot.render(pose: pose, side: px, customPet: customPet) {
+            if hdrEnabled && !nightDim {
+                HDRBotPoseView(pose: pose, customPet: customPet)
+            } else if let snap = Bot3DSnapshot.render(pose: pose, side: px, customPet: customPet) {
                 Image(decorative: snap, scale: 1).resizable().interpolation(.high)
             } else {
                 Face(wink: false, blink: false, size: size)
@@ -82,6 +243,7 @@ struct MusicGrooveFace: View {
     let playing: Bool
     var entryLook: CGPoint = .zero
     var nightDim: Bool = false
+    var hdrEnabled: Bool = false
     @State private var startedAt: TimeInterval = Date().timeIntervalSinceReferenceDate
     @State private var stoppedAt: TimeInterval? = nil
     @State private var stopStartMix: Double = 1.0
@@ -98,7 +260,7 @@ struct MusicGrooveFace: View {
 
     var body: some View {
         if reduceMotion {
-            BotBodyFace(size: size, mood: .music(0.5), skin: skin, eyeColor: eyeColor, visorLabel: visorLabel, ringAlert: ringAlert, workingGlow: workingGlow, nightDim: nightDim)
+            BotBodyFace(size: size, mood: .music(0.5), skin: skin, eyeColor: eyeColor, visorLabel: visorLabel, ringAlert: ringAlert, workingGlow: workingGlow, nightDim: nightDim, hdrEnabled: hdrEnabled)
         } else {
             TimelineView(.animation(minimumInterval: 1.0 / 24.0)) { tick in
                 let now = tick.date.timeIntervalSinceReferenceDate
@@ -124,7 +286,8 @@ struct MusicGrooveFace: View {
                     roll: entryAngles.roll * entryRem - 5.0 * sway * mix,
                     scaleY: 1 + 0.025 * abs(beat) * mix,
                     workingGlow: workingGlow,
-                    nightDim: nightDim
+                    nightDim: nightDim,
+                    hdrEnabled: hdrEnabled
                 )
             }
             .onChange(of: playing) { _, isPlaying in
@@ -153,10 +316,13 @@ struct LiveGazeFace: NSViewRepresentable {
     let gaze: GazeState
     let workingGlow: Double
     var nightDim: Bool = false
+    var hdrEnabled: Bool = false
 
     @MainActor final class Coordinator {
         var config: LiveGazeFace
+        weak var targetView: NSView?
         weak var targetLayer: CALayer?
+        var hdrView: HDRMetalBotView?
         private var cancellable: AnyCancellable?
         private var customPetCancellable: AnyCancellable?
         private var lastCustomSig: String = CustomPetStore.currentOverride?.signature ?? ""
@@ -172,7 +338,8 @@ struct LiveGazeFace: NSViewRepresentable {
                 }
         }
 
-        func bind(layer: CALayer, gaze: GazeState) {
+        func bind(view: NSView, layer: CALayer, gaze: GazeState) {
+            self.targetView = view
             self.targetLayer = layer
             cancellable = gaze.$look.sink { [weak self, weak gaze] look in
                 self?.draw(head: look, eye: gaze?.eyeLook ?? look)
@@ -195,11 +362,12 @@ struct LiveGazeFace: NSViewRepresentable {
                 config.blink != newConfig.blink ||
                 config.sly != newConfig.sly ||
                 config.workingGlow != newConfig.workingGlow ||
-                config.nightDim != newConfig.nightDim
+                config.nightDim != newConfig.nightDim ||
+                config.hdrEnabled != newConfig.hdrEnabled
             lastCustomSig = currentCustomSig
             config = newConfig
-            if gazeChanged, let layer = targetLayer {
-                bind(layer: layer, gaze: newConfig.gaze)
+            if gazeChanged, let view = targetView, let layer = targetLayer {
+                bind(view: view, layer: layer, gaze: newConfig.gaze)
             } else if visualChanged {
                 draw(head: config.gaze.look, eye: config.gaze.eyeLook)
             }
@@ -224,6 +392,26 @@ struct LiveGazeFace: NSViewRepresentable {
                 workingGlow: config.workingGlow,
                 nightDim: config.nightDim
             )
+            if config.hdrEnabled && !config.nightDim, let host = targetView {
+                if hdrView == nil, let hv = HDRMetalBotView(metal: ()) {
+                    hv.autoresizingMask = [.width, .height]
+                    hv.frame = host.bounds
+                    host.addSubview(hv)
+                    hdrView = hv
+                }
+                if let hv = hdrView {
+                    hv.isHidden = false
+                    hv.frame = host.bounds
+                    CATransaction.begin()
+                    CATransaction.setDisableActions(true)
+                    layer.contents = nil
+                    CATransaction.commit()
+                    hv.render(pose: pose)
+                    return
+                }
+            } else if let hv = hdrView {
+                hv.isHidden = true
+            }
             let px = config.size <= 66 ? 192 : (config.size <= 96 ? 256 : (config.size <= 126 ? 320 : 384))
             guard let snap = Bot3DSnapshot.render(pose: pose, side: px) else { return }
             CATransaction.begin()
@@ -243,7 +431,7 @@ struct LiveGazeFace: NSViewRepresentable {
             layer.contentsGravity = .resizeAspect
             layer.magnificationFilter = .trilinear
             layer.minificationFilter = .trilinear
-            context.coordinator.bind(layer: layer, gaze: gaze)
+            context.coordinator.bind(view: view, layer: layer, gaze: gaze)
         }
         return view
     }
@@ -253,7 +441,7 @@ struct LiveGazeFace: NSViewRepresentable {
             layer.contentsGravity = .resizeAspect
             layer.magnificationFilter = .trilinear
             layer.minificationFilter = .trilinear
-            context.coordinator.bind(layer: layer, gaze: gaze)
+            context.coordinator.bind(view: nsView, layer: layer, gaze: gaze)
         } else {
             context.coordinator.update(self)
         }
@@ -307,7 +495,11 @@ enum Expression: String, CaseIterable {
 struct ExpressionFace: View {
     let expression: Expression
     let size: Double
+    var skin: BotSkin = .obsidian
+    var eyeColor: BotEyeColor = .ice
+    var nightDim: Bool = false
+    var hdrEnabled: Bool = false
     var body: some View {
-        BotBodyFace(size: size, mood: expression.mood)
+        BotBodyFace(size: size, mood: expression.mood, skin: skin, eyeColor: eyeColor, nightDim: nightDim, hdrEnabled: hdrEnabled)
     }
 }

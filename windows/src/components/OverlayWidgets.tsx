@@ -25,6 +25,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   companionName: "Dots",
   skin: "obsidian",
   eyeColor: "ice",
+  hdrGlow: false,
   size: 96,
   visible: true,
   chime: "tink",

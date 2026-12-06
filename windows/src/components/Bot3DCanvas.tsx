@@ -111,7 +111,8 @@ function drawVisorCanvas(
   eyeColor: BotEyeColor,
   label: string | null,
   nightDim: boolean,
-  customVisor?: { eyeColor: string; eyeGlow: string; eyeStyle?: CustomEyeStyle; blush: boolean } | null
+  customVisor?: { eyeColor: string; eyeGlow: string; eyeStyle?: CustomEyeStyle; blush: boolean } | null,
+  hdrGlow = false
 ) {
   const w = 256;
   const h = 192;
@@ -140,7 +141,7 @@ function drawVisorCanvas(
     const midY = ry + rh / 2;
     ctx.save();
     ctx.shadowColor = glow;
-    ctx.shadowBlur = nightDim ? 8 : 16;
+    ctx.shadowBlur = nightDim ? 8 : (hdrGlow ? 28 : 16);
     ctx.fillStyle = color;
     if (ah > 14 && eyeStyle === "dots") {
       const d = Math.min(pw * 1.12, rh * 0.94);
@@ -859,6 +860,7 @@ export const Bot3DCanvas: React.FC<Bot3DCanvasProps> = ({ size, poseRef, customP
     };
 
     let lastVisorKey = "";
+    let lastHdrActive = false;
     let rafId = 0;
     let lastRenderAt = 0;
     let prevYaw = 0;
@@ -1034,7 +1036,7 @@ export const Bot3DCanvas: React.FC<Bot3DCanvasProps> = ({ size, poseRef, customP
       const customVisorSig = effectiveCustom
         ? `${effectiveCustom.visor.eyeColor}|${effectiveCustom.visor.eyeGlow}|${effectiveCustom.visor.eyeStyle ?? "led"}|${effectiveCustom.visor.blush ? 1 : 0}`
         : "";
-      const visorKey = `${moodKey}|${pose.eyeColor}|${pose.visorLabel ?? ""}|${pose.nightDim ? 1 : 0}|${customVisorSig}`;
+      const visorKey = `${moodKey}|${pose.eyeColor}|${pose.visorLabel ?? ""}|${pose.nightDim ? 1 : 0}|${pose.hdrGlow ? 1 : 0}|${customVisorSig}`;
       if (visorKey !== lastVisorKey) {
         const quantizedMood: VisorMood =
           pose.mood.type === "neutral"
@@ -1052,20 +1054,42 @@ export const Bot3DCanvas: React.FC<Bot3DCanvasProps> = ({ size, poseRef, customP
           pose.eyeColor,
           pose.visorLabel,
           pose.nightDim,
-          effectiveCustom?.visor ?? null
+          effectiveCustom?.visor ?? null,
+          !!pose.hdrGlow && !pose.nightDim
         );
         visorTex.needsUpdate = true;
         lastVisorKey = visorKey;
       }
 
+      const hdrActive = !!pose.hdrGlow && !pose.nightDim;
+      if (hdrActive !== lastHdrActive) {
+        lastHdrActive = hdrActive;
+        const glCtx = renderer.getContext() as WebGL2RenderingContext & { drawingBufferColorSpace?: string };
+        try {
+          if ("drawingBufferColorSpace" in glCtx) {
+            glCtx.drawingBufferColorSpace = hdrActive ? "display-p3" : "srgb";
+          }
+        } catch {
+          // ignore unsupported color space
+        }
+        renderer.toneMappingExposure = hdrActive ? 1.12 : 1.0;
+        keyLight.intensity = hdrActive ? 1.35 * 1.45 : 1.35;
+        rimRight.intensity = hdrActive ? 1.85 * 1.45 : 1.85;
+        rimLeft.intensity = hdrActive ? 1.15 * 1.45 : 1.15;
+        visorEyeMat.color.setScalar(hdrActive ? 1.45 : 1.0);
+        emissiveAccentMat.emissiveIntensity = hdrActive ? 2.85 : 1.65;
+        renderer.domElement.style.filter = hdrActive ? "contrast(1.03) saturate(1.12)" : "";
+      }
+
+      const hdrMul = hdrActive ? 1.75 : 1.0;
       if (pose.ringAlert) {
         amberMat.color.setRGB(1.0, 0.24, 0.2);
         amberMat.emissive.setRGB(1.0, 0.18, 0.15);
-        amberMat.emissiveIntensity = pose.nightDim ? 1.4 : 2.6;
+        amberMat.emissiveIntensity = (pose.nightDim ? 1.4 : 2.6) * hdrMul;
       } else {
         amberMat.color.setRGB(1.0, 0.74, 0.22);
         amberMat.emissive.setRGB(1.0, 0.64, 0.14);
-        amberMat.emissiveIntensity = (1.4 + pose.workingGlow * 2.4) * (pose.nightDim ? 0.45 : 1.0);
+        amberMat.emissiveIntensity = (1.4 + pose.workingGlow * 2.4) * (pose.nightDim ? 0.45 : 1.0) * hdrMul;
       }
 
       // 3D props

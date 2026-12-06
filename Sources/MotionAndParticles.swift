@@ -48,6 +48,7 @@ struct OriginalMotionFace: View {
     var workingGlow: Double = 0
     var nightDim: Bool = false
     var gaze: GazeState? = nil
+    var hdrEnabled: Bool = false
     var body: some View {
         TimelineView(.animation(minimumInterval: 1.0 / 60.0)) { _ in
             let elapsed = max(0, ProcessInfo.processInfo.systemUptime - clip.start)
@@ -84,7 +85,8 @@ struct OriginalMotionFace: View {
                 earL: pose.earL,
                 earR: pose.earR,
                 armL: pose.armL,
-                armR: pose.armR
+                armR: pose.armR,
+                hdrEnabled: hdrEnabled
             )
         }
         .frame(width: size, height: size)
@@ -428,18 +430,18 @@ struct OverlayView: View {
         VStack(alignment: .trailing, spacing: 8) {
             ZStack(alignment:.bottomTrailing) {
                 Group {
-                    if let run=app.signature { SignatureFace(run:run,size:app.size,skin:app.skin,eyeColor:app.effectiveEyeColor,visorLabel:app.activeVisorLabel,ringAlert:app.ringAlertActive,nightDim:app.nightVisorActive,gaze:app.gaze).id(run.id).transition(.identity) }
-                    else if let clip=app.originalClip { OriginalMotionFace(clip:clip,size:app.size,skin:app.skin,eyeColor:app.effectiveEyeColor,visorLabel:app.activeVisorLabel,ringAlert:app.ringAlertActive,workingGlow:app.isWorking ? 1 : 0,nightDim:app.nightVisorActive,gaze:app.gaze).id(clip.marker).transition(.identity) }
-                    else if let e=app.stillExpression { ExpressionFace(expression:e,size:app.size).transition(.identity) }
+                    if let run=app.signature { SignatureFace(run:run,size:app.size,skin:app.skin,eyeColor:app.effectiveEyeColor,visorLabel:app.activeVisorLabel,ringAlert:app.ringAlertActive,nightDim:app.nightVisorActive,gaze:app.gaze,hdrEnabled:app.hdrGlow).id(run.id).transition(.identity) }
+                    else if let clip=app.originalClip { OriginalMotionFace(clip:clip,size:app.size,skin:app.skin,eyeColor:app.effectiveEyeColor,visorLabel:app.activeVisorLabel,ringAlert:app.ringAlertActive,workingGlow:app.isWorking ? 1 : 0,nightDim:app.nightVisorActive,gaze:app.gaze,hdrEnabled:app.hdrGlow).id(clip.marker).transition(.identity) }
+                    else if let e=app.stillExpression { ExpressionFace(expression:e,size:app.size,skin:app.skin,eyeColor:app.effectiveEyeColor,nightDim:app.nightVisorActive,hdrEnabled:app.hdrGlow).transition(.identity) }
                     else if app.petHearts {
                         let a = botGazeAngles(lookX: Double(app.gaze.look.x), lookY: Double(app.gaze.look.y))
-                        BotBodyFace(size:app.size,mood:.happy(1),skin:app.skin,eyeColor:app.effectiveEyeColor,visorLabel:app.activeVisorLabel,ringAlert:app.ringAlertActive,yaw:a.yaw,pitch:a.pitch,roll:a.roll,workingGlow:app.isWorking ? 1 : 0,nightDim:app.nightVisorActive).transition(.identity)
+                        BotBodyFace(size:app.size,mood:.happy(1),skin:app.skin,eyeColor:app.effectiveEyeColor,visorLabel:app.activeVisorLabel,ringAlert:app.ringAlertActive,yaw:a.yaw,pitch:a.pitch,roll:a.roll,workingGlow:app.isWorking ? 1 : 0,nightDim:app.nightVisorActive,hdrEnabled:app.hdrGlow).transition(.identity)
                     }
                     else if app.musicVisible && !app.onCallIndicator && !app.lowBattery {
-                        MusicGrooveFace(size:app.size,skin:app.skin,eyeColor:app.effectiveEyeColor,visorLabel:app.activeVisorLabel,ringAlert:app.ringAlertActive,workingGlow:app.isWorking ? 1 : 0,playing:app.musicPlaying,entryLook:app.musicEntryLook,nightDim:app.nightVisorActive).transition(.identity)
+                        MusicGrooveFace(size:app.size,skin:app.skin,eyeColor:app.effectiveEyeColor,visorLabel:app.activeVisorLabel,ringAlert:app.ringAlertActive,workingGlow:app.isWorking ? 1 : 0,playing:app.musicPlaying,entryLook:app.musicEntryLook,nightDim:app.nightVisorActive,hdrEnabled:app.hdrGlow).transition(.identity)
                     }
                     else {
-                        LiveGazeFace(size:app.size,skin:app.skin,eyeColor:app.effectiveEyeColor,visorLabel:app.activeVisorLabel,ringAlert:app.ringAlertActive,sleepy:app.lowBattery,blink:app.blink,sly:(hovered || app.dropTargeted) ? 0.92 : 0.35,gaze:app.gaze,workingGlow:app.isWorking ? 1 : 0,nightDim:app.nightVisorActive)
+                        LiveGazeFace(size:app.size,skin:app.skin,eyeColor:app.effectiveEyeColor,visorLabel:app.activeVisorLabel,ringAlert:app.ringAlertActive,sleepy:app.lowBattery,blink:app.blink,sly:(hovered || app.dropTargeted) ? 0.92 : 0.35,gaze:app.gaze,workingGlow:app.isWorking ? 1 : 0,nightDim:app.nightVisorActive,hdrEnabled:app.hdrGlow)
                             .frame(width:app.size,height:app.size)
                             .accessibilityLabel(CompanionBranding.name())
                             .transition(.identity)
@@ -985,6 +987,7 @@ struct SignatureFace:View {
     var ringAlert:Bool = false
     var nightDim:Bool = false
     var gaze:GazeState? = nil
+    var hdrEnabled:Bool = false
     var elapsedOverride:Double?=nil
     @Environment(\.accessibilityReduceMotion) var reduced
     var body:some View {
@@ -1059,7 +1062,7 @@ struct SignatureFace:View {
                             }
                         }()
                         let sigGaze = botGazeAngles(lookX: gx, lookY: gy)
-                        BotBodyFace(size:size, mood: visorMood, skin: skin, eyeColor: eyeColor, prop: prop3D, visorLabel: visorLabel, ringAlert: ringAlert, yaw: sigYaw + sigGaze.yaw * baseMix, pitch: sigPitch + sigGaze.pitch * baseMix, roll: -f.angle + sigGaze.roll * baseMix, scaleX: 1+(1-f.scale)*0.4, scaleY: f.scale, dy: f.rise, nightDim: nightDim, earL: sigEarL, earR: sigEarR, armL: sigArmL, armR: sigArmR)
+                        BotBodyFace(size:size, mood: visorMood, skin: skin, eyeColor: eyeColor, prop: prop3D, visorLabel: visorLabel, ringAlert: ringAlert, yaw: sigYaw + sigGaze.yaw * baseMix, pitch: sigPitch + sigGaze.pitch * baseMix, roll: -f.angle + sigGaze.roll * baseMix, scaleX: 1+(1-f.scale)*0.4, scaleY: f.scale, dy: f.rise, nightDim: nightDim, earL: sigEarL, earR: sigEarR, armL: sigArmL, armR: sigArmR, hdrEnabled: hdrEnabled)
                         if prop3D == .none {
                             Canvas { ctx,extent in drawProps(ctx,extent,f,behind:false) }
                                 .frame(width:canvasW,height:canvasH).allowsHitTesting(false)

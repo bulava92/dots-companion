@@ -242,6 +242,7 @@ export const ControlCenter: React.FC = () => {
           ...miniPoseRef.current,
           skin: settings.skin,
           eyeColor: settings.eyeColor,
+          hdrGlow: !!settings.hdrGlow,
         };
 
         const clip = previewClipRef.current;
@@ -262,6 +263,7 @@ export const ControlCenter: React.FC = () => {
               scaleZ: (p.scaleX + p.scaleY) * 0.5,
               workingGlow: 0,
               nightDim: false,
+              hdrGlow: !!settings.hdrGlow,
             };
             raf = requestAnimationFrame(tick);
             return;
@@ -293,6 +295,7 @@ export const ControlCenter: React.FC = () => {
           dy: Math.sin(t * 1.6) * 0.014,
           workingGlow: 0,
           nightDim: false,
+          hdrGlow: !!settings.hdrGlow,
           earL: 0,
           earR: 0,
           armL: 0,
@@ -755,6 +758,14 @@ export const ControlCenter: React.FC = () => {
                     <span className="cc-size-pt">{opt.size} pt</span>
                   </button>
                 ))}
+              </div>
+              <div className="cc-switch-stack">
+                <SwitchRow
+                  title="HDR-режим"
+                  subtitle="Усиленное свечение глаз, акцентов и бликов металла (и Display P3, если экран поддерживает); ночью приглушается"
+                  checked={!!settings.hdrGlow}
+                  onChange={(v) => void patchSettings({ hdrGlow: v })}
+                />
               </div>
             </section>
 

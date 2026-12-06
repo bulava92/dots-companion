@@ -54,7 +54,8 @@ struct AppearanceTabView: View {
                         eyeColor: model.eyeColor,
                         yaw: 16,
                         pitch: -5,
-                        customPet: activeCustom
+                        customPet: activeCustom,
+                        hdrEnabled: model.hdrGlow
                     )
                     .frame(width: 108, height: 108)
                 }
@@ -180,6 +181,23 @@ struct AppearanceTabView: View {
                             .buttonStyle(.plain)
                             .focusEffectDisabled()
                         }
+                    }
+
+                    Divider().opacity(0.25)
+
+                    HStack(alignment: .center, spacing: 12) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("HDR-режим (EDR)")
+                                .font(.system(size: 12.5, weight: .medium))
+                            Text("На XDR-экранах глаза, акценты и блики металла светятся ярче белого; ночью приглушается")
+                                .font(.system(size: 11))
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Toggle("", isOn: Binding(get: { model.hdrGlow }, set: { model.setHDRGlow($0) }))
+                            .labelsHidden()
+                            .toggleStyle(.switch)
+                            .tint(uiAccent)
                     }
                 }
             }

@@ -45,6 +45,8 @@ pub struct AppSettings {
     pub companion_name: String,
     pub skin: String,
     pub eye_color: String,
+    #[serde(default)]
+    pub hdr_glow: bool,
     pub size: f64,
     pub visible: bool,
     pub chime: String,
@@ -91,6 +93,7 @@ impl Default for AppSettings {
             companion_name: "Dots".to_string(),
             skin: "obsidian".to_string(),
             eye_color: "ice".to_string(),
+            hdr_glow: false,
             size: 96.0,
             visible: true,
             chime: "tink".to_string(),

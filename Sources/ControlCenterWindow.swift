@@ -60,6 +60,7 @@ final class ControlCenterModel: ObservableObject {
     @Published var magSafeModuleEnabled: Bool = true
     @Published var skin: BotSkin = .obsidian
     @Published var eyeColor: BotEyeColor = .ice
+    @Published var hdrGlow: Bool = false
     @Published var sizeIndex: Int = 2
     @Published var cardChime: CardChime = .tink
     @Published var edgeDock: Bool = false
@@ -150,6 +151,7 @@ final class ControlCenterModel: ObservableObject {
         }
         skin = BotSkin.selected(in: d)
         eyeColor = BotEyeColor.selected(in: d)
+        hdrGlow = BotHDRMode.isEnabled(in: d)
         sizeIndex = CompanionDelegate.sizes.firstIndex(of: companion.size) ?? 2
         cardChime = CardChime.selected(in: d)
         edgeDock = d.bool(forKey: "tuck-at-screen-edge")
@@ -221,6 +223,7 @@ final class ControlCenterModel: ObservableObject {
     }
     func pickSkin(_ next: BotSkin) { CustomPetStore.shared.select(id: nil); delegate.applySkin(next); syncFromDelegate(); petLink.refreshProfileOnServer() }
     func pickEyeColor(_ next: BotEyeColor) { delegate.applyEyeColor(next); syncFromDelegate(); petLink.refreshProfileOnServer() }
+    func setHDRGlow(_ enabled: Bool) { guard enabled != hdrGlow else { return }; delegate.applyHDRGlow(enabled); syncFromDelegate() }
     func pickSize(index: Int) { delegate.applySizeIndex(index); syncFromDelegate() }
     func pickCardChime(_ next: CardChime) { delegate.applyCardChime(next); syncFromDelegate() }
     func setEdgeDock(_ enabled: Bool) { guard enabled != edgeDock else { return }; delegate.toggleEdgeDock(); syncFromDelegate() }
@@ -382,7 +385,8 @@ struct ControlCenterRootView: View {
                     skin: model.skin,
                     eyeColor: model.eyeColor,
                     yaw: 12,
-                    pitch: -4
+                    pitch: -4,
+                    hdrEnabled: model.hdrGlow
                 )
                 .frame(width: 38, height: 38)
                 .background(
@@ -1288,6 +1292,11 @@ extension CompanionDelegate {
     func applyEyeColor(_ color: BotEyeColor) {
         UserDefaults.standard.set(color.rawValue, forKey: BotEyeColor.key)
         figure.eyeColor = color
+    }
+
+    func applyHDRGlow(_ enabled: Bool) {
+        UserDefaults.standard.set(enabled, forKey: BotHDRMode.key)
+        figure.hdrGlow = enabled
     }
 
     func applySizeIndex(_ index: Int) {

@@ -75,6 +75,7 @@ export interface AppSettings {
   companionName: string;
   skin: BotSkin;
   eyeColor: BotEyeColor;
+  hdrGlow?: boolean;
   size: number;
   visible: boolean;
   chime: CardChime;
@@ -280,6 +281,7 @@ export interface Bot3DPose {
   dy: number;
   workingGlow: number;
   nightDim: boolean;
+  hdrGlow?: boolean;
   earL: number;
   earR: number;
   armL: number;

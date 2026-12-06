@@ -1134,7 +1134,7 @@ export const OverlayApp: React.FC = () => {
             ringAlert,
             scaleZ: (p.scaleX + p.scaleY) * 0.5,
             workingGlow: isWorkingRef.current ? 1 : 0,
-            nightDim: nightVisor,
+            nightDim: nightVisor, hdrGlow: !!cfg.hdrGlow,
           };
           raf = requestAnimationFrame(tick);
           return;
@@ -1175,7 +1175,7 @@ export const OverlayApp: React.FC = () => {
             ringAlert,
             scaleZ: (p.scaleX + p.scaleY) * 0.5,
             workingGlow: isWorkingRef.current ? 1 : 0,
-            nightDim: nightVisor,
+            nightDim: nightVisor, hdrGlow: !!cfg.hdrGlow,
           };
           raf = requestAnimationFrame(tick);
           return;
@@ -1229,7 +1229,7 @@ export const OverlayApp: React.FC = () => {
         dx: 0,
         dy: floatDy + sp.hoverDy,
         workingGlow: isWorkingRef.current ? 1 : 0,
-        nightDim: nightVisor,
+        nightDim: nightVisor, hdrGlow: !!cfg.hdrGlow,
         earL: 0,
         earR: 0,
         armL: 0,
