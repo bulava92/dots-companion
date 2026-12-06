@@ -501,7 +501,8 @@ fn track_cursor(
             let dy = ly - st.mascot_local.y;
             let dist = dx.hypot(dy);
             let gaze_radius = 170.0 + mascot_size * 2.5;
-            let active = gaze_on && (gaze_everywhere || dist <= gaze_radius);
+            let pointer_active = last_moved_at.elapsed() < Duration::from_millis(2600);
+            let active = gaze_on && (gaze_everywhere || dist <= gaze_radius) && pointer_active;
             let state_changed = active != *was_near_gaze
                 || inside_face != *was_inside_face
                 || (gaze_on && gaze_everywhere != *was_everywhere);

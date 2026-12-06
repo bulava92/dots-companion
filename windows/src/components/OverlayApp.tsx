@@ -989,30 +989,71 @@ export const OverlayApp: React.FC = () => {
   useEffect(() => {
     let raf = 0;
     let lastFrameMs = 0;
+    let idleEye = { x: 0, y: 0 };
+    let idleGlancing = false;
+    let idleNextSec = 0;
+    let eyeCur = { x: 0, y: 0 };
+    const idleSpots = [
+      { x: -0.62, y: 0.05 }, { x: 0.62, y: 0.05 },
+      { x: -0.46, y: -0.40 }, { x: 0.46, y: -0.40 },
+      { x: -0.42, y: 0.34 }, { x: 0.42, y: 0.34 },
+      { x: 0.10, y: -0.46 },
+    ];
     const tick = (nowMs: number) => {
       const dt = lastFrameMs > 0 ? Math.min(0.1, Math.max(0.002, (nowMs - lastFrameMs) / 1000)) : 1 / 60;
       lastFrameMs = nowMs;
+      const tSec = nowMs / 1000;
       const cfg = settingsRef.current;
       const effectiveEye: BotEyeColor = nightVisor ? "amber" : cfg.eyeColor;
       const visorLabel =
         timerAlertLabel ?? (lowBattery ? "LOW" : null);
       const ringAlert = Boolean(timerAlertLabel || lowBattery || micMutedRef.current);
 
-      // Frame-rate independent smooth gaze interpolation
-      const gazeAlpha = 1 - Math.exp(-dt * 14);
-      const nextGx =
-        gazeCurrentRef.current.x +
-        (gazeTargetRef.current.x - gazeCurrentRef.current.x) * gazeAlpha;
-      const nextGy =
-        gazeCurrentRef.current.y +
-        (gazeTargetRef.current.y - gazeCurrentRef.current.y) * gazeAlpha;
-      gazeCurrentRef.current.x =
-        Math.abs(gazeTargetRef.current.x - nextGx) < 0.003 ? gazeTargetRef.current.x : nextGx;
-      gazeCurrentRef.current.y =
-        Math.abs(gazeTargetRef.current.y - nextGy) < 0.003 ? gazeTargetRef.current.y : nextGy;
+      const pointerDriving = Math.hypot(gazeTargetRef.current.x, gazeTargetRef.current.y) > 0.004;
+      let headTx = gazeTargetRef.current.x;
+      let headTy = gazeTargetRef.current.y;
+      let eyeTx = Math.max(-1, Math.min(1, headTx * 1.12));
+      let eyeTy = Math.max(-1, Math.min(1, headTy * 1.12));
+
+      if (pointerDriving) {
+        idleEye = { x: 0, y: 0 };
+        idleGlancing = false;
+        idleNextSec = tSec + 3.2 + Math.random() * 3.0;
+      } else {
+        const isAnim = Boolean(originalClipRef.current || signatureClipRef.current || petHearts || lowBattery);
+        if (!isAnim) {
+          if (idleNextSec === 0) {
+            idleNextSec = tSec + 2.0 + Math.random() * 2.5;
+          } else if (tSec >= idleNextSec) {
+            if (idleGlancing && Math.random() < 0.72) {
+              idleEye = { x: 0, y: 0 };
+              idleGlancing = false;
+              idleNextSec = tSec + 3.2 + Math.random() * 3.8;
+            } else {
+              idleEye = idleSpots[Math.floor(Math.random() * idleSpots.length)] ?? { x: 0, y: 0 };
+              idleGlancing = true;
+              idleNextSec = tSec + 1.2 + Math.random() * 1.3;
+            }
+          }
+        } else {
+          idleEye = { x: 0, y: 0 };
+          idleGlancing = false;
+        }
+        eyeTx = idleEye.x;
+        eyeTy = idleEye.y;
+        headTx = eyeTx * 0.24;
+        headTy = eyeTy * 0.24;
+      }
+
+      // Frame-rate independent smooth gaze interpolation (head 11.5, eyes 24)
+      const headAlpha = 1 - Math.exp(-dt * 11.5);
+      const eyeAlpha = 1 - Math.exp(-dt * 24.0);
+      gazeCurrentRef.current.x += (headTx - gazeCurrentRef.current.x) * headAlpha;
+      gazeCurrentRef.current.y += (headTy - gazeCurrentRef.current.y) * headAlpha;
+      eyeCur.x += (eyeTx - eyeCur.x) * eyeAlpha;
+      eyeCur.y += (eyeTy - eyeCur.y) * eyeAlpha;
 
       // Ambient breath/float/sway
-      const tSec = nowMs / 1000;
       const floatDy = Math.sin((tSec / 2.35) * Math.PI) * 0.014;
       const swayRoll = Math.sin((tSec / 3.15) * Math.PI) * 1.1;
       const breathScale = 1 + Math.sin((tSec / 1.8) * Math.PI) * 0.01;
@@ -1115,8 +1156,8 @@ export const OverlayApp: React.FC = () => {
 
       const lx = gazeCurrentRef.current.x;
       const ly = gazeCurrentRef.current.y;
-      const eyeLeadX = Math.max(-1, Math.min(1, lx * 1.12 + Math.sin(tSec * 0.47) * (Math.hypot(lx, ly) < 0.06 ? 0.24 : 0)));
-      const eyeLeadY = Math.max(-1, Math.min(1, ly * 1.12 + Math.cos(tSec * 0.31) * (Math.hypot(lx, ly) < 0.06 ? 0.14 : 0)));
+      const eyeLeadX = eyeCur.x;
+      const eyeLeadY = eyeCur.y;
       const ga = gazeAngles(lx, ly);
       const hoverScale = drop.dropTargeted ? 1.09 : (!dragging && hoveringFace ? 1.02 : 1.0);
       const popScale = burst ? 1.03 : 1.0;
