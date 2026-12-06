@@ -1,4 +1,5 @@
 import React from "react";
+import { useUiLanguage } from "../lib/i18n";
 import {
   Bot3DCanvas,
   ConfettiOverlay,
@@ -154,12 +155,15 @@ export function computeOverlayLayout(mascotPos: MascotLocalPos, size: number): O
   };
 }
 
-export const WorkingBadge: React.FC<{ status: string | null }> = ({ status }) => (
-  <div className="working-badge">
-    <span className="working-dot" />
-    <span className="working-label">{status ?? "В работе"}</span>
-  </div>
-);
+export const WorkingBadge: React.FC<{ status: string | null }> = ({ status }) => {
+  const { t } = useUiLanguage();
+  return (
+    <div className="working-badge">
+      <span className="working-dot" />
+      <span className="working-label">{status ?? t("В работе")}</span>
+    </div>
+  );
+};
 
 export const CLICK_REACTION_POOL: Effect[] = [
   "wink", "wave", "hop", "bow", "eye_smile", "pirouette", "tilt", "nod",
@@ -457,10 +461,11 @@ export const OverlayHudStack: React.FC<OverlayHudStackProps> = ({
 };
 
 export const PreviewControlCenterButton: React.FC<{ onOpen: () => void }> = ({ onOpen }) => {
+  const { t } = useUiLanguage();
   if ("__TAURI_INTERNALS__" in window) return null;
   return (
     <button type="button" className="preview-cc-btn" onClick={onOpen}>
-      Панель управления
+      {t("Панель управления")}
     </button>
   );
 };

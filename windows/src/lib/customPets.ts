@@ -1,3 +1,5 @@
+import { isEnglishUi, t } from "./i18n";
+
 export type CustomBodyShape = "classic" | "round" | "tall" | "chibi";
 export type CustomEarStyle = "classic" | "cat" | "bunny" | "fox" | "bear" | "antenna" | "headphones" | "horns" | "none";
 export type CustomAccessoryStyle = "none" | "halo" | "crown" | "bow" | "glasses" | "sprout";
@@ -120,6 +122,36 @@ export const AI_PET_PROMPT = `Сгенерируй скин питомца дл�
 }
 Опиши образ питомца ниже:`;
 
+const AI_PET_PROMPT_EN = `Generate a pet skin for Dots Companion strictly as a JSON object (no extra text, only the JSON object) following this schema:
+{
+  "id": "latin-slug-id",
+  "name": "Nice pet name",
+  "accessory": "none | halo | crown | bow | glasses | sprout",
+  "body": {
+    "shape": "classic | round | tall | chibi",
+    "color": "#RRGGBB",
+    "trimColor": "#RRGGBB",
+    "metalness": 0.0..1.0,
+    "roughness": 0.1..0.9,
+    "opacity": 0.45..1.0
+  },
+  "ears": {
+    "style": "classic | cat | bunny | fox | bear | antenna | headphones | horns | none",
+    "scale": 0.7..1.5
+  },
+  "visor": {
+    "eyeColor": "#RRGGBB",
+    "eyeGlow": "#RRGGBB",
+    "eyeStyle": "led | cat | dots | star",
+    "blush": true | false
+  }
+}
+Describe the pet look below:`;
+
+export function getAiPetPrompt(): string {
+  return isEnglishUi() ? AI_PET_PROMPT_EN : AI_PET_PROMPT;
+}
+
 const LIST_KEY = "dots-custom-pets-v1";
 const ACTIVE_KEY = "dots-custom-pet-active";
 const SYNC_CHANNEL = "dots-custom-pet-sync";
@@ -194,7 +226,7 @@ export function saveCustomPet(raw: CustomPetSpec, activate = true): CustomPetSpe
       .slice(0, 36) || `pet-${Date.now()}`;
   const spec: CustomPetSpec = {
     id: cleanId,
-    name: (raw.name || "Мой питомец").trim().slice(0, 40),
+    name: (raw.name || t("Мой питомец")).trim().slice(0, 40),
     accessory: ["none", "halo", "crown", "bow", "glasses", "sprout"].includes(raw.accessory || "")
       ? (raw.accessory as CustomAccessoryStyle)
       : "none",

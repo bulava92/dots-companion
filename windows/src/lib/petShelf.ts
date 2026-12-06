@@ -1,4 +1,5 @@
 import { ocrImageBase64, openPathInExplorer } from "./tauri";
+import { t } from "./i18n";
 
 export type PetShelfItemKind = "image" | "text" | "url" | "file";
 
@@ -84,7 +85,7 @@ function insertShelfItem(item: PetShelfItem): PetShelfItem {
 
 export function addShelfText(raw: string): PetShelfItem {
   const clean = raw.trim();
-  const firstLine = clean.split("\n")[0] || "Текст";
+  const firstLine = clean.split("\n")[0] || t("Текст");
   return insertShelfItem({
     id: crypto.randomUUID().toLowerCase(),
     kind: "text",
@@ -126,7 +127,7 @@ export function addShelfFile(path: string, isDirectory = false): PetShelfItem {
 
 export function addShelfImage(
   base64: string,
-  title = "Картинка",
+  title = t("Картинка"),
   ocrText: string | null = null
 ): PetShelfItem {
   return insertShelfItem({

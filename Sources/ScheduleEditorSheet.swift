@@ -14,10 +14,11 @@ struct ScheduleEditorSheet: View {
     let onCancel: () -> Void
 
     @State private var draft: WeeklyScheduleConfig
+    @ObservedObject private var loc = AppLocalization.shared
 
-    private let dayLabels: [(Int, String)] = [
-        (1, "Пн"), (2, "Вт"), (3, "Ср"), (4, "Чт"), (5, "Пт"), (6, "Сб"), (7, "Вс")
-    ]
+    private var dayLabels: [(Int, String)] {
+        [(1, LT("Пн")), (2, LT("Вт")), (3, LT("Ср")), (4, LT("Чт")), (5, LT("Пт")), (6, LT("Сб")), (7, LT("Вс"))]
+    }
 
     init(
         title: String,
@@ -41,18 +42,18 @@ struct ScheduleEditorSheet: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(title)
                         .font(.system(size: 16, weight: .bold))
-                    Text("Интервалы могут переходить через полночь (например, 23:00–08:00)")
+                    Text(LT("Интервалы могут переходить через полночь (например, 23:00–08:00)"))
                         .font(.system(size: 11.5))
                         .foregroundStyle(.secondary)
                 }
                 Spacer()
-                Toggle("Включено", isOn: $draft.enabled)
+                Toggle(LT("Включено"), isOn: $draft.enabled)
                     .toggleStyle(.switch)
                     .controlSize(.small)
             }
 
             HStack {
-                Text("Вне настроенных интервалов:")
+                Text(LT("Вне настроенных интервалов:"))
                     .font(.system(size: 12.5))
                 Spacer()
                 Picker("", selection: $draft.fallbackAction) {
@@ -69,7 +70,7 @@ struct ScheduleEditorSheet: View {
             ScrollView {
                 VStack(spacing: 10) {
                     if draft.windows.isEmpty {
-                        Text("Нет интервалов. Нажми «Добавить интервал», чтобы настроить расписание.")
+                        Text(LT("Нет интервалов. Нажми «Добавить интервал», чтобы настроить расписание."))
                             .font(.system(size: 12.5))
                             .foregroundStyle(.secondary)
                             .padding(.vertical, 24)
@@ -110,13 +111,13 @@ struct ScheduleEditorSheet: View {
                                         .foregroundStyle(.secondary)
                                 }
                                 .buttonStyle(.plain)
-                                .help("Удалить интервал")
+                                .help(LT("Удалить интервал"))
                             }
 
                             HStack(spacing: 10) {
-                                Text("С").font(.system(size: 12)).foregroundStyle(.secondary)
+                                Text(LT("С")).font(.system(size: 12)).foregroundStyle(.secondary)
                                 timePicker(minute: $window.startMinute)
-                                Text("до").font(.system(size: 12)).foregroundStyle(.secondary)
+                                Text(LT("до")).font(.system(size: 12)).foregroundStyle(.secondary)
                                 timePicker(minute: $window.endMinute)
                                 Spacer()
                                 Picker("", selection: $window.action) {
@@ -142,15 +143,15 @@ struct ScheduleEditorSheet: View {
             }
 
             HStack {
-                PillButton(title: "Добавить интервал", symbol: "plus", compact: true) {
+                PillButton(title: LT("Добавить интервал"), symbol: "plus", compact: true) {
                     let defaultAct = options.first?.rawValue ?? draft.fallbackAction
                     draft.windows.append(
                         ScheduleWindow(weekdays: [1, 2, 3, 4, 5, 6, 7], startMinute: 9 * 60, endMinute: 22 * 60, action: defaultAct)
                     )
                 }
                 Spacer()
-                PillButton(title: "Отмена", compact: true, action: onCancel)
-                PillButton(title: "Сохранить", symbol: "checkmark", active: true, tint: accent, compact: true) {
+                PillButton(title: LT("Отмена"), compact: true, action: onCancel)
+                PillButton(title: LT("Сохранить"), symbol: "checkmark", active: true, tint: accent, compact: true) {
                     onSave(draft)
                 }
             }

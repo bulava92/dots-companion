@@ -1,4 +1,5 @@
 import type { CardStyle, PetLinkMessage, PetLinkPeer, PetLinkStatus } from "../types/companion";
+import { isEnglishUi, t } from "./i18n";
 import {
   lanSend,
   lanStart,
@@ -25,10 +26,11 @@ export interface ActiveFileTransfer {
 }
 
 export function formatByteCount(bytes: number): string {
-  if (bytes < 1024) return `${bytes} Б`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} КБ`;
-  if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} МБ`;
-  return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} ГБ`;
+  const en = isEnglishUi();
+  if (bytes < 1024) return `${bytes} ${en ? "B" : "Б"}`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} ${en ? "KB" : "КБ"}`;
+  if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} ${en ? "MB" : "МБ"}`;
+  return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} ${en ? "GB" : "ГБ"}`;
 }
 
 const PEER_ID_KEY = "dots-pet-link-peer-id";
@@ -492,13 +494,13 @@ export class PetLinkHost {
     const room = cfg.roomCode.trim();
     if (!room) {
       this.status = "error";
-      this.errorText = "Укажи код комнаты";
+      this.errorText = t("Укажи код комнаты");
       this.broadcastState();
       return;
     }
     if (!(url.startsWith("ws://") || url.startsWith("wss://"))) {
       this.status = "error";
-      this.errorText = "URL должен начинаться с ws:// или wss://";
+      this.errorText = t("URL должен начинаться с ws:// или wss://");
       this.broadcastState();
       return;
     }
@@ -541,7 +543,7 @@ export class PetLinkHost {
       };
     } catch {
       this.status = "error";
-      this.errorText = "Не удалось открыть WebSocket";
+      this.errorText = t("Не удалось открыть WebSocket");
       this.broadcastState();
       this.scheduleReconnect();
     }
@@ -673,7 +675,7 @@ export class PetLinkHost {
     const rawToPeer = typeof env.toPeerId === "string" ? env.toPeerId.trim() : "";
     if (rawToPeer && rawToPeer !== this.peerId) return;
     const isDirect = rawToPeer === this.peerId;
-    const fromName = String(env.fromName ?? "Питомец");
+    const fromName = String(env.fromName ?? t("Питомец"));
     const fromPlatform = String(env.fromPlatform ?? "unknown");
     const at = typeof env.at === "number" ? env.at : Date.now() / 1000;
     const encrypted = Boolean(env.encrypted);
@@ -689,7 +691,7 @@ export class PetLinkHost {
     if (body.kind !== "typing" && body.kind !== "status") {
       if (!this.markSeen(id)) return;
     }
-    const senderLabel = isDirect ? `${fromName} · лично` : fromName;
+    const senderLabel = isDirect ? `${fromName} · ${t("лично")}` : fromName;
 
     if (body.kind === "reaction") {
       const effect = String(body.effect ?? "wink");
@@ -779,7 +781,7 @@ export class PetLinkHost {
         kind: "image",
         senderName: fromName,
         senderPlatform: fromPlatform,
-        text: caption ?? "Картинка",
+        text: caption ?? t("Картинка"),
         imageBase64: b64,
         fileName: imgFileName,
         savedFilePath: savedPath,
@@ -1042,7 +1044,7 @@ export class PetLinkHost {
         kind: "image",
         senderName: this.config?.name || "Dots",
         senderPlatform: "windows",
-        text: cleanCaption ?? "Картинка",
+        text: cleanCaption ?? t("Картинка"),
         imageBase64: base64,
         at: Date.now() / 1000,
         toPeerId: target.peerId,
@@ -1203,7 +1205,7 @@ export class PetLinkHost {
 
   async sendFilePath(path: string, toPeerId?: string | null): Promise<{ ok: boolean; fileName?: string; error?: string }> {
     if (!path || !this.canSendNow()) {
-      return { ok: false, error: "Нет подключения к Pet Link" };
+      return { ok: false, error: t("Нет подключения к Pet Link") };
     }
     const target = this.resolveTarget(toPeerId);
     const transferId = crypto.randomUUID().toLowerCase();
@@ -1220,7 +1222,7 @@ export class PetLinkHost {
         fileName: info.fileName,
         totalBytes: info.fileSize,
         transferredBytes: 0,
-        peerName: target.name ?? "Все",
+        peerName: target.name ?? t("Все"),
       });
 
       const startOk = await this.sendStreamPacket(
@@ -1233,7 +1235,7 @@ export class PetLinkHost {
         },
         target.peerId
       );
-      if (!startOk) throw new Error("Обрыв связи при старте передачи");
+      if (!startOk) throw new Error(t("Обрыв связи при старте передачи"));
 
       let seq = 0;
       let sentBytes = 0;
@@ -1244,7 +1246,7 @@ export class PetLinkHost {
           { kind: "file_chunk", transferId, seq, data: b64 },
           target.peerId
         );
-        if (!ok) throw new Error(`Обрыв связи на чанке ${seq}`);
+        if (!ok) throw new Error(t(`Обрыв связи на чанке ${seq}`, `Connection dropped at chunk ${seq}`));
         sentBytes += Math.floor((b64.length * 3) / 4);
         seq += 1;
         this.updateTransferProgress(transferId, Math.min(info.fileSize, sentBytes));

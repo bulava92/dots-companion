@@ -424,22 +424,22 @@ import IOKit.ps
 
         let appItem = NSMenuItem()
         let appMenu = NSMenu()
-        appMenu.addItem(withTitle: "Закрыть окно", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        appMenu.addItem(withTitle: LT("Закрыть окно"), action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
         appMenu.addItem(.separator())
-        appMenu.addItem(withTitle: "Выйти", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        appMenu.addItem(withTitle: LT("Выйти"), action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         appItem.submenu = appMenu
         mainMenu.addItem(appItem)
 
         let editItem = NSMenuItem()
-        let editMenu = NSMenu(title: "Правка")
-        editMenu.addItem(withTitle: "Отменить", action: Selector(("undo:")), keyEquivalent: "z")
-        let redo = editMenu.addItem(withTitle: "Повторить", action: Selector(("redo:")), keyEquivalent: "Z")
+        let editMenu = NSMenu(title: LT("Правка"))
+        editMenu.addItem(withTitle: LT("Отменить"), action: Selector(("undo:")), keyEquivalent: "z")
+        let redo = editMenu.addItem(withTitle: LT("Повторить"), action: Selector(("redo:")), keyEquivalent: "Z")
         redo.keyEquivalentModifierMask = [.command, .shift]
         editMenu.addItem(.separator())
-        editMenu.addItem(withTitle: "Вырезать", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
-        editMenu.addItem(withTitle: "Копировать", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
-        editMenu.addItem(withTitle: "Вставить", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
-        editMenu.addItem(withTitle: "Выбрать всё", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+        editMenu.addItem(withTitle: LT("Вырезать"), action: #selector(NSText.cut(_:)), keyEquivalent: "x")
+        editMenu.addItem(withTitle: LT("Копировать"), action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+        editMenu.addItem(withTitle: LT("Вставить"), action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+        editMenu.addItem(withTitle: LT("Выбрать всё"), action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
         editItem.submenu = editMenu
         mainMenu.addItem(editItem)
 
@@ -518,17 +518,17 @@ import IOKit.ps
                 if !quiet { playCardChime(self.figure.pomodoro.config.workSound, volume: 0.45) }
                 self.figure.triggerTimerAlert(label: "WORK", duration: 8.0)
                 self.figure.act(Command(id: UUID(), kind: .hop, text: nil, expiresAt: Date().timeIntervalSince1970 + 15))
-                self.figure.act(Command(id: UUID(), kind: .card, text: "Перерыв окончен — период \(self.figure.pomodoro.currentPeriod)/\(totalPeriods), поехали!", expiresAt: Date().timeIntervalSince1970 + 30, style: .important))
+                self.figure.act(Command(id: UUID(), kind: .card, text: L("Перерыв окончен — период \(self.figure.pomodoro.currentPeriod)/\(totalPeriods), поехали!", "Break is over — session \(self.figure.pomodoro.currentPeriod)/\(totalPeriods), let's go!"), expiresAt: Date().timeIntervalSince1970 + 30, style: .important))
             case .shortBreak:
                 if !quiet { playCardChime(self.figure.pomodoro.config.breakSound, volume: 0.45) }
                 self.figure.triggerTimerAlert(label: "BREAK", duration: 8.0)
                 self.figure.act(Command(id: UUID(), kind: .confetti, text: nil, expiresAt: Date().timeIntervalSince1970 + 15))
-                self.figure.act(Command(id: UUID(), kind: .card, text: "Период \(completedPeriod)/\(totalPeriods) готов! Перерыв \(self.figure.pomodoro.config.breakMinutes) мин.", expiresAt: Date().timeIntervalSince1970 + 30, style: .praise))
+                self.figure.act(Command(id: UUID(), kind: .card, text: L("Период \(completedPeriod)/\(totalPeriods) готов! Перерыв \(self.figure.pomodoro.config.breakMinutes) мин.", "Session \(completedPeriod)/\(totalPeriods) done! Take a \(self.figure.pomodoro.config.breakMinutes) min break."), expiresAt: Date().timeIntervalSince1970 + 30, style: .praise))
             case .longBreak:
                 if !quiet { playCardChime(self.figure.pomodoro.config.breakSound, volume: 0.50) }
                 self.figure.triggerTimerAlert(label: "BREAK", duration: 10.0)
                 self.figure.act(Command(id: UUID(), kind: .coffee, text: nil, expiresAt: Date().timeIntervalSince1970 + 15))
-                self.figure.act(Command(id: UUID(), kind: .card, text: "Все \(totalPeriods) периода сделаны! Большой перерыв \(self.figure.pomodoro.config.longBreakMinutes) мин.", expiresAt: Date().timeIntervalSince1970 + 35, style: .praise))
+                self.figure.act(Command(id: UUID(), kind: .card, text: L("Все \(totalPeriods) периода сделаны! Большой перерыв \(self.figure.pomodoro.config.longBreakMinutes) мин.", "All \(totalPeriods) sessions done! Long break: \(self.figure.pomodoro.config.longBreakMinutes) min."), expiresAt: Date().timeIntervalSince1970 + 35, style: .praise))
             case .idle:
                 break
             }
@@ -738,7 +738,7 @@ import IOKit.ps
                 }
             }
         } else if figure.cardFromPeer {
-            let sender = figure.cardSenderName ?? "Питомец"
+            let sender = figure.cardSenderName ?? LT("Питомец")
             let senderPeerId = figure.cardSenderPeerId
             let isDirect = figure.cardSenderIsDirect
             host.showResult = { [weak self] in
@@ -972,7 +972,7 @@ import IOKit.ps
     func syncDotsIntegration() {
         if CompanionModulePrefs.dotsEnabled {
             if receiver == nil {
-                figure.connection = "Локальный режим"
+                figure.connection = LT("Локальный режим")
                 receiver = Task { await figure.poll() }
             }
         } else {
@@ -980,7 +980,7 @@ import IOKit.ps
             receiver = nil
             figure.stopInboxWatchers()
             figure.stopWorking()
-            figure.connection = "Автономный режим"
+            figure.connection = LT("Автономный режим")
         }
         updateStatusItemAppearance()
     }
@@ -1016,7 +1016,7 @@ import IOKit.ps
             }
             if !quiet {
                 let title = PetLinkManager.reactions.first(where: { $0.effect == effectRaw })?.title ?? effectRaw
-                let body = (caption?.isEmpty == false) ? caption! : "Прислал реакцию: \(title)"
+                let body = (caption?.isEmpty == false) ? caption! : L("Прислал реакцию: \(title)", "Sent a reaction: \(title)")
                 self.figure.presentPeerCard(sender: fromName, peerId: fromPeerId, isDirect: isDirect, text: body, style: .praise, speak: false)
             }
         }
@@ -1047,7 +1047,7 @@ import IOKit.ps
             self.figure.act(Command(id: UUID(), kind: .hop, text: nil, expiresAt: Date().timeIntervalSince1970 + 15))
             let sound = CardChime.selected() == .silent ? .glass : CardChime.selected()
             self.playCardChime(sound, volume: 0.40)
-            let body = (caption?.isEmpty == false) ? "Прислал картинку: \(caption!)" : "Прислал картинку (сохранена в папку загрузок)"
+            let body = (caption?.isEmpty == false) ? L("Прислал картинку: \(caption!)", "Sent an image: \(caption!)") : LT("Прислал картинку (сохранена в папку загрузок)")
             self.figure.presentPeerCard(sender: fromName, peerId: fromPeerId, isDirect: isDirect, text: body, style: .praise, speak: false)
         }
         link.onIncomingFile = { [weak self] fromPeerId, fromName, fileName, _, fileSize, isDirect in
@@ -1058,7 +1058,7 @@ import IOKit.ps
             let sound = CardChime.selected() == .silent ? .glass : CardChime.selected()
             self.playCardChime(sound, volume: 0.40)
             let sz = PetLinkManager.formatByteCount(fileSize)
-            self.figure.presentPeerCard(sender: fromName, peerId: fromPeerId, isDirect: isDirect, text: "Прислал файл: \(fileName) (\(sz))\nСохранён в папку загрузок", style: .praise, speak: false)
+            self.figure.presentPeerCard(sender: fromName, peerId: fromPeerId, isDirect: isDirect, text: L("Прислал файл: \(fileName) (\(sz))\nСохранён в папку загрузок", "Sent a file: \(fileName) (\(sz))\nSaved to Downloads"), style: .praise, speak: false)
         }
         link.onPeerTyping = { [weak self] _, active in
             guard let self, active, self.figure.active, !self.figure.isWorking else { return }
@@ -1097,7 +1097,7 @@ import IOKit.ps
         }
         let link = PetLinkManager.shared
         let canPushToPeer = link.enabled && link.canSendNow && !link.otherPeers.isEmpty
-        let targetDesc = link.selectedTargetPeer.map { "для \($0.name)" } ?? "в комнату"
+        let targetDesc = link.selectedTargetPeer.map { L("для \($0.name)", "to \($0.name)") } ?? L("в комнату", "to the room")
         figure.act(Command(id: UUID(), kind: .hop, text: nil, expiresAt: Date().timeIntervalSince1970 + 15))
         if !isDNDCurrentlyActive() { playCardChime(.tink, volume: 0.34) }
 
@@ -1106,7 +1106,7 @@ import IOKit.ps
             if canPushToPeer {
                 PetShelfStore.shared.addImage(img, title: title, runOCR: false)
                 _ = link.sendImage(image: img, caption: nil)
-                figure.act(Command(id: UUID(), kind: .card, text: "Отправила картинку \(targetDesc) и положила в кармашек", expiresAt: Date().timeIntervalSince1970 + 20, style: .praise))
+                figure.act(Command(id: UUID(), kind: .card, text: L("Отправила картинку \(targetDesc) и положила в кармашек", "Sent image \(targetDesc) and saved to Pocket"), expiresAt: Date().timeIntervalSince1970 + 20, style: .praise))
             } else {
                 ingestImageWithOCR(img, title: title)
             }
@@ -1114,25 +1114,25 @@ import IOKit.ps
             PetShelfStore.shared.addURL(url)
             if canPushToPeer {
                 link.sendChat(text: url.absoluteString)
-                figure.act(Command(id: UUID(), kind: .card, text: "Отправила ссылку \(targetDesc): \(url.host ?? url.absoluteString)", expiresAt: Date().timeIntervalSince1970 + 20, style: .praise))
+                figure.act(Command(id: UUID(), kind: .card, text: L("Отправила ссылку \(targetDesc): \(url.host ?? url.absoluteString)", "Sent link \(targetDesc): \(url.host ?? url.absoluteString)"), expiresAt: Date().timeIntervalSince1970 + 20, style: .praise))
             } else {
-                figure.act(Command(id: UUID(), kind: .card, text: "Сохранила ссылку в кармашек: \(url.host ?? url.absoluteString)", expiresAt: Date().timeIntervalSince1970 + 20, style: .note))
+                figure.act(Command(id: UUID(), kind: .card, text: L("Сохранила ссылку в кармашек: \(url.host ?? url.absoluteString)", "Saved link to Pocket: \(url.host ?? url.absoluteString)"), expiresAt: Date().timeIntervalSince1970 + 20, style: .note))
             }
         case .text(let text):
             PetShelfStore.shared.addText(text)
             let preview = String(text.prefix(80))
             if canPushToPeer {
                 link.sendChat(text: text)
-                figure.act(Command(id: UUID(), kind: .card, text: "Отправила \(targetDesc): «\(preview)»", expiresAt: Date().timeIntervalSince1970 + 20, style: .praise))
+                figure.act(Command(id: UUID(), kind: .card, text: L("Отправила \(targetDesc): «\(preview)»", "Sent \(targetDesc): \"\(preview)\""), expiresAt: Date().timeIntervalSince1970 + 20, style: .praise))
             } else {
-                figure.act(Command(id: UUID(), kind: .card, text: "Сохранила в кармашек: «\(preview)»", expiresAt: Date().timeIntervalSince1970 + 20, style: .note))
+                figure.act(Command(id: UUID(), kind: .card, text: L("Сохранила в кармашек: «\(preview)»", "Saved to Pocket: \"\(preview)\""), expiresAt: Date().timeIntervalSince1970 + 20, style: .note))
             }
         case .file(let url):
             PetShelfStore.shared.addFile(url)
             if canPushToPeer {
                 sendFileToPetLinkWithCard(url, targetDesc: targetDesc)
             } else {
-                figure.act(Command(id: UUID(), kind: .card, text: "Положила в кармашек: \(url.lastPathComponent)", expiresAt: Date().timeIntervalSince1970 + 20, style: .note))
+                figure.act(Command(id: UUID(), kind: .card, text: L("Положила в кармашек: \(url.lastPathComponent)", "Saved to Pocket: \(url.lastPathComponent)"), expiresAt: Date().timeIntervalSince1970 + 20, style: .note))
             }
         }
     }
@@ -1142,14 +1142,14 @@ import IOKit.ps
             guard !figure.dropTargeted else { return }
             figure.dropTargeted = true
             figure.dropSendMode = false
-            figure.dropBadgeText = "В кармашек"
+            figure.dropBadgeText = LT("В кармашек")
             dropHoldTimer?.cancel()
             let link = PetLinkManager.shared
             if link.enabled && link.canSendNow && !link.otherPeers.isEmpty {
                 dropHoldTimer = Task { @MainActor [weak self] in
                     try? await Task.sleep(for: .milliseconds(850))
                     guard !Task.isCancelled, let self, self.figure.dropTargeted else { return }
-                    let target = PetLinkManager.shared.selectedTargetPeer.map { "→ \($0.name)" } ?? "Отправить"
+                    let target = PetLinkManager.shared.selectedTargetPeer.map { "→ \($0.name)" } ?? LT("Отправить")
                     self.figure.dropSendMode = true
                     self.figure.dropBadgeText = target
                     if !self.isDNDCurrentlyActive() {
@@ -1177,7 +1177,7 @@ import IOKit.ps
         guard let payload = PetPastePayload.extract(from: pb) else { return false }
         let link = PetLinkManager.shared
         let canPush = shouldSend && link.enabled && link.canSendNow && !link.otherPeers.isEmpty
-        let targetDesc = link.selectedTargetPeer.map { "для \($0.name)" } ?? "в комнату"
+        let targetDesc = link.selectedTargetPeer.map { L("для \($0.name)", "to \($0.name)") } ?? L("в комнату", "to the room")
         figure.act(Command(id: UUID(), kind: .hop, text: nil, expiresAt: Date().timeIntervalSince1970 + 15))
         if !isDNDCurrentlyActive() { playCardChime(canPush ? .glass : .pop, volume: 0.36) }
 
@@ -1186,7 +1186,7 @@ import IOKit.ps
             if canPush {
                 PetShelfStore.shared.addImage(img, title: title, runOCR: false)
                 _ = link.sendImage(image: img, caption: nil)
-                figure.act(Command(id: UUID(), kind: .card, text: "Отправила картинку \(targetDesc) и положила в кармашек", expiresAt: Date().timeIntervalSince1970 + 22, style: .praise))
+                figure.act(Command(id: UUID(), kind: .card, text: L("Отправила картинку \(targetDesc) и положила в кармашек", "Sent image \(targetDesc) and saved to Pocket"), expiresAt: Date().timeIntervalSince1970 + 22, style: .praise))
             } else {
                 ingestImageWithOCR(img, title: title)
             }
@@ -1194,9 +1194,9 @@ import IOKit.ps
             PetShelfStore.shared.addURL(url)
             if canPush {
                 link.sendChat(text: url.absoluteString)
-                figure.act(Command(id: UUID(), kind: .card, text: "Отправила ссылку \(targetDesc): \(url.host ?? url.absoluteString)", expiresAt: Date().timeIntervalSince1970 + 22, style: .praise))
+                figure.act(Command(id: UUID(), kind: .card, text: L("Отправила ссылку \(targetDesc): \(url.host ?? url.absoluteString)", "Sent link \(targetDesc): \(url.host ?? url.absoluteString)"), expiresAt: Date().timeIntervalSince1970 + 22, style: .praise))
             } else {
-                figure.act(Command(id: UUID(), kind: .card, text: "Поймала ссылку в кармашек: \(url.host ?? url.absoluteString)", expiresAt: Date().timeIntervalSince1970 + 20, style: .praise))
+                figure.act(Command(id: UUID(), kind: .card, text: L("Поймала ссылку в кармашек: \(url.host ?? url.absoluteString)", "Caught link in Pocket: \(url.host ?? url.absoluteString)"), expiresAt: Date().timeIntervalSince1970 + 20, style: .praise))
             }
         case .file(let url):
             PetShelfStore.shared.addFile(url)
@@ -1205,17 +1205,17 @@ import IOKit.ps
             } else {
                 var isDir: ObjCBool = false
                 let isFolder = FileManager.default.fileExists(atPath: url.path, isDirectory: &isDir) && isDir.boolValue
-                let label = isFolder ? "папку" : "файл"
-                figure.act(Command(id: UUID(), kind: .card, text: "Поймала \(label) в кармашек: \(url.lastPathComponent)", expiresAt: Date().timeIntervalSince1970 + 20, style: .praise))
+                let label = isFolder ? L("папку", "folder") : L("файл", "file")
+                figure.act(Command(id: UUID(), kind: .card, text: L("Поймала \(label) в кармашек: \(url.lastPathComponent)", "Caught \(label) in Pocket: \(url.lastPathComponent)"), expiresAt: Date().timeIntervalSince1970 + 20, style: .praise))
             }
         case .text(let text):
             PetShelfStore.shared.addText(text)
             let preview = String(text.prefix(90))
             if canPush {
                 link.sendChat(text: text)
-                figure.act(Command(id: UUID(), kind: .card, text: "Отправила \(targetDesc): «\(preview)»", expiresAt: Date().timeIntervalSince1970 + 22, style: .praise))
+                figure.act(Command(id: UUID(), kind: .card, text: L("Отправила \(targetDesc): «\(preview)»", "Sent \(targetDesc): \"\(preview)\""), expiresAt: Date().timeIntervalSince1970 + 22, style: .praise))
             } else {
-                figure.act(Command(id: UUID(), kind: .card, text: "Сохранила в кармашек: «\(preview)»", expiresAt: Date().timeIntervalSince1970 + 20, style: .praise))
+                figure.act(Command(id: UUID(), kind: .card, text: L("Сохранила в кармашек: «\(preview)»", "Saved to Pocket: \"\(preview)\""), expiresAt: Date().timeIntervalSince1970 + 20, style: .praise))
             }
         }
         return true
@@ -1229,7 +1229,7 @@ import IOKit.ps
                 self.figure.act(Command(
                     id: UUID(),
                     kind: .card,
-                    text: "Отправила \(targetDesc): \(sentName)",
+                    text: L("Отправила \(targetDesc): \(sentName)", "Sent \(targetDesc): \(sentName)"),
                     expiresAt: Date().timeIntervalSince1970 + 22,
                     style: .praise
                 ))
@@ -1237,7 +1237,7 @@ import IOKit.ps
                 self.figure.act(Command(
                     id: UUID(),
                     kind: .card,
-                    text: "Сохранила в кармашек, но отправить не вышло: \(err.localizedDescription)",
+                    text: L("Сохранила в кармашек, но отправить не вышло: \(err.localizedDescription)", "Saved to Pocket, but failed to send: \(err.localizedDescription)"),
                     expiresAt: Date().timeIntervalSince1970 + 26,
                     style: .important
                 ))
@@ -1256,7 +1256,7 @@ import IOKit.ps
                 self.figure.act(Command(
                     id: UUID(),
                     kind: .card,
-                    text: "OCR скопирован в буфер:\n\(preview)",
+                    text: L("OCR скопирован в буфер:\n\(preview)", "OCR copied to clipboard:\n\(preview)"),
                     expiresAt: Date().timeIntervalSince1970 + 28,
                     style: .praise
                 ))
@@ -1264,7 +1264,7 @@ import IOKit.ps
                 self.figure.act(Command(
                     id: UUID(),
                     kind: .card,
-                    text: "Поймала картинку «\(title)» в кармашек",
+                    text: L("Поймала картинку «\(title)» в кармашек", "Caught image \"\(title)\" in Pocket"),
                     expiresAt: Date().timeIntervalSince1970 + 20,
                     style: .note
                 ))
@@ -1361,7 +1361,7 @@ import IOKit.ps
         if shouldSuppressIncomingCards() { figure.card = nil; bubble?.orderOut(nil) }
     }
     func cardChimeMenuItem(defaults:UserDefaults = .standard)->NSMenuItem {
-        let item=NSMenuItem(title:"Звук карточки",action:nil,keyEquivalent:"")
+        let item=NSMenuItem(title:LT("Звук карточки"),action:nil,keyEquivalent:"")
         let menu=NSMenu(title:item.title)
         let picked=CardChime.selected(in:defaults)
         for choice in CardChime.allCases {
@@ -1452,7 +1452,7 @@ import IOKit.ps
                 return
             }
             let alert = NSAlert()
-            alert.messageText = "Не удалось изменить автозапуск"
+            alert.messageText = LT("Не удалось изменить автозапуск")
             alert.informativeText = error.localizedDescription
             alert.runModal()
         }

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { getVersion } from "@tauri-apps/api/app";
 import { invoke } from "@tauri-apps/api/core";
+import { t } from "./i18n";
 import { openUrl } from "@tauri-apps/plugin-opener";
 
 export const REPO_SLUG = "bulava92/dots-companion";
@@ -88,7 +89,7 @@ async function fetchLatestRelease(currentVersion: string): Promise<UpdateRelease
     cache: "no-store",
   });
   if (!res.ok) {
-    throw new Error(`Не удалось проверить релизы (HTTP ${res.status})`);
+    throw new Error(t(`Не удалось проверить релизы (HTTP ${res.status})`, `Failed to check releases (HTTP ${res.status})`));
   }
   const data = (await res.json()) as GitHubReleaseResponse;
   try {

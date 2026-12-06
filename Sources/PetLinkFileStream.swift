@@ -71,7 +71,7 @@ extension PetLinkManager {
         at: TimeInterval
     ) {
         guard let transferId = body["transferId"] as? String, !transferId.isEmpty else { return }
-        let senderLabel = isDirect ? "\(fromName) · лично" : fromName
+        let senderLabel = isDirect ? "\(fromName) · \(LT("лично"))" : fromName
 
         switch kind {
         case "file_start":
@@ -186,7 +186,7 @@ extension PetLinkManager {
 
     func streamFile(url: URL, toPeerId: String? = nil, completion: @escaping @MainActor (Result<String, Error>) -> Void) {
         guard canSendNow else {
-            completion(.failure(NSError(domain: "PetLink", code: 1, userInfo: [NSLocalizedDescriptionKey: "Нет подключения к Pet Link"])))
+            completion(.failure(NSError(domain: "PetLink", code: 1, userInfo: [NSLocalizedDescriptionKey: LT("Нет подключения к Pet Link")])))
             return
         }
         let target = resolvedTarget(overridePeerId: toPeerId)
@@ -198,7 +198,7 @@ extension PetLinkManager {
             var isDir: ObjCBool = false
             guard FileManager.default.fileExists(atPath: sourceURL.path, isDirectory: &isDir) else {
                 await MainActor.run {
-                    completion(.failure(NSError(domain: "PetLink", code: 2, userInfo: [NSLocalizedDescriptionKey: "Файл не найден"])))
+                    completion(.failure(NSError(domain: "PetLink", code: 2, userInfo: [NSLocalizedDescriptionKey: LT("Файл не найден")])))
                 }
                 return
             }
@@ -219,7 +219,7 @@ extension PetLinkManager {
                     guard proc.terminationStatus == 0 else {
                         try? FileManager.default.removeItem(at: tmp)
                         await MainActor.run {
-                            completion(.failure(NSError(domain: "PetLink", code: 3, userInfo: [NSLocalizedDescriptionKey: "Не удалось сжать папку в ZIP"])))
+                            completion(.failure(NSError(domain: "PetLink", code: 3, userInfo: [NSLocalizedDescriptionKey: LT("Не удалось сжать папку в ZIP")])))
                         }
                         return
                     }
@@ -241,7 +241,7 @@ extension PetLinkManager {
             let totalBytes = (attrs?[.size] as? NSNumber)?.int64Value ?? 0
             guard let handle = try? FileHandle(forReadingFrom: sendURL) else {
                 await MainActor.run {
-                    completion(.failure(NSError(domain: "PetLink", code: 4, userInfo: [NSLocalizedDescriptionKey: "Не удалось открыть файл"])))
+                    completion(.failure(NSError(domain: "PetLink", code: 4, userInfo: [NSLocalizedDescriptionKey: LT("Не удалось открыть файл")])))
                 }
                 return
             }
@@ -257,7 +257,7 @@ extension PetLinkManager {
                     fileName: cleanName,
                     totalBytes: totalBytes,
                     transferredBytes: 0,
-                    peerName: target.name ?? "Все"
+                    peerName: target.name ?? LT("Все")
                 ))
             }
 
@@ -273,7 +273,7 @@ extension PetLinkManager {
             guard startOk else {
                 await MainActor.run {
                     self.removeTransfer(id: transferId)
-                    completion(.failure(NSError(domain: "PetLink", code: 5, userInfo: [NSLocalizedDescriptionKey: "Обрыв связи при старте передачи"])))
+                    completion(.failure(NSError(domain: "PetLink", code: 5, userInfo: [NSLocalizedDescriptionKey: LT("Обрыв связи при старте передачи")])))
                 }
                 return
             }
@@ -299,7 +299,7 @@ extension PetLinkManager {
                     let failedSeq = seq
                     await MainActor.run {
                         self.removeTransfer(id: transferId)
-                        completion(.failure(NSError(domain: "PetLink", code: 6, userInfo: [NSLocalizedDescriptionKey: "Обрыв связи на чанке \(failedSeq)"])))
+                        completion(.failure(NSError(domain: "PetLink", code: 6, userInfo: [NSLocalizedDescriptionKey: L("Обрыв связи на чанке \(failedSeq)", "Connection lost at chunk \(failedSeq)")])))
                     }
                     return
                 }

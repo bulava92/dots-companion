@@ -10,10 +10,10 @@ enum CustomBodyShape: String, Codable, CaseIterable, Identifiable {
     var id: String { rawValue }
     var title: String {
         switch self {
-        case .classic: return "Обычный"
-        case .round: return "Шар"
-        case .tall: return "Вытянутый"
-        case .chibi: return "Чиби"
+        case .classic: return LT("Обычный")
+        case .round: return LT("Шар")
+        case .tall: return LT("Вытянутый")
+        case .chibi: return LT("Чиби")
         }
     }
 }
@@ -32,15 +32,15 @@ enum CustomEarStyle: String, Codable, CaseIterable, Identifiable {
     var id: String { rawValue }
     var title: String {
         switch self {
-        case .classic: return "Обычные"
-        case .cat: return "Кошачьи"
-        case .bunny: return "Кроличьи"
-        case .fox: return "Лисьи"
-        case .bear: return "Мишка"
-        case .antenna: return "Антенны"
-        case .headphones: return "Наушники"
-        case .horns: return "Рожки"
-        case .none: return "Без ушек"
+        case .classic: return LT("Обычные")
+        case .cat: return LT("Кошачьи")
+        case .bunny: return LT("Кроличьи")
+        case .fox: return LT("Лисьи")
+        case .bear: return LT("Мишка")
+        case .antenna: return LT("Антенны")
+        case .headphones: return LT("Наушники")
+        case .horns: return LT("Рожки")
+        case .none: return LT("Без ушек")
         }
     }
 }
@@ -56,12 +56,12 @@ enum CustomAccessoryStyle: String, Codable, CaseIterable, Identifiable {
     var id: String { rawValue }
     var title: String {
         switch self {
-        case .none: return "Нет"
-        case .halo: return "Нимб"
-        case .crown: return "Корона"
-        case .bow: return "Бантик"
-        case .glasses: return "Очки"
-        case .sprout: return "Росток"
+        case .none: return LT("Нет")
+        case .halo: return LT("Нимб")
+        case .crown: return LT("Корона")
+        case .bow: return LT("Бантик")
+        case .glasses: return LT("Очки")
+        case .sprout: return LT("Росток")
         }
     }
 }
@@ -76,9 +76,9 @@ enum CustomEyeStyle: String, Codable, CaseIterable, Identifiable {
     var title: String {
         switch self {
         case .led: return "LED"
-        case .cat: return "Кошачьи"
-        case .dots: return "Точки"
-        case .star: return "Звёзды"
+        case .cat: return LT("Кошачьи")
+        case .dots: return LT("Точки")
+        case .star: return LT("Звёзды")
         }
     }
 }
@@ -146,7 +146,7 @@ struct CustomPetSpec: Codable, Identifiable, Equatable {
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = (try? c.decode(String.self, forKey: .id)) ?? "pet-\(Int(Date().timeIntervalSince1970))"
-        name = (try? c.decode(String.self, forKey: .name)) ?? "Мой питомец"
+        name = (try? c.decode(String.self, forKey: .name)) ?? LT("Мой питомец")
         body = (try? c.decode(CustomPetBody.self, forKey: .body)) ?? CustomPetBody()
         ears = (try? c.decode(CustomPetEars.self, forKey: .ears)) ?? CustomPetEars()
         visor = (try? c.decode(CustomPetVisor.self, forKey: .visor)) ?? CustomPetVisor()
@@ -157,10 +157,11 @@ struct CustomPetSpec: Codable, Identifiable, Equatable {
         "\(id)|\(body.shape.rawValue)|\(body.color)|\(body.trimColor)|\(Int(body.metalness*100))|\(Int(body.roughness*100))|\(Int(body.opacity*100))|\(ears.style.rawValue)|\(Int(ears.scale*100))|\(visor.eyeColor)|\(visor.eyeGlow)|\(visor.eyeStyle.rawValue)|\(visor.blush)|\(accessory.rawValue)"
     }
 
-    static let presets: [CustomPetSpec] = [
+    static var presets: [CustomPetSpec] {
+        [
         CustomPetSpec(
             id: "cyber-cat",
-            name: "Кибер-котик",
+            name: LT("Кибер-котик"),
             body: CustomPetBody(shape: .round, color: "#191726", trimColor: "#ff4fd8", metalness: 0.35, roughness: 0.28, opacity: 1.0),
             ears: CustomPetEars(style: .cat, scale: 1.15),
             visor: CustomPetVisor(eyeColor: "#ff85eb", eyeGlow: "#ff2ec4", eyeStyle: .cat, blush: true),
@@ -168,7 +169,7 @@ struct CustomPetSpec: Codable, Identifiable, Equatable {
         ),
         CustomPetSpec(
             id: "sakura-bunny",
-            name: "Сакура-кролик",
+            name: LT("Сакура-кролик"),
             body: CustomPetBody(shape: .chibi, color: "#f2dfe8", trimColor: "#ff8ab8", metalness: 0.08, roughness: 0.42, opacity: 1.0),
             ears: CustomPetEars(style: .bunny, scale: 1.2),
             visor: CustomPetVisor(eyeColor: "#ff9ed0", eyeGlow: "#ff5ca8", eyeStyle: .dots, blush: true),
@@ -176,7 +177,7 @@ struct CustomPetSpec: Codable, Identifiable, Equatable {
         ),
         CustomPetSpec(
             id: "ice-fox",
-            name: "Ледяной лис",
+            name: LT("Ледяной лис"),
             body: CustomPetBody(shape: .classic, color: "#121b2b", trimColor: "#6be5ff", metalness: 0.30, roughness: 0.26, opacity: 1.0),
             ears: CustomPetEars(style: .fox, scale: 1.22),
             visor: CustomPetVisor(eyeColor: "#9ef6ff", eyeGlow: "#38d9ff", eyeStyle: .cat, blush: false),
@@ -184,7 +185,7 @@ struct CustomPetSpec: Codable, Identifiable, Equatable {
         ),
         CustomPetSpec(
             id: "neon-dj",
-            name: "Неон-DJ",
+            name: LT("Неон-DJ"),
             body: CustomPetBody(shape: .classic, color: "#111622", trimColor: "#42f5c5", metalness: 0.55, roughness: 0.22, opacity: 1.0),
             ears: CustomPetEars(style: .headphones, scale: 1.05),
             visor: CustomPetVisor(eyeColor: "#75ffe0", eyeGlow: "#1be8b8", eyeStyle: .led, blush: false),
@@ -192,7 +193,7 @@ struct CustomPetSpec: Codable, Identifiable, Equatable {
         ),
         CustomPetSpec(
             id: "royal-bot",
-            name: "Золотой король",
+            name: LT("Золотой король"),
             body: CustomPetBody(shape: .tall, color: "#221b16", trimColor: "#f7c459", metalness: 0.72, roughness: 0.24, opacity: 1.0),
             ears: CustomPetEars(style: .antenna, scale: 1.05),
             visor: CustomPetVisor(eyeColor: "#ffe08a", eyeGlow: "#ffaa22", eyeStyle: .star, blush: false),
@@ -200,7 +201,7 @@ struct CustomPetSpec: Codable, Identifiable, Equatable {
         ),
         CustomPetSpec(
             id: "imp-glass",
-            name: "Дымчатый бесёнок",
+            name: LT("Дымчатый бесёнок"),
             body: CustomPetBody(shape: .round, color: "#1d1424", trimColor: "#ff5c7c", metalness: 0.18, roughness: 0.16, opacity: 0.58),
             ears: CustomPetEars(style: .horns, scale: 1.15),
             visor: CustomPetVisor(eyeColor: "#ff829b", eyeGlow: "#ff3366", eyeStyle: .cat, blush: true),
@@ -208,7 +209,7 @@ struct CustomPetSpec: Codable, Identifiable, Equatable {
         ),
         CustomPetSpec(
             id: "matcha-bear",
-            name: "Матча-мишка",
+            name: LT("Матча-мишка"),
             body: CustomPetBody(shape: .chibi, color: "#e8efe6", trimColor: "#54c98b", metalness: 0.06, roughness: 0.44, opacity: 1.0),
             ears: CustomPetEars(style: .bear, scale: 1.10),
             visor: CustomPetVisor(eyeColor: "#7ef5b8", eyeGlow: "#2ed687", eyeStyle: .dots, blush: true),
@@ -216,13 +217,14 @@ struct CustomPetSpec: Codable, Identifiable, Equatable {
         ),
         CustomPetSpec(
             id: "cyber-nerd",
-            name: "Индиго-хакер",
+            name: LT("Индиго-хакер"),
             body: CustomPetBody(shape: .classic, color: "#141422", trimColor: "#9d7aff", metalness: 0.45, roughness: 0.24, opacity: 1.0),
             ears: CustomPetEars(style: .headphones, scale: 1.05),
             visor: CustomPetVisor(eyeColor: "#cbb8ff", eyeGlow: "#8c5eff", eyeStyle: .led, blush: false),
             accessory: .glasses
         )
-    ]
+        ]
+    }
 
     static func random() -> CustomPetSpec {
         let palettes: [(String, String, String, String)] = [
@@ -234,7 +236,9 @@ struct CustomPetSpec: Codable, Identifiable, Equatable {
             ("#211a1e", "#f72585", "#ff70a6", "#b5179e"),
         ]
         let pal = palettes.randomElement()!
-        let names = ["Нео-кот", "Звёздный бот", "Лунный лис", "Пиксель", "Мисти", "Спарки", "Кибер-чиби", "Аврора"]
+        let names = AppLocalization.isEnglishNow
+            ? ["Neo Cat", "Star Bot", "Moon Fox", "Pixel", "Misty", "Sparky", "Cyber Chibi", "Aurora"]
+            : ["Нео-кот", "Звёздный бот", "Лунный лис", "Пиксель", "Мисти", "Спарки", "Кибер-чиби", "Аврора"]
         return CustomPetSpec(
             id: "custom-\(Int.random(in: 1000...9999))",
             name: names.randomElement()!,
@@ -359,7 +363,7 @@ final class CustomPetStore: ObservableObject {
         var spec = rawSpec
         spec.id = Self.sanitizeId(spec.id.isEmpty ? spec.name : spec.id)
         spec.name = spec.name.trimmingCharacters(in: .whitespacesAndNewlines)
-        if spec.name.isEmpty { spec.name = "Мой питомец" }
+        if spec.name.isEmpty { spec.name = LT("Мой питомец") }
         spec.body.metalness = max(0, min(1, spec.body.metalness))
         spec.body.roughness = max(0.05, min(1, spec.body.roughness))
         spec.body.opacity = max(0.35, min(1, spec.body.opacity))
@@ -397,7 +401,7 @@ final class CustomPetStore: ObservableObject {
     func importFromJSONString(_ raw: String, activate: Bool = true) -> Result<CustomPetSpec, Error> {
         let cleaned = Self.extractJSONObject(from: raw)
         guard let data = cleaned.data(using: .utf8) else {
-            return .failure(NSError(domain: "CustomPetStore", code: 1, userInfo: [NSLocalizedDescriptionKey: "Пустой или некорректный текст"]))
+            return .failure(NSError(domain: "CustomPetStore", code: 1, userInfo: [NSLocalizedDescriptionKey: LT("Пустой или некорректный текст")]))
         }
         do {
             let decoded = try JSONDecoder().decode(CustomPetSpec.self, from: data)
@@ -424,33 +428,61 @@ final class CustomPetStore: ObservableObject {
         return collapsed.isEmpty ? "pet-\(Int(Date().timeIntervalSince1970))" : String(collapsed.prefix(36))
     }
 
-    static let aiPromptTemplate: String = """
-    Сгенерируй скин питомца для Dots Companion строго в формате JSON (без лишнего текста, только JSON-объект) по этой схеме:
-    {
-      "id": "latin-slug-id",
-      "name": "Красивое название на русском",
-      "accessory": "none | halo | crown | bow | glasses | sprout",
-      "body": {
-        "shape": "classic | round | tall | chibi",
-        "color": "#RRGGBB",
-        "trimColor": "#RRGGBB",
-        "metalness": 0.0..1.0,
-        "roughness": 0.1..0.9,
-        "opacity": 0.45..1.0
-      },
-      "ears": {
-        "style": "classic | cat | bunny | fox | bear | antenna | headphones | horns | none",
-        "scale": 0.7..1.5
-      },
-      "visor": {
-        "eyeColor": "#RRGGBB",
-        "eyeGlow": "#RRGGBB",
-        "eyeStyle": "led | cat | dots | star",
-        "blush": true | false
-      }
+    static var aiPromptTemplate: String {
+        L("""
+        Сгенерируй скин питомца для Dots Companion строго в формате JSON (без лишнего текста, только JSON-объект) по этой схеме:
+        {
+          "id": "latin-slug-id",
+          "name": "Красивое название на русском",
+          "accessory": "none | halo | crown | bow | glasses | sprout",
+          "body": {
+            "shape": "classic | round | tall | chibi",
+            "color": "#RRGGBB",
+            "trimColor": "#RRGGBB",
+            "metalness": 0.0..1.0,
+            "roughness": 0.1..0.9,
+            "opacity": 0.45..1.0
+          },
+          "ears": {
+            "style": "classic | cat | bunny | fox | bear | antenna | headphones | horns | none",
+            "scale": 0.7..1.5
+          },
+          "visor": {
+            "eyeColor": "#RRGGBB",
+            "eyeGlow": "#RRGGBB",
+            "eyeStyle": "led | cat | dots | star",
+            "blush": true | false
+          }
+        }
+        Опиши образ питомца ниже:
+        """, """
+        Generate a pet skin for Dots Companion strictly as a JSON object (no extra text, JSON only) matching this schema:
+        {
+          "id": "latin-slug-id",
+          "name": "Creative Pet Name",
+          "accessory": "none | halo | crown | bow | glasses | sprout",
+          "body": {
+            "shape": "classic | round | tall | chibi",
+            "color": "#RRGGBB",
+            "trimColor": "#RRGGBB",
+            "metalness": 0.0..1.0,
+            "roughness": 0.1..0.9,
+            "opacity": 0.45..1.0
+          },
+          "ears": {
+            "style": "classic | cat | bunny | fox | bear | antenna | headphones | horns | none",
+            "scale": 0.7..1.5
+          },
+          "visor": {
+            "eyeColor": "#RRGGBB",
+            "eyeGlow": "#RRGGBB",
+            "eyeStyle": "led | cat | dots | star",
+            "blush": true | false
+          }
+        }
+        Describe your pet concept below:
+        """)
     }
-    Опиши образ питомца ниже:
-    """
 }
 
 extension Notification.Name {
@@ -467,15 +499,16 @@ private enum StudioTab: String, CaseIterable, Identifiable {
     var id: String { rawValue }
     var title: String {
         switch self {
-        case .form: return "Силуэт"
-        case .material: return "Материал"
-        case .eyes: return "Глаза"
+        case .form: return LT("Силуэт")
+        case .material: return LT("Материал")
+        case .eyes: return LT("Глаза")
         }
     }
 }
 
 struct PetStudioSheetView: View {
     @ObservedObject var store = CustomPetStore.shared
+    @ObservedObject private var loc = AppLocalization.shared
     let onClose: () -> Void
 
     @State private var draft: CustomPetSpec
@@ -493,21 +526,25 @@ struct PetStudioSheetView: View {
     @State private var moodIdx: Int = 0
     @State private var copiedJSON = false
 
-    private static let finishPresets: [(title: String, metal: Double, rough: Double, opacity: Double)] = [
-        ("Керамика", 0.06, 0.44, 1.0),
-        ("Металл", 0.78, 0.24, 1.0),
-        ("Глянец", 0.18, 0.14, 1.0),
-        ("Стекло", 0.14, 0.16, 0.56)
-    ]
+    private static var finishPresets: [(title: String, metal: Double, rough: Double, opacity: Double)] {
+        [
+            (LT("Керамика"), 0.06, 0.44, 1.0),
+            (LT("Металл"), 0.78, 0.24, 1.0),
+            (LT("Глянец"), 0.18, 0.14, 1.0),
+            (LT("Стекло"), 0.14, 0.16, 0.56)
+        ]
+    }
 
-    private static let colorSwatches: [(name: String, body: String, trim: String, eye: String, glow: String)] = [
-        ("Кибер", "#191726", "#ff4fd8", "#ff85eb", "#ff2ec4"),
-        ("Сакура", "#f2dfe8", "#ff8ab8", "#ff9ed0", "#ff5ca8"),
-        ("Лёд", "#121b2b", "#6be5ff", "#9ef6ff", "#38d9ff"),
-        ("Мята", "#11191d", "#42f5c5", "#75ffe0", "#1be8b8"),
-        ("Золото", "#221b16", "#f7c459", "#ffe08a", "#ffaa22"),
-        ("Индиго", "#181529", "#9d7aff", "#c8b3ff", "#7b4dff")
-    ]
+    private static var colorSwatches: [(name: String, body: String, trim: String, eye: String, glow: String)] {
+        [
+            (LT("Кибер"), "#191726", "#ff4fd8", "#ff85eb", "#ff2ec4"),
+            (LT("Сакура"), "#f2dfe8", "#ff8ab8", "#ff9ed0", "#ff5ca8"),
+            (LT("Лёд"), "#121b2b", "#6be5ff", "#9ef6ff", "#38d9ff"),
+            (LT("Мята"), "#11191d", "#42f5c5", "#75ffe0", "#1be8b8"),
+            (LT("Золото"), "#221b16", "#f7c459", "#ffe08a", "#ffaa22"),
+            (LT("Индиго"), "#181529", "#9d7aff", "#c8b3ff", "#7b4dff")
+        ]
+    }
 
     init(initial: CustomPetSpec? = nil, onClose: @escaping () -> Void) {
         let base = initial ?? CustomPetSpec.presets[0]
@@ -563,18 +600,18 @@ struct PetStudioSheetView: View {
                         .font(.system(size: 14, weight: .semibold))
                         .foregroundStyle(eyeColor)
                     VStack(alignment: .leading, spacing: 1) {
-                        Text("Студия питомца")
+                        Text(LT("Студия питомца"))
                             .font(.system(size: 15, weight: .bold))
-                        Text("Потяни 3D-модель, чтобы покрутить со всех сторон")
+                        Text(LT("Потяни 3D-модель, чтобы покрутить со всех сторон"))
                             .font(.system(size: 11))
                             .foregroundStyle(.secondary)
                     }
                 }
                 Spacer()
-                PillButton(title: "Случайный", symbol: "dice.fill", compact: true) {
+                PillButton(title: LT("Случайный"), symbol: "dice.fill", compact: true) {
                     applySpec(CustomPetSpec.random())
                 }
-                Button("Закрыть") {
+                Button(LT("Закрыть")) {
                     onClose()
                 }
                 .buttonStyle(.bordered)
@@ -630,7 +667,7 @@ struct PetStudioSheetView: View {
                             }
 
                             HStack(spacing: 5) {
-                                ForEach([(0.0, "Спереди"), (22.0, "¾"), (88.0, "Сбоку"), (180.0, "Сзади")], id: \.0) { deg, lbl in
+                                ForEach([(0.0, LT("Спереди")), (22.0, "¾"), (88.0, LT("Сбоку")), (180.0, LT("Сзади"))], id: \.0) { deg, lbl in
                                     Button {
                                         yawAngle = deg
                                         pitchAngle = deg == 22.0 ? -5 : 0
@@ -676,7 +713,7 @@ struct PetStudioSheetView: View {
 
                     // Emotion preview bar
                     HStack(spacing: 4) {
-                        ForEach([(0, "Обычный"), (1, "Радость"), (2, "Подмиг"), (3, "Сердца"), (4, "Сон")], id: \.0) { idx, label in
+                        ForEach([(0, LT("Обычный")), (1, LT("Радость")), (2, LT("Подмиг")), (3, LT("Сердца")), (4, LT("Сон"))], id: \.0) { idx, label in
                             let active = moodIdx == idx
                             Button {
                                 moodIdx = idx
@@ -702,12 +739,12 @@ struct PetStudioSheetView: View {
                         }
                     }
 
-                    TextField("Название питомца", text: $draft.name)
+                    TextField(LT("Название питомца"), text: $draft.name)
                         .textFieldStyle(.roundedBorder)
                         .font(.system(size: 13, weight: .medium))
 
                     VStack(alignment: .leading, spacing: 6) {
-                        Text("Готовые образы")
+                        Text(LT("Готовые образы"))
                             .font(.system(size: 10.5, weight: .semibold))
                             .foregroundStyle(.secondary)
                         LazyVGrid(columns: [GridItem(.flexible(), spacing: 6), GridItem(.flexible(), spacing: 6)], spacing: 6) {
@@ -760,7 +797,7 @@ struct PetStudioSheetView: View {
                     ScrollView {
                         VStack(alignment: .leading, spacing: 14) {
                             if studioTab == .form {
-                                SectionCard(title: "Форма корпуса") {
+                                SectionCard(title: LT("Форма корпуса")) {
                                     LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 7) {
                                         ForEach(CustomBodyShape.allCases) { sh in
                                             PillButton(title: sh.title, active: draft.body.shape == sh, tint: eyeColor, compact: true, fullWidth: true) {
@@ -771,7 +808,7 @@ struct PetStudioSheetView: View {
                                     }
                                 }
 
-                                SectionCard(title: "Ушки и детали головы") {
+                                SectionCard(title: LT("Ушки и детали головы")) {
                                     VStack(alignment: .leading, spacing: 10) {
                                         LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 7) {
                                             ForEach(CustomEarStyle.allCases) { st in
@@ -783,7 +820,7 @@ struct PetStudioSheetView: View {
                                         }
                                         if draft.ears.style != .none {
                                             HStack {
-                                                Text("Размер").font(.system(size: 12)).foregroundStyle(.secondary)
+                                                Text(LT("Размер")).font(.system(size: 12)).foregroundStyle(.secondary)
                                                 Slider(value: $draft.ears.scale, in: 0.7...1.5)
                                                 Text(String(format: "%.2f×", draft.ears.scale))
                                                     .font(.system(size: 11, design: .monospaced))
@@ -793,7 +830,7 @@ struct PetStudioSheetView: View {
                                     }
                                 }
 
-                                SectionCard(title: "Аксессуар на макушке") {
+                                SectionCard(title: LT("Аксессуар на макушке")) {
                                     LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 7) {
                                         ForEach(CustomAccessoryStyle.allCases) { acc in
                                             PillButton(title: acc.title, active: draft.accessory == acc, tint: eyeColor, compact: true, fullWidth: true) {
@@ -804,7 +841,7 @@ struct PetStudioSheetView: View {
                                     }
                                 }
                             } else if studioTab == .material {
-                                SectionCard(title: "Готовые палитры") {
+                                SectionCard(title: LT("Готовые палитры")) {
                                     LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible()), GridItem(.flexible())], spacing: 7) {
                                         ForEach(Self.colorSwatches, id: \.name) { sw in
                                             Button {
@@ -832,17 +869,17 @@ struct PetStudioSheetView: View {
                                     }
                                 }
 
-                                SectionCard(title: "Точные цвета") {
+                                SectionCard(title: LT("Точные цвета")) {
                                     LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 10) {
-                                        ColorPicker("Корпус", selection: $bodyColor, supportsOpacity: false)
-                                        ColorPicker("Акцент / ободок", selection: $trimColor, supportsOpacity: false)
-                                        ColorPicker("Глаза", selection: $eyeColor, supportsOpacity: false)
-                                        ColorPicker("Свечение", selection: $glowColor, supportsOpacity: false)
+                                        ColorPicker(LT("Корпус"), selection: $bodyColor, supportsOpacity: false)
+                                        ColorPicker(LT("Акцент / ободок"), selection: $trimColor, supportsOpacity: false)
+                                        ColorPicker(LT("Глаза"), selection: $eyeColor, supportsOpacity: false)
+                                        ColorPicker(LT("Свечение"), selection: $glowColor, supportsOpacity: false)
                                     }
                                     .font(.system(size: 12))
                                 }
 
-                                SectionCard(title: "Фактура PBR") {
+                                SectionCard(title: LT("Фактура PBR")) {
                                     VStack(alignment: .leading, spacing: 10) {
                                         HStack(spacing: 6) {
                                             ForEach(Self.finishPresets, id: \.title) { fin in
@@ -855,24 +892,24 @@ struct PetStudioSheetView: View {
                                             }
                                         }
                                         HStack {
-                                            Text("Металл").font(.system(size: 12)).foregroundStyle(.secondary).frame(width: 78, alignment: .leading)
+                                            Text(LT("Металл")).font(.system(size: 12)).foregroundStyle(.secondary).frame(width: 78, alignment: .leading)
                                             Slider(value: $draft.body.metalness, in: 0...1)
                                             Text("\(Int(draft.body.metalness * 100))%").font(.system(size: 11, design: .monospaced)).frame(width: 34, alignment: .trailing)
                                         }
                                         HStack {
-                                            Text("Матовость").font(.system(size: 12)).foregroundStyle(.secondary).frame(width: 78, alignment: .leading)
+                                            Text(LT("Матовость")).font(.system(size: 12)).foregroundStyle(.secondary).frame(width: 78, alignment: .leading)
                                             Slider(value: $draft.body.roughness, in: 0.1...0.95)
                                             Text("\(Int(draft.body.roughness * 100))%").font(.system(size: 11, design: .monospaced)).frame(width: 34, alignment: .trailing)
                                         }
                                         HStack {
-                                            Text("Плотность").font(.system(size: 12)).foregroundStyle(.secondary).frame(width: 78, alignment: .leading)
+                                            Text(LT("Плотность")).font(.system(size: 12)).foregroundStyle(.secondary).frame(width: 78, alignment: .leading)
                                             Slider(value: $draft.body.opacity, in: 0.45...1.0)
                                             Text("\(Int(draft.body.opacity * 100))%").font(.system(size: 11, design: .monospaced)).frame(width: 34, alignment: .trailing)
                                         }
                                     }
                                 }
                             } else {
-                                SectionCard(title: "Стиль глаз на визоре") {
+                                SectionCard(title: LT("Стиль глаз на визоре")) {
                                     LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 8) {
                                         ForEach(CustomEyeStyle.allCases) { st in
                                             PillButton(title: st.title, active: draft.visor.eyeStyle == st, tint: eyeColor, compact: false, fullWidth: true) {
@@ -883,10 +920,10 @@ struct PetStudioSheetView: View {
                                     }
                                 }
 
-                                SectionCard(title: "Детали лица") {
+                                SectionCard(title: LT("Детали лица")) {
                                     SwitchRow(
-                                        title: "Румянец на визоре",
-                                        subtitle: "Мягкие розовые щёчки под глазами",
+                                        title: LT("Румянец на визоре"),
+                                        subtitle: LT("Мягкие розовые щёчки под глазами"),
                                         isOn: $draft.visor.blush
                                     )
                                 }
@@ -902,7 +939,7 @@ struct PetStudioSheetView: View {
 
             // Footer
             HStack(spacing: 10) {
-                PillButton(title: copiedJSON ? "JSON скопирован!" : "Скопировать JSON", symbol: "doc.on.doc", compact: true) {
+                PillButton(title: copiedJSON ? LT("JSON скопирован!") : LT("Скопировать JSON"), symbol: "doc.on.doc", compact: true) {
                     syncColorsIntoDraft()
                     let enc = JSONEncoder()
                     enc.outputFormatting = [.prettyPrinted, .sortedKeys]
@@ -914,7 +951,7 @@ struct PetStudioSheetView: View {
                     }
                 }
                 Spacer()
-                Button("Сохранить и применить") {
+                Button(LT("Сохранить и применить")) {
                     syncColorsIntoDraft()
                     var toSave = draft
                     // If user started from a preset template and changed its name (or another pet already has this preset id), don't clobber an existing pet

@@ -59,31 +59,31 @@ enum VoiceTTSProvider: String, CaseIterable, Identifiable {
         case .openai:
             [
                 ("marin", "Marin"),
-                ("coral", "Coral (чистый)"),
-                ("sage", "Sage (спокойный)"),
-                ("shimmer", "Shimmer (мягкий)"),
-                ("nova", "Nova (яркий)"),
-                ("alloy", "Alloy (нейтральный)"),
-                ("ash", "Ash (тёплый)"),
+                ("coral", LT("Coral (чистый)")),
+                ("sage", LT("Sage (спокойный)")),
+                ("shimmer", LT("Shimmer (мягкий)")),
+                ("nova", LT("Nova (яркий)")),
+                ("alloy", LT("Alloy (нейтральный)")),
+                ("ash", LT("Ash (тёплый)")),
                 ("ballad", "Ballad"),
                 ("cedar", "Cedar"),
-                ("echo", "Echo (глубокий)"),
-                ("fable", "Fable (выразительный)"),
-                ("onyx", "Onyx (плотный)"),
+                ("echo", LT("Echo (глубокий)")),
+                ("fable", LT("Fable (выразительный)")),
+                ("onyx", LT("Onyx (плотный)")),
                 ("verse", "Verse"),
             ]
         case .gemini:
             [
-                ("Aoede", "Aoede (мягкий жен.)"),
-                ("Zephyr", "Zephyr (светлый жен.)"),
-                ("Kore", "Kore (уверенный жен.)"),
-                ("Leda", "Leda (живой жен.)"),
-                ("Puck", "Puck (бодрый муж.)"),
-                ("Fenrir", "Fenrir (муж.)"),
-                ("Charon", "Charon (муж.)"),
-                ("Orus", "Orus (муж.)"),
-                ("Sulafat", "Sulafat (тёплый)"),
-                ("Vindemiatrix", "Vindemiatrix (мягкий)"),
+                ("Aoede", LT("Aoede (мягкий жен.)")),
+                ("Zephyr", LT("Zephyr (светлый жен.)")),
+                ("Kore", LT("Kore (уверенный жен.)")),
+                ("Leda", LT("Leda (живой жен.)")),
+                ("Puck", LT("Puck (бодрый муж.)")),
+                ("Fenrir", LT("Fenrir (муж.)")),
+                ("Charon", LT("Charon (муж.)")),
+                ("Orus", LT("Orus (муж.)")),
+                ("Sulafat", LT("Sulafat (тёплый)")),
+                ("Vindemiatrix", LT("Vindemiatrix (мягкий)")),
             ]
         case .local:
             availableLocalVoices()
@@ -402,7 +402,7 @@ final class VoiceTTSManager: NSObject, ObservableObject, NSSoundDelegate, AVSpee
         }
 
         guard let apiKey = provider.resolveAPIKey() else {
-            lastError = "Не найден API-ключ в \(provider.configPath)"
+            lastError = L("Не найден API-ключ в \(provider.configPath)", "API key not found in \(provider.configPath)")
             return
         }
 
@@ -470,7 +470,7 @@ final class VoiceTTSManager: NSObject, ObservableObject, NSSoundDelegate, AVSpee
 
     private func playAudioData(_ data: Data, volume: Float) {
         guard let sound = NSSound(data: data) else {
-            lastError = "Не удалось декодировать аудио от API"
+            lastError = LT("Не удалось декодировать аудио от API")
             isSpeaking = false
             activeText = nil
             return
@@ -480,7 +480,7 @@ final class VoiceTTSManager: NSObject, ObservableObject, NSSoundDelegate, AVSpee
         currentSound = sound
         isSpeaking = true
         if !sound.play() {
-            lastError = "Не удалось воспроизвести аудио"
+            lastError = LT("Не удалось воспроизвести аудио")
             currentSound = nil
             isSpeaking = false
             activeText = nil
@@ -520,7 +520,7 @@ final class VoiceTTSManager: NSObject, ObservableObject, NSSoundDelegate, AVSpee
         text: String
     ) async throws -> Data {
         guard let url = URL(string: "https://api.openai.com/v1/audio/speech") else {
-            throw NSError(domain: "VoiceTTS", code: -1, userInfo: [NSLocalizedDescriptionKey: "Некорректный URL OpenAI"])
+            throw NSError(domain: "VoiceTTS", code: -1, userInfo: [NSLocalizedDescriptionKey: LT("Некорректный URL OpenAI")])
         }
         var body: [String: Any] = [
             "model": model,
@@ -557,7 +557,7 @@ final class VoiceTTSManager: NSObject, ObservableObject, NSSoundDelegate, AVSpee
     ) async throws -> Data {
         let encodedModel = model.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? model
         guard let url = URL(string: "https://generativelanguage.googleapis.com/v1beta/models/\(encodedModel):generateContent?key=\(apiKey)") else {
-            throw NSError(domain: "VoiceTTS", code: -1, userInfo: [NSLocalizedDescriptionKey: "Некорректный URL Gemini"])
+            throw NSError(domain: "VoiceTTS", code: -1, userInfo: [NSLocalizedDescriptionKey: LT("Некорректный URL Gemini")])
         }
         let prompt = instructions.isEmpty ? text : "Speak with this style (\(instructions)):\n\(text)"
         let body: [String: Any] = [
@@ -597,7 +597,7 @@ final class VoiceTTSManager: NSObject, ObservableObject, NSSoundDelegate, AVSpee
               let b64 = inline["data"] as? String,
               let rawAudio = Data(base64Encoded: b64) else {
             throw NSError(domain: "VoiceTTS", code: -2, userInfo: [
-                NSLocalizedDescriptionKey: "Gemini не вернул аудиоданные",
+                NSLocalizedDescriptionKey: LT("Gemini не вернул аудиоданные"),
             ])
         }
 
@@ -658,10 +658,10 @@ struct VoiceTTSCardView: View {
     }
 
     var body: some View {
-        SectionCard(title: "Озвучка (TTS)") {
+        SectionCard(title: LT("Озвучка (TTS)")) {
             VStack(alignment: .leading, spacing: 11) {
                 SwitchRow(
-                    title: "Включить озвучку голосом",
+                    title: LT("Включить озвучку голосом"),
                     isOn: Binding(
                         get: { enabled },
                         set: { val in
@@ -674,7 +674,7 @@ struct VoiceTTSCardView: View {
 
                 if enabled {
                     SwitchRow(
-                        title: "Озвучивать карточки автоматически",
+                        title: LT("Озвучивать карточки автоматически"),
                         isOn: Binding(
                             get: { autoSpeak },
                             set: { val in
@@ -684,7 +684,7 @@ struct VoiceTTSCardView: View {
                         )
                     )
                     SwitchRow(
-                        title: "Молчать на созвонах и в «Не беспокоить»",
+                        title: LT("Молчать на созвонах и в «Не беспокоить»"),
                         isOn: Binding(
                             get: { muteOnCalls },
                             set: { val in
@@ -697,7 +697,7 @@ struct VoiceTTSCardView: View {
                     Divider().opacity(0.5)
 
                     HStack {
-                        Text("Провайдер")
+                        Text(LT("Провайдер"))
                         Spacer()
                         Picker("", selection: Binding(
                             get: { provider },
@@ -723,8 +723,8 @@ struct VoiceTTSCardView: View {
                             .frame(width: 6, height: 6)
                         Text(
                             provider == .local
-                                ? "Встроенный синтез речи macOS (офлайн, без ключа)"
-                                : (hasKey ? "Ключ найден (\(provider.configPath))" : "Ключ не найден в \(provider.configPath)")
+                                ? LT("Встроенный синтез речи macOS (офлайн, без ключа)")
+                                : (hasKey ? L("Ключ найден (\(provider.configPath))", "Key found (\(provider.configPath))") : L("Ключ не найден в \(provider.configPath)", "Key not found in \(provider.configPath)"))
                         )
                             .font(.system(size: 11))
                             .foregroundStyle(.secondary)
@@ -734,9 +734,9 @@ struct VoiceTTSCardView: View {
                     if provider != .local {
                         VStack(alignment: .leading, spacing: 6) {
                             HStack {
-                                Text("Модель")
+                                Text(LT("Модель"))
                                 Spacer()
-                                Menu("Выбрать пресет") {
+                                Menu(LT("Выбрать пресет")) {
                                     ForEach(provider.modelPresets, id: \.self) { preset in
                                         Button(preset) { saveModel(preset) }
                                     }
@@ -758,7 +758,7 @@ struct VoiceTTSCardView: View {
                     }
 
                     HStack {
-                        Text("Голос")
+                        Text(LT("Голос"))
                         Spacer()
                         Picker("", selection: Binding(
                             get: { voice },
@@ -774,7 +774,7 @@ struct VoiceTTSCardView: View {
 
                     if provider == .local {
                         HStack(spacing: 10) {
-                            Text("Скорость")
+                            Text(LT("Скорость"))
                             Slider(
                                 value: Binding(
                                     get: { localRate },
@@ -793,10 +793,10 @@ struct VoiceTTSCardView: View {
                     } else {
                         VStack(alignment: .leading, spacing: 5) {
                             HStack {
-                                Text("Инструкция (стиль и интонация)")
+                                Text(LT("Инструкция (стиль и интонация)"))
                                 Spacer()
                                 if !instructions.isEmpty {
-                                    Button("Очистить") {
+                                    Button(LT("Очистить")) {
                                         instructions = ""
                                         VoiceTTSPrefs.instructions = ""
                                     }
@@ -820,14 +820,14 @@ struct VoiceTTSCardView: View {
                                 RoundedRectangle(cornerRadius: 6)
                                     .stroke(Color.primary.opacity(0.14), lineWidth: 1)
                             )
-                            Text("Опционально. Например: «Говори тепло, живо и лаконично».")
+                            Text(LT("Опционально. Например: «Говори тепло, живо и лаконично»."))
                                 .font(.system(size: 10.5))
                                 .foregroundStyle(.secondary)
                         }
                     }
 
                     HStack(spacing: 10) {
-                        Text("Громкость")
+                        Text(LT("Громкость"))
                         Slider(
                             value: Binding(
                                 get: { volume },
@@ -846,18 +846,18 @@ struct VoiceTTSCardView: View {
 
                     HStack(spacing: 8) {
                         PillButton(
-                            title: tts.isLoading ? "Генерация…" : "Проверить голос",
+                            title: tts.isLoading ? LT("Генерация…") : LT("Проверить голос"),
                             symbol: "speaker.wave.2.fill",
                             active: true,
                             compact: true
                         ) {
-                            let sample = "Привет! Я \(CompanionBranding.name()), готов озвучивать твои уведомления и таймеры."
+                            let sample = L("Привет! Я \(CompanionBranding.name()), готов озвучивать твои уведомления и таймеры.", "Hi! I'm \(CompanionBranding.name()), ready to speak your notifications and timers.")
                             tts.speak(sample, automatic: false)
                         }
                         .disabled(tts.isLoading || !hasKey)
 
                         if tts.isSpeaking || tts.isLoading {
-                            PillButton(title: "Стоп", compact: true) {
+                            PillButton(title: LT("Стоп"), compact: true) {
                                 tts.stop()
                             }
                         }
@@ -871,7 +871,7 @@ struct VoiceTTSCardView: View {
                             .fixedSize(horizontal: false, vertical: true)
                     }
                 } else {
-                    Text("Когда выключено, компаньон работает без голосовых запросов к API.")
+                    Text(LT("Когда выключено, компаньон работает без голосовых запросов к API."))
                         .font(.system(size: 11))
                         .foregroundStyle(.secondary)
                 }
@@ -887,16 +887,16 @@ struct VoiceAndSoundTabView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             PageHeader(
-                title: "Звук и голос",
-                subtitle: "Озвучка карточек (OpenAI, Gemini, macOS), сигналы и «Не беспокоить»"
+                title: LT("Звук и голос"),
+                subtitle: LT("Озвучка карточек (OpenAI, Gemini, macOS), сигналы и «Не беспокоить»")
             )
 
             VoiceTTSCardView()
 
-            SectionCard(title: "Звук карточек и «Не беспокоить»") {
+            SectionCard(title: LT("Звук карточек и «Не беспокоить»")) {
                 VStack(alignment: .leading, spacing: 11) {
                     HStack {
-                        Text("Звук карточки")
+                        Text(LT("Звук карточки"))
                             .font(.system(size: 12.5))
                         Spacer()
                         Picker("", selection: Binding(get: { model.cardChime }, set: { model.pickCardChime($0) })) {
@@ -911,33 +911,33 @@ struct VoiceAndSoundTabView: View {
                     Divider().opacity(0.5)
 
                     HStack {
-                        Text("Не беспокоить: \(model.dndSummary)")
+                        Text("\(LT("Не беспокоить")): \(model.dndSummary)")
                             .font(.system(size: 12.5, weight: .medium))
                         Spacer()
                     }
                     HStack(spacing: 7) {
-                        PillButton(title: "Выкл", active: !model.isDNDNow, tint: model.eyeColor.swiftUIColor, compact: true) {
+                        PillButton(title: LT("Выкл"), active: !model.isDNDNow, tint: model.eyeColor.swiftUIColor, compact: true) {
                             model.setDND(until: 0)
                         }
-                        PillButton(title: "30 мин", active: model.dndRemaining > 0 && model.dndRemaining <= 1800, tint: .orange, compact: true) {
+                        PillButton(title: LT("30 мин"), active: model.dndRemaining > 0 && model.dndRemaining <= 1800, tint: .orange, compact: true) {
                             model.setDND(until: Date().timeIntervalSince1970 + 1800)
                         }
-                        PillButton(title: "1 час", active: model.dndRemaining > 1800, tint: .orange, compact: true) {
+                        PillButton(title: LT("1 час"), active: model.dndRemaining > 1800, tint: .orange, compact: true) {
                             model.setDND(until: Date().timeIntervalSince1970 + 3600)
                         }
-                        PillButton(title: "До отмены", active: model.dndUntil < 0, tint: .orange, compact: true) {
+                        PillButton(title: LT("До отмены"), active: model.dndUntil < 0, tint: .orange, compact: true) {
                             model.setDND(until: -1)
                         }
                     }
 
-                    SwitchRow(title: "Тихо на созвонах", isOn: Binding(get: { model.quietCalls }, set: { model.setQuietCalls($0) }))
+                    SwitchRow(title: LT("Тихо на созвонах"), isOn: Binding(get: { model.quietCalls }, set: { model.setQuietCalls($0) }))
                     SwitchRow(
-                        title: "Клик по питомцу мьютит микрофон",
-                        subtitle: "Когда микрофон активен или замьючен, одиночный клик переключает MUTE",
+                        title: LT("Клик по питомцу мьютит микрофон"),
+                        subtitle: LT("Когда микрофон активен или замьючен, одиночный клик переключает MUTE"),
                         isOn: Binding(get: { model.clickToMuteMic }, set: { model.setClickToMuteMic($0) })
                     )
                     if model.dotsEnabled {
-                        SwitchRow(title: "Тихо в ChatGPT", isOn: Binding(get: { model.quietChatGPT }, set: { model.setQuietChatGPT($0) }))
+                        SwitchRow(title: LT("Тихо в ChatGPT"), isOn: Binding(get: { model.quietChatGPT }, set: { model.setQuietChatGPT($0) }))
                     }
                 }
             }

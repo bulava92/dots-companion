@@ -5,6 +5,7 @@ import SwiftUI
 
 struct AppearanceTabView: View {
     @ObservedObject var model: ControlCenterModel
+    @ObservedObject private var loc = AppLocalization.shared
     @ObservedObject private var customStore = CustomPetStore.shared
     @Environment(\.colorScheme) private var colorScheme
     @State private var previewMoodIndex = 0
@@ -28,8 +29,8 @@ struct AppearanceTabView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             PageHeader(
-                title: "Внешность",
-                subtitle: "Живое 3D-превью скина, LED-глаза, размер и отображение"
+                title: LT("Внешность"),
+                subtitle: LT("Живое 3D-превью скина, LED-глаза, размер и отображение")
             )
 
             // Live 3D Hero Preview Card
@@ -61,15 +62,15 @@ struct AppearanceTabView: View {
                 }
                 .contentShape(Circle())
                 .onTapGesture { previewMoodIndex += 1 }
-                .help("Нажми, чтобы сменить эмоцию")
+                .help(LT("Нажми, чтобы сменить эмоцию"))
 
                 VStack(alignment: .leading, spacing: 10) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(activeCustom?.name ?? model.skin.title)
                             .font(.system(size: 15, weight: .semibold))
                         Text(activeCustom != nil
-                             ? "Кастомный скин • \(activeCustom!.ears.style.title) • Размер: \(ControlCenterModel.sizeNames[model.sizeIndex]) (\(Int(CompanionDelegate.sizes[model.sizeIndex])) pt)"
-                             : "Глаза: \(model.eyeColor.title) • Размер: \(ControlCenterModel.sizeNames[model.sizeIndex]) (\(Int(CompanionDelegate.sizes[model.sizeIndex])) pt)")
+                             ? L("Кастомный скин • \(activeCustom!.ears.style.title) • Размер: \(ControlCenterModel.sizeNames[model.sizeIndex]) (\(Int(CompanionDelegate.sizes[model.sizeIndex])) pt)", "Custom skin • \(activeCustom!.ears.style.title) • Size: \(ControlCenterModel.sizeNames[model.sizeIndex]) (\(Int(CompanionDelegate.sizes[model.sizeIndex])) pt)")
+                             : L("Глаза: \(model.eyeColor.title) • Размер: \(ControlCenterModel.sizeNames[model.sizeIndex]) (\(Int(CompanionDelegate.sizes[model.sizeIndex])) pt)", "Eyes: \(model.eyeColor.title) • Size: \(ControlCenterModel.sizeNames[model.sizeIndex]) (\(Int(CompanionDelegate.sizes[model.sizeIndex])) pt)"))
                             .font(.system(size: 11.5))
                             .foregroundStyle(.secondary)
                     }
@@ -118,7 +119,7 @@ struct AppearanceTabView: View {
                     .strokeBorder(model.eyeColor.swiftUIColor.opacity(0.24), lineWidth: 1)
             )
 
-            SectionCard(title: "Скин корпуса и размер") {
+            SectionCard(title: LT("Скин корпуса и размер")) {
                 VStack(spacing: 12) {
                     LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], spacing: 8) {
                         ForEach(BotSkin.allCases, id: \.rawValue) { skin in
@@ -187,9 +188,9 @@ struct AppearanceTabView: View {
 
                     HStack(alignment: .center, spacing: 12) {
                         VStack(alignment: .leading, spacing: 2) {
-                            Text("HDR-режим (EDR)")
+                            Text(LT("HDR-режим (EDR)"))
                                 .font(.system(size: 12.5, weight: .medium))
-                            Text("На XDR-экранах глаза, акценты и блики металла светятся ярче белого; ночью приглушается")
+                            Text(LT("На XDR-экранах глаза, акценты и блики металла светятся ярче белого; ночью приглушается"))
                                 .font(.system(size: 11))
                                 .foregroundStyle(.secondary)
                         }
@@ -203,33 +204,33 @@ struct AppearanceTabView: View {
             }
 
             SectionCard(
-                title: "Конструктор и свои питомцы",
-                subtitle: "Создай своего питомца вручную или вставь JSON из ChatGPT / Claude / Gemini по подписке"
+                title: LT("Конструктор и свои питомцы"),
+                subtitle: LT("Создай своего питомца вручную или вставь JSON из ChatGPT / Claude / Gemini по подписке")
             ) {
                 VStack(alignment: .leading, spacing: 10) {
                     HStack(spacing: 8) {
-                        PillButton(title: "Конструктор", symbol: "wand.and.stars", active: true, tint: uiAccent, compact: true) {
+                        PillButton(title: LT("Конструктор"), symbol: "wand.and.stars", active: true, tint: uiAccent, compact: true) {
                             editingPet = customStore.activePet ?? CustomPetSpec.presets[0]
                             studioOpen = true
                         }
-                        PillButton(title: promptCopied ? "Промпт скопирован!" : "Промпт для ИИ", symbol: "sparkles", compact: true) {
+                        PillButton(title: promptCopied ? LT("Промпт скопирован!") : LT("Промпт для ИИ"), symbol: "sparkles", compact: true) {
                             NSPasteboard.general.clearContents()
                             NSPasteboard.general.setString(CustomPetStore.aiPromptTemplate, forType: .string)
                             promptCopied = true
                             DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) { promptCopied = false }
                         }
-                        PillButton(title: "Вставить из буфера", symbol: "doc.on.clipboard", compact: true) {
+                        PillButton(title: LT("Вставить из буфера"), symbol: "doc.on.clipboard", compact: true) {
                             let raw = NSPasteboard.general.string(forType: .string) ?? ""
                             switch customStore.importFromJSONString(raw, activate: true) {
                             case .success(let spec):
-                                importFeedback = "Применён питомец «\(spec.name)»"
+                                importFeedback = L("Применён питомец «\(spec.name)»", "Applied pet \"\(spec.name)\"")
                             case .failure:
-                                importFeedback = "В буфере не найден валидный pet.json"
+                                importFeedback = LT("В буфере не найден валидный pet.json")
                             }
                         }
                         Spacer()
                         if customStore.activePetId != nil {
-                            Button("Сбросить на базовый") {
+                            Button(LT("Сбросить на базовый")) {
                                 customStore.select(id: nil)
                             }
                             .buttonStyle(.borderless)
@@ -297,7 +298,7 @@ struct AppearanceTabView: View {
                             }
                         }
                     } else {
-                        Text("Пока нет сохранённых питомцев — нажми «Конструктор» или импортируй JSON из ИИ.")
+                        Text(LT("Пока нет сохранённых питомцев — нажми «Конструктор» или импортируй JSON из ИИ."))
                             .font(.system(size: 11.5))
                             .foregroundStyle(.secondary)
                     }
@@ -309,10 +310,10 @@ struct AppearanceTabView: View {
                 }
             }
 
-            SectionCard(title: "Имя и отображение") {
+            SectionCard(title: LT("Имя и отображение")) {
                 VStack(spacing: 9) {
                     HStack(spacing: 8) {
-                        Text("Имя компаньона")
+                        Text(LT("Имя компаньона"))
                         Spacer()
                         TextField("Dots", text: Binding(
                             get: { model.companionName },
@@ -321,14 +322,27 @@ struct AppearanceTabView: View {
                         .textFieldStyle(.roundedBorder)
                         .frame(width: 150)
                         if model.companionName != CompanionBranding.defaultName {
-                            PillButton(title: "Сброс", compact: true) {
+                            PillButton(title: LT("Сброс"), compact: true) {
                                 model.setCompanionName(CompanionBranding.defaultName)
                             }
                         }
                     }
                     Divider().opacity(0.5)
-                    SwitchRow(title: "Показывать иконку в Dock", isOn: Binding(get: { model.dockIconEnabled }, set: { model.setDockIcon($0) }))
-                    SwitchRow(title: "Иконка в строке меню", isOn: Binding(get: { model.statusItemEnabled }, set: { model.setStatusItem($0) }))
+                    HStack(spacing: 8) {
+                        Text(L("Язык / Language", "Language / Язык"))
+                        Spacer()
+                        Picker("", selection: $loc.language) {
+                            ForEach(AppLanguage.allCases) { lang in
+                                Text(lang.title).tag(lang)
+                            }
+                        }
+                        .labelsHidden()
+                        .pickerStyle(.segmented)
+                        .frame(width: 220)
+                    }
+                    Divider().opacity(0.5)
+                    SwitchRow(title: LT("Показывать иконку в Dock"), isOn: Binding(get: { model.dockIconEnabled }, set: { model.setDockIcon($0) }))
+                    SwitchRow(title: LT("Иконка в строке меню"), isOn: Binding(get: { model.statusItemEnabled }, set: { model.setStatusItem($0) }))
                 }
                 .font(.system(size: 12.5))
             }
@@ -363,11 +377,11 @@ struct PomodoroTabView: View {
         let p = model.pomodoro
         VStack(alignment: .leading, spacing: 14) {
             PageHeader(
-                title: "Помодоро",
-                subtitle: "Фокус-сессии, мини-визор у фигурки и раздельные звуки"
+                title: LT("Помодоро"),
+                subtitle: LT("Фокус-сессии, мини-визор у фигурки и раздельные звуки")
             )
 
-            SectionCard(title: p.isActive ? "\(p.phase.label) • Период \(max(1, p.currentPeriod)) из \(p.config.periods)" : "Готов к старту") {
+            SectionCard(title: p.isActive ? L("\(p.phase.label) • Период \(max(1, p.currentPeriod)) из \(p.config.periods)", "\(p.phase.label) • Period \(max(1, p.currentPeriod)) of \(p.config.periods)") : LT("Готов к старту")) {
                 HStack(spacing: 22) {
                     ZStack {
                         Circle()
@@ -380,7 +394,7 @@ struct PomodoroTabView: View {
                         VStack(spacing: 1) {
                             Text(p.isActive ? p.formattedTime : String(format: "%02d:00", p.config.workMinutes))
                                 .font(.system(size: 22, weight: .bold, design: .monospaced))
-                            Text(p.isActive ? (p.paused ? "Пауза" : p.phase.shortLabel) : "Фокус")
+                            Text(p.isActive ? (p.paused ? LT("Пауза") : p.phase.shortLabel) : LT("Фокус"))
                                 .font(.system(size: 10.5))
                                 .foregroundStyle(.secondary)
                         }
@@ -390,7 +404,7 @@ struct PomodoroTabView: View {
                     VStack(alignment: .leading, spacing: 11) {
                         HStack(spacing: 8) {
                             PillButton(
-                                title: p.isActive ? "Стоп" : "Старт",
+                                title: p.isActive ? LT("Стоп") : LT("Старт"),
                                 symbol: p.isActive ? "stop.fill" : "play.fill",
                                 active: true,
                                 tint: p.isActive ? .red : uiAccent
@@ -399,16 +413,16 @@ struct PomodoroTabView: View {
                             }
 
                             if p.isActive {
-                                PillButton(title: p.paused ? "Продолжить" : "Пауза", symbol: p.paused ? "play" : "pause") {
+                                PillButton(title: p.paused ? LT("Продолжить") : LT("Пауза"), symbol: p.paused ? "play" : "pause") {
                                     p.togglePause()
                                 }
-                                PillButton(title: "Дальше", symbol: "forward.end") {
+                                PillButton(title: LT("Дальше"), symbol: "forward.end") {
                                     p.skipPhase()
                                 }
                             }
                         }
 
-                        SwitchRow(title: "Показывать мини-визор у фигурки", isOn: Binding(
+                        SwitchRow(title: LT("Показывать мини-визор у фигурки"), isOn: Binding(
                             get: { p.config.showTimer },
                             set: { next in p.updateConfig { $0.showTimer = next } }
                         ))
@@ -417,40 +431,40 @@ struct PomodoroTabView: View {
                 }
             }
 
-            SectionCard(title: "Длительности и периоды") {
+            SectionCard(title: LT("Длительности и периоды")) {
                 VStack(alignment: .leading, spacing: 10) {
-                    presetRow(title: "Работа", values: PomodoroConfig.workPresets, suffix: " мин", current: p.config.workMinutes) { v in
+                    presetRow(title: LT("Работа"), values: PomodoroConfig.workPresets, suffix: " \(LT("мин"))", current: p.config.workMinutes) { v in
                         p.updateConfig { $0.workMinutes = v }
                     }
-                    presetRow(title: "Перерыв", values: PomodoroConfig.breakPresets, suffix: " мин", current: p.config.breakMinutes) { v in
+                    presetRow(title: LT("Перерыв"), values: PomodoroConfig.breakPresets, suffix: " \(LT("мин"))", current: p.config.breakMinutes) { v in
                         p.updateConfig { $0.breakMinutes = v }
                     }
-                    presetRow(title: "Периодов до отдыха", values: PomodoroConfig.periodPresets, suffix: "", current: p.config.periods) { v in
+                    presetRow(title: LT("Периодов до отдыха"), values: PomodoroConfig.periodPresets, suffix: "", current: p.config.periods) { v in
                         p.updateConfig { $0.periods = v }
                     }
-                    presetRow(title: "Большой перерыв", values: PomodoroConfig.longBreakPresets, suffix: " мин", current: p.config.longBreakMinutes) { v in
+                    presetRow(title: LT("Большой перерыв"), values: PomodoroConfig.longBreakPresets, suffix: " \(LT("мин"))", current: p.config.longBreakMinutes) { v in
                         p.updateConfig { $0.longBreakMinutes = v }
                     }
                 }
             }
 
             SectionCard(
-                title: "Автоматизация фокуса",
-                subtitle: model.magSafeModuleEnabled ? "Связка Помодоро с «Не беспокоить» и MagSafe LED" : "Связка Помодоро с режимом «Не беспокоить»"
+                title: LT("Автоматизация фокуса"),
+                subtitle: model.magSafeModuleEnabled ? LT("Связка Помодоро с «Не беспокоить» и MagSafe LED") : LT("Связка Помодоро с режимом «Не беспокоить»")
             ) {
                 VStack(spacing: 10) {
-                    SwitchRow(title: "Авто-DND во время фокуса (снимается на перерыве)", isOn: Binding(
+                    SwitchRow(title: LT("Авто-DND во время фокуса (снимается на перерыве)"), isOn: Binding(
                         get: { model.pomodoroIntegration.autoDND },
                         set: { model.pomodoroIntegration.autoDND = $0 }
                     ))
                     if model.magSafeModuleEnabled {
-                        SwitchRow(title: "Подсвечивать MagSafe LED по фазе Помодоро", isOn: Binding(
+                        SwitchRow(title: LT("Подсвечивать MagSafe LED по фазе Помодоро"), isOn: Binding(
                             get: { model.pomodoroIntegration.syncMagSafeLED },
                             set: { model.pomodoroIntegration.syncMagSafeLED = $0 }
                         ))
                         if model.pomodoroIntegration.syncMagSafeLED {
                             HStack {
-                                Text("LED во время фокуса").font(.system(size: 12.5))
+                                Text(LT("LED во время фокуса")).font(.system(size: 12.5))
                                 Spacer()
                                 Picker("", selection: Binding(
                                     get: { model.pomodoroIntegration.workLEDMode },
@@ -462,7 +476,7 @@ struct PomodoroTabView: View {
                                 .fixedSize()
                             }
                             HStack {
-                                Text("LED во время перерыва").font(.system(size: 12.5))
+                                Text(LT("LED во время перерыва")).font(.system(size: 12.5))
                                 Spacer()
                                 Picker("", selection: Binding(
                                     get: { model.pomodoroIntegration.breakLEDMode },
@@ -478,10 +492,10 @@ struct PomodoroTabView: View {
                 }
             }
 
-            SectionCard(title: "Звуки переходов") {
+            SectionCard(title: LT("Звуки переходов")) {
                 VStack(spacing: 10) {
                     HStack {
-                        Text("Звук начала работы").font(.system(size: 12.5))
+                        Text(LT("Звук начала работы")).font(.system(size: 12.5))
                         Spacer()
                         Picker("", selection: Binding(
                             get: { p.config.workSound },
@@ -493,7 +507,7 @@ struct PomodoroTabView: View {
                         .fixedSize()
                     }
                     HStack {
-                        Text("Звук перерыва").font(.system(size: 12.5))
+                        Text(LT("Звук перерыва")).font(.system(size: 12.5))
                         Spacer()
                         Picker("", selection: Binding(
                             get: { p.config.breakSound },

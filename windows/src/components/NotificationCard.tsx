@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { CARD_STYLE_META, EYE_COLORS, type BotEyeColor, type CardStyle } from "../types/companion";
 import { formatRelativeTimeRu } from "../lib/timers";
+import { useUiLanguage } from "../lib/i18n";
 import {
   IconChat,
   IconCheck,
@@ -141,6 +142,7 @@ export const NotificationCard: React.FC<NotificationCardProps> = ({
   onQuickReplyFocus,
   cardRef,
 }) => {
+  const { t } = useUiLanguage();
   const [hovering, setHovering] = useState(false);
   const [copied, setCopied] = useState(false);
   const [quickDraft, setQuickDraft] = useState("");
@@ -157,7 +159,7 @@ export const NotificationCard: React.FC<NotificationCardProps> = ({
     ? card.senderName.trim().toUpperCase()
     : card.style === "note"
     ? companionName.toUpperCase()
-    : CARD_STYLE_META[card.style].label;
+    : t(CARD_STYLE_META[card.style].label);
   const emphasized = card.style === "important";
 
   useEffect(() => {
@@ -268,7 +270,7 @@ export const NotificationCard: React.FC<NotificationCardProps> = ({
               <button
                 type="button"
                 className={`hud-circle-btn ${isSpeakingThis ? "is-active" : ""}`}
-                title={isSpeakingThis ? "Остановить озвучку" : "Озвучить"}
+                title={isSpeakingThis ? t("Остановить озвучку") : t("Озвучить")}
                 onClick={onSpeak}
               >
                 {isSpeakingThis ? <IconStop size={8} /> : <IconSpeaker size={10} />}
@@ -277,7 +279,7 @@ export const NotificationCard: React.FC<NotificationCardProps> = ({
             <button
               type="button"
               className={`hud-circle-btn ${copied ? "is-active" : ""}`}
-              title="Копировать"
+              title={t("Копировать")}
               onClick={() => {
                 onCopy();
                 setCopied(true);
@@ -289,7 +291,7 @@ export const NotificationCard: React.FC<NotificationCardProps> = ({
             <button
               type="button"
               className="hud-circle-btn"
-              title="Закрыть"
+              title={t("Закрыть")}
               onClick={onDismiss}
             >
               <IconClose size={10} />
@@ -317,7 +319,7 @@ export const NotificationCard: React.FC<NotificationCardProps> = ({
               onClick={onResultAction}
             >
               {card.filename ? <IconFolder size={12} /> : <IconChat size={12} />}
-              <span>{card.filename ? "Показать в Explorer" : "Открыть чат"}</span>
+              <span>{card.filename ? t("Показать в Explorer") : t("Открыть чат")}</span>
             </button>
           )}
         </div>
@@ -330,7 +332,7 @@ export const NotificationCard: React.FC<NotificationCardProps> = ({
                 <div className="visor-quick-reply-box">
                   <input
                     className="visor-quick-reply-input"
-                    placeholder="Быстрый ответ…"
+                    placeholder={t("Быстрый ответ…")}
                     value={quickDraft}
                     onFocus={() => onQuickReplyFocus?.(true)}
                     onBlur={() => onQuickReplyFocus?.(false)}
@@ -351,7 +353,7 @@ export const NotificationCard: React.FC<NotificationCardProps> = ({
                       onQuickReplyPeer(quickDraft.trim());
                       setQuickDraft("");
                     }}
-                    title="Отправить"
+                    title={t("Отправить")}
                   >
                     <IconSend size={10} />
                   </button>
@@ -363,10 +365,10 @@ export const NotificationCard: React.FC<NotificationCardProps> = ({
                   className="visor-reply-btn"
                   style={{ ["--btn-accent" as string]: accent }}
                   onClick={onReplyPeer}
-                  title="Открыть мини-чат"
+                  title={t("Открыть мини-чат")}
                 >
                   <IconReply size={11} />
-                  <span>Чат</span>
+                  <span>{t("Чат")}</span>
                 </button>
               )}
             </div>

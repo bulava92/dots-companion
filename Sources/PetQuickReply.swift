@@ -11,19 +11,19 @@ enum PetLinkPresenceStatus: String, CaseIterable, Identifiable {
 
     var title: String {
         switch self {
-        case .free: return "Свободен"
-        case .busy: return "Занят"
-        case .call: return "На созвоне"
-        case .coffee: return "Ушёл за кофе"
+        case .free: return LT("Свободен")
+        case .busy: return LT("Занят")
+        case .call: return LT("На созвоне")
+        case .coffee: return LT("Ушёл за кофе")
         }
     }
 
     var shortTitle: String {
         switch self {
-        case .free: return "Свободен"
-        case .busy: return "Занят"
-        case .call: return "Созвон"
-        case .coffee: return "Кофе"
+        case .free: return LT("Свободен")
+        case .busy: return LT("Занят")
+        case .call: return LT("Созвон")
+        case .coffee: return LT("Кофе")
         }
     }
 
@@ -58,12 +58,15 @@ private struct PetQuickReplyView: View {
     let onOpenChat: () -> Void
     let onDismiss: () -> Void
 
+    @ObservedObject private var loc = AppLocalization.shared
     @State private var draft = ""
     @FocusState private var focused: Bool
 
     private var accent: Color { BotEyeColor.selected().swiftUIColor }
     private var cleanName: String {
-        recipientName.replacingOccurrences(of: " · лично", with: "")
+        recipientName
+            .replacingOccurrences(of: " · лично", with: "")
+            .replacingOccurrences(of: " · direct", with: "")
     }
 
     var body: some View {
@@ -72,7 +75,7 @@ private struct PetQuickReplyView: View {
                 Circle()
                     .fill(accent)
                     .frame(width: 6, height: 6)
-                Text(isDirect ? "Личный ответ для \(cleanName)" : "Ответ для \(cleanName)")
+                Text(isDirect ? L("Личный ответ для \(cleanName)", "Direct reply to \(cleanName)") : L("Ответ для \(cleanName)", "Reply to \(cleanName)"))
                     .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(.white.opacity(0.85))
                     .lineLimit(1)
@@ -81,7 +84,7 @@ private struct PetQuickReplyView: View {
                     HStack(spacing: 3) {
                         Image(systemName: "bubble.left.and.bubble.right")
                             .font(.system(size: 9.5, weight: .semibold))
-                        Text("Чат")
+                        Text(LT("Чат"))
                             .font(.system(size: 10, weight: .medium))
                     }
                     .foregroundStyle(.white.opacity(0.65))
@@ -104,7 +107,7 @@ private struct PetQuickReplyView: View {
             }
 
             HStack(spacing: 7) {
-                TextField("Написать быстрый ответ…", text: $draft)
+                TextField(LT("Написать быстрый ответ…"), text: $draft)
                     .textFieldStyle(.plain)
                     .font(.system(size: 12.5))
                     .foregroundStyle(.white)

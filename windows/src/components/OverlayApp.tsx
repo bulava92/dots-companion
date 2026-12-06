@@ -28,6 +28,7 @@ import {
   stepOverlaySprings,
 } from "../lib/animations";
 import { playChime, voiceTTS } from "../lib/audio";
+import { t } from "../lib/i18n";
 import { useOverlayDropAndPaste, useOverlayPetLinkHost } from "./OverlayDropAndMute";
 import { PetGestureDetector } from "../lib/petDetector";
 import { useSmartMonitors } from "../lib/smartMonitors";
@@ -376,8 +377,8 @@ export const OverlayApp: React.FC = () => {
           void playOriginal("hop");
           const msg =
             finishedLabel && finishedLabel.trim()
-              ? `Время вышло: ${finishedLabel.trim()}`
-              : "Быстрый таймер завершён!";
+              ? t(`Время вышло: ${finishedLabel.trim()}`, `Time's up: ${finishedLabel.trim()}`)
+              : t("Быстрый таймер завершён!");
           showCard({
             id: crypto.randomUUID(),
             text: msg,
@@ -420,7 +421,7 @@ export const OverlayApp: React.FC = () => {
         void playOriginal("hop");
         showCard({
           id: crypto.randomUUID(),
-          text: `Перерыв окончен — период ${Math.min(cfg.pomodoro.periods, completedPeriod + 1)}/${cfg.pomodoro.periods}, поехали!`,
+          text: t(`Перерыв окончен — период ${Math.min(cfg.pomodoro.periods, completedPeriod + 1)}/${cfg.pomodoro.periods}, поехали!`, `Break's over — period ${Math.min(cfg.pomodoro.periods, completedPeriod + 1)}/${cfg.pomodoro.periods}, let's go!`),
           style: "important",
           filename: null,
         });
@@ -432,7 +433,7 @@ export const OverlayApp: React.FC = () => {
         void playOriginal("hop");
         showCard({
           id: crypto.randomUUID(),
-          text: `Период ${completedPeriod}/${cfg.pomodoro.periods} готов! Перерыв ${cfg.pomodoro.breakMinutes} мин.`,
+          text: t(`Период ${completedPeriod}/${cfg.pomodoro.periods} готов! Перерыв ${cfg.pomodoro.breakMinutes} мин.`, `Period ${completedPeriod}/${cfg.pomodoro.periods} done! Take a ${cfg.pomodoro.breakMinutes} min break.`),
           style: "praise",
           filename: null,
         });
@@ -442,7 +443,7 @@ export const OverlayApp: React.FC = () => {
         playSignature("coffee");
         showCard({
           id: crypto.randomUUID(),
-          text: `Все ${cfg.pomodoro.periods} периода сделаны! Большой перерыв ${cfg.pomodoro.longBreakMinutes} мин.`,
+          text: t(`Все ${cfg.pomodoro.periods} периода сделаны! Большой перерыв ${cfg.pomodoro.longBreakMinutes} мин.`, `All ${cfg.pomodoro.periods} periods complete! Long break: ${cfg.pomodoro.longBreakMinutes} min.`),
           style: "praise",
           filename: null,
         });
@@ -537,12 +538,12 @@ export const OverlayApp: React.FC = () => {
     const running = pomodoro.phase !== "idle" && !pomodoro.paused;
     const shortLabel =
       pomodoro.phase === "work"
-        ? "Фокус"
+        ? t("Фокус")
         : pomodoro.phase === "break"
-        ? "Перерыв"
+        ? t("Перерыв")
         : pomodoro.phase === "long_break"
-        ? "Отдых"
-        : "Помодоро";
+        ? t("Отдых")
+        : t("Помодоро");
     void syncRuntimeStatus({
       pomodoroSnapshot: {
         phase: pomodoro.phase,
@@ -1453,7 +1454,7 @@ export const OverlayApp: React.FC = () => {
               if (!found) {
                 showCard({
                   id: crypto.randomUUID(),
-                  text: `Файл не найден в Загрузках: ${fn}`,
+                  text: t(`Файл не найден в Загрузках: ${fn}`, `File not found in Downloads: ${fn}`),
                   style: "reminder",
                   filename: null,
                   recordHistory: false,

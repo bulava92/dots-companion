@@ -259,9 +259,9 @@ final class SystemHealthMonitor: ObservableObject {
                 self.networkOnline = online
                 if self.initializedNetwork && prev != online && self.monitorNetwork {
                     if !online {
-                        self.onAlert?("Нет подключения к интернету", .important)
+                        self.onAlert?(LT("Нет подключения к интернету"), .important)
                     } else {
-                        self.onAlert?("Интернет восстановлен", .note)
+                        self.onAlert?(LT("Интернет восстановлен"), .note)
                     }
                 }
                 self.initializedNetwork = true
@@ -319,7 +319,7 @@ final class SystemHealthMonitor: ObservableObject {
         let now = Date().timeIntervalSince1970
         guard now - lastThermalAlertAt >= 600 else { return }
         lastThermalAlertAt = now
-        let label = next == "critical" ? "Критический нагрев Mac!" : "Сильный нагрев Mac — снижена производительность"
+        let label = next == "critical" ? LT("Критический нагрев Mac!") : LT("Сильный нагрев Mac — снижена производительность")
         onAlert?(label, .important)
     }
 
@@ -330,7 +330,7 @@ final class SystemHealthMonitor: ObservableObject {
         vpnActive = nowActive
         vpnInterface = ifaces.first
         if initializedVPN && prev && !nowActive && monitorVPN {
-            onAlert?("VPN отключился", .important)
+            onAlert?(LT("VPN отключился"), .important)
         }
         initializedVPN = true
     }

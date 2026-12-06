@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import { EYE_COLORS, type BotEyeColor, type PomodoroConfig, type PomodoroPhase } from "../types/companion";
 import { formatClock, parseQuickTimerInput } from "../lib/timers";
+import { useUiLanguage } from "../lib/i18n";
 import {
   IconBell,
   IconBolt,
@@ -40,6 +41,7 @@ export const QuickTimerInputBubble: React.FC<QuickTimerInputProps> = ({
   onClose,
   boxRef,
 }) => {
+  const { t } = useUiLanguage();
   const [text, setText] = useState("");
   const [invalid, setInvalid] = useState(false);
   const inputRef = useRef<HTMLInputElement | null>(null);
@@ -84,9 +86,9 @@ export const QuickTimerInputBubble: React.FC<QuickTimerInputProps> = ({
           >
             <IconTimer size={10} color={accent} />
           </span>
-          <span className="visor-card-title">БЫСТРЫЙ ТАЙМЕР</span>
+          <span className="visor-card-title">{t("БЫСТРЫЙ ТАЙМЕР")}</span>
         </div>
-        <button type="button" className="hud-circle-btn" onClick={onClose} title="Закрыть">
+        <button type="button" className="hud-circle-btn" onClick={onClose} title={t("Закрыть")}>
           <IconClose size={10} />
         </button>
       </div>
@@ -96,7 +98,7 @@ export const QuickTimerInputBubble: React.FC<QuickTimerInputProps> = ({
           ref={inputRef}
           type="text"
           className="qt-field"
-          placeholder="15м кофе или 19:30 созвон"
+          placeholder={t("15м кофе или 19:30 созвон")}
           value={text}
           onChange={(e) => {
             setText(e.target.value);
@@ -114,7 +116,7 @@ export const QuickTimerInputBubble: React.FC<QuickTimerInputProps> = ({
           className="qt-submit-btn"
           style={{ color: text.trim() ? accent : "#8e94a4" }}
           onClick={submit}
-          title="Запустить"
+          title={t("Запустить")}
         >
           ↵
         </button>
@@ -128,7 +130,7 @@ export const QuickTimerInputBubble: React.FC<QuickTimerInputProps> = ({
             className="qt-preset-pill"
             onClick={() => onStart(secs, null)}
           >
-            {title}
+            {t(title)}
           </button>
         ))}
       </div>
@@ -216,6 +218,7 @@ export const QuickTimerHUD: React.FC<QuickTimerHUDProps> = ({
   onStop,
   hudRef,
 }) => {
+  const { t } = useUiLanguage();
   const [hovering, setHovering] = useState(false);
   if (!active && !finished) return null;
 
@@ -224,16 +227,16 @@ export const QuickTimerHUD: React.FC<QuickTimerHUDProps> = ({
   const accent = finished ? alertRed : paused ? "#94a1b8" : eyeAccent;
   const progress = finished ? 1 : totalSeconds > 0 ? remainingSeconds / totalSeconds : 0;
 
-  let subtitle = "ТАЙМЕР";
+  let subtitle = t("ТАЙМЕР");
   if (finished) {
     if (label && label.trim()) {
       const upper = label.trim().toUpperCase();
-      subtitle = `${upper.length > 10 ? upper.slice(0, 9) + "…" : upper} · ГОТОВО`;
+      subtitle = `${upper.length > 10 ? upper.slice(0, 9) + "…" : upper} · ${t("ГОТОВО")}`;
     } else {
-      subtitle = "ВРЕМЯ ВЫШЛО";
+      subtitle = t("ВРЕМЯ ВЫШЛО");
     }
   } else if (paused) {
-    subtitle = "ПАУЗА";
+    subtitle = t("ПАУЗА");
   } else if (label && label.trim()) {
     const upper = label.trim().toUpperCase();
     subtitle = upper.length > 14 ? upper.slice(0, 13) + "…" : upper;
@@ -280,7 +283,7 @@ export const QuickTimerHUD: React.FC<QuickTimerHUDProps> = ({
             <button
               type="button"
               className="hud-circle-btn"
-              title={paused ? "Продолжить" : "Пауза"}
+              title={paused ? t("Продолжить") : t("Пауза")}
               onClick={(e) => {
                 e.stopPropagation();
                 onTogglePause();
@@ -292,7 +295,7 @@ export const QuickTimerHUD: React.FC<QuickTimerHUDProps> = ({
           <button
             type="button"
             className="hud-circle-btn is-danger"
-            title={finished ? "Закрыть" : "Остановить"}
+            title={finished ? t("Закрыть") : t("Остановить")}
             onClick={(e) => {
               e.stopPropagation();
               onStop();
@@ -333,6 +336,7 @@ export const PomodoroHUD: React.FC<PomodoroHUDProps> = ({
   onDismissAlert,
   hudRef,
 }) => {
+  const { t } = useUiLanguage();
   const [hovering, setHovering] = useState(false);
   if (phase === "idle" || !config.showTimer) return null;
 
@@ -354,12 +358,12 @@ export const PomodoroHUD: React.FC<PomodoroHUDProps> = ({
   const progress = totalSec > 0 ? remainingSeconds / totalSec : 0;
   const shortLabel =
     paused
-      ? "ПАУЗА"
+      ? t("ПАУЗА")
       : phase === "work"
-      ? "ФОКУС"
+      ? t("ФОКУС")
       : phase === "break"
-      ? "ПЕРЕРЫВ"
-      : "ОТДЫХ";
+      ? t("ПЕРЕРЫВ")
+      : t("ОТДЫХ");
   const finalMinute = phaseAlertActive || (!paused && remainingSeconds <= 60);
 
   return (
@@ -441,7 +445,7 @@ export const PomodoroHUD: React.FC<PomodoroHUDProps> = ({
           <button
             type="button"
             className="hud-circle-btn is-danger"
-            title="Остановить"
+            title={t("Остановить")}
             onClick={(e) => {
               e.stopPropagation();
               onStop();

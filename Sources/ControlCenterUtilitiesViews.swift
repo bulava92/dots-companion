@@ -15,15 +15,15 @@ struct DaemonStatusBanner: View {
                         .font(.system(size: 18, weight: .semibold))
                         .foregroundStyle(.orange)
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("Нужен системный помощник Dots Companion")
+                        Text(LT("Нужен системный помощник Dots Companion"))
                             .font(.system(size: 13, weight: .semibold))
-                        Text("Один раз запросит пароль администратора macOS для управления сном (pmset) и диодом MagSafe (SMC). Работает полностью автономно.")
+                        Text(LT("Один раз запросит пароль администратора macOS для управления сном (pmset) и диодом MagSafe (SMC). Работает полностью автономно."))
                             .font(.system(size: 11.5))
                             .foregroundStyle(.secondary)
                     }
                     Spacer()
                     PillButton(
-                        title: utilities.isBusy ? "Установка…" : "Установить",
+                        title: utilities.isBusy ? LT("Установка…") : LT("Установить"),
                         symbol: "arrow.down.circle.fill",
                         active: true,
                         tint: .orange,
@@ -59,23 +59,25 @@ struct LidAwakeTabView: View {
     @State private var customMinutes: String = ""
     @State private var showScheduleEditor = false
     private let batteryOptions = [0, 10, 15, 20, 30, 50]
-    private let maxDurationOptions: [(Int, String)] = [
-        (3600, "1 час"),
-        (7200, "2 часа"),
-        (14400, "4 часа"),
-        (28800, "8 часов"),
-        (43200, "12 часов"),
-        (86400, "24 часа")
-    ]
+    private var maxDurationOptions: [(Int, String)] {
+        [
+            (3600, LT("1 час")),
+            (7200, LT("2 часа")),
+            (14400, LT("4 часа")),
+            (28800, LT("8 часов")),
+            (43200, LT("12 часов")),
+            (86400, LT("24 часа"))
+        ]
+    }
 
     var body: some View {
         let lid = model.utilities.lidAwake
         VStack(alignment: .leading, spacing: 14) {
             PageHeader(
                 title: "Lid Awake",
-                subtitle: "Автономная работа MacBook с закрытой крышкой, защита и расписание",
+                subtitle: LT("Автономная работа MacBook с закрытой крышкой, защита и расписание"),
                 trailing: AnyView(
-                    PillButton(title: "Обновить", symbol: "arrow.clockwise", compact: true) {
+                    PillButton(title: LT("Обновить"), symbol: "arrow.clockwise", compact: true) {
                         model.utilities.refreshAll()
                     }
                 )
@@ -100,7 +102,7 @@ struct LidAwakeTabView: View {
                         HStack(spacing: 6) {
                             InfoChip(
                                 symbol: lid.onAC ? "powerplug.fill" : "battery.75",
-                                text: lid.onAC ? "AC" : "Батарея",
+                                text: lid.onAC ? "AC" : LT("Батарея"),
                                 tint: lid.onAC ? .green : .orange
                             )
                             if let pct = lid.batteryPercent {
@@ -118,14 +120,14 @@ struct LidAwakeTabView: View {
 
                 HStack(spacing: 8) {
                     PillButton(
-                        title: "Включить",
+                        title: LT("Включить"),
                         symbol: "lock.open",
                         active: lid.isEnabled && !lid.isTemporary,
                         tint: .green
                     ) { model.utilities.lidAwakeEnable() }
 
                     PillButton(
-                        title: "Выключить",
+                        title: LT("Выключить"),
                         symbol: "moon",
                         active: !lid.isEnabled,
                         tint: .secondary
@@ -133,7 +135,7 @@ struct LidAwakeTabView: View {
 
                     if lid.isTemporary {
                         PillButton(
-                            title: "Отменить таймер",
+                            title: LT("Отменить таймер"),
                             symbol: "xmark.circle",
                             active: true,
                             tint: .orange
@@ -144,21 +146,21 @@ struct LidAwakeTabView: View {
                 Divider().opacity(0.5)
 
                 HStack(spacing: 6) {
-                    Text("Временно:")
+                    Text(LT("Временно:"))
                         .font(.system(size: 12))
                         .foregroundStyle(.secondary)
-                    ForEach([(900, "15м"), (1800, "30м"), (3600, "1ч"), (7200, "2ч"), (14400, "4ч")], id: \.0) { sec, label in
+                    ForEach([(900, LT("15м")), (1800, LT("30м")), (3600, LT("1ч")), (7200, LT("2ч")), (14400, LT("4ч"))], id: \.0) { sec, label in
                         PillButton(title: label, compact: true) {
                             model.utilities.lidAwakeTemporary(seconds: sec)
                         }
                     }
                     Spacer(minLength: 4)
-                    TextField("мин", text: $customMinutes)
+                    TextField(LT("мин"), text: $customMinutes)
                         .textFieldStyle(.roundedBorder)
                         .frame(width: 52)
                         .controlSize(.small)
                         .onSubmit(applyCustomTimer)
-                    PillButton(title: "Задать", compact: true) { applyCustomTimer() }
+                    PillButton(title: LT("Задать"), compact: true) { applyCustomTimer() }
                 }
             }
             .padding(14)
@@ -171,55 +173,55 @@ struct LidAwakeTabView: View {
                     .strokeBorder((lid.isEnabled ? Color.green : Color.primary).opacity(lid.isEnabled ? 0.28 : 0.08), lineWidth: 1)
             )
 
-            SectionCard(title: "Недельное расписание") {
+            SectionCard(title: LT("Недельное расписание")) {
                 VStack(alignment: .leading, spacing: 10) {
-                    SwitchRow(title: "Расписание включено", isOn: Binding(
+                    SwitchRow(title: LT("Расписание включено"), isOn: Binding(
                         get: { lid.scheduleEnabled },
                         set: { model.utilities.lidAwakeSetSchedule(enabled: $0) }
                     ))
 
                     HStack {
-                        Text("Интервалов: \(lid.settings.schedule.windows.count) • Следующая смена: \(formatTimeHHMM(lid.scheduleNextDate))")
+                        Text(L("Интервалов: \(lid.settings.schedule.windows.count) • Следующая смена: \(formatTimeHHMM(lid.scheduleNextDate))", "Intervals: \(lid.settings.schedule.windows.count) • Next switch: \(formatTimeHHMM(lid.scheduleNextDate))"))
                             .font(.system(size: 12))
                             .foregroundStyle(.secondary)
                         Spacer()
-                        PillButton(title: "Настроить расписание…", symbol: "calendar", compact: true) {
+                        PillButton(title: LT("Настроить расписание…"), symbol: "calendar", compact: true) {
                             showScheduleEditor = true
                         }
                     }
                 }
             }
 
-            SectionCard(title: "Питание, лимиты и защита") {
+            SectionCard(title: LT("Питание, лимиты и защита")) {
                 VStack(spacing: 9) {
-                    SwitchRow(title: "Только при подключённом питании (AC)", isOn: Binding(
+                    SwitchRow(title: LT("Только при подключённом питании (AC)"), isOn: Binding(
                         get: { lid.settings.acOnly },
                         set: { v in model.utilities.lidAwakeUpdateSettings { $0.acOnly = v } }
                     ))
-                    SwitchRow(title: "Защита от перегрева", isOn: Binding(
+                    SwitchRow(title: LT("Защита от перегрева"), isOn: Binding(
                         get: { lid.settings.thermalProtection },
                         set: { v in model.utilities.lidAwakeUpdateSettings { $0.thermalProtection = v } }
                     ))
-                    SwitchRow(title: "Системные уведомления", isOn: Binding(
+                    SwitchRow(title: LT("Системные уведомления"), isOn: Binding(
                         get: { lid.settings.notifications },
                         set: { v in model.utilities.lidAwakeUpdateSettings { $0.notifications = v } }
                     ))
                     HStack {
-                        Text("Отключать при заряде батареи")
+                        Text(LT("Отключать при заряде батареи"))
                         Spacer()
                         Picker("", selection: Binding(
                             get: { lid.settings.batteryLimit },
                             set: { v in model.utilities.lidAwakeUpdateSettings { $0.batteryLimit = v } }
                         )) {
                             ForEach(batteryOptions, id: \.self) { p in
-                                Text(p == 0 ? "Выкл" : "\(p)%").tag(p)
+                                Text(p == 0 ? LT("Выкл") : "\(p)%").tag(p)
                             }
                         }
                         .labelsHidden()
                         .fixedSize()
                     }
                     HStack {
-                        Text("Макс. длительность таймера")
+                        Text(LT("Макс. длительность таймера"))
                         Spacer()
                         Picker("", selection: Binding(
                             get: { lid.settings.maxDuration },
@@ -237,27 +239,27 @@ struct LidAwakeTabView: View {
                 .font(.system(size: 12.5))
             }
 
-            SectionCard(title: "При закрытии крышки") {
+            SectionCard(title: LT("При закрытии крышки")) {
                 VStack(spacing: 9) {
-                    SwitchRow(title: "Не выполнять действия при внешнем мониторе", isOn: Binding(
+                    SwitchRow(title: LT("Не выполнять действия при внешнем мониторе"), isOn: Binding(
                         get: { lid.settings.skipLidActionsWithExternalDisplay },
                         set: { v in model.utilities.lidAwakeUpdateSettings { $0.skipLidActionsWithExternalDisplay = v } }
                     ))
-                    SwitchRow(title: "Выключить экран", isOn: Binding(
+                    SwitchRow(title: LT("Выключить экран"), isOn: Binding(
                         get: { lid.settings.displaySleepOnLidClose },
                         set: { v in model.utilities.lidAwakeUpdateSettings { $0.displaySleepOnLidClose = v } }
                     ))
-                    SwitchRow(title: "Блокировать экран", isOn: Binding(
+                    SwitchRow(title: LT("Блокировать экран"), isOn: Binding(
                         get: { lid.settings.lockOnLidClose },
                         set: { v in model.utilities.lidAwakeUpdateSettings { $0.lockOnLidClose = v } }
                     ))
-                    SwitchRow(title: "Воспроизвести звук", isOn: Binding(
+                    SwitchRow(title: LT("Воспроизвести звук"), isOn: Binding(
                         get: { lid.settings.soundOnLidClose },
                         set: { v in model.utilities.lidAwakeUpdateSettings { $0.soundOnLidClose = v } }
                     ))
                     if lid.settings.soundOnLidClose {
                         HStack {
-                            Text("Громкость звука: \(lid.settings.lidCloseSoundVolume)%")
+                            Text(L("Громкость звука: \(lid.settings.lidCloseSoundVolume)%", "Sound volume: \(lid.settings.lidCloseSoundVolume)%"))
                                 .font(.system(size: 12))
                                 .foregroundStyle(.secondary)
                             Slider(
@@ -276,15 +278,15 @@ struct LidAwakeTabView: View {
             }
 
             HStack(spacing: 8) {
-                PillButton(title: "Открыть журнал", symbol: "doc.text", compact: true) {
+                PillButton(title: LT("Открыть журнал"), symbol: "doc.text", compact: true) {
                     model.utilities.lidAwakeOpenLog()
                 }
-                PillButton(title: "Диагностика", symbol: "stethoscope", compact: true) {
+                PillButton(title: LT("Диагностика"), symbol: "stethoscope", compact: true) {
                     model.utilities.lidAwakeLoadDiagnostics()
                 }
                 Spacer()
                 if model.utilities.daemonRunning {
-                    PillButton(title: "Удалить помощник", symbol: "trash", compact: true) {
+                    PillButton(title: LT("Удалить помощник"), symbol: "trash", compact: true) {
                         model.utilities.uninstallDaemonInteractive()
                     }
                 }
@@ -292,7 +294,7 @@ struct LidAwakeTabView: View {
         }
         .sheet(isPresented: $showScheduleEditor) {
             ScheduleEditorSheet(
-                title: "Расписание Lid Awake",
+                title: LT("Расписание Lid Awake"),
                 initial: lid.settings.schedule,
                 options: LidScheduleAction.allCases.map { ScheduleActionOption(rawValue: $0.rawValue, title: $0.title) },
                 accent: model.eyeColor.swiftUIColor,
@@ -326,9 +328,9 @@ struct MagSafeTabView: View {
         VStack(alignment: .leading, spacing: 14) {
             PageHeader(
                 title: "MagSafe LED",
-                subtitle: "Автономное управление диодом MagSafe 3 через AppleSMC",
+                subtitle: LT("Автономное управление диодом MagSafe 3 через AppleSMC"),
                 trailing: AnyView(
-                    PillButton(title: "Обновить", symbol: "arrow.clockwise", compact: true) {
+                    PillButton(title: LT("Обновить"), symbol: "arrow.clockwise", compact: true) {
                         model.utilities.refreshAll()
                     }
                 )
@@ -365,7 +367,7 @@ struct MagSafeTabView: View {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(ms.currentMode.title)
                             .font(.system(size: 16, weight: .bold))
-                        Text(ms.scheduleEnabled ? "Расписание активно • смена в \(formatTimeHHMM(ms.scheduleNextDate))" : "Ручное управление")
+                        Text(ms.scheduleEnabled ? L("Расписание активно • смена в \(formatTimeHHMM(ms.scheduleNextDate))", "Schedule active • next at \(formatTimeHHMM(ms.scheduleNextDate))") : LT("Ручное управление"))
                             .font(.system(size: 11.5))
                             .foregroundStyle(.secondary)
                     }
@@ -373,7 +375,7 @@ struct MagSafeTabView: View {
                     Spacer()
 
                     if ms.hasActiveTimer {
-                        PillButton(title: "Отменить таймер", symbol: "xmark.circle", active: true, tint: .orange, compact: true) {
+                        PillButton(title: LT("Отменить таймер"), symbol: "xmark.circle", active: true, tint: .orange, compact: true) {
                             model.utilities.magSafeCancelTimer()
                         }
                     }
@@ -418,10 +420,10 @@ struct MagSafeTabView: View {
                     .strokeBorder(ms.currentMode.tintColor.opacity(0.24), lineWidth: 1)
             )
 
-            SectionCard(title: "Временный режим") {
+            SectionCard(title: LT("Временный режим")) {
                 VStack(alignment: .leading, spacing: 10) {
                     HStack {
-                        Text("Режим для таймера").font(.system(size: 12.5))
+                        Text(LT("Режим для таймера")).font(.system(size: 12.5))
                         Spacer()
                         Picker("", selection: $timerMode) {
                             ForEach(MagSafeLEDMode.allCases) { m in Text(m.title).tag(m) }
@@ -430,7 +432,7 @@ struct MagSafeTabView: View {
                         .fixedSize()
                     }
                     HStack(spacing: 6) {
-                        ForEach([(900, "15м"), (1800, "30м"), (3600, "1ч"), (7200, "2ч"), (28800, "8ч")], id: \.0) { sec, label in
+                        ForEach([(900, LT("15м")), (1800, LT("30м")), (3600, LT("1ч")), (7200, LT("2ч")), (28800, LT("8ч"))], id: \.0) { sec, label in
                             PillButton(title: label, compact: true) {
                                 model.utilities.magSafeSetTemporary(seconds: sec, mode: timerMode)
                             }
@@ -438,26 +440,26 @@ struct MagSafeTabView: View {
                         Spacer()
                     }
                     if ms.hasActiveTimer {
-                        Text("Таймер: \(ms.timerStatusText)")
+                        Text(L("Таймер: \(ms.timerStatusText)", "Timer: \(ms.timerStatusText)"))
                             .font(.system(size: 11.5))
                             .foregroundStyle(.secondary)
                     }
                 }
             }
 
-            SectionCard(title: "Недельное расписание") {
+            SectionCard(title: LT("Недельное расписание")) {
                 VStack(alignment: .leading, spacing: 10) {
-                    SwitchRow(title: "Расписание включено", isOn: Binding(
+                    SwitchRow(title: LT("Расписание включено"), isOn: Binding(
                         get: { ms.scheduleEnabled },
                         set: { model.utilities.magSafeSetSchedule(enabled: $0) }
                     ))
 
                     HStack {
-                        Text("Интервалов: \(ms.config.schedule.windows.count) • Следующая граница: \(formatTimeHHMM(ms.scheduleNextDate))")
+                        Text(L("Интервалов: \(ms.config.schedule.windows.count) • Следующая граница: \(formatTimeHHMM(ms.scheduleNextDate))", "Intervals: \(ms.config.schedule.windows.count) • Next switch: \(formatTimeHHMM(ms.scheduleNextDate))"))
                             .font(.system(size: 12))
                             .foregroundStyle(.secondary)
                         Spacer()
-                        PillButton(title: "Настроить расписание…", symbol: "calendar", compact: true) {
+                        PillButton(title: LT("Настроить расписание…"), symbol: "calendar", compact: true) {
                             showScheduleEditor = true
                         }
                     }
@@ -465,13 +467,13 @@ struct MagSafeTabView: View {
             }
 
             SectionCard(
-                title: "Codex CLI и команды (codex-led / dots-led)",
-                subtitle: "Настраиваемая подсветка работы, успеха и ошибок в терминале",
+                title: LT("Codex CLI и команды (codex-led / dots-led)"),
+                subtitle: LT("Настраиваемая подсветка работы, успеха и ошибок в терминале"),
                 trailing: AnyView(
                     model.utilities.cliToolsInstalled
-                        ? AnyView(InfoChip(symbol: "checkmark.circle.fill", text: "CLI установлен", tint: .green))
+                        ? AnyView(InfoChip(symbol: "checkmark.circle.fill", text: LT("CLI установлен"), tint: .green))
                         : AnyView(
-                            PillButton(title: "Установить CLI", symbol: "terminal", active: true, tint: model.eyeColor.swiftUIColor, compact: true) {
+                            PillButton(title: LT("Установить CLI"), symbol: "terminal", active: true, tint: model.eyeColor.swiftUIColor, compact: true) {
                                 model.utilities.installCLIToolsInteractive()
                             }
                         )
@@ -480,14 +482,14 @@ struct MagSafeTabView: View {
                 VStack(alignment: .leading, spacing: 10) {
                     Grid(alignment: .leading, horizontalSpacing: 10, verticalSpacing: 8) {
                         GridRow {
-                            Text("Событие")
+                            Text(LT("Событие"))
                                 .font(.system(size: 10.5, weight: .medium))
                                 .foregroundStyle(.secondary)
-                            Text("Режим LED")
+                            Text(LT("Режим LED"))
                                 .font(.system(size: 10.5, weight: .medium))
                                 .foregroundStyle(.secondary)
                                 .gridColumnAlignment(.trailing)
-                            Text("Длительность")
+                            Text(LT("Длительность"))
                                 .font(.system(size: 10.5, weight: .medium))
                                 .foregroundStyle(.secondary)
                                 .gridColumnAlignment(.trailing)
@@ -496,7 +498,7 @@ struct MagSafeTabView: View {
                         Divider().opacity(0.45)
 
                         GridRow {
-                            Text("При работе")
+                            Text(LT("При работе"))
                                 .frame(maxWidth: .infinity, alignment: .leading)
                             Picker("", selection: Binding(
                                 get: { ms.workingMode },
@@ -506,13 +508,13 @@ struct MagSafeTabView: View {
                             }
                             .labelsHidden()
                             .fixedSize()
-                            Text("пока идёт")
+                            Text(LT("пока идёт"))
                                 .font(.system(size: 11.5))
                                 .foregroundStyle(.secondary)
                         }
 
                         GridRow {
-                            Text("При успехе")
+                            Text(LT("При успехе"))
                                 .frame(maxWidth: .infinity, alignment: .leading)
                             Picker("", selection: Binding(
                                 get: { ms.successMode },
@@ -526,14 +528,14 @@ struct MagSafeTabView: View {
                                 get: { ms.successSeconds },
                                 set: { model.utilities.magSafeUpdateCodexSettings(successSeconds: $0) }
                             )) {
-                                ForEach(codexDurationOptions, id: \.self) { s in Text("\(s) с").tag(s) }
+                                ForEach(codexDurationOptions, id: \.self) { s in Text(L("\(s) с", "\(s) s")).tag(s) }
                             }
                             .labelsHidden()
                             .fixedSize()
                         }
 
                         GridRow {
-                            Text("При ошибке")
+                            Text(LT("При ошибке"))
                                 .frame(maxWidth: .infinity, alignment: .leading)
                             Picker("", selection: Binding(
                                 get: { ms.errorMode },
@@ -547,7 +549,7 @@ struct MagSafeTabView: View {
                                 get: { ms.errorSeconds },
                                 set: { model.utilities.magSafeUpdateCodexSettings(errorSeconds: $0) }
                             )) {
-                                ForEach(codexDurationOptions, id: \.self) { s in Text("\(s) с").tag(s) }
+                                ForEach(codexDurationOptions, id: \.self) { s in Text(L("\(s) с", "\(s) s")).tag(s) }
                             }
                             .labelsHidden()
                             .fixedSize()
@@ -556,31 +558,31 @@ struct MagSafeTabView: View {
 
                     Divider().opacity(0.45)
 
-                    SwitchRow(title: "Уведомлять при успешном завершении", isOn: Binding(
+                    SwitchRow(title: LT("Уведомлять при успешном завершении"), isOn: Binding(
                         get: { ms.successNotifications },
                         set: { model.utilities.magSafeUpdateCodexSettings(successNotifications: $0) }
                     ))
 
-                    SwitchRow(title: "Уведомлять при ошибке", isOn: Binding(
+                    SwitchRow(title: LT("Уведомлять при ошибке"), isOn: Binding(
                         get: { ms.errorNotifications },
                         set: { model.utilities.magSafeUpdateCodexSettings(errorNotifications: $0) }
                     ))
 
                     Divider().opacity(0.5)
 
-                    SwitchRow(title: "Дублировать статус «В работе» \(model.companionName) на LED", isOn: Binding(
+                    SwitchRow(title: L("Дублировать статус «В работе» \(model.companionName) на LED", "Mirror \(model.companionName)'s \"Working\" status to LED"), isOn: Binding(
                         get: { model.utilities.magSafeFollowWorking },
                         set: { model.utilities.magSafeFollowWorking = $0 }
                     ))
 
-                    Text("Запуск в терминале: codex-led ... или dots-led run -- <команда>")
+                    Text(LT("Запуск в терминале: codex-led ... или dots-led run -- <команда>"))
                         .font(.system(size: 11, design: .monospaced))
                         .foregroundStyle(.secondary)
 
                     HStack(spacing: 6) {
-                        PillButton(title: "Тест: Работа", compact: true) { model.utilities.magSafeTriggerAutomation("working", testDuration: 5) }
-                        PillButton(title: "Тест: Успех", compact: true) { model.utilities.magSafeTriggerAutomation("success") }
-                        PillButton(title: "Тест: Ошибка", compact: true) { model.utilities.magSafeTriggerAutomation("error") }
+                        PillButton(title: LT("Тест: Работа"), compact: true) { model.utilities.magSafeTriggerAutomation("working", testDuration: 5) }
+                        PillButton(title: LT("Тест: Успех"), compact: true) { model.utilities.magSafeTriggerAutomation("success") }
+                        PillButton(title: LT("Тест: Ошибка"), compact: true) { model.utilities.magSafeTriggerAutomation("error") }
                         Spacer()
                     }
                 }
@@ -588,17 +590,17 @@ struct MagSafeTabView: View {
             }
 
             HStack(spacing: 8) {
-                PillButton(title: "Открыть журнал", symbol: "doc.text", compact: true) {
+                PillButton(title: LT("Открыть журнал"), symbol: "doc.text", compact: true) {
                     model.utilities.magSafeOpenLog()
                 }
-                PillButton(title: "Диагностика", symbol: "stethoscope", compact: true) {
+                PillButton(title: LT("Диагностика"), symbol: "stethoscope", compact: true) {
                     model.utilities.magSafeLoadDiagnostics()
                 }
             }
         }
         .sheet(isPresented: $showScheduleEditor) {
             ScheduleEditorSheet(
-                title: "Расписание MagSafe LED",
+                title: LT("Расписание MagSafe LED"),
                 initial: ms.config.schedule,
                 options: MagSafeLEDMode.allCases.map { ScheduleActionOption(rawValue: $0.rawValue, title: $0.title) },
                 accent: model.eyeColor.swiftUIColor,
@@ -621,14 +623,14 @@ struct DiagnosticsSheetView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Text("Диагностика")
+                Text(LT("Диагностика"))
                     .font(.system(size: 16, weight: .semibold))
                 Spacer()
-                PillButton(title: "Скопировать", symbol: "doc.on.doc", compact: true) {
+                PillButton(title: LT("Скопировать"), symbol: "doc.on.doc", compact: true) {
                     NSPasteboard.general.clearContents()
                     NSPasteboard.general.setString(text, forType: .string)
                 }
-                PillButton(title: "Закрыть", active: true, compact: true, action: onClose)
+                PillButton(title: LT("Закрыть"), active: true, compact: true, action: onClose)
             }
             ScrollView {
                 Text(text)

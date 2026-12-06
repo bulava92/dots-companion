@@ -91,7 +91,8 @@ final class PetShelfStore: ObservableObject {
     }
 
     @discardableResult
-    func addImage(_ image: NSImage, title: String = "Картинка", runOCR: Bool = true, onOCRReady: ((String?, PetShelfItem) -> Void)? = nil) -> PetShelfItem {
+    func addImage(_ image: NSImage, title: String = "", runOCR: Bool = true, onOCRReady: ((String?, PetShelfItem) -> Void)? = nil) -> PetShelfItem {
+        let title = title.isEmpty ? LT("Картинка") : title
         let id = UUID().uuidString.lowercased()
         let fileName = "\(id).jpg"
         let fileURL = baseDir.appendingPathComponent(fileName)
@@ -140,7 +141,7 @@ final class PetShelfStore: ObservableObject {
         let item = PetShelfItem(
             id: UUID().uuidString.lowercased(),
             kind: .text,
-            title: title.isEmpty ? "Текст" : title,
+            title: title.isEmpty ? LT("Текст") : title,
             text: String(trimmed.prefix(8000)),
             ocrText: nil,
             filePath: nil,
@@ -413,7 +414,7 @@ enum PetPastePayload {
             return .file(first)
         }
         if let img = NSImage(pasteboard: pb), img.size.width > 1, img.size.height > 1 {
-            return .image(img, title: "Скриншот из буфера")
+            return .image(img, title: LT("Скриншот из буфера"))
         }
         if let urls = pb.readObjects(forClasses: [NSURL.self], options: nil) as? [URL],
            let first = urls.first,
@@ -454,7 +455,7 @@ final class PetShelfWindowController: NSObject, NSWindowDelegate {
                 backing: .buffered,
                 defer: false
             )
-            win.title = "Кармашек"
+            win.title = LT("Кармашек")
             win.titleVisibility = .hidden
             win.titlebarAppearsTransparent = true
             win.isMovableByWindowBackground = true
@@ -483,6 +484,7 @@ final class PetShelfWindowController: NSObject, NSWindowDelegate {
 struct PetShelfWindowView: View {
     @ObservedObject private var store = PetShelfStore.shared
     @ObservedObject private var link = PetLinkManager.shared
+    @ObservedObject private var loc = AppLocalization.shared
     @State private var copiedId: String?
     @State private var sentId: String?
     @State private var ocrBusyId: String?
@@ -534,7 +536,7 @@ struct PetShelfWindowView: View {
                     }
                     VStack(alignment: .leading, spacing: 1) {
                         HStack(spacing: 6) {
-                            Text("Кармашек")
+                            Text(LT("Кармашек"))
                                 .font(.system(size: 13, weight: .semibold))
                                 .foregroundStyle(.white)
                             Text("\(store.items.count)/\(PetShelfStore.maxItems)")
@@ -544,7 +546,7 @@ struct PetShelfWindowView: View {
                                 .padding(.vertical, 1.5)
                                 .background(Capsule().fill(accent.opacity(0.16)))
                         }
-                        Text("Дроп на питомца или ⌘V при наведении")
+                        Text(LT("Дроп на питомца или ⌘V при наведении"))
                             .font(.system(size: 10.5, weight: .medium))
                             .foregroundStyle(.white.opacity(0.58))
                             .lineLimit(1)
@@ -561,7 +563,7 @@ struct PetShelfWindowView: View {
                             store.clear()
                         }
                         .focusEffectDisabled()
-                        .help("Очистить кармашек")
+                        .help(LT("Очистить кармашек"))
                     }
                 }
                 .padding(.horizontal, 14)
@@ -577,10 +579,10 @@ struct PetShelfWindowView: View {
                         Image(systemName: "hand.draw.fill")
                             .font(.system(size: 28))
                             .foregroundStyle(accent.opacity(0.75))
-                        Text("Кармашек пуст")
+                        Text(LT("Кармашек пуст"))
                             .font(.system(size: 14, weight: .semibold))
                             .foregroundStyle(.white)
-                        Text("Перетащи картинку, файл, ссылку или текст прямо на питомца — или наведи курсор на него и нажми ⌘V.")
+                        Text(LT("Перетащи картинку, файл, ссылку или текст прямо на питомца — или наведи курсор на него и нажми ⌘V."))
                             .font(.system(size: 11.5))
                             .foregroundStyle(.white.opacity(0.58))
                             .multilineTextAlignment(.center)
@@ -661,7 +663,7 @@ struct PetShelfWindowView: View {
                             .foregroundStyle(.white.opacity(0.72))
                             .lineLimit(2)
                     } else if item.kind == .image {
-                        Text("Изображение · нажми OCR, чтобы вытащить текст")
+                        Text(LT("Изображение · нажми OCR, чтобы вытащить текст"))
                             .font(.system(size: 10.5))
                             .foregroundStyle(.white.opacity(0.42))
                             .lineLimit(1)
@@ -671,7 +673,7 @@ struct PetShelfWindowView: View {
 
             HStack(spacing: 6) {
                 shelfChip(
-                    title: copiedId == item.id ? "Готово" : "Копировать",
+                    title: copiedId == item.id ? LT("Готово") : LT("Копировать"),
                     symbol: copiedId == item.id ? "checkmark" : "doc.on.doc",
                     tint: accent
                 ) {
@@ -681,12 +683,12 @@ struct PetShelfWindowView: View {
 
                 if item.kind == .image {
                     if let ocr = item.ocrText, !ocr.isEmpty {
-                        shelfChip(title: "OCR текст", symbol: "text.viewfinder", tint: .mint) {
+                        shelfChip(title: LT("OCR текст"), symbol: "text.viewfinder", tint: .mint) {
                             store.copyOCRText(item)
                             flashCopied(item.id)
                         }
                     } else {
-                        shelfChip(title: ocrBusyId == item.id ? "Читаю…" : "OCR", symbol: "text.viewfinder", tint: .mint) {
+                        shelfChip(title: ocrBusyId == item.id ? LT("Читаю…") : "OCR", symbol: "text.viewfinder", tint: .mint) {
                             ocrBusyId = item.id
                             store.runOCR(for: item) { _ in ocrBusyId = nil }
                         }
@@ -695,7 +697,7 @@ struct PetShelfWindowView: View {
 
                 if link.enabled && link.canSendNow {
                     shelfChip(
-                        title: sentId == item.id ? "Ушло!" : (link.selectedTargetPeer.map { "→ \($0.name)" } ?? "В чат"),
+                        title: sentId == item.id ? LT("Ушло!") : (link.selectedTargetPeer.map { "→ \($0.name)" } ?? LT("В чат")),
                         symbol: sentId == item.id ? "checkmark.circle.fill" : "paperplane.fill",
                         tint: .green
                     ) {
@@ -716,7 +718,7 @@ struct PetShelfWindowView: View {
                         tint: .white.opacity(0.82),
                         size: 24,
                         iconSize: 11,
-                        help: "Открыть"
+                        help: LT("Открыть")
                     ) {
                         store.openItem(item)
                     }
@@ -727,7 +729,7 @@ struct PetShelfWindowView: View {
                     tint: Color(red: 1.0, green: 0.52, blue: 0.52),
                     size: 24,
                     iconSize: 10,
-                    help: "Удалить"
+                    help: LT("Удалить")
                 ) {
                     store.remove(id: item.id)
                 }

@@ -41,7 +41,7 @@ struct Face: View {
         }.frame(width:size,height:size)
         .animation(.easeInOut(duration:blink ? 0.055 : 0.105),value:blink)
         .animation(.easeInOut(duration:0.125),value:wink)
-        .accessibilityLabel(wink ? "\(CompanionBranding.name()) подмигивает" : CompanionBranding.name())
+        .accessibilityLabel(wink ? L("\(CompanionBranding.name()) подмигивает", "\(CompanionBranding.name()) winks") : CompanionBranding.name())
     }
 }
 enum BotAssets {
@@ -232,10 +232,10 @@ enum BotSkin: String, CaseIterable {
     }
     var title: String {
         switch self {
-        case .obsidian: return "Обсидиан + Титан"
-        case .ceramic: return "Матовая керамика"
-        case .copper: return "Тёмная медь"
-        case .smoked: return "Дымчатый прозрачный"
+        case .obsidian: return LT("Обсидиан + Титан")
+        case .ceramic: return LT("Матовая керамика")
+        case .copper: return LT("Тёмная медь")
+        case .smoked: return LT("Дымчатый прозрачный")
         }
     }
 }
@@ -248,10 +248,10 @@ enum BotEyeColor: String, CaseIterable {
     }
     var title: String {
         switch self {
-        case .ice: return "Ледяной белый"
-        case .amber: return "Янтарный"
-        case .mint: return "Мятный"
-        case .lavender: return "Лавандовый"
+        case .ice: return LT("Ледяной белый")
+        case .amber: return LT("Янтарный")
+        case .mint: return LT("Мятный")
+        case .lavender: return LT("Лавандовый")
         }
     }
     var primaryCG: CGColor {

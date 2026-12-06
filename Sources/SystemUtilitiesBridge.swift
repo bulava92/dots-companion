@@ -14,9 +14,9 @@ func formatDurationCompact(_ seconds: Int) -> String {
     let h = clamped / 3600
     let m = (clamped % 3600) / 60
     let s = clamped % 60
-    if h > 0 { return m > 0 ? "\(h)ч \(m)м" : "\(h)ч" }
-    if m > 0 { return "\(m)м" }
-    return "\(s)с"
+    if h > 0 { return m > 0 ? L("\(h)ч \(m)м", "\(h)h \(m)m") : L("\(h)ч", "\(h)h") }
+    if m > 0 { return L("\(m)м", "\(m)m") }
+    return L("\(s)с", "\(s)s")
 }
 
 func formatTimeHHMM(_ date: Date?) -> String {
@@ -141,10 +141,10 @@ enum LidScheduleAction: String, CaseIterable, Identifiable {
     var id: String { rawValue }
     var title: String {
         switch self {
-        case .normal: return "Штатный сон"
-        case .keepAwake: return "Удерживать активным"
-        case .minutes15: return "15 мин при закрытии"
-        case .hour1: return "1 час при закрытии"
+        case .normal: return LT("Штатный сон")
+        case .keepAwake: return LT("Удерживать активным")
+        case .minutes15: return LT("15 мин при закрытии")
+        case .hour1: return LT("1 час при закрытии")
         }
     }
 }
@@ -176,7 +176,7 @@ struct LidAwakePowerInfo: Codable, Equatable {
 struct LidAwakeSnapshot: Equatable {
     var installed: Bool = true
     var state: String = "disabled"
-    var reason: String = "Выключен"
+    var reason: String = LT("Выключен")
     var remainingSeconds: Int? = nil
     var onAC: Bool = true
     var batteryPercent: Int? = nil
@@ -194,22 +194,22 @@ struct LidAwakeSnapshot: Equatable {
         switch state {
         case "enabled":
             if let rem = remainingSeconds, rem > 0 {
-                return "Активен (\(formatDurationCompact(rem)))"
+                return L("Активен (\(formatDurationCompact(rem)))", "Active (\(formatDurationCompact(rem)))")
             }
-            return "Включён"
+            return LT("Включён")
         case "disabled":
-            return "Выключен"
+            return LT("Выключен")
         default:
-            return reason.isEmpty ? "Приостановлен" : reason
+            return reason.isEmpty ? LT("Приостановлен") : reason
         }
     }
 
     var thermalLabel: String {
         switch thermal {
-        case "nominal": return "Норма"
-        case "fair": return "Повышена"
-        case "serious": return "Высокая"
-        case "critical": return "Критическая"
+        case "nominal": return LT("Норма")
+        case "fair": return LT("Повышена")
+        case "serious": return LT("Высокая")
+        case "critical": return LT("Критическая")
         default: return thermal
         }
     }
@@ -231,27 +231,27 @@ enum MagSafeLEDMode: String, CaseIterable, Identifiable {
 
     var title: String {
         switch self {
-        case .system: return "Штатный"
-        case .off: return "Выключен"
-        case .green: return "Зелёный"
-        case .orange: return "Оранжевый"
-        case .flash: return "Вспышка"
-        case .blinkSlow: return "Медл. мигание"
-        case .blinkFast: return "Быстр. мигание"
-        case .blinkOff: return "Мигнуть и выкл"
+        case .system: return LT("Штатный")
+        case .off: return LT("Выключен")
+        case .green: return LT("Зелёный")
+        case .orange: return LT("Оранжевый")
+        case .flash: return LT("Вспышка")
+        case .blinkSlow: return LT("Медл. мигание")
+        case .blinkFast: return LT("Быстр. мигание")
+        case .blinkOff: return LT("Мигнуть и выкл")
         }
     }
 
     var shortTitle: String {
         switch self {
-        case .system: return "Штатный"
-        case .off: return "Выкл"
-        case .green: return "Зелёный"
-        case .orange: return "Оранжевый"
-        case .flash: return "Вспышка"
-        case .blinkSlow: return "Медленно"
-        case .blinkFast: return "Быстро"
-        case .blinkOff: return "Мигнуть"
+        case .system: return LT("Штатный")
+        case .off: return LT("Выкл")
+        case .green: return LT("Зелёный")
+        case .orange: return LT("Оранжевый")
+        case .flash: return LT("Вспышка")
+        case .blinkSlow: return LT("Медленно")
+        case .blinkFast: return LT("Быстро")
+        case .blinkOff: return LT("Мигнуть")
         }
     }
 
@@ -343,7 +343,7 @@ struct MagSafeSnapshot: Equatable {
     var timerStatusText: String {
         guard let rem = remainingTimerSeconds, let mRaw = config.timerMode,
               let mode = MagSafeLEDMode(rawValue: mRaw) else { return "" }
-        return "\(mode.title) — осталось \(formatDurationCompact(rem))"
+        return L("\(mode.title) — осталось \(formatDurationCompact(rem))", "\(mode.title) — \(formatDurationCompact(rem)) left")
     }
 
     var shortStatusLabel: String { currentMode.title }
@@ -515,24 +515,24 @@ enum AutonomousPolicy {
         }
 
         guard effectiveRequested else {
-            return ("disabled", "Выключен", nil, updated)
+            return ("disabled", LT("Выключен"), nil, updated)
         }
         if updated.thermalProtection && (thermal == "serious" || thermal == "critical") {
-            return ("paused_thermal", "Пауза: перегрев (\(thermal))", remaining, updated)
+            return ("paused_thermal", L("Пауза: перегрев (\(thermal))", "Paused: thermal (\(thermal))"), remaining, updated)
         }
         if updated.acOnly && !power.onAC {
-            return ("paused_power", "Ожидание питания (AC)", remaining, updated)
+            return ("paused_power", LT("Ожидание питания (AC)"), remaining, updated)
         }
         if updated.batteryLimit > 0, !power.onAC, let pct = power.batteryPercent, pct <= updated.batteryLimit {
-            return ("paused_battery", "Пауза: низкий заряд (\(pct)%)", remaining, updated)
+            return ("paused_battery", L("Пауза: низкий заряд (\(pct)%)", "Paused: low battery (\(pct)%)"), remaining, updated)
         }
         if remaining != nil {
-            return ("enabled", "Временный режим активен", remaining, updated)
+            return ("enabled", LT("Временный режим активен"), remaining, updated)
         }
         if updated.schedule.enabled {
-            return ("enabled", "Активен по расписанию", nil, updated)
+            return ("enabled", LT("Активен по расписанию"), nil, updated)
         }
-        return ("enabled", "Постоянный режим активен", nil, updated)
+        return ("enabled", LT("Постоянный режим активен"), nil, updated)
     }
 
     static func resolveMagSafeMode(
@@ -949,7 +949,7 @@ final class SystemUtilitiesStore: ObservableObject {
         let dotsLedURL = helpersDir.appendingPathComponent("dots-led")
         let codexLedURL = helpersDir.appendingPathComponent("codex-led")
         guard FileManager.default.isExecutableFile(atPath: helperURL.path) else {
-            lastError = "Не найден встроенный бинарник помощника в бандле приложения."
+            lastError = LT("Не найден встроенный бинарник помощника в бандле приложения.")
             return
         }
         isBusy = true
@@ -1210,26 +1210,26 @@ final class SystemUtilitiesStore: ObservableObject {
                 let lid = self.lidAwake
                 let ms = self.magSafe
                 self.diagnosticsText = """
-                Dots Companion — Автономная диагностика
+                Dots Companion — \(L("Автономная диагностика", "Offline Diagnostics"))
                 ---------------------------------------
-                Системный помощник: \(ping?.status == 0 ? "работает (\(DotsDaemonClient.socketPath))" : "не запущен")
-                pmset sleepdisabled: \(sleep?.body ?? "нет ответа")
-                MagSafe SMC ACLC probe: \(ledProbe?.body ?? "нет ответа")
-                MagSafe SMC ACLC raw: \(ledStatus?.body ?? "нет ответа")
+                \(L("Системный помощник", "System Helper")): \(ping?.status == 0 ? L("работает (\(DotsDaemonClient.socketPath))", "running (\(DotsDaemonClient.socketPath))") : L("не запущен", "not running"))
+                pmset sleepdisabled: \(sleep?.body ?? L("нет ответа", "no response"))
+                MagSafe SMC ACLC probe: \(ledProbe?.body ?? L("нет ответа", "no response"))
+                MagSafe SMC ACLC raw: \(ledStatus?.body ?? L("нет ответа", "no response"))
 
                 [Lid Awake]
-                Состояние: \(lid.state) (\(lid.reason))
-                Питание: \(lid.onAC ? "AC" : "Батарея") \(lid.batteryPercent.map { "\($0)%" } ?? "")
-                Крышка: \(lid.lidClosed ? "закрыта" : "открыта") | Внешний монитор: \(lid.externalDisplayConnected ? "да" : "нет")
-                Нагрев: \(lid.thermal)
-                Расписание: \(lid.scheduleEnabled ? "вкл (смена в \(formatTimeHHMM(lid.scheduleNextDate)))" : "выкл")
+                \(L("Состояние", "State")): \(lid.state) (\(lid.reason))
+                \(L("Питание", "Power")): \(lid.onAC ? "AC" : LT("Батарея")) \(lid.batteryPercent.map { "\($0)%" } ?? "")
+                \(L("Крышка", "Lid")): \(lid.lidClosed ? L("закрыта", "closed") : L("открыта", "open")) | \(L("Внешний монитор", "External display")): \(lid.externalDisplayConnected ? L("да", "yes") : L("нет", "no"))
+                \(L("Нагрев", "Thermal")): \(lid.thermal)
+                \(L("Расписание", "Schedule")): \(lid.scheduleEnabled ? L("вкл (смена в \(formatTimeHHMM(lid.scheduleNextDate)))", "on (next at \(formatTimeHHMM(lid.scheduleNextDate)))") : L("выкл", "off"))
 
                 [MagSafe LED]
-                Целевой режим: \(ms.currentMode.rawValue) (\(ms.currentMode.title))
-                Таймер: \(ms.hasActiveTimer ? ms.timerStatusText : "нет")
-                Расписание: \(ms.scheduleEnabled ? "вкл (смена в \(formatTimeHHMM(ms.scheduleNextDate)))" : "выкл")
+                \(L("Целевой режим", "Target mode")): \(ms.currentMode.rawValue) (\(ms.currentMode.title))
+                \(L("Таймер", "Timer")): \(ms.hasActiveTimer ? ms.timerStatusText : L("нет", "none"))
+                \(L("Расписание", "Schedule")): \(ms.scheduleEnabled ? L("вкл (смена в \(formatTimeHHMM(ms.scheduleNextDate)))", "on (next at \(formatTimeHHMM(ms.scheduleNextDate)))") : L("выкл", "off"))
 
-                Конфиги: \(Self.supportDir.path)
+                \(L("Конфиги", "Config dir")): \(Self.supportDir.path)
                 """
             }
         }

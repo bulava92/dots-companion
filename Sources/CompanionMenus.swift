@@ -67,13 +67,13 @@ extension CompanionDelegate {
         let displayName = CompanionBranding.name()
         if dnd {
             symbolName = "moon.zzz.fill"
-            tooltip = "\(displayName) · Не беспокоить"
+            tooltip = "\(displayName) · \(LT("Не беспокоить"))"
         } else if figure.isWorking {
             symbolName = "ellipsis.circle"
-            tooltip = figure.workingStatus.map { "\(displayName) · \($0)" } ?? "\(displayName) · В работе"
+            tooltip = figure.workingStatus.map { "\(displayName) · \($0)" } ?? "\(displayName) · \(LT("В работе"))"
         } else if !figure.active {
             symbolName = "sparkles"
-            tooltip = "\(displayName) (спрятан)"
+            tooltip = L("\(displayName) (спрятан)", "\(displayName) (hidden)")
         } else {
             symbolName = "sparkles"
             tooltip = displayName
@@ -94,33 +94,33 @@ extension CompanionDelegate {
         if systemUtilities.anyModuleEnabled {
             systemUtilities.refreshFastFromDisk()
         }
-        let controlItem = NSMenuItem(title: "Панель управления…", action: #selector(openControlCenterAction), keyEquivalent: ",")
+        let controlItem = NSMenuItem(title: LT("Панель управления…"), action: #selector(openControlCenterAction), keyEquivalent: ",")
         controlItem.target = self
         menu.addItem(controlItem)
 
         if CompanionModulePrefs.dotsEnabled {
-            let chat = NSMenuItem(title: "Открыть чат с Dots", action: #selector(openChatAction), keyEquivalent: "")
+            let chat = NSMenuItem(title: LT("Открыть чат с Dots"), action: #selector(openChatAction), keyEquivalent: "")
             chat.target = self
             menu.addItem(chat)
         }
 
         if PetLinkManager.shared.enabled {
             let unread = PetLinkManager.shared.unreadCount
-            let title = unread > 0 ? "Мини-чат питомцев… (\(unread))" : "Мини-чат питомцев…"
+            let title = unread > 0 ? "\(LT("Мини-чат питомцев…")) (\(unread))" : LT("Мини-чат питомцев…")
             let petChat = NSMenuItem(title: title, action: #selector(openPetChatAction), keyEquivalent: "")
             petChat.target = self
             menu.addItem(petChat)
         }
 
         let shelfCount = PetShelfStore.shared.items.count
-        let shelfTitle = shelfCount > 0 ? "Кармашек… (\(shelfCount))" : "Кармашек…"
+        let shelfTitle = shelfCount > 0 ? "\(LT("Кармашек…")) (\(shelfCount))" : LT("Кармашек…")
         let shelfItem = NSMenuItem(title: shelfTitle, action: #selector(openPetShelfAction), keyEquivalent: "")
         shelfItem.target = self
         menu.addItem(shelfItem)
 
         let displayName = CompanionBranding.name()
         let toggleVis = NSMenuItem(
-            title: figure.active ? "Спрятать \(displayName)" : "Показать \(displayName)",
+            title: figure.active ? L("Спрятать \(displayName)", "Hide \(displayName)") : L("Показать \(displayName)", "Show \(displayName)"),
             action: #selector(toggleVisibilityFromBar),
             keyEquivalent: ""
         )
@@ -128,7 +128,7 @@ extension CompanionDelegate {
         menu.addItem(toggleVis)
 
         let micItem = NSMenuItem(
-            title: figure.micMuted ? "Включить микрофон (⌃⌥M)" : "Выключить микрофон (⌃⌥M)",
+            title: figure.micMuted ? LT("Включить микрофон (⌃⌥M)") : LT("Выключить микрофон (⌃⌥M)"),
             action: #selector(toggleMicMuteAction),
             keyEquivalent: ""
         )
@@ -137,13 +137,13 @@ extension CompanionDelegate {
         menu.addItem(micItem)
 
         let qt = QuickTimerManager.shared.controller
-        let qtTitle = qt.isActive ? "Быстрый таймер (\(qt.formattedTime))…" : "Быстрый таймер… (⌃⌥T)"
+        let qtTitle = qt.isActive ? L("Быстрый таймер (\(qt.formattedTime))…", "Quick Timer (\(qt.formattedTime))…") : LT("Быстрый таймер… (⌃⌥T)")
         let qtItem = NSMenuItem(title: qtTitle, action: #selector(toggleQuickTimerInputAction), keyEquivalent: "")
         qtItem.target = self
         menu.addItem(qtItem)
 
         if CompanionModulePrefs.dotsEnabled && figure.isWorking {
-            let stopWork = NSMenuItem(title: "Сбросить статус «В работе»", action: #selector(resetWorkingStatus), keyEquivalent: "")
+            let stopWork = NSMenuItem(title: LT("Сбросить статус «В работе»"), action: #selector(resetWorkingStatus), keyEquivalent: "")
             stopWork.target = self
             menu.addItem(stopWork)
         }
@@ -162,15 +162,15 @@ extension CompanionDelegate {
         menu.addItem(.separator())
         let updateTitle: String
         if let rel = AppUpdater.shared.state.availableRelease {
-            updateTitle = "Обновить до v\(rel.version)…"
+            updateTitle = L("Обновить до v\(rel.version)…", "Update to v\(rel.version)…")
         } else {
-            updateTitle = "Проверить обновления…"
+            updateTitle = LT("Проверить обновления…")
         }
         let updateItem = NSMenuItem(title: updateTitle, action: #selector(checkForUpdatesAction), keyEquivalent: "")
         updateItem.target = self
         menu.addItem(updateItem)
 
-        let close = NSMenuItem(title: "Выйти", action: #selector(quit), keyEquivalent: "q")
+        let close = NSMenuItem(title: LT("Выйти"), action: #selector(quit), keyEquivalent: "q")
         close.target = self
         menu.addItem(close)
     }
@@ -194,11 +194,11 @@ extension CompanionDelegate {
         }
     }
     func cardHistoryMenuItem()->NSMenuItem {
-        let title = cardHistory.isEmpty ? "История карточек" : "История карточек (\(cardHistory.count))"
+        let title = cardHistory.isEmpty ? LT("История карточек") : "\(LT("История карточек")) (\(cardHistory.count))"
         let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
         let menu = NSMenu(title: item.title)
         if cardHistory.isEmpty {
-            let empty = NSMenuItem(title: "Пока пусто", action: nil, keyEquivalent: "")
+            let empty = NSMenuItem(title: LT("Пока пусто"), action: nil, keyEquivalent: "")
             empty.isEnabled = false
             menu.addItem(empty)
         } else {
@@ -213,7 +213,7 @@ extension CompanionDelegate {
                 menu.addItem(row)
             }
             menu.addItem(.separator())
-            let clear = NSMenuItem(title: "Очистить историю", action: #selector(clearCardHistory), keyEquivalent: "")
+            let clear = NSMenuItem(title: LT("Очистить историю"), action: #selector(clearCardHistory), keyEquivalent: "")
             clear.target = self
             menu.addItem(clear)
         }
@@ -225,34 +225,34 @@ extension CompanionDelegate {
         let active = isDNDActive(until: until, now: now)
         let title: String
         if until < 0 {
-            title = "Не беспокоить (вкл)"
+            title = LT("Не беспокоить (вкл)")
         } else if active {
             let mins = max(1, Int(ceil((until - now) / 60)))
-            title = "Не беспокоить (ещё \(mins) мин)"
+            title = L("Не беспокоить (ещё \(mins) мин)", "Do Not Disturb (\(mins) min left)")
         } else {
-            title = "Не беспокоить"
+            title = LT("Не беспокоить")
         }
         let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
         let menu = NSMenu(title: title)
-        let off = NSMenuItem(title: "Выключено", action: #selector(setDNDOff), keyEquivalent: "")
+        let off = NSMenuItem(title: LT("Выключено"), action: #selector(setDNDOff), keyEquivalent: "")
         off.target = self; off.state = !active ? .on : .off
         menu.addItem(off)
-        let m30 = NSMenuItem(title: "На 30 минут", action: #selector(setDND30Minutes), keyEquivalent: "")
+        let m30 = NSMenuItem(title: LT("На 30 минут"), action: #selector(setDND30Minutes), keyEquivalent: "")
         m30.target = self; m30.state = (active && until > 0 && (until - now) <= 1860) ? .on : .off
         menu.addItem(m30)
-        let h1 = NSMenuItem(title: "На 1 час", action: #selector(setDND1Hour), keyEquivalent: "")
+        let h1 = NSMenuItem(title: LT("На 1 час"), action: #selector(setDND1Hour), keyEquivalent: "")
         h1.target = self; h1.state = (active && until > 0 && (until - now) > 1860) ? .on : .off
         menu.addItem(h1)
-        let forever = NSMenuItem(title: "До отмены", action: #selector(setDNDForever), keyEquivalent: "")
+        let forever = NSMenuItem(title: LT("До отмены"), action: #selector(setDNDForever), keyEquivalent: "")
         forever.target = self; forever.state = until < 0 ? .on : .off
         menu.addItem(forever)
         menu.addItem(.separator())
-        let quietCalls = NSMenuItem(title: "Тихо на созвонах", action: #selector(toggleQuietCalls), keyEquivalent: "")
+        let quietCalls = NSMenuItem(title: LT("Тихо на созвонах"), action: #selector(toggleQuietCalls), keyEquivalent: "")
         quietCalls.target = self
         quietCalls.state = (defaults.object(forKey: quietCallsKey) == nil ? true : defaults.bool(forKey: quietCallsKey)) ? .on : .off
         menu.addItem(quietCalls)
         if CompanionModulePrefs.dotsEnabled {
-            let quietChat = NSMenuItem(title: "Тихо в ChatGPT", action: #selector(toggleQuietCards), keyEquivalent: "")
+            let quietChat = NSMenuItem(title: LT("Тихо в ChatGPT"), action: #selector(toggleQuietCards), keyEquivalent: "")
             quietChat.target = self
             quietChat.state = defaults.bool(forKey: quietCardsKey) ? .on : .off
             menu.addItem(quietChat)
@@ -261,7 +261,7 @@ extension CompanionDelegate {
         return item
     }
     func lastCardMenuItem()->NSMenuItem {
-        let item=NSMenuItem(title:"Последняя карточка",action:#selector(reopenLastCard),keyEquivalent:"")
+        let item=NSMenuItem(title:LT("Последняя карточка"),action:#selector(reopenLastCard),keyEquivalent:"")
         item.target=self
         item.isEnabled=lastPresentedCard != nil
         return item
@@ -292,15 +292,15 @@ extension CompanionDelegate {
         UserDefaults.standard.removeObject(forKey: cardHistoryKey)
     }
     func animationsMenuItem()->NSMenuItem {
-        let item = NSMenuItem(title: "Анимации", action: nil, keyEquivalent: "")
-        let menu = NSMenu(title: "Анимации")
+        let item = NSMenuItem(title: LT("Анимации"), action: nil, keyEquivalent: "")
+        let menu = NSMenu(title: LT("Анимации"))
         let presets: [(String, Effect)] = [
-            ("Подмигнуть", .wink),
-            ("Помахать", .wave),
-            ("Подпрыгнуть", .hop),
-            ("Пируэт", .pirouette),
-            ("Сальто", .backflip),
-            ("Конфетти", .confetti)
+            (LT("Подмигнуть"), .wink),
+            (LT("Помахать"), .wave),
+            (LT("Подпрыгнуть"), .hop),
+            (LT("Пируэт"), .pirouette),
+            (LT("Сальто"), .backflip),
+            (LT("Конфетти"), .confetti)
         ]
         for (title, effect) in presets {
             let entry = NSMenuItem(title: title, action: #selector(playAnimationFromMenu(_:)), keyEquivalent: "")
@@ -380,8 +380,8 @@ extension CompanionDelegate {
         if !next { figure.setMusicPlaying(false) }
     }
     func appearanceMenuItem(defaults: UserDefaults = .standard) -> NSMenuItem {
-        let item = NSMenuItem(title: "Внешность", action: nil, keyEquivalent: "")
-        let menu = NSMenu(title: "Внешность")
+        let item = NSMenuItem(title: LT("Внешность"), action: nil, keyEquivalent: "")
+        let menu = NSMenu(title: LT("Внешность"))
         let pickedSkin = BotSkin.selected(in: defaults)
         for skin in BotSkin.allCases {
             let entry = NSMenuItem(title: skin.title, action: #selector(selectSkin(_:)), keyEquivalent: "")
@@ -393,7 +393,7 @@ extension CompanionDelegate {
         menu.addItem(.separator())
         let pickedColor = BotEyeColor.selected(in: defaults)
         for color in BotEyeColor.allCases {
-            let entry = NSMenuItem(title: "Глаза: \(color.title)", action: #selector(selectEyeColor(_:)), keyEquivalent: "")
+            let entry = NSMenuItem(title: "\(LT("Глаза")): \(color.title)", action: #selector(selectEyeColor(_:)), keyEquivalent: "")
             entry.representedObject = color.rawValue
             entry.target = self
             entry.state = color == pickedColor ? .on : .off
@@ -416,29 +416,29 @@ extension CompanionDelegate {
         let p = figure.pomodoro
         let title: String
         if p.isActive {
-            let tag = p.paused ? "пауза" : p.phase.shortLabel
-            title = "Помодоро (\(tag) \(p.formattedTime) • \(max(1, p.currentPeriod))/\(p.config.periods))"
+            let tag = p.paused ? LT("Пауза").lowercased() : p.phase.shortLabel
+            title = "\(LT("Помодоро")) (\(tag) \(p.formattedTime) • \(max(1, p.currentPeriod))/\(p.config.periods))"
         } else {
-            title = "Помодоро (\(p.config.workMinutes)/\(p.config.breakMinutes) мин)"
+            title = "\(LT("Помодоро")) (\(p.config.workMinutes)/\(p.config.breakMinutes) \(LT("мин")))"
         }
         let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
-        let menu = NSMenu(title: "Помодоро")
+        let menu = NSMenu(title: LT("Помодоро"))
 
-        let toggle = NSMenuItem(title: p.isActive ? "Стоп" : "Старт", action: #selector(togglePomodoroStartStop), keyEquivalent: "")
+        let toggle = NSMenuItem(title: p.isActive ? LT("Стоп") : LT("Старт"), action: #selector(togglePomodoroStartStop), keyEquivalent: "")
         toggle.target = self
         menu.addItem(toggle)
 
         if p.isActive {
-            let pauseItem = NSMenuItem(title: p.paused ? "Продолжить" : "Пауза", action: #selector(togglePomodoroPause), keyEquivalent: "")
+            let pauseItem = NSMenuItem(title: p.paused ? LT("Продолжить") : LT("Пауза"), action: #selector(togglePomodoroPause), keyEquivalent: "")
             pauseItem.target = self
             menu.addItem(pauseItem)
 
-            let skipItem = NSMenuItem(title: "Следующий этап", action: #selector(skipPomodoroPhase), keyEquivalent: "")
+            let skipItem = NSMenuItem(title: LT("Следующий этап"), action: #selector(skipPomodoroPhase), keyEquivalent: "")
             skipItem.target = self
             menu.addItem(skipItem)
         }
 
-        let showItem = NSMenuItem(title: "Показывать таймер", action: #selector(togglePomodoroHUD), keyEquivalent: "")
+        let showItem = NSMenuItem(title: LT("Показывать таймер"), action: #selector(togglePomodoroHUD), keyEquivalent: "")
         showItem.target = self
         showItem.state = p.config.showTimer ? .on : .off
         menu.addItem(showItem)
@@ -446,10 +446,10 @@ extension CompanionDelegate {
         menu.addItem(.separator())
 
         // 1. Work duration
-        let workItem = NSMenuItem(title: "Работа: \(p.config.workMinutes) мин", action: nil, keyEquivalent: "")
-        let workMenu = NSMenu(title: "Работа")
+        let workItem = NSMenuItem(title: "\(LT("Работа")): \(p.config.workMinutes) \(LT("мин"))", action: nil, keyEquivalent: "")
+        let workMenu = NSMenu(title: LT("Работа"))
         for m in PomodoroConfig.workPresets {
-            let e = NSMenuItem(title: "\(m) мин", action: #selector(setPomodoroWorkMinutes(_:)), keyEquivalent: "")
+            let e = NSMenuItem(title: "\(m) \(LT("мин"))", action: #selector(setPomodoroWorkMinutes(_:)), keyEquivalent: "")
             e.tag = m; e.target = self; e.state = p.config.workMinutes == m ? .on : .off
             workMenu.addItem(e)
         }
@@ -457,10 +457,10 @@ extension CompanionDelegate {
         menu.addItem(workItem)
 
         // 2. Short break duration
-        let breakItem = NSMenuItem(title: "Перерыв: \(p.config.breakMinutes) мин", action: nil, keyEquivalent: "")
-        let breakMenu = NSMenu(title: "Перерыв")
+        let breakItem = NSMenuItem(title: "\(LT("Перерыв")): \(p.config.breakMinutes) \(LT("мин"))", action: nil, keyEquivalent: "")
+        let breakMenu = NSMenu(title: LT("Перерыв"))
         for m in PomodoroConfig.breakPresets {
-            let e = NSMenuItem(title: "\(m) мин", action: #selector(setPomodoroBreakMinutes(_:)), keyEquivalent: "")
+            let e = NSMenuItem(title: "\(m) \(LT("мин"))", action: #selector(setPomodoroBreakMinutes(_:)), keyEquivalent: "")
             e.tag = m; e.target = self; e.state = p.config.breakMinutes == m ? .on : .off
             breakMenu.addItem(e)
         }
@@ -468,8 +468,8 @@ extension CompanionDelegate {
         menu.addItem(breakItem)
 
         // 3. Periods count
-        let periodsItem = NSMenuItem(title: "Периодов работы: \(p.config.periods)", action: nil, keyEquivalent: "")
-        let periodsMenu = NSMenu(title: "Периодов работы")
+        let periodsItem = NSMenuItem(title: "\(LT("Периодов работы")): \(p.config.periods)", action: nil, keyEquivalent: "")
+        let periodsMenu = NSMenu(title: LT("Периодов работы"))
         for n in PomodoroConfig.periodPresets {
             let e = NSMenuItem(title: "\(n)", action: #selector(setPomodoroPeriods(_:)), keyEquivalent: "")
             e.tag = n; e.target = self; e.state = p.config.periods == n ? .on : .off
@@ -479,10 +479,10 @@ extension CompanionDelegate {
         menu.addItem(periodsItem)
 
         // 4. Long break duration
-        let longItem = NSMenuItem(title: "Большой перерыв: \(p.config.longBreakMinutes) мин", action: nil, keyEquivalent: "")
-        let longMenu = NSMenu(title: "Большой перерыв")
+        let longItem = NSMenuItem(title: "\(LT("Большой перерыв")): \(p.config.longBreakMinutes) \(LT("мин"))", action: nil, keyEquivalent: "")
+        let longMenu = NSMenu(title: LT("Большой перерыв"))
         for m in PomodoroConfig.longBreakPresets {
-            let e = NSMenuItem(title: "\(m) мин", action: #selector(setPomodoroLongBreakMinutes(_:)), keyEquivalent: "")
+            let e = NSMenuItem(title: "\(m) \(LT("мин"))", action: #selector(setPomodoroLongBreakMinutes(_:)), keyEquivalent: "")
             e.tag = m; e.target = self; e.state = p.config.longBreakMinutes == m ? .on : .off
             longMenu.addItem(e)
         }
@@ -492,8 +492,8 @@ extension CompanionDelegate {
         menu.addItem(.separator())
 
         // 6. Separate sounds for work & break
-        let workSoundItem = NSMenuItem(title: "Звук работы: \(p.config.workSound.title)", action: nil, keyEquivalent: "")
-        let workSoundMenu = NSMenu(title: "Звук работы")
+        let workSoundItem = NSMenuItem(title: "\(LT("Звук работы")): \(p.config.workSound.title)", action: nil, keyEquivalent: "")
+        let workSoundMenu = NSMenu(title: LT("Звук работы"))
         for chime in CardChime.allCases {
             let e = NSMenuItem(title: chime.title, action: #selector(setPomodoroWorkSound(_:)), keyEquivalent: "")
             e.representedObject = chime.rawValue; e.target = self; e.state = p.config.workSound == chime ? .on : .off
@@ -502,8 +502,8 @@ extension CompanionDelegate {
         workSoundItem.submenu = workSoundMenu
         menu.addItem(workSoundItem)
 
-        let breakSoundItem = NSMenuItem(title: "Звук перерыва: \(p.config.breakSound.title)", action: nil, keyEquivalent: "")
-        let breakSoundMenu = NSMenu(title: "Звук перерыва")
+        let breakSoundItem = NSMenuItem(title: "\(LT("Звук перерыва")): \(p.config.breakSound.title)", action: nil, keyEquivalent: "")
+        let breakSoundMenu = NSMenu(title: LT("Звук перерыва"))
         for chime in CardChime.allCases {
             let e = NSMenuItem(title: chime.title, action: #selector(setPomodoroBreakSound(_:)), keyEquivalent: "")
             e.representedObject = chime.rawValue; e.target = self; e.state = p.config.breakSound == chime ? .on : .off

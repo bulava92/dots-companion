@@ -1,8 +1,8 @@
 import React, { useEffect, useRef, useState } from "react";
 import {
-  AI_PET_PROMPT,
   CUSTOM_PET_PRESETS,
   deleteCustomPet,
+  getAiPetPrompt,
   importCustomPetFromText,
   loadCustomPets,
   saveCustomPet,
@@ -10,6 +10,7 @@ import {
   subscribeCustomPets,
   type CustomPetSpec,
 } from "../lib/customPets";
+import { useUiLanguage } from "../lib/i18n";
 import { Bot3DCanvas } from "./Bot3DCanvas";
 import type { Bot3DPose } from "../types/companion";
 
@@ -32,6 +33,7 @@ const CAMERA_ANGLES: [number, string][] = [
 ];
 
 export const CustomPetSection: React.FC<CustomPetSectionProps> = ({ activeCustomId }) => {
+  const { t } = useUiLanguage();
   const [customPets, setCustomPets] = useState<CustomPetSpec[]>(() => loadCustomPets());
   const [promptCopied, setPromptCopied] = useState(false);
   const [petImportMsg, setPetImportMsg] = useState<string | null>(null);
@@ -77,9 +79,9 @@ export const CustomPetSection: React.FC<CustomPetSectionProps> = ({ activeCustom
     <section className="cc-card">
       <div className="cc-card-head">
         <div>
-          <h2 className="cc-card-title">Конструктор и свои питомцы</h2>
+          <h2 className="cc-card-title">{t("Конструктор и свои питомцы")}</h2>
           <p className="cc-card-sub">
-            Создай питомца вручную с 3D-превью или вставь JSON из ChatGPT / Claude / Gemini по подписке
+            {t("Создай питомца вручную с 3D-превью или вставь JSON из ChatGPT / Claude / Gemini по подписке")}
           </p>
         </div>
       </div>
@@ -95,18 +97,18 @@ export const CustomPetSection: React.FC<CustomPetSectionProps> = ({ activeCustom
             setStudioDraft(active ?? { ...CUSTOM_PET_PRESETS[0], id: `${CUSTOM_PET_PRESETS[0].id}-${Math.floor(100 + Math.random() * 900)}` });
           }}
         >
-          Конструктор
+          {t("Конструктор")}
         </button>
         <button
           type="button"
           className="cc-pill-btn"
           onClick={() => {
-            void navigator.clipboard?.writeText(AI_PET_PROMPT);
+            void navigator.clipboard?.writeText(getAiPetPrompt());
             setPromptCopied(true);
             window.setTimeout(() => setPromptCopied(false), 2000);
           }}
         >
-          {promptCopied ? "Промпт скопирован!" : "Промпт для ИИ"}
+          {promptCopied ? t("Промпт скопирован!") : t("Промпт для ИИ")}
         </button>
         <button
           type="button"
@@ -116,13 +118,13 @@ export const CustomPetSection: React.FC<CustomPetSectionProps> = ({ activeCustom
               const imported = importCustomPetFromText(txt || "");
               setPetImportMsg(
                 imported
-                  ? `Применён питомец «${imported.name}»`
-                  : "В буфере не найден валидный pet.json"
+                  ? t(`Применён питомец «${imported.name}»`, `Applied pet "${imported.name}"`)
+                  : t("В буфере не найден валидный pet.json")
               );
             });
           }}
         >
-          Вставить из буфера
+          {t("Вставить из буфера")}
         </button>
         {activeCustomId && (
           <button
@@ -130,7 +132,7 @@ export const CustomPetSection: React.FC<CustomPetSectionProps> = ({ activeCustom
             className="cc-link-btn"
             onClick={() => selectCustomPet(null)}
           >
-            Сбросить на базовый
+            {t("Сбросить на базовый")}
           </button>
         )}
       </div>
@@ -166,14 +168,14 @@ export const CustomPetSection: React.FC<CustomPetSectionProps> = ({ activeCustom
         </div>
       ) : (
         <div className="cc-muted">
-          Пока нет сохранённых питомцев — открой «Конструктор» или вставь JSON из ИИ.
+          {t("Пока нет сохранённых питомцев — открой «Конструктор» или вставь JSON из ИИ.")}
         </div>
       )}
 
       {studioDraft && (
         <div className="cc-sub-panel" style={{ marginTop: 12 }}>
           <div className="cc-row-between" style={{ flexWrap: "wrap", gap: 6 }}>
-            <strong style={{ fontSize: 12.5 }}>3D-студия питомца</strong>
+            <strong style={{ fontSize: 12.5 }}>{t("3D-студия питомца")}</strong>
             <div style={{ display: "flex", flexWrap: "wrap", gap: 5 }}>
               {CUSTOM_PET_PRESETS.map((pr) => (
                 <button
@@ -183,11 +185,12 @@ export const CustomPetSection: React.FC<CustomPetSectionProps> = ({ activeCustom
                   onClick={() =>
                     setStudioDraft({
                       ...pr,
+                      name: t(pr.name),
                       id: editingExistingId ?? `${pr.id}-${Math.floor(100 + Math.random() * 900)}`,
                     })
                   }
                 >
-                  {pr.name}
+                  {t(pr.name)}
                 </button>
               ))}
             </div>
@@ -236,7 +239,7 @@ export const CustomPetSection: React.FC<CustomPetSectionProps> = ({ activeCustom
                     setPitch(deg === 22 ? -5 : 0);
                   }}
                 >
-                  {label}
+                  {t(label)}
                 </button>
               ))}
             </div>
@@ -247,7 +250,7 @@ export const CustomPetSection: React.FC<CustomPetSectionProps> = ({ activeCustom
               className="cc-input"
               value={studioDraft.name}
               onChange={(e) => setStudioDraft({ ...studioDraft, name: e.target.value })}
-              placeholder="Название питомца"
+              placeholder={t("Название питомца")}
             />
             <select
               className="cc-select"
@@ -259,10 +262,10 @@ export const CustomPetSection: React.FC<CustomPetSectionProps> = ({ activeCustom
                 })
               }
             >
-              <option value="classic">Корпус: Обычный</option>
-              <option value="round">Корпус: Шар</option>
-              <option value="tall">Корпус: Вытянутый</option>
-              <option value="chibi">Корпус: Чиби</option>
+              <option value="classic">{t("Корпус: Обычный")}</option>
+              <option value="round">{t("Корпус: Шар")}</option>
+              <option value="tall">{t("Корпус: Вытянутый")}</option>
+              <option value="chibi">{t("Корпус: Чиби")}</option>
             </select>
             <select
               className="cc-select"
@@ -274,15 +277,15 @@ export const CustomPetSection: React.FC<CustomPetSectionProps> = ({ activeCustom
                 })
               }
             >
-              <option value="classic">Ушки: Обычные</option>
-              <option value="cat">Ушки: Кошачьи</option>
-              <option value="bunny">Ушки: Кроличьи</option>
-              <option value="fox">Ушки: Лисьи</option>
-              <option value="bear">Ушки: Мишка</option>
-              <option value="antenna">Ушки: Антенны</option>
-              <option value="headphones">Наушники</option>
-              <option value="horns">Рожки</option>
-              <option value="none">Без ушек</option>
+              <option value="classic">{t("Ушки: Обычные")}</option>
+              <option value="cat">{t("Ушки: Кошачьи")}</option>
+              <option value="bunny">{t("Ушки: Кроличьи")}</option>
+              <option value="fox">{t("Ушки: Лисьи")}</option>
+              <option value="bear">{t("Ушки: Мишка")}</option>
+              <option value="antenna">{t("Ушки: Антенны")}</option>
+              <option value="headphones">{t("Наушники")}</option>
+              <option value="horns">{t("Рожки")}</option>
+              <option value="none">{t("Без ушек")}</option>
             </select>
           </div>
           <div className="cc-inline-field">
@@ -296,12 +299,12 @@ export const CustomPetSection: React.FC<CustomPetSectionProps> = ({ activeCustom
                 })
               }
             >
-              <option value="none">Аксессуар: Нет</option>
-              <option value="halo">Аксессуар: Нимб</option>
-              <option value="crown">Аксессуар: Корона</option>
-              <option value="bow">Аксессуар: Бантик</option>
-              <option value="glasses">Аксессуар: Очки</option>
-              <option value="sprout">Аксессуар: Росток</option>
+              <option value="none">{t("Аксессуар: Нет")}</option>
+              <option value="halo">{t("Аксессуар: Нимб")}</option>
+              <option value="crown">{t("Аксессуар: Корона")}</option>
+              <option value="bow">{t("Аксессуар: Бантик")}</option>
+              <option value="glasses">{t("Аксессуар: Очки")}</option>
+              <option value="sprout">{t("Аксессуар: Росток")}</option>
             </select>
             <select
               className="cc-select"
@@ -316,13 +319,13 @@ export const CustomPetSection: React.FC<CustomPetSectionProps> = ({ activeCustom
                 })
               }
             >
-              <option value="led">Глаза: LED</option>
-              <option value="cat">Глаза: Кошачьи</option>
-              <option value="dots">Глаза: Точки</option>
-              <option value="star">Глаза: Звёзды</option>
+              <option value="led">{t("Глаза: LED")}</option>
+              <option value="cat">{t("Глаза: Кошачьи")}</option>
+              <option value="dots">{t("Глаза: Точки")}</option>
+              <option value="star">{t("Глаза: Звёзды")}</option>
             </select>
             <label className="cc-field-label" style={{ minWidth: 110 }}>
-              Размер {studioDraft.ears.scale.toFixed(2)}×
+              {t(`Размер ${studioDraft.ears.scale.toFixed(2)}×`, `Size ${studioDraft.ears.scale.toFixed(2)}×`)}
               <input
                 type="range"
                 min={0.7}
@@ -358,7 +361,7 @@ export const CustomPetSection: React.FC<CustomPetSectionProps> = ({ activeCustom
                     })
                   }
                 >
-                  {fin.title}
+                  {t(fin.title)}
                 </button>
               ))}
             </div>
@@ -370,12 +373,12 @@ export const CustomPetSection: React.FC<CustomPetSectionProps> = ({ activeCustom
                   setStudioDraft({ ...studioDraft, visor: { ...studioDraft.visor, blush: e.target.checked } })
                 }
               />{" "}
-              Румянец
+              {t("Румянец")}
             </label>
           </div>
           <div className="cc-row-between" style={{ gap: 10, flexWrap: "wrap" }}>
             <label className="cc-field-label" style={{ flex: 1, minWidth: 110 }}>
-              Металл {Math.round(studioDraft.body.metalness * 100)}%
+              {t(`Металл ${Math.round(studioDraft.body.metalness * 100)}%`, `Metal ${Math.round(studioDraft.body.metalness * 100)}%`)}
               <input
                 type="range"
                 min={0}
@@ -391,7 +394,7 @@ export const CustomPetSection: React.FC<CustomPetSectionProps> = ({ activeCustom
               />
             </label>
             <label className="cc-field-label" style={{ flex: 1, minWidth: 110 }}>
-              Матовость {Math.round(studioDraft.body.roughness * 100)}%
+              {t(`Матовость ${Math.round(studioDraft.body.roughness * 100)}%`, `Roughness ${Math.round(studioDraft.body.roughness * 100)}%`)}
               <input
                 type="range"
                 min={0.1}
@@ -407,7 +410,7 @@ export const CustomPetSection: React.FC<CustomPetSectionProps> = ({ activeCustom
               />
             </label>
             <label className="cc-field-label" style={{ flex: 1, minWidth: 110 }}>
-              Плотность {Math.round(studioDraft.body.opacity * 100)}%
+              {t(`Плотность ${Math.round(studioDraft.body.opacity * 100)}%`, `Opacity ${Math.round(studioDraft.body.opacity * 100)}%`)}
               <input
                 type="range"
                 min={0.45}
@@ -425,7 +428,7 @@ export const CustomPetSection: React.FC<CustomPetSectionProps> = ({ activeCustom
           </div>
           <div className="cc-row-between" style={{ flexWrap: "wrap", gap: 8 }}>
             <label className="cc-field-label">
-              Корпус{" "}
+              {t("Корпус")}{" "}
               <input
                 type="color"
                 value={studioDraft.body.color}
@@ -435,7 +438,7 @@ export const CustomPetSection: React.FC<CustomPetSectionProps> = ({ activeCustom
               />
             </label>
             <label className="cc-field-label">
-              Акцент{" "}
+              {t("Акцент")}{" "}
               <input
                 type="color"
                 value={studioDraft.body.trimColor}
@@ -445,7 +448,7 @@ export const CustomPetSection: React.FC<CustomPetSectionProps> = ({ activeCustom
               />
             </label>
             <label className="cc-field-label">
-              Глаза{" "}
+              {t("Глаза")}{" "}
               <input
                 type="color"
                 value={studioDraft.visor.eyeColor}
@@ -458,7 +461,7 @@ export const CustomPetSection: React.FC<CustomPetSectionProps> = ({ activeCustom
               />
             </label>
             <label className="cc-field-label">
-              Свечение{" "}
+              {t("Свечение")}{" "}
               <input
                 type="color"
                 value={studioDraft.visor.eyeGlow}
@@ -480,7 +483,7 @@ export const CustomPetSection: React.FC<CustomPetSectionProps> = ({ activeCustom
                 setEditingExistingId(null);
               }}
             >
-              Отмена
+              {t("Отмена")}
             </button>
             <button
               type="button"
@@ -495,7 +498,7 @@ export const CustomPetSection: React.FC<CustomPetSectionProps> = ({ activeCustom
                 setEditingExistingId(null);
               }}
             >
-              Сохранить и применить
+              {t("Сохранить и применить")}
             </button>
           </div>
         </div>

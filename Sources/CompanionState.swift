@@ -77,7 +77,7 @@ struct MagSafeCommand: Codable, Equatable {
 }
 enum CardStyle: String, Codable {
     case note, praise, reminder, important, result
-    var label:String { switch self {case .note:return "АЛЯ";case .praise:return "ЗДОРОВО";case .reminder:return "НАПОМИНАНИЕ";case .important:return "ВАЖНО";case .result:return "ГОТОВО"} }
+    var label:String { switch self {case .note:return LT("АЛЯ");case .praise:return LT("ЗДОРОВО");case .reminder:return LT("НАПОМИНАНИЕ");case .important:return LT("ВАЖНО");case .result:return LT("ГОТОВО")} }
     var icon:String { switch self {case .note:return "bubble.left";case .praise:return "sparkles";case .reminder:return "clock";case .important:return "exclamationmark.circle";case .result:return "checkmark.circle.fill"} }
     var tint:Color { switch self {case .note:return .purple;case .praise:return .green;case .reminder:return .blue;case .important:return .orange;case .result:return Color(red:0.79,green:0.69,blue:0.98)} }
 }
@@ -243,7 +243,7 @@ enum CompanionRuntime {
     private var musicFadeTask: Task<Void, Never>?
     private var workingLoop: Task<Void, Never>?
     private var lastClickReaction: Effect?
-    @Published var connection = "Локальный режим"
+    @Published var connection = LT("Локальный режим")
     var generation = [Effect: UUID]()
     @Published var blink = false
     @Published var size = 96.0
@@ -507,7 +507,7 @@ enum CompanionRuntime {
         card=text
     }
     func preview(_ effect: Effect) {
-        act(Command(id: UUID(), kind: effect, text: effect == .card ? "Привет. Это тестовая карточка \(CompanionBranding.name())." : nil, expiresAt: Date().timeIntervalSince1970 + 30))
+        act(Command(id: UUID(), kind: effect, text: effect == .card ? L("Привет. Это тестовая карточка \(CompanionBranding.name()).", "Hi! This is a test card from \(CompanionBranding.name()).") : nil, expiresAt: Date().timeIntervalSince1970 + 30))
     }
     private final class InboxWatcher: @unchecked Sendable {
         private let filePath: String
@@ -667,7 +667,7 @@ enum CompanionRuntime {
               let packet = try? JSONDecoder().decode(Envelope.self, from: Data(raw.prefix(count))),
               packet.commands.count <= 4 else { return }
         inboxLastVersions[path] = version
-        connection = "Готова к командам"
+        connection = LT("Готова к командам")
         for command in packet.commands where command.valid {
             let id = command.id.uuidString
             if !inboxSeen.contains(id) {

@@ -90,7 +90,7 @@ struct OriginalMotionFace: View {
             )
         }
         .frame(width: size, height: size)
-        .accessibilityLabel("Анимация \(CompanionBranding.name())")
+        .accessibilityLabel(L("Анимация \(CompanionBranding.name())", "\(CompanionBranding.name()) animation"))
     }
 
     private struct Pose {
@@ -327,7 +327,7 @@ struct WorkingBadge: View {
                 .frame(width: 6, height: 6)
                 .scaleEffect(reduceMotion ? 1 : (pulse ? 1.28 : 0.78))
                 .opacity(reduceMotion ? 1 : (pulse ? 1.0 : 0.48))
-            Text(verbatim: label ?? "В работе")
+            Text(verbatim: label ?? LT("В работе"))
                 .font(.system(size: 10.5, weight: .medium))
                 .foregroundStyle(Color(red: 0.95, green: 0.93, blue: 0.99))
                 .lineLimit(1)
@@ -644,7 +644,7 @@ struct Bubble: View {
         let parts=text.split(separator:"\n",maxSplits:1,omittingEmptySubsequences:false)
         return (parts.first.map(String.init) ?? text,parts.count>1 ? String(parts[1]) : nil)
     }
-    var actionTitle:String {opensFinder ? "Показать в Finder" : "Открыть чат"}
+    var actionTitle:String {opensFinder ? LT("Показать в Finder") : LT("Открыть чат")}
     private let ink=Color(red:0.96,green:0.97,blue:0.99)
     private let muted=Color(red:0.68,green:0.71,blue:0.78)
     private var ledAccent: Color {
@@ -902,12 +902,12 @@ enum SignatureMotion:String,CaseIterable {
     }
     var title:String {
         switch self {
-        case .skillet: "Блин в полёте"
-        case .comet: "Карманная комета"
-        case .doze: "Клюнуть носом"
-        case .heart: "Воздушный поцелуй"
-        case .music: "В наушниках"
-        case .coffee: "Кофе-брейк"
+        case .skillet: LT("Блин в полёте")
+        case .comet: LT("Карманная комета")
+        case .doze: LT("Клюнуть носом")
+        case .heart: LT("Воздушный поцелуй")
+        case .music: LT("В наушниках")
+        case .coffee: LT("Кофе-брейк")
         }
     }
     /// Which recorded expression the face wears, and when (normalized time).

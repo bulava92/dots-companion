@@ -13,16 +13,18 @@ import {
 } from "../lib/petShelf";
 import { getBootstrap, listenSettingsUpdated } from "../lib/tauri";
 import { AppSettings, EYE_COLORS } from "../types/companion";
+import { isEnglishUi, useUiLanguage } from "../lib/i18n";
 import { IconTrash } from "./Icons";
 
 function formatShelfTime(sec: number): string {
-  return new Date(sec * 1000).toLocaleTimeString("ru-RU", {
+  return new Date(sec * 1000).toLocaleTimeString(isEnglishUi() ? "en-US" : "ru-RU", {
     hour: "2-digit",
     minute: "2-digit",
   });
 }
 
 export const PetShelfWindow: React.FC = () => {
+  const { t } = useUiLanguage();
   const [settings, setSettings] = useState<AppSettings | null>(null);
   const [items, setItems] = useState<PetShelfItem[]>([]);
   const [petSnap, setPetSnap] = useState<PetLinkSnapshot>({
@@ -113,11 +115,11 @@ export const PetShelfWindow: React.FC = () => {
     <div className="pc-shell" style={{ ["--cc-accent" as string]: accent }}>
       <div className="cc-titlebar" data-tauri-drag-region>
         <div className="cc-traffic-lights">
-          <button type="button" className="cc-tl cc-tl-close" onClick={handleClose} aria-label="Закрыть" />
-          <button type="button" className="cc-tl cc-tl-min" onClick={handleMinimize} aria-label="Свернуть" />
+          <button type="button" className="cc-tl cc-tl-close" onClick={handleClose} aria-label={t("Закрыть")} />
+          <button type="button" className="cc-tl cc-tl-min" onClick={handleMinimize} aria-label={t("Свернуть")} />
         </div>
         <div className="pc-title-center" data-tauri-drag-region>
-          <span>Кармашек</span>
+          <span>{t("Кармашек")}</span>
           <span
             style={{
               fontSize: 10,
@@ -136,7 +138,7 @@ export const PetShelfWindow: React.FC = () => {
             <button
               type="button"
               className="pc-icon-btn pc-icon-danger"
-              title="Очистить кармашек"
+              title={t("Очистить кармашек")}
               onClick={() => clearShelf()}
             >
               <IconTrash size={12} />
@@ -146,15 +148,15 @@ export const PetShelfWindow: React.FC = () => {
       </div>
 
       <div style={{ padding: "6px 14px 8px", fontSize: 11, color: "rgba(255,255,255,0.52)", borderBottom: "1px solid rgba(255,255,255,0.07)" }}>
-        Дроп на питомца (быстро — сюда, удержать 0.85с — в чат) или Ctrl+V при наведении
+        {t("Дроп на питомца (быстро — сюда, удержать 0.85с — в чат) или Ctrl+V при наведении")}
       </div>
 
       <div className="pc-scroll-pane" style={{ padding: 14 }}>
         {items.length === 0 ? (
           <div className="pc-empty" style={{ marginTop: 48 }}>
-            <div className="pc-empty-title">Кармашек пуст</div>
+            <div className="pc-empty-title">{t("Кармашек пуст")}</div>
             <div className="pc-empty-sub">
-              Перетащи картинку, файл, папку, ссылку или текст прямо на питомца — или наведи курсор и нажми Ctrl+V.
+              {t("Перетащи картинку, файл, папку, ссылку или текст прямо на питомца — или наведи курсор и нажми Ctrl+V.")}
             </div>
           </div>
         ) : (
@@ -251,7 +253,7 @@ export const PetShelfWindow: React.FC = () => {
                       </div>
                     ) : item.kind === "image" ? (
                       <div style={{ fontSize: 10.5, color: "rgba(255,255,255,0.42)", marginTop: 3 }}>
-                        Изображение · нажми OCR, чтобы вытащить текст
+                        {t("Изображение · нажми OCR, чтобы вытащить текст")}
                       </div>
                     ) : null}
                   </div>
@@ -267,7 +269,7 @@ export const PetShelfWindow: React.FC = () => {
                       flashCopied(item.id);
                     }}
                   >
-                    {copiedId === item.id ? "✓ Готово" : "Копировать"}
+                    {copiedId === item.id ? t("✓ Готово") : t("Копировать")}
                   </button>
 
                   {item.kind === "image" && (
@@ -287,7 +289,7 @@ export const PetShelfWindow: React.FC = () => {
                         }
                       }}
                     >
-                      {item.ocrText ? "OCR текст" : ocrBusyId === item.id ? "Читаю…" : "OCR"}
+                      {item.ocrText ? t("OCR текст") : ocrBusyId === item.id ? t("Читаю…") : "OCR"}
                     </button>
                   )}
 
@@ -298,7 +300,7 @@ export const PetShelfWindow: React.FC = () => {
                       style={{ color: "#4ade80" }}
                       onClick={() => handleSendToPetLink(item)}
                     >
-                      {sentId === item.id ? "✓ Ушло!" : targetPeer ? `→ ${targetPeer.name}` : "В чат"}
+                      {sentId === item.id ? t("✓ Ушло!") : targetPeer ? `→ ${targetPeer.name}` : t("В чат")}
                     </button>
                   )}
 
@@ -308,7 +310,7 @@ export const PetShelfWindow: React.FC = () => {
                     <button
                       type="button"
                       className="pc-icon-btn"
-                      title="Открыть"
+                      title={t("Открыть")}
                       onClick={() => void openShelfItem(item)}
                     >
                       ↗
@@ -318,7 +320,7 @@ export const PetShelfWindow: React.FC = () => {
                   <button
                     type="button"
                     className="pc-icon-btn pc-icon-danger"
-                    title="Удалить"
+                    title={t("Удалить")}
                     onClick={() => removeShelfItem(item.id)}
                   >
                     ×

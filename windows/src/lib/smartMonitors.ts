@@ -10,6 +10,7 @@ import {
   updateSettings,
 } from "./tauri";
 import type { AppSettings, CardStyle, PomodoroPhase, SignatureMotion } from "../types/companion";
+import { t } from "./i18n";
 
 export function useSmartMonitors(params: {
   settings: AppSettings;
@@ -122,12 +123,12 @@ export function useSmartMonitors(params: {
       const st = await getSystemHealth();
       if (prevNetRef.current !== null && st.networkOnline !== prevNetRef.current) {
         cbRef.current.onAlertCard(
-          st.networkOnline ? "Интернет восстановлен" : "Пропало подключение к интернету",
+          st.networkOnline ? t("Интернет восстановлен") : t("Пропало подключение к интернету"),
           st.networkOnline ? "praise" : "important"
         );
       }
       if (prevVpnRef.current === true && !st.vpnActive) {
-        cbRef.current.onAlertCard("VPN-туннель отключился", "important");
+        cbRef.current.onAlertCard(t("VPN-туннель отключился"), "important");
       }
       prevNetRef.current = st.networkOnline;
       prevVpnRef.current = st.vpnActive;

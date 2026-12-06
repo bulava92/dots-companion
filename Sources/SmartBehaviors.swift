@@ -106,7 +106,7 @@ extension CompanionDelegate {
                         figure.act(Command(
                             id: UUID(),
                             kind: .card,
-                            text: "Заряд \(snap.percent)% — пора подключить зарядку.",
+                            text: L("Заряд \(snap.percent)% — пора подключить зарядку.", "Battery at \(snap.percent)% — time to plug in."),
                             expiresAt: Date().timeIntervalSince1970 + 18,
                             style: .important
                         ))
@@ -192,11 +192,11 @@ struct SmartBehaviorCardView: View {
     }
 
     var body: some View {
-        SectionCard(title: "Умное поведение") {
+        SectionCard(title: LT("Умное поведение")) {
             VStack(alignment: .leading, spacing: 10) {
                 SwitchRow(
-                    title: "Слежение за курсором",
-                    subtitle: "Питомец поворачивает голову и взгляд к курсору",
+                    title: LT("Слежение за курсором"),
+                    subtitle: LT("Питомец поворачивает голову и взгляд к курсору"),
                     isOn: Binding(
                         get: { gazeTracking },
                         set: { val in
@@ -208,8 +208,8 @@ struct SmartBehaviorCardView: View {
                 if gazeTracking {
                     NestedOptionContainer {
                         SwitchRow(
-                            title: "Следить по всему экрану",
-                            subtitle: "Реагировать на курсор в любой точке экрана, не только рядом",
+                            title: LT("Следить по всему экрану"),
+                            subtitle: LT("Реагировать на курсор в любой точке экрана, не только рядом"),
                             isOn: Binding(
                                 get: { gazeEverywhere },
                                 set: { val in
@@ -221,7 +221,7 @@ struct SmartBehaviorCardView: View {
                     }
                 }
                 SwitchRow(
-                    title: "Ночной режим визора (23:00–07:00)",
+                    title: LT("Ночной режим визора (23:00–07:00)"),
                     isOn: Binding(
                         get: { nightVisor },
                         set: { val in
@@ -236,14 +236,14 @@ struct SmartBehaviorCardView: View {
                         Circle()
                             .fill(BotEyeColor.amber.swiftUIColor)
                             .frame(width: 6, height: 6)
-                        Text("Сейчас ночь: включён мягкий тёплый янтарь")
+                        Text(LT("Сейчас ночь: включён мягкий тёплый янтарь"))
                             .font(.system(size: 11))
                             .foregroundStyle(.secondary)
                     }
                     .padding(.top, -4)
                 }
                 SwitchRow(
-                    title: "Прятаться в край экрана на созвонах",
+                    title: LT("Прятаться в край экрана на созвонах"),
                     isOn: Binding(
                         get: { autoDockCalls },
                         set: { val in
@@ -253,7 +253,7 @@ struct SmartBehaviorCardView: View {
                     )
                 )
                 SwitchRow(
-                    title: "Реакции на зарядку и низкий заряд (≤ 15%)",
+                    title: LT("Реакции на зарядку и низкий заряд (≤ 15%)"),
                     isOn: Binding(
                         get: { batteryReactions },
                         set: { val in
@@ -274,27 +274,27 @@ struct BehaviorTabView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             PageHeader(
-                title: "Поведение и система",
-                subtitle: "Умные реакции, прятки у края, хоткеи и мониторинг Mac"
+                title: LT("Поведение и система"),
+                subtitle: LT("Умные реакции, прятки у края, хоткеи и мониторинг Mac")
             )
 
             SmartBehaviorCardView(onNightVisorToggle: { model.delegate.syncNightVisorState() })
 
-            SectionCard(title: "Модули и интеграции", subtitle: "Включай только те функции, которыми пользуешься") {
+            SectionCard(title: LT("Модули и интеграции"), subtitle: LT("Включай только те функции, которыми пользуешься")) {
                 VStack(alignment: .leading, spacing: 11) {
                     SwitchRow(
-                        title: "Интеграция Dots / MCP",
-                        subtitle: "Приём карточек из inbox, статус «В работе» и быстрый переход в чат",
+                        title: LT("Интеграция Dots / MCP"),
+                        subtitle: LT("Приём карточек из inbox, статус «В работе» и быстрый переход в чат"),
                         isOn: Binding(get: { model.dotsEnabled }, set: { model.setDotsEnabled($0) })
                     )
                     if model.dotsEnabled {
                         NestedOptionContainer {
                             HStack(spacing: 12) {
                                 VStack(alignment: .leading, spacing: 1) {
-                                    Text("Открывать чат через")
+                                    Text(LT("Открывать чат через"))
                                         .font(.system(size: 12, weight: .medium))
                                         .foregroundStyle(.primary)
-                                    Text("По двойному клику и из меню")
+                                    Text(LT("По двойному клику и из меню"))
                                         .font(.system(size: 10.5))
                                         .foregroundStyle(.secondary)
                                 }
@@ -311,50 +311,50 @@ struct BehaviorTabView: View {
                     Divider().opacity(0.35)
 
                     SwitchRow(
-                        title: "Модуль Lid Awake",
-                        subtitle: "Работа Mac с закрытой крышкой и вкладка в боковом меню",
+                        title: LT("Модуль Lid Awake"),
+                        subtitle: LT("Работа Mac с закрытой крышкой и вкладка в боковом меню"),
                         isOn: Binding(get: { model.lidAwakeModuleEnabled }, set: { model.setLidAwakeModule($0) })
                     )
                     SwitchRow(
-                        title: "Модуль MagSafe LED",
-                        subtitle: "Управление диодом зарядки и синхронизация с Помодоро",
+                        title: LT("Модуль MagSafe LED"),
+                        subtitle: LT("Управление диодом зарядки и синхронизация с Помодоро"),
                         isOn: Binding(get: { model.magSafeModuleEnabled }, set: { model.setMagSafeModule($0) })
                     )
                     SwitchRow(
-                        title: "Связь питомцев (Pet Link)",
-                        subtitle: "Реакции, карточки и мини-чат между питомцами на разных компьютерах",
+                        title: LT("Связь питомцев (Pet Link)"),
+                        subtitle: LT("Реакции, карточки и мини-чат между питомцами на разных компьютерах"),
                         isOn: Binding(get: { model.petLink.enabled }, set: { model.setPetLinkEnabled($0) })
                     )
                 }
                 .font(.system(size: 12.5))
             }
 
-            SectionCard(title: "Управление и система") {
+            SectionCard(title: LT("Управление и система")) {
                 VStack(spacing: 9) {
-                    SwitchRow(title: "Прятки у края экрана", isOn: Binding(get: { model.edgeDock }, set: { model.setEdgeDock($0) }))
+                    SwitchRow(title: LT("Прятки у края экрана"), isOn: Binding(get: { model.edgeDock }, set: { model.setEdgeDock($0) }))
                     SwitchRow(
                         title: model.dotsEnabled
-                            ? "Глобальные хоткеи (⌃⌥A чат / ⌃⌥H скрыть / ⌃⌥M микрофон / ⌃⌥T таймер)"
-                            : "Глобальные хоткеи (⌃⌥H скрыть / ⌃⌥M микрофон / ⌃⌥T таймер)",
+                            ? LT("Глобальные хоткеи (⌃⌥A чат / ⌃⌥H скрыть / ⌃⌥M микрофон / ⌃⌥T таймер)")
+                            : LT("Глобальные хоткеи (⌃⌥H скрыть / ⌃⌥M микрофон / ⌃⌥T таймер)"),
                         isOn: Binding(get: { model.hotKeysEnabled }, set: { model.setHotKeys($0) })
                     )
-                    SwitchRow(title: "Реакция на музыку (Apple Music / Spotify)", isOn: Binding(get: { model.musicReaction }, set: { model.setMusicReaction($0) }))
-                    SwitchRow(title: "Запускать при входе в систему", isOn: Binding(get: { model.loginItemEnabled }, set: { model.setLoginItem($0) }))
+                    SwitchRow(title: LT("Реакция на музыку (Apple Music / Spotify)"), isOn: Binding(get: { model.musicReaction }, set: { model.setMusicReaction($0) }))
+                    SwitchRow(title: LT("Запускать при входе в систему"), isOn: Binding(get: { model.loginItemEnabled }, set: { model.setLoginItem($0) }))
                 }
                 .font(.system(size: 12.5))
             }
 
-            SectionCard(title: "Монитор системы", subtitle: "Карточки-предупреждения при критических событиях") {
+            SectionCard(title: LT("Монитор системы"), subtitle: LT("Карточки-предупреждения при критических событиях")) {
                 VStack(spacing: 9) {
-                    SwitchRow(title: "Предупреждать о перегреве Mac (serious / critical)", isOn: Binding(
+                    SwitchRow(title: LT("Предупреждать о перегреве Mac (serious / critical)"), isOn: Binding(
                         get: { model.healthMonitor.monitorThermal },
                         set: { model.healthMonitor.monitorThermal = $0 }
                     ))
-                    SwitchRow(title: "Предупреждать при отключении VPN", isOn: Binding(
+                    SwitchRow(title: LT("Предупреждать при отключении VPN"), isOn: Binding(
                         get: { model.healthMonitor.monitorVPN },
                         set: { model.healthMonitor.monitorVPN = $0 }
                     ))
-                    SwitchRow(title: "Предупреждать при потере / возврате интернета", isOn: Binding(
+                    SwitchRow(title: LT("Предупреждать при потере / возврате интернета"), isOn: Binding(
                         get: { model.healthMonitor.monitorNetwork },
                         set: { model.healthMonitor.monitorNetwork = $0 }
                     ))

@@ -1,0 +1,471 @@
+import { useCallback, useEffect, useState } from "react";
+
+export type UiLanguage = "auto" | "ru" | "en";
+
+const STORAGE_KEY = "dots.uiLanguage";
+const LANG_EVENT = "dots-lang-change";
+
+export function getUiLanguage(): UiLanguage {
+  try {
+    const raw = window.localStorage.getItem(STORAGE_KEY);
+    if (raw === "ru" || raw === "en" || raw === "auto") return raw;
+  } catch {
+    // ignore storage errors
+  }
+  return "auto";
+}
+
+export function setUiLanguage(lang: UiLanguage): void {
+  try {
+    window.localStorage.setItem(STORAGE_KEY, lang);
+  } catch {
+    // ignore storage errors
+  }
+  window.dispatchEvent(new Event(LANG_EVENT));
+}
+
+export function isEnglishUi(lang?: UiLanguage): boolean {
+  const effective = lang ?? getUiLanguage();
+  if (effective === "en") return true;
+  if (effective === "ru") return false;
+  return !(navigator.language || "").toLowerCase().startsWith("ru");
+}
+
+export const RU_TO_EN: Record<string, string> = {
+  // Skins
+  "Обсидиан + Титан": "Obsidian + Titanium",
+  "Матовая керамика": "Matte Ceramic",
+  "Тёмная медь": "Dark Copper",
+  "Дымчатый прозрачный": "Smoked Clear",
+
+  // Eye colors
+  "Ледяной белый": "Ice White",
+  "Янтарный": "Amber",
+  "Мятный": "Mint",
+  "Лавандовый": "Lavender",
+
+  // Sizes
+  "Крошечная": "Tiny",
+  "Маленькая": "Small",
+  "Обычная": "Medium",
+  "Крупная": "Large",
+  "Огромная": "Huge",
+
+  // Chimes
+  "Без звука": "Silent",
+  "Щелчок": "Pop",
+  "Колокольчик": "Tink",
+  "Стекло": "Glass",
+  "Мурчание": "Purr",
+  "Сигнал": "Ping",
+  "Триумф": "Hero",
+  "Глубина": "Submarine",
+  "Бутылочка": "Bottle",
+  "Ветерок": "Blow",
+  "Морзе": "Morse",
+  "Квак": "Frog",
+  "Фанк": "Funk",
+  "Бас": "Basso",
+
+  // Card styles
+  "ЗДОРОВО": "GREAT",
+  "НАПОМИНАНИЕ": "REMINDER",
+  "ВАЖНО": "IMPORTANT",
+  "ГОТОВО": "DONE",
+  "Заметка": "Note",
+  "Похвала": "Praise",
+  "Напоминание": "Reminder",
+  "Важно": "Important",
+
+  // Animations & tricks
+  "Подмигнуть": "Wink",
+  "Помахать": "Wave",
+  "Подпрыгнуть": "Hop",
+  "Попрыгать": "Hop",
+  "Пируэт": "Pirouette",
+  "Сальто": "Backflip",
+  "Конфетти": "Confetti",
+  "Блин в полёте": "Flying Pancake",
+  "Карманная комета": "Pocket Comet",
+  "Клюнуть носом": "Nod Off",
+  "Воздушный поцелуй": "Blow a Kiss",
+  "В наушниках": "Headphones",
+  "Кофе-брейк": "Coffee Break",
+  "Сердечки": "Hearts",
+  "Погладить": "Pet",
+  "Сон": "Sleep",
+  "Кофе": "Coffee",
+  "Комета": "Comet",
+
+  // Pet statuses
+  "Свободен": "Available",
+  "Занят": "Busy",
+  "На созвоне": "In a Call",
+  "Созвон": "Call",
+  "Ушёл за кофе": "Coffee Break",
+
+  // Built-in custom pets
+  "Кибер-котик": "Cyber Cat",
+  "Сакура-кролик": "Sakura Bunny",
+  "Ледяной лис": "Ice Fox",
+  "Неон-DJ": "Neon DJ",
+  "Золотой король": "Golden King",
+  "Дымчатый бесёнок": "Smoky Imp",
+  "Матча-мишка": "Matcha Bear",
+  "Индиго-хакер": "Indigo Hacker",
+  "Мой питомец": "My Pet",
+
+  // Common window & button labels
+  "Закрыть": "Close",
+  "Свернуть": "Minimize",
+  "Развернуть": "Maximize",
+  "Скрыть": "Dismiss",
+  "Очистить": "Clear",
+  "Сброс": "Reset",
+  "Отмена": "Cancel",
+  "Копировать": "Copy",
+  "Скопировано": "Copied",
+  "Открыть": "Open",
+  "Удалить": "Delete",
+  "Отправить": "Send",
+  "Повторить": "Retry",
+  "Настройки": "Settings",
+  "Подключить": "Connect",
+  "Подключиться": "Connect",
+  "Отключиться": "Disconnect",
+  "Создать": "Create",
+  "Выбрать…": "Browse…",
+  "Выкл": "Off",
+  "Ошибка": "Error",
+  "Подключение…": "Connecting…",
+  "Подключено": "Connected",
+  "Отключено": "Disconnected",
+  "Оффлайн": "Offline",
+  "Все": "All",
+  "Ты": "You",
+  "Чат": "Chat",
+  "Реакции": "Reactions",
+  "Карточка": "Card",
+  "Текст": "Text",
+  "Картинка": "Image",
+  "Питомец": "Pet",
+  "Пауза": "Pause",
+  "Продолжить": "Resume",
+  "Остановить": "Stop",
+  "Дальше": "Next",
+  "Запустить": "Start",
+  "Старт / Стоп": "Start / Stop",
+  "В работе": "Working",
+  "Панель управления": "Control Center",
+
+  // Control Center navigation & overview
+  "Загрузка настроек…": "Loading settings…",
+  "Обзор": "Overview",
+  "На экране": "Visible",
+  "Скрыт": "Hidden",
+  "Внешность": "Appearance",
+  "Поведение": "Behavior",
+  "Автономно": "Standalone",
+  "Звук и голос": "Sound & Voice",
+  "Тихо": "Quiet",
+  "Помодоро": "Pomodoro",
+  "Питомцы": "Pets",
+  "Открыть чат с Dots": "Open Dots Chat",
+  "Статусы, анимации и последние карточки в одном месте":
+    "Status, animations, and recent cards in one place",
+  "Быстрый таймер": "Quick Timer",
+  "Приложение": "App",
+  "Браузер": "Browser",
+  "Выключен": "Off",
+  "Анимации и фирменные трюки": "Animations & Signature Tricks",
+  "Карточек пока не было": "No cards yet",
+
+  // Appearance tab
+  "Живое 3D-превью скина, LED-глаза, размер и имя":
+    "Live 3D skin preview, LED eyes, size, and name",
+  "Нажми, чтобы сменить эмоцию": "Click to cycle mood",
+  "Скин корпуса и размер": "Body Skin & Size",
+  "HDR-режим": "HDR Mode",
+  "Усиленное свечение глаз, акцентов и бликов металла (и Display P3, если экран поддерживает); ночью приглушается":
+    "Enhanced eye glow, accents, and metallic highlights (with Display P3 when supported); dims at night",
+  "Имя и отображение": "Name & Display",
+  "Имя компаньона": "Companion Name",
+  "Язык интерфейса": "Interface Language",
+
+  // Custom Pet Section
+  "Керамика": "Ceramic",
+  "Металл": "Metal",
+  "Глянец": "Gloss",
+  "Стекло ": "Glass",
+  "Спереди": "Front",
+  "Сбоку": "Side",
+  "Сзади": "Back",
+  "Конструктор и свои питомцы": "Pet Studio & Custom Pets",
+  "Создай питомца вручную с 3D-превью или вставь JSON из ChatGPT / Claude / Gemini по подписке":
+    "Build a pet manually with live 3D preview or paste JSON from ChatGPT / Claude / Gemini",
+  "Конструктор": "Studio",
+  "Промпт скопирован!": "Prompt copied!",
+  "Промпт для ИИ": "AI Prompt",
+  "В буфере не найден валидный pet.json": "No valid pet.json found in clipboard",
+  "Вставить из буфера": "Paste from Clipboard",
+  "Сбросить на базовый": "Reset to Default",
+  "Пока нет сохранённых питомцев — открой «Конструктор» или вставь JSON из ИИ.":
+    "No saved pets yet — open Studio or paste JSON from AI.",
+  "3D-студия питомца": "3D Pet Studio",
+  "Название питомца": "Pet name",
+  "Корпус: Обычный": "Body: Classic",
+  "Корпус: Шар": "Body: Round",
+  "Корпус: Вытянутый": "Body: Tall",
+  "Корпус: Чиби": "Body: Chibi",
+  "Ушки: Обычные": "Ears: Classic",
+  "Ушки: Кошачьи": "Ears: Cat",
+  "Ушки: Кроличьи": "Ears: Bunny",
+  "Ушки: Лисьи": "Ears: Fox",
+  "Ушки: Мишка": "Ears: Bear",
+  "Ушки: Антенны": "Ears: Antennas",
+  "Наушники": "Headphones",
+  "Рожки": "Horns",
+  "Без ушек": "No Ears",
+  "Аксессуар: Нет": "Accessory: None",
+  "Аксессуар: Нимб": "Accessory: Halo",
+  "Аксессуар: Корона": "Accessory: Crown",
+  "Аксессуар: Бантик": "Accessory: Bow",
+  "Аксессуар: Очки": "Accessory: Glasses",
+  "Аксессуар: Росток": "Accessory: Sprout",
+  "Глаза: LED": "Eyes: LED",
+  "Глаза: Кошачьи": "Eyes: Cat",
+  "Глаза: Точки": "Eyes: Dots",
+  "Глаза: Звёзды": "Eyes: Stars",
+  "Румянец": "Blush",
+  "Корпус": "Body",
+  "Акцент": "Accent",
+  "Глаза": "Eyes",
+  "Свечение": "Glow",
+  "Сохранить и применить": "Save & Apply",
+
+  // Behavior & System tab
+  "Поведение и система": "Behavior & System",
+  "Слежение за курсором, модули, чат и хоткеи Windows":
+    "Cursor tracking, modules, chat, and Windows hotkeys",
+  "Умное поведение": "Smart Behavior",
+  "Слежение за курсором": "Cursor Tracking",
+  "Следить по всему экрану": "Track Across Entire Screen",
+  "Ночной режим визора (23:00–07:00)": "Night Visor Mode (23:00–07:00)",
+  "Реакции на низкий заряд батареи (≤ 15%)": "Low Battery Reactions (≤ 15%)",
+  "Модули и интеграции": "Modules & Integrations",
+  "Отключи Dots / MCP, чтобы питомец работал полностью автономно":
+    "Disable Dots / MCP to run the pet completely standalone",
+  "Интеграция Dots / MCP (inbox и чат)": "Dots / MCP Integration (inbox & chat)",
+  "Открывать чат через": "Open chat via",
+  "Сайт (браузер)": "Website (Browser)",
+  "URL чата": "Chat URL",
+  "Путь к приложению (опционально — автопоиск ChatGPT/Codex)":
+    "App path (optional — auto-detects ChatGPT/Codex)",
+  "Папка протокола MCP": "MCP Protocol Folder",
+  "Связь питомцев (Pet Link / Мини-чат)": "Pet Link / Mini-Chat",
+  "Управление и система": "Controls & System",
+  "Запускать при входе в Windows": "Launch at Windows Startup",
+  "Глобальные горячие клавиши": "Global Hotkeys",
+  "Показать / спрятать": "Show / Hide",
+
+  // Smart Features Card
+  "Умные реакции и парковка": "Smart Reactions & Docking",
+  "Края экрана, музыка, сеть/VPN и фокус-автоматизация":
+    "Screen edges, music, network/VPN, and focus automation",
+  "Парковка к краям экрана (4-Edge Docking)": "4-Edge Screen Docking",
+  "Перетащи к краю — спрячется, выглядывая краешком; наведи курсор — вернётся":
+    "Drag to an edge to tuck away with a peek; hover to bring back",
+  "Авто-парковка во время звонка": "Auto-Dock During Calls",
+  "Прячется к краю экрана при активном микрофоне, возвращается после звонка":
+    "Tucks to the screen edge when microphone is active, returns after the call",
+  "Реакция на музыку (SMTC)": "Music Reaction (SMTC)",
+  "Надевает наушники и качается в такт при воспроизведении музыки на ПК":
+    "Puts on headphones and grooves along when music plays on PC",
+  "Мониторинг сети и VPN": "Network & VPN Monitor",
+  "Предупреждает карточкой при обрыве интернета или VPN-туннеля":
+    "Shows an alert card if internet or VPN tunnel drops",
+  "Авто-DND во время работы Помодоро": "Auto-DND During Pomodoro",
+  "Включает «Не беспокоить» на фокус-сессию и снимает на перерыве":
+    "Enables Do Not Disturb during focus sessions and clears it on breaks",
+
+  // Sound & Voice tab
+  "Озвучка карточек (OpenAI, Gemini, Windows), сигналы и «Не беспокоить»":
+    "Card speech (OpenAI, Gemini, Windows), chimes, and Do Not Disturb",
+  "Озвучка (TTS)": "Voice (TTS)",
+  "Включить озвучку голосом": "Enable Voice Speech",
+  "Озвучивать карточки автоматически": "Speak Cards Automatically",
+  "Провайдер": "Provider",
+  "Голос (например coral / Aoede)": "Voice (e.g. coral / Aoede)",
+  "Звук карточек и «Не беспокоить»": "Card Chime & Do Not Disturb",
+  "30 мин": "30 min",
+  "1 час": "1 hour",
+  "До отмены": "Until Off",
+  "Тихо во время режима «Не беспокоить»": "Mute During Do Not Disturb",
+  "Клик по питомцу мьютит микрофон": "Click Pet to Mute Microphone",
+
+  // Pomodoro tab
+  "Фокус-сессии, мини-визор у фигурки и раздельные звуки":
+    "Focus sessions, mini-visor HUD, and separate transition chimes",
+  "Фокус": "Focus",
+  "Перерыв": "Break",
+  "Отдых": "Long Break",
+  "Показывать мини-визор у фигурки": "Show Mini-Visor Next to Pet",
+  "Длительности и периоды": "Durations & Periods",
+  "Работа": "Work",
+  "Периодов до отдыха": "Periods Before Long Break",
+  "Большой перерыв": "Long Break",
+  "Звуки переходов": "Transition Chimes",
+  "Начало работы": "Work Start",
+
+  // Pets / Pet Link tab
+  "Питомцы / Мини-чат": "Pets / Mini-Chat",
+  "Связь питомцев macOS ↔ Windows: реакции, карточки и мини-чат":
+    "macOS ↔ Windows pet link: reactions, cards, and mini-chat",
+  "Подключение к комнате": "Room Connection",
+  "Без регистрации — общий код комнаты и опциональное E2EE (AES-256-GCM)":
+    "No sign-up — shared room code and optional E2EE (AES-256-GCM)",
+  "Включить связь питомцев": "Enable Pet Link",
+  "Имя в чате (опционально)": "Chat Display Name (optional)",
+  "Папка загрузок": "Downloads Folder",
+  "Загрузки\\Dots Companion": "Downloads\\Dots Companion",
+  "Relay URL (ws:// или wss://)": "Relay URL (ws:// or wss://)",
+  "Код комнаты / инвайт": "Room Code / Invite",
+  "Шифрование E2EE (AES-256-GCM из кода комнаты)":
+    "E2EE Encryption (AES-256-GCM from room code)",
+  "Окно мини-чата": "Mini-Chat Window",
+  "Отдельное компактное окно для переписки, отправки анимаций и карточек":
+    "Compact standalone window for messaging, animations, and cards",
+  "Открыть мини-чат питомцев": "Open Pet Mini-Chat",
+  "Также доступно по ПКМ на питомце": "Also available via right-click on the pet",
+
+  // Notification Card
+  "Остановить озвучку": "Stop Speaking",
+  "Озвучить": "Speak",
+  "Показать в Explorer": "Show in Explorer",
+  "Показать в Проводнике": "Show in Explorer",
+  "Открыть чат": "Open Chat",
+  "Быстрый ответ…": "Quick reply…",
+  "Открыть мини-чат": "Open Mini-Chat",
+
+  // Timer HUDs
+  "5м": "5m",
+  "10м": "10m",
+  "15м": "15m",
+  "30м": "30m",
+  "БЫСТРЫЙ ТАЙМЕР": "QUICK TIMER",
+  "15м кофе или 19:30 созвон": "15m coffee or 19:30 call",
+  "ТАЙМЕР": "TIMER",
+  "ВРЕМЯ ВЫШЛО": "TIME'S UP",
+  "ПАУЗА": "PAUSED",
+  "ФОКУС": "FOCUS",
+  "ПЕРЕРЫВ": "BREAK",
+  "ОТДЫХ": "REST",
+  "Быстрый таймер завершён!": "Quick timer finished!",
+
+  // Update Banner
+  "Проверка обновлений…": "Checking for updates…",
+  "Установлена последняя версия. Нажми, чтобы проверить снова.":
+    "You're on the latest version. Click to check again.",
+  "Проверить обновления": "Check for Updates",
+  "Новая версия Dots Companion готова к установке":
+    "A new version of Dots Companion is ready to install",
+  "Релиз": "Release",
+  "Обновить": "Update",
+  "Приложение закроется автоматически после запуска установщика":
+    "The app will close automatically once the installer starts",
+  "Не удалось обновить": "Update failed",
+
+  // Pet Chat Window
+  "Мини-чат": "Mini-Chat",
+  "Твой статус для собеседника": "Your status for peers",
+  "Очистить историю чата": "Clear chat history",
+  "Настройки комнаты и сервера": "Room & server settings",
+  "Отправлять всем в комнате": "Send to everyone in the room",
+  "Снять личный выбор (писать всем)": "Clear direct target (send to all)",
+  "Нет подключения к комнате": "Not connected to room",
+  "Связь питомцев выключена": "Pet Link is disabled",
+  "Сообщений пока нет": "No messages yet",
+  "Напиши привет или отправь быструю реакцию ниже":
+    "Say hi or send a quick reaction below",
+  "лично": "direct",
+  "реакция": "reaction",
+  "карточка": "card",
+  "Удалить сообщение": "Delete message",
+  "Написать всем… (@имя для лички)": "Message everyone… (@name for DM)",
+  "Написать питомцу…": "Message pet…",
+  "Анимация у другого питомца": "Animate Remote Pet",
+  "Сразу проиграется на экране собеседника": "Plays immediately on peer's screen",
+  "Короткая подпись (необязательно)": "Short caption (optional)",
+  "Отправить карточку": "Send Card",
+  "Прилетит в визор-пузырь с твоим именем и кнопкой «Ответить»":
+    "Arrives as a visor bubble with your name and a Reply button",
+  "Заголовок (опционально)": "Title (optional)",
+  "Текст карточки…": "Card text…",
+  "Стиль": "Style",
+  "Озвучить карточку у получателя": "Speak card on recipient's device",
+
+  // Pet Shelf Window
+  "Кармашек": "Pocket Shelf",
+  "Очистить кармашек": "Clear pocket",
+  "Дроп на питомца (быстро — сюда, удержать 0.85с — в чат) или Ctrl+V при наведении":
+    "Drop on pet (quick — here, hold 0.85s — to chat) or Ctrl+V on hover",
+  "Кармашек пуст": "Pocket is empty",
+  "Перетащи картинку, файл, папку, ссылку или текст прямо на питомца — или наведи курсор и нажми Ctrl+V.":
+    "Drag an image, file, folder, link, or text onto the pet — or hover and press Ctrl+V.",
+  "Изображение · нажми OCR, чтобы вытащить текст": "Image · click OCR to extract text",
+  "✓ Готово": "✓ Copied",
+  "OCR текст": "OCR Text",
+  "Читаю…": "Reading…",
+  "✓ Ушло!": "✓ Sent!",
+  "В чат": "To Chat",
+
+  // Overlay Drop & Mute / Smart Monitors / PetLink errors
+  "В кармашек": "To Pocket",
+  "Скриншот из буфера": "Clipboard Screenshot",
+  "Прислал картинку (сохранена в папку загрузок)":
+    "Sent an image (saved to Downloads folder)",
+  "Интернет восстановлен": "Internet connection restored",
+  "Пропало подключение к интернету": "Internet connection lost",
+  "VPN-туннель отключился": "VPN tunnel disconnected",
+  "Укажи код комнаты": "Enter a room code",
+  "URL должен начинаться с ws:// или wss://": "URL must start with ws:// or wss://",
+  "Не удалось открыть WebSocket": "Failed to open WebSocket",
+  "Нет подключения к Pet Link": "Not connected to Pet Link",
+  "Обрыв связи при старте передачи": "Connection dropped when starting transfer",
+  "сейчас": "just now",
+};
+
+export function t(ru: string, en?: string): string {
+  if (!isEnglishUi()) return ru;
+  return en ?? RU_TO_EN[ru] ?? ru;
+}
+
+export function useUiLanguage() {
+  const [language, setLanguageState] = useState<UiLanguage>(() => getUiLanguage());
+
+  useEffect(() => {
+    const sync = () => setLanguageState(getUiLanguage());
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === null || e.key === STORAGE_KEY) sync();
+    };
+    window.addEventListener(LANG_EVENT, sync);
+    window.addEventListener("storage", onStorage);
+    return () => {
+      window.removeEventListener(LANG_EVENT, sync);
+      window.removeEventListener("storage", onStorage);
+    };
+  }, []);
+
+  const setLanguage = useCallback((lang: UiLanguage) => {
+    setUiLanguage(lang);
+    setLanguageState(lang);
+  }, []);
+
+  const isEnglish = isEnglishUi(language);
+  const tr = useCallback(
+    (ru: string, en?: string) => (isEnglish ? (en ?? RU_TO_EN[ru] ?? ru) : ru),
+    [isEnglish]
+  );
+
+  return { language, setLanguage, isEnglish, t: tr };
+}

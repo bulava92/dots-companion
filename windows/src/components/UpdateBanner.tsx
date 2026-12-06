@@ -1,5 +1,6 @@
 import React from "react";
 import type { UpdateRelease, UpdateState } from "../lib/updater";
+import { useUiLanguage } from "../lib/i18n";
 
 interface UpdateVersionTriggerProps {
   currentVersion: string;
@@ -14,23 +15,24 @@ export const UpdateVersionTrigger: React.FC<UpdateVersionTriggerProps> = ({
   onCheck,
   onShowBanner,
 }) => {
+  const { t } = useUiLanguage();
   if (state.kind === "available") {
     return (
       <button
         type="button"
         className="cc-update-version-btn is-available"
         onClick={onShowBanner}
-        title={`Доступно обновление v${state.release.version}`}
+        title={t(`Доступно обновление v${state.release.version}`, `Update v${state.release.version} available`)}
       >
-        ↑ Доступна v{state.release.version}
+        ↑ {t(`Доступна v${state.release.version}`, `v${state.release.version} available`)}
       </button>
     );
   }
   if (state.kind === "checking") {
-    return <div className="cc-brand-sub">Проверка обновлений…</div>;
+    return <div className="cc-brand-sub">{t("Проверка обновлений…")}</div>;
   }
   if (state.kind === "installing") {
-    return <div className="cc-brand-sub is-accent">Загрузка v{state.release.version}…</div>;
+    return <div className="cc-brand-sub is-accent">{t(`Загрузка v${state.release.version}…`, `Downloading v${state.release.version}…`)}</div>;
   }
   if (state.kind === "upToDate") {
     return (
@@ -38,9 +40,9 @@ export const UpdateVersionTrigger: React.FC<UpdateVersionTriggerProps> = ({
         type="button"
         className="cc-update-version-btn is-ok"
         onClick={onCheck}
-        title="Установлена последняя версия. Нажми, чтобы проверить снова."
+        title={t("Установлена последняя версия. Нажми, чтобы проверить снова.")}
       >
-        v{currentVersion} · Актуально
+        {t(`v${currentVersion} · Актуально`, `v${currentVersion} · Up to date`)}
       </button>
     );
   }
@@ -49,7 +51,7 @@ export const UpdateVersionTrigger: React.FC<UpdateVersionTriggerProps> = ({
       type="button"
       className="cc-update-version-btn"
       onClick={onCheck}
-      title="Проверить обновления"
+      title={t("Проверить обновления")}
     >
       Companion v{currentVersion} ↻
     </button>
@@ -73,6 +75,7 @@ export const UpdateBanner: React.FC<UpdateBannerProps> = ({
   onRetry,
   onDismiss,
 }) => {
+  const { t } = useUiLanguage();
   if (dismissed) return null;
 
   if (state.kind === "available") {
@@ -80,9 +83,11 @@ export const UpdateBanner: React.FC<UpdateBannerProps> = ({
     return (
       <div className="cc-update-banner">
         <div className="cc-update-banner-text">
-          <div className="cc-update-banner-title">Доступно обновление v{release.version}</div>
+          <div className="cc-update-banner-title">
+            {t(`Доступно обновление v${release.version}`, `Update v${release.version} available`)}
+          </div>
           <div className="cc-update-banner-sub">
-            {release.notes || "Новая версия Dots Companion готова к установке"}
+            {release.notes || t("Новая версия Dots Companion готова к установке")}
           </div>
         </div>
         <div className="cc-update-banner-actions">
@@ -91,20 +96,20 @@ export const UpdateBanner: React.FC<UpdateBannerProps> = ({
             className="cc-pill-btn"
             onClick={() => onOpenRelease(release.htmlUrl)}
           >
-            Релиз
+            {t("Релиз")}
           </button>
           <button
             type="button"
             className="cc-pill-btn is-accent"
             onClick={() => onInstall(release)}
           >
-            Обновить
+            {t("Обновить")}
           </button>
           <button
             type="button"
             className="cc-update-close"
             onClick={onDismiss}
-            aria-label="Скрыть"
+            aria-label={t("Скрыть")}
           >
             ×
           </button>
@@ -118,10 +123,13 @@ export const UpdateBanner: React.FC<UpdateBannerProps> = ({
       <div className="cc-update-banner">
         <div className="cc-update-banner-text">
           <div className="cc-update-banner-title">
-            Скачиваю и запускаю установщик v{state.release.version}…
+            {t(
+              `Скачиваю и запускаю установщик v${state.release.version}…`,
+              `Downloading and launching installer v${state.release.version}…`
+            )}
           </div>
           <div className="cc-update-banner-sub">
-            Приложение закроется автоматически после запуска установщика
+            {t("Приложение закроется автоматически после запуска установщика")}
           </div>
         </div>
       </div>
@@ -132,18 +140,18 @@ export const UpdateBanner: React.FC<UpdateBannerProps> = ({
     return (
       <div className="cc-update-banner is-error">
         <div className="cc-update-banner-text">
-          <div className="cc-update-banner-title">Не удалось обновить</div>
+          <div className="cc-update-banner-title">{t("Не удалось обновить")}</div>
           <div className="cc-update-banner-sub">{state.message}</div>
         </div>
         <div className="cc-update-banner-actions">
           <button type="button" className="cc-pill-btn" onClick={onRetry}>
-            Повторить
+            {t("Повторить")}
           </button>
           <button
             type="button"
             className="cc-update-close"
             onClick={onDismiss}
-            aria-label="Скрыть"
+            aria-label={t("Скрыть")}
           >
             ×
           </button>

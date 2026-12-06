@@ -223,9 +223,10 @@ struct QuickTimerInputView: View {
     @State private var invalid = false
     @FocusState private var focused: Bool
 
+    @ObservedObject private var loc = AppLocalization.shared
     private let ink = Color(red: 0.96, green: 0.97, blue: 0.99)
     private let muted = Color(red: 0.68, green: 0.71, blue: 0.78)
-    private let presets: [(String, Int)] = [("5м", 300), ("10м", 600), ("15м", 900), ("30м", 1800)]
+    private var presets: [(String, Int)] { [(LT("5м"), 300), (LT("10м"), 600), (LT("15м"), 900), (LT("30м"), 1800)] }
 
     private func submit() {
         guard let parsed = parseQuickTimerInput(text) else {
@@ -246,7 +247,7 @@ struct QuickTimerInputView: View {
                     .frame(width: 18, height: 18)
                     .background(accent.opacity(0.16), in: Circle())
                     .shadow(color: accent.opacity(0.55), radius: 4)
-                Text("БЫСТРЫЙ ТАЙМЕР")
+                Text(LT("БЫСТРЫЙ ТАЙМЕР"))
                     .font(.system(size: 10, weight: .bold, design: .rounded))
                     .tracking(1.3)
                     .foregroundStyle(ink.opacity(0.76))
@@ -255,7 +256,7 @@ struct QuickTimerInputView: View {
             }
 
             HStack(spacing: 6) {
-                TextField("15м кофе или 19:30 созвон", text: $text)
+                TextField(LT("15м кофе или 19:30 созвон"), text: $text)
                     .textFieldStyle(.plain)
                     .font(.system(size: 13, weight: .medium, design: .rounded))
                     .foregroundStyle(ink)
@@ -313,6 +314,7 @@ struct QuickTimerInputView: View {
 struct QuickTimerHUDView: View {
     @ObservedObject var app: Companion
     @ObservedObject var timer: QuickTimerController
+    @ObservedObject private var loc = AppLocalization.shared
     @State private var hovering = false
     @State private var alertPulse = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -329,12 +331,12 @@ struct QuickTimerHUDView: View {
             if let raw = timer.label, !raw.isEmpty {
                 let upper = raw.uppercased()
                 let clipped = upper.count > 10 ? String(upper.prefix(9)) + "…" : upper
-                return "\(clipped) · ГОТОВО"
+                return "\(clipped) · \(LT("ГОТОВО"))"
             }
-            return "ВРЕМЯ ВЫШЛО"
+            return LT("ВРЕМЯ ВЫШЛО")
         }
-        if timer.paused { return "ПАУЗА" }
-        let raw = (timer.label?.isEmpty == false ? timer.label! : "ТАЙМЕР").uppercased()
+        if timer.paused { return LT("ПАУЗА") }
+        let raw = (timer.label?.isEmpty == false ? timer.label! : LT("ТАЙМЕР")).uppercased()
         return raw.count > 14 ? String(raw.prefix(13)) + "…" : raw
     }
 
@@ -386,7 +388,7 @@ struct QuickTimerHUDView: View {
                             tint: accent,
                             action: { timer.togglePause() }
                         )
-                        .help(timer.paused ? "Продолжить" : "Пауза")
+                        .help(timer.paused ? LT("Продолжить") : LT("Пауза"))
                     }
                     HudCircleButton(
                         systemName: timer.isFinished ? "checkmark" : "stop.fill",
@@ -394,7 +396,7 @@ struct QuickTimerHUDView: View {
                         iconSize: timer.isFinished ? 9 : 8,
                         action: { timer.stop() }
                     )
-                    .help(timer.isFinished ? "Закрыть" : "Остановить")
+                    .help(timer.isFinished ? LT("Закрыть") : LT("Остановить"))
                 }
                 .transition(.opacity.combined(with: .scale(scale: 0.85, anchor: .leading)))
             }
@@ -529,8 +531,8 @@ final class QuickTimerManager {
                 expiresAt: Date().timeIntervalSince1970 + 15
             ))
             let msg = (finishedLabel?.isEmpty == false)
-                ? "Время вышло: \(finishedLabel!)"
-                : "Быстрый таймер завершён!"
+                ? L("Время вышло: \(finishedLabel!)", "Time's up: \(finishedLabel!)")
+                : LT("Быстрый таймер завершён!")
             delegate.figure.act(Command(
                 id: UUID(),
                 kind: .card,

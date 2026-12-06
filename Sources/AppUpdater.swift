@@ -77,12 +77,12 @@ private final class UpdateDownloadDelegate: NSObject, URLSessionDownloadDelegate
 
     func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didFinishDownloadingTo location: URL) {
         guard let dest = destinationURL else {
-            continuation?.resume(throwing: NSError(domain: "AppUpdater", code: 1, userInfo: [NSLocalizedDescriptionKey: "Не задан путь сохранения"]))
+            continuation?.resume(throwing: NSError(domain: "AppUpdater", code: 1, userInfo: [NSLocalizedDescriptionKey: LT("Не задан путь сохранения")]))
             continuation = nil
             return
         }
         if let http = downloadTask.response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
-            continuation?.resume(throwing: NSError(domain: "AppUpdater", code: http.statusCode, userInfo: [NSLocalizedDescriptionKey: "Сервер вернул HTTP \(http.statusCode)"]))
+            continuation?.resume(throwing: NSError(domain: "AppUpdater", code: http.statusCode, userInfo: [NSLocalizedDescriptionKey: L("Сервер вернул HTTP \(http.statusCode)", "Server returned HTTP \(http.statusCode)")]))
             continuation = nil
             return
         }
@@ -179,10 +179,10 @@ final class AppUpdater: ObservableObject {
             let (data, response) = try await URLSession.shared.data(for: request)
             guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
                 let code = (response as? HTTPURLResponse)?.statusCode ?? 0
-                throw NSError(domain: "AppUpdater", code: code, userInfo: [NSLocalizedDescriptionKey: "Не удалось проверить релизы (HTTP \(code))"])
+                throw NSError(domain: "AppUpdater", code: code, userInfo: [NSLocalizedDescriptionKey: L("Не удалось проверить релизы (HTTP \(code))", "Failed to check releases (HTTP \(code))")])
             }
             guard let json = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-                throw NSError(domain: "AppUpdater", code: 2, userInfo: [NSLocalizedDescriptionKey: "Некорректный ответ GitHub API"])
+                throw NSError(domain: "AppUpdater", code: 2, userInfo: [NSLocalizedDescriptionKey: LT("Некорректный ответ GitHub API")])
             }
             UserDefaults.standard.set(Date().timeIntervalSince1970, forKey: lastCheckKey)
 
@@ -243,12 +243,12 @@ final class AppUpdater: ObservableObject {
 
         let currentAppURL = Bundle.main.bundleURL
         guard currentAppURL.pathExtension == "app" else {
-            state = .error("Обновление работает только для собранного .app бандла")
+            state = .error(LT("Обновление работает только для собранного .app бандла"))
             return
         }
         let parentDir = currentAppURL.deletingLastPathComponent()
         guard FileManager.default.isWritableFile(atPath: parentDir.path) else {
-            state = .error("Нет прав записи в \(parentDir.path). Открой релиз и обнови вручную.")
+            state = .error(L("Нет прав записи в \(parentDir.path). Открой релиз и обнови вручную.", "No write permission in \(parentDir.path). Open the release and update manually."))
             return
         }
 
@@ -282,12 +282,12 @@ final class AppUpdater: ObservableObject {
                     let entries = try fm.contentsOfDirectory(at: extractDir, includingPropertiesForKeys: nil)
                     guard let appBundle = entries.first(where: { $0.lastPathComponent == "Аля.app" })
                             ?? entries.first(where: { $0.pathExtension == "app" }) else {
-                        throw NSError(domain: "AppUpdater", code: 3, userInfo: [NSLocalizedDescriptionKey: "В архиве не найден .app бандл"])
+                        throw NSError(domain: "AppUpdater", code: 3, userInfo: [NSLocalizedDescriptionKey: LT("В архиве не найден .app бандл")])
                     }
                     let execPath = appBundle.appendingPathComponent("Contents/MacOS/AlyaCompanion").path
                     let plistPath = appBundle.appendingPathComponent("Contents/Info.plist").path
                     guard fm.isExecutableFile(atPath: execPath), fm.fileExists(atPath: plistPath) else {
-                        throw NSError(domain: "AppUpdater", code: 4, userInfo: [NSLocalizedDescriptionKey: "Повреждённый архив обновления"])
+                        throw NSError(domain: "AppUpdater", code: 4, userInfo: [NSLocalizedDescriptionKey: LT("Повреждённый архив обновления")])
                     }
                     _ = try? Self.runProcess("/usr/bin/xattr", ["-dr", "com.apple.quarantine", appBundle.path])
                     return appBundle
@@ -321,7 +321,7 @@ final class AppUpdater: ObservableObject {
             throw NSError(
                 domain: "AppUpdater",
                 code: Int(process.terminationStatus),
-                userInfo: [NSLocalizedDescriptionKey: msg.isEmpty ? "Ошибка команды \(launchPath)" : msg]
+                userInfo: [NSLocalizedDescriptionKey: msg.isEmpty ? L("Ошибка команды \(launchPath)", "Command failed: \(launchPath)") : msg]
             )
         }
     }
@@ -407,6 +407,7 @@ final class AppUpdater: ObservableObject {
 
 struct UpdateTopBarBadge: View {
     @ObservedObject private var updater = AppUpdater.shared
+    @ObservedObject private var loc = AppLocalization.shared
     let accent: Color
 
     var body: some View {
@@ -416,7 +417,7 @@ struct UpdateTopBarBadge: View {
                 ProgressView()
                     .controlSize(.mini)
                     .scaleEffect(0.75)
-                Text("Проверка…")
+                Text(LT("Проверка…"))
                     .font(.system(size: 10.5, weight: .medium))
                     .foregroundStyle(.secondary)
             case .available(let release):
@@ -436,13 +437,13 @@ struct UpdateTopBarBadge: View {
                     .overlay(Capsule().stroke(accent.opacity(0.35), lineWidth: 0.75))
                 }
                 .buttonStyle(.plain)
-                .help("Доступно обновление v\(release.version)")
+                .help(L("Доступно обновление v\(release.version)", "Update v\(release.version) available"))
             case .downloading(_, let progress):
-                Text("Загрузка \(Int(progress * 100))%")
+                Text(L("Загрузка \(Int(progress * 100))%", "Downloading \(Int(progress * 100))%"))
                     .font(.system(size: 10.5, weight: .medium, design: .monospaced))
                     .foregroundStyle(accent)
             case .installing:
-                Text("Установка…")
+                Text(LT("Установка…"))
                     .font(.system(size: 10.5, weight: .medium))
                     .foregroundStyle(accent)
             case .upToDate:
@@ -459,7 +460,7 @@ struct UpdateTopBarBadge: View {
                     }
                 }
                 .buttonStyle(.plain)
-                .help("Установлена последняя версия. Нажми, чтобы проверить снова.")
+                .help(LT("Установлена последняя версия. Нажми, чтобы проверить снова."))
             case .idle, .error:
                 Button {
                     updater.triggerManualCheck()
@@ -474,7 +475,7 @@ struct UpdateTopBarBadge: View {
                     }
                 }
                 .buttonStyle(.plain)
-                .help("Проверить обновления")
+                .help(LT("Проверить обновления"))
             }
         }
     }
@@ -482,6 +483,7 @@ struct UpdateTopBarBadge: View {
 
 struct UpdateBannerView: View {
     @ObservedObject private var updater = AppUpdater.shared
+    @ObservedObject private var loc = AppLocalization.shared
     let accent: Color
 
     var body: some View {
@@ -491,17 +493,17 @@ struct UpdateBannerView: View {
                 bannerCard(
                     icon: "arrow.down.circle.fill",
                     iconColor: accent,
-                    title: "Доступно обновление v\(release.version)",
-                    subtitle: release.notes.isEmpty ? "Новая версия Dots Companion готова к установке" : release.notes
+                    title: L("Доступно обновление v\(release.version)", "Update v\(release.version) available"),
+                    subtitle: release.notes.isEmpty ? LT("Новая версия Dots Companion готова к установке") : release.notes
                 ) {
                     HStack(spacing: 8) {
-                        Button("Релиз") {
+                        Button(LT("Релиз")) {
                             NSWorkspace.shared.open(release.htmlURL)
                         }
                         .buttonStyle(.bordered)
                         .controlSize(.small)
 
-                        Button("Обновить") {
+                        Button(L("Обновить", "Update")) {
                             updater.downloadAndInstall(release)
                         }
                         .buttonStyle(.borderedProminent)
@@ -522,7 +524,7 @@ struct UpdateBannerView: View {
                 bannerCard(
                     icon: "arrow.down.circle",
                     iconColor: accent,
-                    title: "Скачиваю Dots Companion v\(release.version)…",
+                    title: L("Скачиваю Dots Companion v\(release.version)…", "Downloading Dots Companion v\(release.version)…"),
                     subtitle: "\(Int(progress * 100))%"
                 ) {
                     ProgressView(value: progress)
@@ -533,8 +535,8 @@ struct UpdateBannerView: View {
                 bannerCard(
                     icon: "sparkles",
                     iconColor: accent,
-                    title: "Устанавливаю v\(release.version) и перезапускаю…",
-                    subtitle: "Приложение перезапустится автоматически"
+                    title: L("Устанавливаю v\(release.version) и перезапускаю…", "Installing v\(release.version) and relaunching…"),
+                    subtitle: LT("Приложение перезапустится автоматически")
                 ) {
                     ProgressView()
                         .controlSize(.small)
@@ -543,11 +545,11 @@ struct UpdateBannerView: View {
                 bannerCard(
                     icon: "exclamationmark.triangle.fill",
                     iconColor: .orange,
-                    title: "Не удалось обновить",
+                    title: LT("Не удалось обновить"),
                     subtitle: message
                 ) {
                     HStack(spacing: 8) {
-                        Button("Повторить") {
+                        Button(LT("Повторить")) {
                             updater.triggerManualCheck()
                         }
                         .buttonStyle(.bordered)

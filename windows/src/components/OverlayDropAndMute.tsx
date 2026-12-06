@@ -12,6 +12,7 @@ import {
   runShelfOcr,
 } from "../lib/petShelf";
 import { isTauriEnv, listenAction, setMascotVisible } from "../lib/tauri";
+import { t } from "../lib/i18n";
 import type { AppSettings, CardStyle, Effect, SignatureMotion } from "../types/companion";
 import { isDndActive } from "./OverlayWidgets";
 import type { ActiveCard } from "./NotificationCard";
@@ -58,7 +59,7 @@ export function useOverlayPetLinkHost(params: {
         if (!quiet) {
           showCard({
             id: crypto.randomUUID(),
-            text: caption || `Прислал реакцию: ${effect}`,
+            text: caption || t(`Прислал реакцию: ${effect}`, `Sent a reaction: ${effect}`),
             style: "praise",
             filename: null,
             speakOverride: false,
@@ -117,7 +118,7 @@ export function useOverlayPetLinkHost(params: {
         playChime(cfg.chime !== "silent" ? cfg.chime : "glass", 0.4);
         showCard({
           id: crypto.randomUUID(),
-          text: caption ? `Картинка: ${caption}` : "Прислал картинку (сохранена в папку загрузок)",
+          text: caption ? t(`Картинка: ${caption}`, `Image: ${caption}`) : t("Прислал картинку (сохранена в папку загрузок)"),
           style: "praise",
           filename: null,
           speakOverride: false,
@@ -135,7 +136,10 @@ export function useOverlayPetLinkHost(params: {
         playChime(cfg.chime !== "silent" ? cfg.chime : "glass", 0.4);
         showCard({
           id: crypto.randomUUID(),
-          text: `Прислал файл: ${fileName} (${formatByteCount(fileSize)})\nСохранён в папку загрузок`,
+          text: t(
+            `Прислал файл: ${fileName} (${formatByteCount(fileSize)})\nСохранён в папку загрузок`,
+            `Sent a file: ${fileName} (${formatByteCount(fileSize)})\nSaved to Downloads folder`
+          ),
           style: "praise",
           filename: null,
           speakOverride: false,
@@ -329,7 +333,7 @@ export function useOverlayDropAndPaste(cb: DropAndPasteCallbacks) {
     dropSendModeRef.current = false;
     setDropTargeted(true);
     setDropSendMode(false);
-    setDropBadgeText("В кармашек");
+    setDropBadgeText(t("В кармашек"));
     const host = cbRef.current.petLinkHostRef.current;
     if (host && host.canSendNow() && host.getOtherPeers().length > 0) {
       holdTimerRef.current = window.setTimeout(() => {
@@ -338,7 +342,7 @@ export function useOverlayDropAndPaste(cb: DropAndPasteCallbacks) {
         const target = snap.peers.find((p) => p.peerId === snap.selectedTargetPeerId);
         dropSendModeRef.current = true;
         setDropSendMode(true);
-        setDropBadgeText(target ? `→ ${target.name}` : "Отправить");
+        setDropBadgeText(target ? `→ ${target.name}` : t("Отправить"));
         cbRef.current.onChime("tink");
       }, 850);
     }
@@ -355,16 +359,19 @@ export function useOverlayDropAndPaste(cb: DropAndPasteCallbacks) {
       const target = snap.peers.find((p) => p.peerId === snap.selectedTargetPeerId);
       await host.sendImage(b64, null);
       cbRef.current.onCard(
-        `Отправила картинку ${target ? `для ${target.name}` : "в комнату"} и положила в кармашек`,
+        target
+          ? t(`Отправила картинку для ${target.name} и положила в кармашек`, `Sent image to ${target.name} and saved to pocket`)
+          : t("Отправила картинку в комнату и положила в кармашек", "Sent image to room and saved to pocket"),
         "praise"
       );
       return;
     }
     const ocr = await runShelfOcr(item);
     if (ocr) {
-      cbRef.current.onCard(`OCR скопирован в буфер:\n${ocr.replace(/\n+/g, " ").slice(0, 130)}`, "praise");
+      const snippet = ocr.replace(/\n+/g, " ").slice(0, 130);
+      cbRef.current.onCard(t(`OCR скопирован в буфер:\n${snippet}`, `OCR copied to clipboard:\n${snippet}`), "praise");
     } else {
-      cbRef.current.onCard(`Поймала картинку «${title}» в кармашек`, "note");
+      cbRef.current.onCard(t(`Поймала картинку «${title}» в кармашек`, `Saved image "${title}" to pocket`), "note");
     }
   };
 
@@ -375,7 +382,7 @@ export function useOverlayDropAndPaste(cb: DropAndPasteCallbacks) {
     const canPush = sendNow && !!host && host.canSendNow() && host.getOtherPeers().length > 0;
     const snap = host?.getSnapshot();
     const target = snap?.peers.find((p) => p.peerId === snap.selectedTargetPeerId);
-    const targetDesc = target ? `для ${target.name}` : "в комнату";
+    const targetDesc = target ? t(`для ${target.name}`, `to ${target.name}`) : t("в комнату", "to room");
     cbRef.current.onReactionHop();
     cbRef.current.onChime(canPush ? "glass" : "pop");
 
@@ -383,16 +390,17 @@ export function useOverlayDropAndPaste(cb: DropAndPasteCallbacks) {
     if (canPush && host) {
       const res = await host.sendFilePath(first);
       if (res.ok) {
-        cbRef.current.onCard(`Отправила ${targetDesc}: ${res.fileName}`, "praise");
+        cbRef.current.onCard(t(`Отправила ${targetDesc}: ${res.fileName}`, `Sent ${targetDesc}: ${res.fileName}`), "praise");
       } else {
+        const err = res.error ?? t("ошибка", "error");
         cbRef.current.onCard(
-          `Сохранила в кармашек, но отправить не вышло: ${res.error ?? "ошибка"}`,
+          t(`Сохранила в кармашек, но отправить не вышло: ${err}`, `Saved to pocket, but failed to send: ${err}`),
           "important"
         );
       }
     } else {
       const name = first.split(/[\\/]/).filter(Boolean).pop() || first;
-      cbRef.current.onCard(`Поймала в кармашек: ${name}`, "praise");
+      cbRef.current.onCard(t(`Поймала в кармашек: ${name}`, `Saved to pocket: ${name}`), "praise");
     }
   };
 
@@ -401,14 +409,14 @@ export function useOverlayDropAndPaste(cb: DropAndPasteCallbacks) {
     const canPush = sendNow && !!host && host.canSendNow() && host.getOtherPeers().length > 0;
     const snap = host?.getSnapshot();
     const target = snap?.peers.find((p) => p.peerId === snap.selectedTargetPeerId);
-    const targetDesc = target ? `для ${target.name}` : "в комнату";
+    const targetDesc = target ? t(`для ${target.name}`, `to ${target.name}`) : t("в комнату", "to room");
 
     cbRef.current.onReactionHop();
     cbRef.current.onChime(canPush ? "glass" : "pop");
 
     const file = dt.files?.[0];
     if (file && file.type.startsWith("image/")) {
-      await ingestImageBlob(file, file.name || "Картинка", sendNow);
+      await ingestImageBlob(file, file.name || t("Картинка"), sendNow);
       return;
     }
     const text = (dt.getData("text/uri-list") || dt.getData("text/plain") || "").trim();
@@ -421,9 +429,9 @@ export function useOverlayDropAndPaste(cb: DropAndPasteCallbacks) {
     }
     if (canPush && host) {
       await host.sendChat(text);
-      cbRef.current.onCard(`Отправила ${targetDesc}: «${text.slice(0, 80)}»`, "praise");
+      cbRef.current.onCard(t(`Отправила ${targetDesc}: «${text.slice(0, 80)}»`, `Sent ${targetDesc}: "${text.slice(0, 80)}"`), "praise");
     } else {
-      cbRef.current.onCard(`Сохранила в кармашек: «${text.slice(0, 80)}»`, "praise");
+      cbRef.current.onCard(t(`Сохранила в кармашек: «${text.slice(0, 80)}»`, `Saved to pocket: "${text.slice(0, 80)}"`), "praise");
     }
   };
 
@@ -463,7 +471,7 @@ export function useOverlayDropAndPaste(cb: DropAndPasteCallbacks) {
       const canPush = !!host && host.canSendNow() && host.getOtherPeers().length > 0;
       const snap = host?.getSnapshot();
       const target = snap?.peers.find((p) => p.peerId === snap.selectedTargetPeerId);
-      const targetDesc = target ? `для ${target.name}` : "в комнату";
+      const targetDesc = target ? t(`для ${target.name}`, `to ${target.name}`) : t("в комнату", "to room");
       cbRef.current.onReactionHop();
       cbRef.current.onChime("tink");
 
@@ -474,7 +482,7 @@ export function useOverlayDropAndPaste(cb: DropAndPasteCallbacks) {
             const imgType = ci.types.find((t) => t.startsWith("image/"));
             if (imgType) {
               const blob = await ci.getType(imgType);
-              await ingestImageBlob(blob, "Скриншот из буфера", canPush);
+              await ingestImageBlob(blob, t("Скриншот из буфера"), canPush);
               return;
             }
           }
@@ -489,9 +497,9 @@ export function useOverlayDropAndPaste(cb: DropAndPasteCallbacks) {
         else addShelfText(text);
         if (canPush && host) {
           await host.sendChat(text);
-          cbRef.current.onCard(`Отправила ${targetDesc}: «${text.slice(0, 80)}»`, "praise");
+          cbRef.current.onCard(t(`Отправила ${targetDesc}: «${text.slice(0, 80)}»`, `Sent ${targetDesc}: "${text.slice(0, 80)}"`), "praise");
         } else {
-          cbRef.current.onCard(`Сохранила в кармашек: «${text.slice(0, 80)}»`, "note");
+          cbRef.current.onCard(t(`Сохранила в кармашек: «${text.slice(0, 80)}»`, `Saved to pocket: "${text.slice(0, 80)}"`), "note");
         }
       } catch {
         // ignore clipboard permission errors

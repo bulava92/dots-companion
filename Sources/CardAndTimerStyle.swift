@@ -106,6 +106,7 @@ struct HudCircleButton: View {
 /// Hover-only speak / copy / close buttons. Positions match `CardHost.speakRect` / `copyRect` / `closeRect` (22 pt circles, 4 pt gap).
 struct CardActionButtons: View {
     @ObservedObject var motion: ResultCardMotion
+    @ObservedObject private var loc = AppLocalization.shared
     let isSpeakingThis: Bool
     let visible: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -143,19 +144,19 @@ struct CardActionButtons: View {
                     systemName: isSpeakingThis ? "stop.fill" : "speaker.wave.2",
                     hovered: motion.speakHovering,
                     active: isSpeakingThis,
-                    label: isSpeakingThis ? "Остановить озвучку" : "Озвучить"
+                    label: isSpeakingThis ? LT("Остановить озвучку") : LT("Озвучить")
                 )
             }
             circleGlyph(
                 systemName: motion.copied ? "checkmark" : "doc.on.doc",
                 hovered: motion.copyHovering,
                 active: motion.copied,
-                label: "Копировать"
+                label: LT("Копировать")
             )
             circleGlyph(
                 systemName: "xmark",
                 hovered: motion.closeHovering,
-                label: "Закрыть"
+                label: LT("Закрыть")
             )
         }
         .opacity(visible ? 1 : 0)
@@ -201,7 +202,7 @@ struct CardHeaderRow: View {
         return style == .note ? CompanionBranding.name().uppercased() : style.label
     }
     private func stamp(at now: Date) -> String {
-        guard let postedAt, now.timeIntervalSince(postedAt) > 50 else { return "сейчас" }
+        guard let postedAt, now.timeIntervalSince(postedAt) > 50 else { return LT("сейчас") }
         let f = RelativeDateTimeFormatter()
         f.locale = Locale(identifier: "ru_RU")
         f.unitsStyle = .short
@@ -255,6 +256,7 @@ struct NoteCardView: View {
     var senderName: String? = nil
     var showReplyButton: Bool = false
     @ObservedObject var motion: ResultCardMotion
+    @ObservedObject private var loc = AppLocalization.shared
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var drained = false
 
@@ -272,7 +274,7 @@ struct NoteCardView: View {
                 HStack(spacing: 6) {
                     Image(systemName: "arrowshape.turn.up.left.fill")
                         .font(.system(size: 10, weight: .semibold))
-                    Text("Ответить")
+                    Text(LT("Ответить"))
                         .font(.system(size: 11.5, weight: .medium))
                 }
                 .padding(.horizontal, 10)

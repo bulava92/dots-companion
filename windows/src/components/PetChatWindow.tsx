@@ -10,16 +10,18 @@ import {
 } from "../lib/petLink";
 import { getBootstrap, listenSettingsUpdated, openControlTab, openPathInExplorer } from "../lib/tauri";
 import { AppSettings, CardStyle, EYE_COLORS } from "../types/companion";
+import { isEnglishUi, useUiLanguage } from "../lib/i18n";
 import { IconFolder, IconPets, IconSend, IconSliders, IconTrash } from "./Icons";
 
 type ChatMode = "chat" | "reactions" | "card";
 
 function formatMsgTime(sec: number): string {
   const d = new Date(sec * 1000);
-  return d.toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" });
+  return d.toLocaleTimeString(isEnglishUi() ? "en-US" : "ru-RU", { hour: "2-digit", minute: "2-digit" });
 }
 
 export const PetChatWindow: React.FC = () => {
+  const { t } = useUiLanguage();
   const [settings, setSettings] = useState<AppSettings | null>(null);
   const [mode, setMode] = useState<ChatMode>("chat");
   const [petSnap, setPetSnap] = useState<PetLinkSnapshot>({
@@ -94,12 +96,12 @@ export const PetChatWindow: React.FC = () => {
 
   const statusLabel =
     petSnap.status === "connected"
-      ? "Подключено"
+      ? t("Подключено")
       : petSnap.status === "connecting"
-      ? "Подключение…"
+      ? t("Подключение…")
       : petSnap.status === "error"
-      ? "Ошибка"
-      : "Отключено";
+      ? t("Ошибка")
+      : t("Отключено");
 
   const statusColor =
     petSnap.status === "connected"
@@ -161,31 +163,34 @@ export const PetChatWindow: React.FC = () => {
             type="button"
             className="cc-tl cc-tl-close"
             onClick={handleClose}
-            aria-label="Закрыть"
+            aria-label={t("Закрыть")}
           />
           <button
             type="button"
             className="cc-tl cc-tl-min"
             onClick={handleMinimize}
-            aria-label="Свернуть"
+            aria-label={t("Свернуть")}
           />
           <button
             type="button"
             className="cc-tl cc-tl-max"
             onClick={handleToggleMax}
-            aria-label="Развернуть"
+            aria-label={t("Развернуть")}
           />
         </div>
         <div className="pc-title-stack" data-tauri-drag-region>
           <div className="pc-title-row" data-tauri-drag-region>
             <IconPets size={13} />
-            <span>Мини-чат</span>
+            <span>{t("Мини-чат")}</span>
           </div>
           <div className="pc-sub-row" data-tauri-drag-region>
             <span className="pc-status-dot" style={{ background: statusColor }} />
             <span>
               {connected && otherPeers.length > 0
-                ? `${otherPeers.length} онлайн${lanPeerSet.size > 0 ? " · LAN" : ""}`
+                ? t(
+                    `${otherPeers.length} онлайн${lanPeerSet.size > 0 ? " · LAN" : ""}`,
+                    `${otherPeers.length} online${lanPeerSet.size > 0 ? " · LAN" : ""}`
+                  )
                 : statusLabel}
             </span>
           </div>
@@ -194,14 +199,14 @@ export const PetChatWindow: React.FC = () => {
           <select
             className="pc-status-select"
             value={petSnap.myStatus ?? "free"}
-            title="Твой статус для собеседника"
+            title={t("Твой статус для собеседника")}
             onChange={(e) =>
               bridgeRef.current?.setMyStatus(e.target.value as PetLinkPresenceStatus)
             }
           >
             {PET_LINK_STATUSES.map((s) => (
               <option key={s.id} value={s.id}>
-                {s.shortTitle}
+                {t(s.shortTitle)}
               </option>
             ))}
           </select>
@@ -209,7 +214,7 @@ export const PetChatWindow: React.FC = () => {
             <button
               type="button"
               className="pc-icon-btn pc-icon-danger"
-              title="Очистить историю чата"
+              title={t("Очистить историю чата")}
               onClick={() => bridgeRef.current?.clearHistory()}
             >
               <IconTrash size={12} />
@@ -218,7 +223,7 @@ export const PetChatWindow: React.FC = () => {
           <button
             type="button"
             className="pc-icon-btn"
-            title="Настройки комнаты и сервера"
+            title={t("Настройки комнаты и сервера")}
             onClick={() => void openControlTab("petlink")}
           >
             <IconSliders size={13} />
@@ -233,9 +238,9 @@ export const PetChatWindow: React.FC = () => {
               type="button"
               className={`pc-peer-chip pc-peer-btn ${!selectedTarget ? "is-selected" : ""}`}
               onClick={() => bridgeRef.current?.setTargetPeer(null)}
-              title="Отправлять всем в комнате"
+              title={t("Отправлять всем в комнате")}
             >
-              Все
+              {t("Все")}
             </button>
           )}
           {otherPeers.map((peer) => {
@@ -256,15 +261,18 @@ export const PetChatWindow: React.FC = () => {
                 onClick={() => bridgeRef.current?.setTargetPeer(isSelected ? null : peer.peerId)}
                 title={
                   isSelected
-                    ? "Снять личный выбор (писать всем)"
-                    : `Писать лично для ${peer.name}${isLan ? " (напрямую по LAN P2P)" : ""}`
+                    ? t("Снять личный выбор (писать всем)")
+                    : t(
+                        `Писать лично для ${peer.name}${isLan ? " (напрямую по LAN P2P)" : ""}`,
+                        `Direct message ${peer.name}${isLan ? " (direct LAN P2P)" : ""}`
+                      )
                 }
               >
                 <span className="pc-peer-dot" style={{ background: stMeta.color }} />
                 {label}
                 {isLan && <span style={{ color: "#4ade80", fontWeight: 700, fontSize: 10 }}>⚡</span>}
                 <span className="pc-peer-plat" style={{ color: stMeta.color }}>
-                  {stMeta.shortTitle}
+                  {t(stMeta.shortTitle)}
                 </span>
               </button>
             );
@@ -275,7 +283,7 @@ export const PetChatWindow: React.FC = () => {
       {(!petEnabled || !connected) && (
         <div className="pc-banner">
           <span>
-            {petEnabled ? "Нет подключения к комнате" : "Связь питомцев выключена"}
+            {petEnabled ? t("Нет подключения к комнате") : t("Связь питомцев выключена")}
           </span>
           <div className="pc-banner-actions">
             {petEnabled && (
@@ -284,7 +292,7 @@ export const PetChatWindow: React.FC = () => {
                 className="cc-pill-btn"
                 onClick={() => bridgeRef.current?.connect()}
               >
-                Подключить
+                {t("Подключить")}
               </button>
             )}
             <button
@@ -292,7 +300,7 @@ export const PetChatWindow: React.FC = () => {
               className="cc-pill-btn"
               onClick={() => void openControlTab("petlink")}
             >
-              Настройки
+              {t("Настройки")}
             </button>
           </div>
         </div>
@@ -302,9 +310,9 @@ export const PetChatWindow: React.FC = () => {
         <div className="pc-mode-segmented">
           {(
             [
-              ["chat", "Чат"],
-              ["reactions", "Реакции"],
-              ["card", "Карточка"],
+              ["chat", t("Чат")],
+              ["reactions", t("Реакции")],
+              ["card", t("Карточка")],
             ] as [ChatMode, string][]
           ).map(([id, label]) => (
             <button
@@ -324,9 +332,9 @@ export const PetChatWindow: React.FC = () => {
           <div className="pc-messages">
             {petSnap.messages.length === 0 ? (
               <div className="pc-empty">
-                <div className="pc-empty-title">Сообщений пока нет</div>
+                <div className="pc-empty-title">{t("Сообщений пока нет")}</div>
                 <div className="pc-empty-sub">
-                  Напиши привет или отправь быструю реакцию ниже
+                  {t("Напиши привет или отправь быструю реакцию ниже")}
                 </div>
               </div>
             ) : (
@@ -337,16 +345,16 @@ export const PetChatWindow: React.FC = () => {
                 >
                   <div className="pc-msg-meta">
                     <span className="pc-msg-sender">
-                      {m.direction === "out" ? "Ты" : m.senderName}
+                      {m.direction === "out" ? t("Ты") : m.senderName}
                     </span>
                     {m.toName && (
                       <span className="pc-msg-kind" style={{ color: accent }}>
-                        {m.direction === "out" ? `лично → ${m.toName}` : "лично"}
+                        {m.direction === "out" ? `${t("лично")} → ${m.toName}` : t("лично")}
                       </span>
                     )}
                     {m.kind !== "chat" && m.kind !== "image" && m.kind !== "file" && (
                       <span className="pc-msg-kind">
-                        {m.kind === "reaction" ? "реакция" : "карточка"}
+                        {m.kind === "reaction" ? t("реакция") : t("карточка")}
                       </span>
                     )}
                     {m.transport === "lan" && (
@@ -358,7 +366,7 @@ export const PetChatWindow: React.FC = () => {
                     <button
                       type="button"
                       className="pc-msg-del"
-                      title="Удалить сообщение"
+                      title={t("Удалить сообщение")}
                       onClick={() => bridgeRef.current?.deleteMessage(m.id)}
                     >
                       ×
@@ -368,7 +376,7 @@ export const PetChatWindow: React.FC = () => {
                     <div style={{ position: "relative", display: "inline-block", marginTop: 4, marginBottom: 4 }}>
                       <img
                         src={`data:image/jpeg;base64,${m.imageBase64}`}
-                        alt={m.text || "Картинка"}
+                        alt={m.text || t("Картинка")}
                         style={{
                           maxWidth: 220,
                           maxHeight: 160,
@@ -381,7 +389,7 @@ export const PetChatWindow: React.FC = () => {
                         <button
                           type="button"
                           className="pc-img-reveal-btn"
-                          title="Показать в Проводнике"
+                          title={t("Показать в Проводнике")}
                           onClick={() => void openPathInExplorer(m.savedFilePath!, true)}
                         >
                           <IconFolder size={12} />
@@ -406,7 +414,7 @@ export const PetChatWindow: React.FC = () => {
                         <button
                           type="button"
                           className="pc-file-reveal-btn"
-                          title="Показать в Проводнике"
+                          title={t("Показать в Проводнике")}
                           onClick={() => void openPathInExplorer(m.savedFilePath!, true)}
                         >
                           <IconFolder size={12} />
@@ -414,7 +422,7 @@ export const PetChatWindow: React.FC = () => {
                       )}
                     </div>
                   ) : (
-                    (m.kind !== "image" || (m.text && m.text !== "Картинка")) && (
+                    (m.kind !== "image" || (m.text && m.text !== "Картинка" && m.text !== "Image")) && (
                       <div className="pc-msg-text">
                         {m.title ? `${m.title}: ${m.text}` : m.text}
                       </div>
@@ -469,7 +477,10 @@ export const PetChatWindow: React.FC = () => {
 
           {petSnap.typingPeers && Object.keys(petSnap.typingPeers).length > 0 && (
             <div className="pc-typing-row">
-              {Object.values(petSnap.typingPeers).join(", ")} печатает…
+              {t(
+                `${Object.values(petSnap.typingPeers).join(", ")} печатает…`,
+                `${Object.values(petSnap.typingPeers).join(", ")} typing…`
+              )}
             </div>
           )}
 
@@ -482,7 +493,7 @@ export const PetChatWindow: React.FC = () => {
                 disabled={!connected}
                 onClick={() => bridgeRef.current?.sendReaction(r.effect, null)}
               >
-                {r.title}
+                {t(r.title)}
               </button>
             ))}
           </div>
@@ -493,10 +504,10 @@ export const PetChatWindow: React.FC = () => {
                 className="pc-composer-input"
                 placeholder={
                   selectedTarget
-                    ? `Лично для ${selectedTarget.name}…`
+                    ? t(`Лично для ${selectedTarget.name}…`, `Direct to ${selectedTarget.name}…`)
                     : otherPeers.length > 1
-                    ? "Написать всем… (@имя для лички)"
-                    : "Написать питомцу…"
+                    ? t("Написать всем… (@имя для лички)")
+                    : t("Написать питомцу…")
                 }
                 value={chatDraft}
                 onChange={(e) => {
@@ -513,7 +524,7 @@ export const PetChatWindow: React.FC = () => {
                 className="pc-send-circle"
                 disabled={!connected || !chatDraft.trim()}
                 onClick={submitChat}
-                aria-label="Отправить"
+                aria-label={t("Отправить")}
               >
                 <IconSend size={13} />
               </button>
@@ -525,11 +536,11 @@ export const PetChatWindow: React.FC = () => {
       {mode === "reactions" && (
         <div className="pc-scroll-pane">
           <section className="cc-card">
-            <h2 className="cc-card-title">Анимация у другого питомца</h2>
-            <p className="cc-card-sub">Сразу проиграется на экране собеседника</p>
+            <h2 className="cc-card-title">{t("Анимация у другого питомца")}</h2>
+            <p className="cc-card-sub">{t("Сразу проиграется на экране собеседника")}</p>
             <input
               className="cc-input"
-              placeholder="Короткая подпись (необязательно)"
+              placeholder={t("Короткая подпись (необязательно)")}
               value={reactionCaption}
               onChange={(e) => setReactionCaption(e.target.value)}
               style={{ marginTop: 10, marginBottom: 10 }}
@@ -549,7 +560,7 @@ export const PetChatWindow: React.FC = () => {
                     setReactionCaption("");
                   }}
                 >
-                  <span className="pc-reaction-title">{r.title}</span>
+                  <span className="pc-reaction-title">{t(r.title)}</span>
                 </button>
               ))}
             </div>
@@ -560,35 +571,35 @@ export const PetChatWindow: React.FC = () => {
       {mode === "card" && (
         <div className="pc-scroll-pane">
           <section className="cc-card">
-            <h2 className="cc-card-title">Отправить карточку</h2>
+            <h2 className="cc-card-title">{t("Отправить карточку")}</h2>
             <p className="cc-card-sub">
-              Прилетит в визор-пузырь с твоим именем и кнопкой «Ответить»
+              {t("Прилетит в визор-пузырь с твоим именем и кнопкой «Ответить»")}
             </p>
             <div className="pc-card-form">
               <input
                 className="cc-input"
-                placeholder="Заголовок (опционально)"
+                placeholder={t("Заголовок (опционально)")}
                 value={cardTitle}
                 onChange={(e) => setCardTitle(e.target.value)}
               />
               <textarea
                 className="cc-input pc-textarea"
                 rows={4}
-                placeholder="Текст карточки…"
+                placeholder={t("Текст карточки…")}
                 value={cardText}
                 onChange={(e) => setCardText(e.target.value)}
               />
               <div className="cc-row-between">
-                <span className="cc-field-label">Стиль</span>
+                <span className="cc-field-label">{t("Стиль")}</span>
                 <select
                   className="cc-select"
                   value={cardStyle}
                   onChange={(e) => setCardStyle(e.target.value as CardStyle)}
                 >
-                  <option value="note">Заметка</option>
-                  <option value="praise">Похвала</option>
-                  <option value="reminder">Напоминание</option>
-                  <option value="important">Важно</option>
+                  <option value="note">{t("Заметка")}</option>
+                  <option value="praise">{t("Похвала")}</option>
+                  <option value="reminder">{t("Напоминание")}</option>
+                  <option value="important">{t("Важно")}</option>
                 </select>
               </div>
               <label className="pc-check-row">
@@ -597,7 +608,7 @@ export const PetChatWindow: React.FC = () => {
                   checked={cardSpeak}
                   onChange={(e) => setCardSpeak(e.target.checked)}
                 />
-                <span>Озвучить карточку у получателя</span>
+                <span>{t("Озвучить карточку у получателя")}</span>
               </label>
               <button
                 type="button"
@@ -606,7 +617,7 @@ export const PetChatWindow: React.FC = () => {
                 onClick={submitCard}
               >
                 <IconSend size={13} />
-                Отправить карточку
+                {t("Отправить карточку")}
               </button>
             </div>
           </section>

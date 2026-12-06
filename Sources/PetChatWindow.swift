@@ -11,9 +11,9 @@ private enum PetChatMode: String, CaseIterable, Identifiable {
     var id: String { rawValue }
     var title: String {
         switch self {
-        case .chat: return "Чат"
-        case .reactions: return "Реакции"
-        case .card: return "Карточка"
+        case .chat: return LT("Чат")
+        case .reactions: return LT("Реакции")
+        case .card: return LT("Карточка")
         }
     }
 }
@@ -44,7 +44,7 @@ final class PetChatWindowController: NSObject, NSWindowDelegate {
                 backing: .buffered,
                 defer: false
             )
-            win.title = "Мини-чат питомцев"
+            win.title = LT("Мини-чат питомцев")
             win.titleVisibility = .hidden
             win.titlebarAppearsTransparent = true
             win.isMovableByWindowBackground = true
@@ -116,6 +116,7 @@ private struct SafePointingCursorModifier: ViewModifier {
 struct PetChatWindowView: View {
     let onOpenSettings: () -> Void
     @ObservedObject private var link = PetLinkManager.shared
+    @ObservedObject private var loc = AppLocalization.shared
 
     @State private var mode: PetChatMode = .chat
     @State private var reactionCaption = ""
@@ -145,12 +146,14 @@ struct PetChatWindowView: View {
         return f
     }()
 
-    private static let styleOptions: [(style: CardStyle, title: String, color: Color)] = [
-        (.note, "Заметка", Color(red: 0.78, green: 0.66, blue: 1.0)),
-        (.praise, "Похвала", Color(red: 0.40, green: 0.95, blue: 0.76)),
-        (.reminder, "Напомнить", Color(red: 0.56, green: 0.80, blue: 1.0)),
-        (.important, "Важно", Color(red: 1.0, green: 0.68, blue: 0.32)),
-    ]
+    private static var styleOptions: [(style: CardStyle, title: String, color: Color)] {
+        [
+            (.note, LT("Заметка"), Color(red: 0.78, green: 0.66, blue: 1.0)),
+            (.praise, LT("Похвала"), Color(red: 0.40, green: 0.95, blue: 0.76)),
+            (.reminder, LT("Напомнить"), Color(red: 0.56, green: 0.80, blue: 1.0)),
+            (.important, LT("Важно"), Color(red: 1.0, green: 0.68, blue: 0.32)),
+        ]
+    }
 
     private func styleColor(_ s: CardStyle) -> Color {
         Self.styleOptions.first(where: { $0.style == s })?.color ?? accent
@@ -217,16 +220,16 @@ struct PetChatWindowView: View {
         .tint(accent)
         .preferredColorScheme(.dark)
         .confirmationDialog(
-            "Очистить историю чата?",
+            LT("Очистить историю чата?"),
             isPresented: $confirmClearHistory,
             titleVisibility: .visible
         ) {
-            Button("Очистить", role: .destructive) {
+            Button(LT("Очистить"), role: .destructive) {
                 link.clearHistory()
             }
-            Button("Отмена", role: .cancel) {}
+            Button(LT("Отмена"), role: .cancel) {}
         } message: {
-            Text("Все сообщения в этом окне будут удалены.")
+            Text(LT("Все сообщения в этом окне будут удалены."))
         }
     }
 
@@ -251,7 +254,7 @@ struct PetChatWindowView: View {
                 )
 
                 VStack(alignment: .leading, spacing: 1) {
-                    Text("Мини-чат")
+                    Text(LT("Мини-чат"))
                         .font(.system(size: 13, weight: .semibold))
                         .foregroundStyle(.white)
                         .lineLimit(1)
@@ -261,7 +264,7 @@ struct PetChatWindowView: View {
                             .frame(width: 6, height: 6)
                             .shadow(color: link.status.color.opacity(0.75), radius: 3)
                         Text(link.canSendNow && !link.otherPeers.isEmpty
-                             ? "\(link.otherPeers.count) онлайн" + (!link.lanPeerIds.isEmpty ? " · LAN" : "")
+                             ? L("\(link.otherPeers.count) онлайн", "\(link.otherPeers.count) online") + (!link.lanPeerIds.isEmpty ? " · LAN" : "")
                              : link.status.label)
                             .font(.system(size: 10.5, weight: .medium))
                             .foregroundStyle(.white.opacity(0.62))
@@ -313,7 +316,7 @@ struct PetChatWindowView: View {
                 .onDisappear {
                     if hoveredStatus { hoveredStatus = false; NSCursor.pop() }
                 }
-                .help("Твой статус для собеседника")
+                .help(LT("Твой статус для собеседника"))
 
                 if !link.messages.isEmpty {
                     HudCircleButton(
@@ -326,7 +329,7 @@ struct PetChatWindowView: View {
                         confirmClearHistory = true
                     }
                     .focusEffectDisabled()
-                    .help("Очистить историю чата")
+                    .help(LT("Очистить историю чата"))
                 }
 
                 HudCircleButton(
@@ -338,7 +341,7 @@ struct PetChatWindowView: View {
                     action: onOpenSettings
                 )
                 .focusEffectDisabled()
-                .help("Настройки комнаты, имени и сервера")
+                .help(LT("Настройки комнаты, имени и сервера"))
             }
             .padding(.top, 11)
             .padding(.horizontal, 14)
@@ -355,7 +358,7 @@ struct PetChatWindowView: View {
                                 HStack(spacing: 4) {
                                     Image(systemName: "person.2.fill")
                                         .font(.system(size: 9.5, weight: .semibold))
-                                    Text("Все")
+                                    Text(LT("Все"))
                                         .font(.system(size: 11, weight: .semibold))
                                 }
                                 .foregroundStyle(allSelected || allHovered ? accent : .white.opacity(0.74))
@@ -374,7 +377,7 @@ struct PetChatWindowView: View {
                                 }
                                 if inside { NSCursor.pointingHand.push() } else { NSCursor.pop() }
                             }
-                            .help("Отправлять всем участникам комнаты")
+                            .help(LT("Отправлять всем участникам комнаты"))
                         }
                         ForEach(link.otherPeers) { peer in
                             let st = link.peerStatuses[peer.peerId] ?? .free
@@ -423,7 +426,7 @@ struct PetChatWindowView: View {
                                 }
                                 if inside { NSCursor.pointingHand.push() } else { NSCursor.pop() }
                             }
-                            .help(selected ? "Снять личный выбор (писать всем)" : "Писать лично для \(peer.name)" + (isLAN ? " (напрямую по LAN P2P)" : ""))
+                            .help(selected ? L("Снять личный выбор (писать всем)", "Clear DM filter (message everyone)") : L("Писать лично для \(peer.name)", "Send direct message to \(peer.name)") + (isLAN ? L(" (напрямую по LAN P2P)", " (direct LAN P2P)") : ""))
                         }
                     }
                     .padding(.horizontal, 14)
@@ -500,14 +503,14 @@ struct PetChatWindowView: View {
             Image(systemName: link.enabled ? "wifi.exclamationmark" : "bolt.slash")
                 .font(.system(size: 12, weight: .semibold))
                 .foregroundStyle(.orange)
-            Text(link.enabled ? "Нет подключения к комнате" : "Связь питомцев выключена")
+            Text(link.enabled ? LT("Нет подключения к комнате") : LT("Связь питомцев выключена"))
                 .font(.system(size: 11.5, weight: .medium))
                 .foregroundStyle(.white.opacity(0.9))
             Spacer()
             if link.enabled {
-                PillButton(title: "Подключить", compact: true) { link.connect() }
+                PillButton(title: LT("Подключить"), compact: true) { link.connect() }
             }
-            PillButton(title: "Настройки", compact: true, action: onOpenSettings)
+            PillButton(title: LT("Настройки"), compact: true, action: onOpenSettings)
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 8)
@@ -538,10 +541,10 @@ struct PetChatWindowView: View {
                                         .fill(accent.opacity(0.18))
                                         .blur(radius: 14)
                                 )
-                                Text("Чат пока пуст")
+                                Text(LT("Чат пока пуст"))
                                     .font(.system(size: 14, weight: .semibold))
                                     .foregroundStyle(.white)
-                                Text("Напиши сообщение или нажми быструю реакцию ниже — второй питомец сразу оживёт на экране")
+                                Text(LT("Напиши сообщение или нажми быструю реакцию ниже — второй питомец сразу оживёт на экране"))
                                     .font(.system(size: 11.5))
                                     .foregroundStyle(.white.opacity(0.55))
                                     .multilineTextAlignment(.center)
@@ -580,11 +583,11 @@ struct PetChatWindowView: View {
                                                     .font(.system(size: 9.5, weight: .semibold))
                                                     .foregroundStyle(accent)
                                             }
-                                            Text(isOut ? "Ты" : msg.senderName)
+                                            Text(isOut ? LT("Ты") : msg.senderName)
                                                 .font(.system(size: 10.5, weight: .semibold))
                                                 .foregroundStyle(isOut ? accent : .white.opacity(0.72))
                                             if let toName = msg.toName, !toName.isEmpty {
-                                                Text(isOut ? "лично → \(toName)" : "лично")
+                                                Text(isOut ? "\(LT("лично")) → \(toName)" : LT("лично"))
                                                     .font(.system(size: 9, weight: .semibold))
                                                     .padding(.horizontal, 5)
                                                     .padding(.vertical, 1)
@@ -592,7 +595,7 @@ struct PetChatWindowView: View {
                                                     .foregroundStyle(accent)
                                             }
                                             if msg.kind != "chat" && msg.kind != "image" && msg.kind != "file" {
-                                                Text(msg.kind == "reaction" ? "реакция" : "карточка")
+                                                Text(msg.kind == "reaction" ? LT("реакция") : LT("карточка"))
                                                     .font(.system(size: 9, weight: .semibold))
                                                     .padding(.horizontal, 5)
                                                     .padding(.vertical, 1)
@@ -644,7 +647,7 @@ struct PetChatWindowView: View {
                                                     .buttonStyle(.plain)
                                                     .focusEffectDisabled()
                                                     .padding(6)
-                                                    .help("Показать в Finder")
+                                                    .help(LT("Показать в Finder"))
                                                 }
                                             }
                                         }
@@ -676,10 +679,10 @@ struct PetChatWindowView: View {
                                                     }
                                                     .buttonStyle(.plain)
                                                     .focusEffectDisabled()
-                                                    .help("Показать в Finder")
+                                                    .help(LT("Показать в Finder"))
                                                 }
                                             }
-                                        } else if msg.kind != "image" || (msg.text != "Картинка" && !msg.text.isEmpty) {
+                                        } else if msg.kind != "image" || (msg.text != "Картинка" && msg.text != "Image" && !msg.text.isEmpty) {
                                             Text(msg.text)
                                                 .font(.system(size: 12.5))
                                                 .foregroundStyle(.white.opacity(0.94))
@@ -719,12 +722,12 @@ struct PetChatWindowView: View {
                                             NSPasteboard.general.clearContents()
                                             NSPasteboard.general.writeObjects([nsImg])
                                         } label: {
-                                            Label("Копировать картинку", systemImage: "photo.on.rectangle")
+                                            Label(LT("Копировать картинку"), systemImage: "photo.on.rectangle")
                                         }
                                         Button {
-                                            PetShelfStore.shared.addImage(nsImg, title: "Из чата от \(msg.senderName)", runOCR: false)
+                                            PetShelfStore.shared.addImage(nsImg, title: L("Из чата от \(msg.senderName)", "From chat by \(msg.senderName)"), runOCR: false)
                                         } label: {
-                                            Label("Сохранить в кармашек", systemImage: "tray.and.arrow.down")
+                                            Label(LT("Сохранить в кармашек"), systemImage: "tray.and.arrow.down")
                                         }
                                     }
                                     Button {
@@ -735,18 +738,18 @@ struct PetChatWindowView: View {
                                         NSPasteboard.general.clearContents()
                                         NSPasteboard.general.setString(copied, forType: .string)
                                     } label: {
-                                        Label("Копировать текст", systemImage: "doc.on.doc")
+                                        Label(LT("Копировать текст"), systemImage: "doc.on.doc")
                                     }
                                     Button(role: .destructive) {
                                         link.deleteMessage(id: msg.id)
                                     } label: {
-                                        Label("Удалить сообщение", systemImage: "trash")
+                                        Label(LT("Удалить сообщение"), systemImage: "trash")
                                     }
                                     Divider()
                                     Button(role: .destructive) {
                                         confirmClearHistory = true
                                     } label: {
-                                        Label("Очистить всю историю…", systemImage: "trash.slash")
+                                        Label(LT("Очистить всю историю…"), systemImage: "trash.slash")
                                     }
                                 }
                                 .id(msg.id)
@@ -814,7 +817,7 @@ struct PetChatWindowView: View {
                     Image(systemName: "ellipsis.bubble.fill")
                         .font(.system(size: 10.5))
                         .foregroundStyle(accent)
-                    Text("\(names) печатает…")
+                    Text(L("\(names) печатает…", "\(names) is typing…"))
                         .font(.system(size: 11, weight: .medium))
                         .foregroundStyle(.white.opacity(0.68))
                     Spacer()
@@ -887,10 +890,10 @@ struct PetChatWindowView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 VStack(alignment: .leading, spacing: 6) {
-                    Text("Подпись к реакции")
+                    Text(LT("Подпись к реакции"))
                         .font(.system(size: 11, weight: .semibold))
                         .foregroundStyle(.white.opacity(0.55))
-                    TextField("Необязательно — всплывёт над питомцем", text: $reactionCaption)
+                    TextField(LT("Необязательно — всплывёт над питомцем"), text: $reactionCaption)
                         .textFieldStyle(.plain)
                         .font(.system(size: 12.5))
                         .padding(.horizontal, 12)
@@ -1021,7 +1024,7 @@ struct PetChatWindowView: View {
                         }
                     }
 
-                    TextField("Заголовок (необязательно)", text: $cardTitle)
+                    TextField(LT("Заголовок (необязательно)"), text: $cardTitle)
                         .textFieldStyle(.plain)
                         .font(.system(size: 13, weight: .semibold))
                         .foregroundStyle(.white)
@@ -1030,7 +1033,7 @@ struct PetChatWindowView: View {
                         .fill(Color.white.opacity(0.08))
                         .frame(height: 1)
 
-                    TextField("Текст карточки…", text: $cardText, axis: .vertical)
+                    TextField(LT("Текст карточки…"), text: $cardText, axis: .vertical)
                         .lineLimit(4...7)
                         .textFieldStyle(.plain)
                         .font(.system(size: 12.5))
@@ -1051,7 +1054,7 @@ struct PetChatWindowView: View {
                         .font(.system(size: 11.5, weight: .medium))
                         .foregroundStyle(cardSpeak ? accent : .white.opacity(0.45))
                         .frame(width: 16)
-                    Text("Озвучить у получателя")
+                    Text(LT("Озвучить у получателя"))
                         .font(.system(size: 12, weight: .medium))
                         .foregroundStyle(.white.opacity(0.82))
                     Spacer()
@@ -1067,7 +1070,7 @@ struct PetChatWindowView: View {
                     HStack(spacing: 7) {
                         Image(systemName: "paperplane.fill")
                             .font(.system(size: 12, weight: .semibold))
-                        Text("Отправить карточку")
+                        Text(LT("Отправить карточку"))
                             .font(.system(size: 13, weight: .semibold))
                     }
                     .frame(maxWidth: .infinity)
@@ -1127,6 +1130,7 @@ private struct PetChatComposerView: View {
     let onTypingChanged: (Bool) -> Void
     let onSend: (String) -> Void
 
+    @ObservedObject private var loc = AppLocalization.shared
     @State private var draft = ""
     @State private var hoveredSend = false
     @FocusState private var focused: Bool
@@ -1134,9 +1138,9 @@ private struct PetChatComposerView: View {
 
     private var placeholder: String {
         if let targetName, !targetName.isEmpty {
-            return "Лично для \(targetName)…"
+            return L("Лично для \(targetName)…", "DM to \(targetName)…")
         }
-        return hasMultiplePeers ? "Написать всем… (@имя для лички)" : "Написать питомцу…"
+        return hasMultiplePeers ? LT("Написать всем… (@имя для лички)") : LT("Написать питомцу…")
     }
 
     var body: some View {

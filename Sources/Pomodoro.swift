@@ -11,19 +11,19 @@ enum PomodoroPhase: String, Codable, Equatable {
 
     var label: String {
         switch self {
-        case .idle: return "Помодоро"
-        case .work: return "Фокус"
-        case .shortBreak: return "Перерыв"
-        case .longBreak: return "Большой перерыв"
+        case .idle: return LT("Помодоро")
+        case .work: return LT("Фокус")
+        case .shortBreak: return LT("Перерыв")
+        case .longBreak: return LT("Большой перерыв")
         }
     }
 
     var shortLabel: String {
         switch self {
-        case .idle: return "Помодоро"
-        case .work: return "Фокус"
-        case .shortBreak: return "Перерыв"
-        case .longBreak: return "Отдых"
+        case .idle: return LT("Помодоро")
+        case .work: return LT("Фокус")
+        case .shortBreak: return LT("Перерыв")
+        case .longBreak: return LT("Отдых")
         }
     }
 
@@ -357,6 +357,7 @@ struct PomodoroStateSnapshot: Codable, Equatable {
 struct PomodoroHUDView: View {
     @ObservedObject var app: Companion
     @ObservedObject var pomodoro: PomodoroController
+    @ObservedObject private var loc = AppLocalization.shared
     let onTogglePause: () -> Void
     let onStop: () -> Void
     var onLayoutChange: (() -> Void)? = nil
@@ -374,7 +375,7 @@ struct PomodoroHUDView: View {
         }
     }
 
-    private var phaseTitle: String { pomodoro.paused ? "ПАУЗА" : pomodoro.phase.shortLabel.uppercased() }
+    private var phaseTitle: String { pomodoro.paused ? LT("ПАУЗА") : pomodoro.phase.shortLabel.uppercased() }
 
     private var phaseIcon: String {
         if pomodoro.paused { return "pause.fill" }
@@ -428,14 +429,14 @@ struct PomodoroHUDView: View {
                 tint: ledColor,
                 action: onTogglePause
             )
-            .help(pomodoro.paused ? "Продолжить" : "Пауза")
+            .help(pomodoro.paused ? LT("Продолжить") : LT("Пауза"))
             HudCircleButton(
                 systemName: "stop.fill",
                 tint: Color(red: 1.0, green: 0.48, blue: 0.48),
                 iconSize: 8,
                 action: onStop
             )
-            .help("Остановить")
+            .help(LT("Остановить"))
         }
     }
 

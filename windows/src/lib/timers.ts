@@ -1,3 +1,5 @@
+import { isEnglishUi } from "./i18n";
+
 export interface QuickTimerParsed {
   seconds: number;
   label: string | null;
@@ -75,12 +77,14 @@ export function formatClock(seconds: number): string {
 }
 
 export function formatRelativeTimeRu(postedAtMs: number | null, nowMs: number): string {
-  if (!postedAtMs) return "сейчас";
+  const en = isEnglishUi();
+  if (!postedAtMs) return en ? "just now" : "сейчас";
   const diffSec = Math.max(0, Math.floor((nowMs - postedAtMs) / 1000));
-  if (diffSec <= 50) return "сейчас";
+  if (diffSec <= 50) return en ? "just now" : "сейчас";
   const mins = Math.floor(diffSec / 60);
-  if (mins < 60) return `${mins} мин назад`;
+  if (mins < 60) return en ? `${mins}m ago` : `${mins} мин назад`;
   const hrs = Math.floor(mins / 60);
-  if (hrs < 24) return `${hrs} ч назад`;
-  return `${Math.floor(hrs / 24)} д назад`;
+  if (hrs < 24) return en ? `${hrs}h ago` : `${hrs} ч назад`;
+  const days = Math.floor(hrs / 24);
+  return en ? `${days}d ago` : `${days} д назад`;
 }

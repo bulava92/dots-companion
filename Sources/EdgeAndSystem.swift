@@ -84,20 +84,20 @@ enum CardChime:String,CaseIterable {
     }
     var title:String {
         switch self {
-        case .silent: return "Без звука"
-        case .pop: return "Щелчок"
-        case .tink: return "Колокольчик"
-        case .glass: return "Стекло"
-        case .purr: return "Мурчание"
-        case .ping: return "Сигнал"
-        case .hero: return "Триумф"
-        case .submarine: return "Глубина"
-        case .bottle: return "Бутылочка"
-        case .blow: return "Ветерок"
-        case .morse: return "Морзе"
-        case .frog: return "Квак"
-        case .funk: return "Фанк"
-        case .basso: return "Бас"
+        case .silent: return LT("Без звука")
+        case .pop: return LT("Щелчок")
+        case .tink: return LT("Колокольчик")
+        case .glass: return LT("Стекло")
+        case .purr: return LT("Мурчание")
+        case .ping: return LT("Сигнал")
+        case .hero: return LT("Триумф")
+        case .submarine: return LT("Глубина")
+        case .bottle: return LT("Бутылочка")
+        case .blow: return LT("Ветерок")
+        case .morse: return LT("Морзе")
+        case .frog: return LT("Квак")
+        case .funk: return LT("Фанк")
+        case .basso: return LT("Бас")
         }
     }
     var url:URL? {
@@ -116,8 +116,8 @@ enum CompanionChatOpenMode: String, CaseIterable, Identifiable {
     var id: String { rawValue }
     var title: String {
         switch self {
-        case .app: return "Приложение"
-        case .browser: return "Сайт (браузер)"
+        case .app: return LT("Приложение")
+        case .browser: return LT("Сайт (браузер)")
         }
     }
 }
@@ -460,7 +460,7 @@ struct PetPeekView:View {
             .offset(x:offset.x,y:-offset.y)
             .frame(width:width,height:height)
             .clipped()
-            .accessibilityLabel("Показать фигурку")
+            .accessibilityLabel(LT("Показать фигурку"))
     }
 }
 struct LivePetPeekView:View {

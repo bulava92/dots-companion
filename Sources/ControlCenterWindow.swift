@@ -17,12 +17,12 @@ enum ControlCenterTab: String, CaseIterable, Identifiable {
 
     var title: String {
         switch self {
-        case .overview: return "Обзор"
-        case .appearance: return "Внешность"
-        case .behavior: return "Поведение"
-        case .voice: return "Звук и голос"
-        case .pomodoro: return "Помодоро"
-        case .petLink: return "Питомцы"
+        case .overview: return LT("Обзор")
+        case .appearance: return LT("Внешность")
+        case .behavior: return LT("Поведение")
+        case .voice: return LT("Звук и голос")
+        case .pomodoro: return LT("Помодоро")
+        case .petLink: return LT("Питомцы")
         case .lidAwake: return "Lid Awake"
         case .magSafe: return "MagSafe LED"
         }
@@ -77,15 +77,17 @@ final class ControlCenterModel: ObservableObject {
 
     private var cancellables: Set<AnyCancellable> = []
 
-    static let sizeNames = ["Крошечная", "Маленькая", "Обычная", "Крупная", "Огромная"]
-    static let basicAnimations: [(String, String, Effect)] = [
-        ("Подмигнуть", "eye", .wink),
-        ("Помахать", "hand.wave", .wave),
-        ("Подпрыгнуть", "arrow.up.circle", .hop),
-        ("Пируэт", "arrow.triangle.2.circlepath", .pirouette),
-        ("Сальто", "figure.gymnastics", .backflip),
-        ("Конфетти", "party.popper", .confetti)
-    ]
+    static var sizeNames: [String] { [LT("Крошечная"), LT("Маленькая"), LT("Обычная"), LT("Крупная"), LT("Огромная")] }
+    static var basicAnimations: [(String, String, Effect)] {
+        [
+            (LT("Подмигнуть"), "eye", .wink),
+            (LT("Помахать"), "hand.wave", .wave),
+            (LT("Подпрыгнуть"), "arrow.up.circle", .hop),
+            (LT("Пируэт"), "arrow.triangle.2.circlepath", .pirouette),
+            (LT("Сальто"), "figure.gymnastics", .backflip),
+            (LT("Конфетти"), "party.popper", .confetti)
+        ]
+    }
 
     init(delegate: CompanionDelegate, utilities: SystemUtilitiesStore) {
         self.delegate = delegate
@@ -175,10 +177,10 @@ final class ControlCenterModel: ObservableObject {
     }
 
     var dndSummary: String {
-        if dndUntil < 0 { return "До отмены" }
+        if dndUntil < 0 { return LT("До отмены") }
         let rem = dndUntil - Date().timeIntervalSince1970
-        if rem > 0 { return "Ещё \(formatDurationCompact(Int(ceil(rem))))" }
-        return "Выключено"
+        if rem > 0 { return L("Ещё \(formatDurationCompact(Int(ceil(rem))))", "\(formatDurationCompact(Int(ceil(rem)))) left") }
+        return LT("Выключено")
     }
 
     func setCompanionName(_ raw: String) {
@@ -328,6 +330,7 @@ struct SidebarVisualEffect: NSViewRepresentable {
 
 struct ControlCenterRootView: View {
     @ObservedObject var model: ControlCenterModel
+    @ObservedObject private var loc = AppLocalization.shared
     @Environment(\.colorScheme) private var colorScheme
 
     private var uiAccent: Color {
@@ -342,6 +345,7 @@ struct ControlCenterRootView: View {
                 .frame(width: 1)
             detailPane
         }
+        .id(loc.language)
         .ignoresSafeArea(.container, edges: .top)
         .environment(\.controlAccent, uiAccent)
         .tint(uiAccent)
@@ -365,12 +369,12 @@ struct ControlCenterRootView: View {
 
     private var sidebarSections: [SidebarSection] {
         var sections: [SidebarSection] = [
-            SidebarSection(id: "pet", title: "Питомец", tabs: [.overview, .appearance, .behavior]),
-            SidebarSection(id: "tools", title: "Инструменты", tabs: [.voice, .pomodoro, .petLink])
+            SidebarSection(id: "pet", title: LT("Питомец"), tabs: [.overview, .appearance, .behavior]),
+            SidebarSection(id: "tools", title: LT("Инструменты"), tabs: [.voice, .pomodoro, .petLink])
         ]
         let macTabs = model.visibleTabs.filter { $0 == .lidAwake || $0 == .magSafe }
         if !macTabs.isEmpty {
-            sections.append(SidebarSection(id: "mac", title: "Система Mac", tabs: macTabs))
+            sections.append(SidebarSection(id: "mac", title: LT("Система Mac"), tabs: macTabs))
         }
         return sections
     }
@@ -403,7 +407,7 @@ struct ControlCenterRootView: View {
                         Circle()
                             .fill(model.companion.isWorking ? Color.orange : (model.companion.active ? Color.green : Color.secondary))
                             .frame(width: 6, height: 6)
-                        Text(model.companion.isWorking ? "В работе" : (model.companion.active ? "На экране" : "Скрыт"))
+                        Text(model.companion.isWorking ? LT("В работе") : (model.companion.active ? LT("На экране") : LT("Скрыт")))
                             .font(.system(size: 10.5, weight: .medium))
                             .foregroundStyle(.secondary)
                     }
@@ -474,7 +478,7 @@ struct ControlCenterRootView: View {
                         HStack(spacing: 6) {
                             Image(systemName: "bubble.left.and.bubble.right.fill")
                                 .font(.system(size: 11.5, weight: .semibold))
-                            Text("Открыть чат с Dots")
+                            Text(LT("Открыть чат с Dots"))
                                 .font(.system(size: 12.5, weight: .semibold))
                         }
                         .frame(maxWidth: .infinity)
@@ -496,7 +500,7 @@ struct ControlCenterRootView: View {
                     HStack(spacing: 6) {
                         Image(systemName: model.companion.active ? "eye.slash" : "eye")
                             .font(.system(size: 11.5, weight: .medium))
-                        Text(model.companion.active ? "Спрятать \(model.companionName)" : "Показать \(model.companionName)")
+                        Text(model.companion.active ? L("Спрятать \(model.companionName)", "Hide \(model.companionName)") : L("Показать \(model.companionName)", "Show \(model.companionName)"))
                             .font(.system(size: 12, weight: .medium))
                             .lineLimit(1)
                     }
@@ -621,20 +625,20 @@ struct ControlCenterRootView: View {
     private func badgeSubtitle(for tab: ControlCenterTab) -> String? {
         switch tab {
         case .overview:
-            return model.companion.isWorking ? "В работе" : (model.companion.active ? "На экране" : "Скрыта")
+            return model.companion.isWorking ? LT("В работе") : (model.companion.active ? LT("На экране") : LT("Скрыта"))
         case .appearance:
             return model.skin.title
         case .behavior:
-            return model.companion.nightVisorActive ? "Ночной визор" : nil
+            return model.companion.nightVisorActive ? LT("Ночной визор") : nil
         case .voice:
-            if model.isDNDNow { return "Тихо" }
-            return VoiceTTSPrefs.enabled ? VoiceTTSPrefs.provider.title : "Выкл"
+            if model.isDNDNow { return LT("Тихо") }
+            return VoiceTTSPrefs.enabled ? VoiceTTSPrefs.provider.title : LT("Выкл")
         case .pomodoro:
-            return model.pomodoro.isActive ? model.pomodoro.formattedTime : "\(model.pomodoro.config.workMinutes)/\(model.pomodoro.config.breakMinutes) мин"
+            return model.pomodoro.isActive ? model.pomodoro.formattedTime : "\(model.pomodoro.config.workMinutes)/\(model.pomodoro.config.breakMinutes) \(LT("мин"))"
         case .petLink:
-            if !model.petLink.enabled { return "Выкл" }
-            if model.petLink.unreadCount > 0 { return "Новых: \(model.petLink.unreadCount)" }
-            return model.petLink.isConnected ? "Онлайн (\(model.petLink.peers.count))" : model.petLink.status.label
+            if !model.petLink.enabled { return LT("Выкл") }
+            if model.petLink.unreadCount > 0 { return L("Новых: \(model.petLink.unreadCount)", "New: \(model.petLink.unreadCount)") }
+            return model.petLink.isConnected ? L("Онлайн (\(model.petLink.peers.count))", "Online (\(model.petLink.peers.count))") : model.petLink.status.label
         case .lidAwake:
             return model.utilities.lidAwake.installed ? model.utilities.lidAwake.shortStatusLabel : nil
         case .magSafe:
@@ -1001,12 +1005,12 @@ private struct OverviewTabView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             PageHeader(
-                title: "Обзор",
-                subtitle: "Все статусы, анимации и последние карточки в одном месте",
+                title: LT("Обзор"),
+                subtitle: LT("Все статусы, анимации и последние карточки в одном месте"),
                 trailing: AnyView(
                     HStack(spacing: 8) {
                         PillButton(
-                            title: model.companion.micMuted ? "Микрофон выкл" : "Микрофон",
+                            title: model.companion.micMuted ? LT("Микрофон выкл") : LT("Микрофон"),
                             symbol: model.companion.micMuted ? "mic.slash.fill" : "mic.fill",
                             active: model.companion.micMuted,
                             tint: .red,
@@ -1015,11 +1019,11 @@ private struct OverviewTabView: View {
                             model.toggleMicMute()
                         }
                         if model.companion.isWorking {
-                            PillButton(title: "Сбросить «В работе»", symbol: "stop.circle", active: true, tint: .orange, compact: true) {
+                            PillButton(title: LT("Сбросить «В работе»"), symbol: "stop.circle", active: true, tint: .orange, compact: true) {
                                 model.stopWorking()
                             }
                         }
-                        PillButton(title: "Обновить", symbol: "arrow.clockwise", compact: true) {
+                        PillButton(title: LT("Обновить"), symbol: "arrow.clockwise", compact: true) {
                             model.utilities.refreshAll()
                             model.syncFromDelegate()
                         }
@@ -1030,17 +1034,17 @@ private struct OverviewTabView: View {
             HStack(spacing: 8) {
                 InfoChip(
                     symbol: model.healthMonitor.networkOnline ? "wifi" : "wifi.slash",
-                    text: model.healthMonitor.networkOnline ? "Сеть: ОК" : "Нет сети",
+                    text: model.healthMonitor.networkOnline ? LT("Сеть: ОК") : LT("Нет сети"),
                     tint: model.healthMonitor.networkOnline ? .green : .red
                 )
                 InfoChip(
                     symbol: model.healthMonitor.vpnActive ? "lock.shield.fill" : "shield",
-                    text: model.healthMonitor.vpnActive ? "VPN: активен" : "VPN: выкл",
+                    text: model.healthMonitor.vpnActive ? LT("VPN: активен") : LT("VPN: выкл"),
                     tint: model.healthMonitor.vpnActive ? .green : .secondary
                 )
                 InfoChip(
                     symbol: model.companion.micMuted ? "mic.slash.fill" : "mic",
-                    text: model.companion.micMuted ? "Микрофон: MUTE" : "Микрофон: вкл",
+                    text: model.companion.micMuted ? LT("Микрофон: MUTE") : LT("Микрофон: вкл"),
                     tint: model.companion.micMuted ? .red : .secondary
                 )
                 Spacer()
@@ -1050,14 +1054,14 @@ private struct OverviewTabView: View {
                 StatusTile(
                     icon: "sparkles",
                     title: model.companionName,
-                    value: model.companion.isWorking ? "В работе" : (model.companion.active ? "На экране" : "Скрыт"),
+                    value: model.companion.isWorking ? LT("В работе") : (model.companion.active ? LT("На экране") : LT("Скрыт")),
                     tint: model.companion.isWorking ? .orange : (model.companion.active ? .green : .secondary)
                 ) { model.selectedTab = .appearance }
 
                 StatusTile(
                     icon: "timer",
-                    title: "Помодоро",
-                    value: model.pomodoro.isActive ? "\(model.pomodoro.phase.shortLabel) • \(model.pomodoro.formattedTime)" : "\(model.pomodoro.config.workMinutes)/\(model.pomodoro.config.breakMinutes) мин",
+                    title: LT("Помодоро"),
+                    value: model.pomodoro.isActive ? "\(model.pomodoro.phase.shortLabel) • \(model.pomodoro.formattedTime)" : "\(model.pomodoro.config.workMinutes)/\(model.pomodoro.config.breakMinutes) \(LT("мин"))",
                     tint: model.pomodoro.isActive ? model.pomodoro.phase.accentColor : .secondary
                 ) { model.selectedTab = .pomodoro }
 
@@ -1082,14 +1086,14 @@ private struct OverviewTabView: View {
                 if model.petLink.enabled {
                     StatusTile(
                         icon: "bubble.left.and.bubble.right",
-                        title: "Питомцы",
-                        value: model.petLink.isConnected ? "Онлайн (\(model.petLink.peers.count))" : model.petLink.status.label,
+                        title: LT("Питомцы"),
+                        value: model.petLink.isConnected ? L("Онлайн (\(model.petLink.peers.count))", "Online (\(model.petLink.peers.count))") : model.petLink.status.label,
                         tint: model.petLink.status.color
                     ) { model.selectedTab = .petLink }
                 }
             }
 
-            SectionCard(title: "Анимации и фирменные трюки", subtitle: "Нажми, чтобы \(model.companionName) исполнил реакцию прямо на экране") {
+            SectionCard(title: LT("Анимации и фирменные трюки"), subtitle: L("Нажми, чтобы \(model.companionName) исполнил реакцию прямо на экране", "Click to have \(model.companionName) perform a reaction on screen")) {
                 VStack(alignment: .leading, spacing: 10) {
                     LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 3), spacing: 8) {
                         ForEach(ControlCenterModel.basicAnimations, id: \.0) { title, symbol, effect in
@@ -1112,16 +1116,16 @@ private struct OverviewTabView: View {
             }
 
             SectionCard(
-                title: "История карточек (\(model.cardHistory.count))",
+                title: L("История карточек (\(model.cardHistory.count))", "Card History (\(model.cardHistory.count))"),
                 trailing: model.cardHistory.isEmpty ? nil : AnyView(
-                    Button("Очистить") { model.clearHistory() }
+                    Button(LT("Очистить")) { model.clearHistory() }
                         .buttonStyle(.borderless)
                         .font(.system(size: 11.5))
                         .foregroundStyle(.secondary)
                 )
             ) {
                 if model.cardHistory.isEmpty {
-                    Text("Карточек пока не было")
+                    Text(LT("Карточек пока не было"))
                         .font(.system(size: 12.5))
                         .foregroundStyle(.secondary)
                 } else {
@@ -1185,30 +1189,30 @@ extension CompanionDelegate {
         let p = figure.pomodoro
         let title: String
         if p.isActive {
-            let tag = p.paused ? "пауза" : p.phase.shortLabel
-            title = "Помодоро: \(tag) \(p.formattedTime)"
+            let tag = p.paused ? LT("Пауза").lowercased() : p.phase.shortLabel
+            title = "\(LT("Помодоро")): \(tag) \(p.formattedTime)"
         } else {
-            title = "Помодоро"
+            title = LT("Помодоро")
         }
         let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
-        let menu = NSMenu(title: "Помодоро")
+        let menu = NSMenu(title: LT("Помодоро"))
 
-        let toggle = NSMenuItem(title: p.isActive ? "Стоп" : "Старт (\(p.config.workMinutes) мин)", action: #selector(togglePomodoroStartStop), keyEquivalent: "")
+        let toggle = NSMenuItem(title: p.isActive ? LT("Стоп") : "\(LT("Старт")) (\(p.config.workMinutes) \(LT("мин")))", action: #selector(togglePomodoroStartStop), keyEquivalent: "")
         toggle.target = self
         menu.addItem(toggle)
 
         if p.isActive {
-            let pause = NSMenuItem(title: p.paused ? "Продолжить" : "Пауза", action: #selector(togglePomodoroPause), keyEquivalent: "")
+            let pause = NSMenuItem(title: p.paused ? LT("Продолжить") : LT("Пауза"), action: #selector(togglePomodoroPause), keyEquivalent: "")
             pause.target = self
             menu.addItem(pause)
 
-            let skip = NSMenuItem(title: "Следующий этап", action: #selector(skipPomodoroPhase), keyEquivalent: "")
+            let skip = NSMenuItem(title: LT("Следующий этап"), action: #selector(skipPomodoroPhase), keyEquivalent: "")
             skip.target = self
             menu.addItem(skip)
         }
 
         menu.addItem(.separator())
-        let prefs = NSMenuItem(title: "Настроить Помодоро…", action: #selector(openPomodoroSettingsAction), keyEquivalent: "")
+        let prefs = NSMenuItem(title: LT("Настроить Помодоро…"), action: #selector(openPomodoroSettingsAction), keyEquivalent: "")
         prefs.target = self
         menu.addItem(prefs)
 
@@ -1221,27 +1225,27 @@ extension CompanionDelegate {
         let item = NSMenuItem(title: "Lid Awake: \(lid.shortStatusLabel)", action: nil, keyEquivalent: "")
         let menu = NSMenu(title: "Lid Awake")
 
-        let onItem = NSMenuItem(title: "Включить постоянно", action: #selector(quickLidAwakeOn), keyEquivalent: "")
+        let onItem = NSMenuItem(title: LT("Включить постоянно"), action: #selector(quickLidAwakeOn), keyEquivalent: "")
         onItem.target = self
         onItem.state = (lid.isEnabled && !lid.isTemporary) ? .on : .off
         menu.addItem(onItem)
 
-        let offItem = NSMenuItem(title: "Выключить", action: #selector(quickLidAwakeOff), keyEquivalent: "")
+        let offItem = NSMenuItem(title: LT("Выключить"), action: #selector(quickLidAwakeOff), keyEquivalent: "")
         offItem.target = self
         offItem.state = !lid.isEnabled ? .on : .off
         menu.addItem(offItem)
 
         menu.addItem(.separator())
-        let m15 = NSMenuItem(title: "На 15 минут", action: #selector(quickLidAwake15m), keyEquivalent: "")
+        let m15 = NSMenuItem(title: LT("На 15 минут"), action: #selector(quickLidAwake15m), keyEquivalent: "")
         m15.target = self
         menu.addItem(m15)
 
-        let h1 = NSMenuItem(title: "На 1 час", action: #selector(quickLidAwake1h), keyEquivalent: "")
+        let h1 = NSMenuItem(title: LT("На 1 час"), action: #selector(quickLidAwake1h), keyEquivalent: "")
         h1.target = self
         menu.addItem(h1)
 
         menu.addItem(.separator())
-        let prefs = NSMenuItem(title: "Настройки Lid Awake…", action: #selector(openLidAwakeSettingsAction), keyEquivalent: "")
+        let prefs = NSMenuItem(title: LT("Настройки Lid Awake…"), action: #selector(openLidAwakeSettingsAction), keyEquivalent: "")
         prefs.target = self
         menu.addItem(prefs)
 
@@ -1264,7 +1268,7 @@ extension CompanionDelegate {
         }
 
         menu.addItem(.separator())
-        let prefs = NSMenuItem(title: "Настройки MagSafe…", action: #selector(openMagSafeSettingsAction), keyEquivalent: "")
+        let prefs = NSMenuItem(title: LT("Настройки MagSafe…"), action: #selector(openMagSafeSettingsAction), keyEquivalent: "")
         prefs.target = self
         menu.addItem(prefs)
 

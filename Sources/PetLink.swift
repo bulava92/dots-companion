@@ -43,11 +43,11 @@ enum PetLinkStatus: Equatable {
 
     var label: String {
         switch self {
-        case .disabled: return "Выключено"
-        case .disconnected: return "Оффлайн"
-        case .connecting: return "Подключение…"
-        case .connected: return "Онлайн"
-        case .error(let msg): return "Ошибка: \(msg)"
+        case .disabled: return LT("Выключено")
+        case .disconnected: return LT("Оффлайн")
+        case .connecting: return LT("Подключение…")
+        case .connected: return LT("Онлайн")
+        case .error(let msg): return L("Ошибка: \(msg)", "Error: \(msg)")
         }
     }
 
@@ -220,17 +220,19 @@ final class PetLinkManager: ObservableObject {
     private var peerTypingTimers: [String: Task<Void, Never>] = [:]
     private var profileSyncTask: Task<Void, Never>?
 
-    static let reactions: [(title: String, symbol: String, effect: String)] = [
-        ("Подмигнуть", "eye", "wink"),
-        ("Сердечки", "heart.fill", "heart"),
-        ("Помахать", "hand.wave", "wave"),
-        ("Попрыгать", "arrow.up.circle", "hop"),
-        ("Погладить", "sparkles", "pet"),
-        ("Сон", "moon.zzz.fill", "doze"),
-        ("Кофе", "cup.and.saucer.fill", "coffee"),
-        ("Комета", "wand.and.stars", "comet"),
-        ("Конфетти", "party.popper", "confetti")
-    ]
+    static var reactions: [(title: String, symbol: String, effect: String)] {
+        [
+            (LT("Подмигнуть"), "eye", "wink"),
+            (LT("Сердечки"), "heart.fill", "heart"),
+            (LT("Помахать"), "hand.wave", "wave"),
+            (LT("Попрыгать"), "arrow.up.circle", "hop"),
+            (LT("Погладить"), "sparkles", "pet"),
+            (LT("Сон"), "moon.zzz.fill", "doze"),
+            (LT("Кофе"), "cup.and.saucer.fill", "coffee"),
+            (LT("Комета"), "wand.and.stars", "comet"),
+            (LT("Конфетти"), "party.popper", "confetti")
+        ]
+    }
 
     private init() {
         let d = UserDefaults.standard
@@ -350,13 +352,13 @@ final class PetLinkManager: ObservableObject {
         let rawURL = serverURL.trimmingCharacters(in: .whitespacesAndNewlines)
         let cleanRoom = roomCode.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !cleanRoom.isEmpty else {
-            status = .error("Укажи код комнаты")
+            status = .error(LT("Укажи код комнаты"))
             return
         }
         guard let url = URL(string: rawURL),
               let scheme = url.scheme?.lowercased(),
               scheme == "ws" || scheme == "wss" else {
-            status = .error("URL должен начинаться с ws:// или wss://")
+            status = .error(LT("URL должен начинаться с ws:// или wss://"))
             return
         }
 
@@ -558,7 +560,7 @@ final class PetLinkManager: ObservableObject {
             return
         }
         let isDirect = (envelope["toPeerId"] as? String) == peerId
-        let fromName = (envelope["fromName"] as? String) ?? "Питомец"
+        let fromName = (envelope["fromName"] as? String) ?? LT("Питомец")
         let fromPlatform = (envelope["fromPlatform"] as? String) ?? "unknown"
         let at = (envelope["at"] as? TimeInterval) ?? Date().timeIntervalSince1970
         let encrypted = (envelope["encrypted"] as? Bool) ?? false
@@ -579,7 +581,7 @@ final class PetLinkManager: ObservableObject {
         if kind != "typing" && kind != "status" {
             guard markSeen(id: msgId) else { return }
         }
-        let senderLabel = isDirect ? "\(fromName) · лично" : fromName
+        let senderLabel = isDirect ? "\(fromName) · \(LT("лично"))" : fromName
 
         switch kind {
         case "reaction":
@@ -659,7 +661,7 @@ final class PetLinkManager: ObservableObject {
             guard let b64 = body["imageBase64"] as? String,
                   let imgData = Data(base64Encoded: b64), !imgData.isEmpty else { return }
             let caption = (body["caption"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
-            let displayText = (caption?.isEmpty == false) ? caption! : "Картинка"
+            let displayText = (caption?.isEmpty == false) ? caption! : LT("Картинка")
             let imgFileName = "image-\(Int(at)).jpg"
             let savedURL = saveReceivedFile(data: imgData, fileName: imgFileName)
             if !isChatWindowVisible { unreadCount += 1 }
@@ -1035,7 +1037,7 @@ final class PetLinkManager: ObservableObject {
             kind: "image",
             senderName: myName,
             senderPlatform: "macos",
-            text: (cleanCaption?.isEmpty == false) ? cleanCaption! : "Картинка",
+            text: (cleanCaption?.isEmpty == false) ? cleanCaption! : LT("Картинка"),
             title: nil,
             effect: nil,
             style: nil,
@@ -1119,9 +1121,9 @@ final class PetLinkManager: ObservableObject {
     }
 
     nonisolated static func formatByteCount(_ bytes: Int) -> String {
-        if bytes < 1024 { return "\(bytes) Б" }
-        if bytes < 1024 * 1024 { return String(format: "%.1f КБ", Double(bytes) / 1024.0) }
-        return String(format: "%.1f МБ", Double(bytes) / (1024.0 * 1024.0))
+        if bytes < 1024 { return L("\(bytes) Б", "\(bytes) B") }
+        if bytes < 1024 * 1024 { return String(format: L("%.1f КБ", "%.1f KB"), Double(bytes) / 1024.0) }
+        return String(format: L("%.1f МБ", "%.1f MB"), Double(bytes) / (1024.0 * 1024.0))
     }
 
     func sendFile(url: URL, toPeerId: String? = nil, completion: @escaping @MainActor (Result<String, Error>) -> Void) {
@@ -1175,8 +1177,8 @@ struct PetLinkTabView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             PageHeader(
-                title: "Питомцы",
-                subtitle: "Настройка комнаты и подключения; само общение, реакции и карточки — в отдельном окне",
+                title: LT("Питомцы"),
+                subtitle: LT("Настройка комнаты и подключения; само общение, реакции и карточки — в отдельном окне"),
                 trailing: AnyView(
                     InfoChip(
                         symbol: link.isConnected ? "circle.fill" : "circle",
@@ -1186,11 +1188,11 @@ struct PetLinkTabView: View {
                 )
             )
 
-            SectionCard(title: "Подключение к комнате", subtitle: "Без регистрации — общий код комнаты и сквозное шифрование E2EE (AES-256-GCM)") {
+            SectionCard(title: LT("Подключение к комнате"), subtitle: LT("Без регистрации — общий код комнаты и сквозное шифрование E2EE (AES-256-GCM)")) {
                 VStack(alignment: .leading, spacing: 11) {
                     SwitchRow(
-                        title: "Включить связь питомцев",
-                        subtitle: "Добавляет «Мини-чат питомцев…» в меню по ПКМ на питомце",
+                        title: LT("Включить связь питомцев"),
+                        subtitle: LT("Добавляет «Мини-чат питомцев…» в меню по ПКМ на питомце"),
                         isOn: Binding(get: { link.enabled }, set: { link.enabled = $0 })
                     )
 
@@ -1198,40 +1200,40 @@ struct PetLinkTabView: View {
                         Divider().opacity(0.35)
 
                         HStack(spacing: 8) {
-                            Text("Имя в чате")
+                            Text(LT("Имя в чате"))
                                 .font(.system(size: 12, weight: .medium))
                                 .foregroundStyle(.secondary)
                                 .frame(width: 92, alignment: .leading)
-                            TextField("\(CompanionBranding.name()) (имя питомца)", text: $link.displayName)
+                            TextField(L("\(CompanionBranding.name()) (имя питомца)", "\(CompanionBranding.name()) (pet name)"), text: $link.displayName)
                                 .textFieldStyle(.roundedBorder)
                                 .font(.system(size: 12))
                                 .onSubmit { link.refreshProfileOnServer() }
                         }
 
                         HStack(spacing: 8) {
-                            Text("URL сервера")
+                            Text(LT("URL сервера"))
                                 .font(.system(size: 12, weight: .medium))
                                 .foregroundStyle(.secondary)
                                 .frame(width: 92, alignment: .leading)
-                            TextField("wss://... или ws://127.0.0.1:8787/ws", text: $link.serverURL)
+                            TextField(LT("wss://... или ws://127.0.0.1:8787/ws"), text: $link.serverURL)
                                 .textFieldStyle(.roundedBorder)
                                 .font(.system(size: 12, design: .monospaced))
                         }
 
                         HStack(spacing: 8) {
-                            Text("Код комнаты")
+                            Text(LT("Код комнаты"))
                                 .font(.system(size: 12, weight: .medium))
                                 .foregroundStyle(.secondary)
                                 .frame(width: 92, alignment: .leading)
                             TextField("XXXX-XXXX-XXXX", text: $link.roomCode)
                                 .textFieldStyle(.roundedBorder)
                                 .font(.system(size: 12, design: .monospaced))
-                            PillButton(title: "Новый", symbol: "wand.and.stars", compact: true) {
+                            PillButton(title: LT("Новый"), symbol: "wand.and.stars", compact: true) {
                                 link.roomCode = PetLinkCrypto.generateInviteCode()
                                 link.connect()
                             }
                             if !link.roomCode.isEmpty {
-                                PillButton(title: "Копировать", symbol: "doc.on.doc", compact: true) {
+                                PillButton(title: LT("Копировать"), symbol: "doc.on.doc", compact: true) {
                                     NSPasteboard.general.clearContents()
                                     NSPasteboard.general.setString(link.roomCode, forType: .string)
                                 }
@@ -1239,13 +1241,13 @@ struct PetLinkTabView: View {
                         }
 
                         SwitchRow(
-                            title: "Шифрование E2EE (AES-256-GCM)",
-                            subtitle: "Ключ выводится из кода комнаты — сервер содержимое не видит",
+                            title: LT("Шифрование E2EE (AES-256-GCM)"),
+                            subtitle: LT("Ключ выводится из кода комнаты — сервер содержимое не видит"),
                             isOn: Binding(get: { link.e2eeEnabled }, set: { link.e2eeEnabled = $0; if link.isConnected { link.connect() } })
                         )
 
                         HStack(spacing: 8) {
-                            Text("Загрузки")
+                            Text(LT("Загрузки"))
                                 .font(.system(size: 12, weight: .medium))
                                 .foregroundStyle(.secondary)
                                 .frame(width: 92, alignment: .leading)
@@ -1255,7 +1257,7 @@ struct PetLinkTabView: View {
                                 .lineLimit(1)
                                 .truncationMode(.middle)
                                 .frame(maxWidth: .infinity, alignment: .leading)
-                            PillButton(title: "Выбрать…", symbol: "folder", compact: true) {
+                            PillButton(title: LT("Выбрать…"), symbol: "folder", compact: true) {
                                 let panel = NSOpenPanel()
                                 panel.canChooseFiles = false
                                 panel.canChooseDirectories = true
@@ -1266,7 +1268,7 @@ struct PetLinkTabView: View {
                                     link.downloadDirectory = url.path
                                 }
                             }
-                            PillButton(title: "Открыть", symbol: "arrow.up.right.square", compact: true) {
+                            PillButton(title: LT("Открыть"), symbol: "arrow.up.right.square", compact: true) {
                                 let dir = link.effectiveDownloadDirectoryURL
                                 try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
                                 NSWorkspace.shared.open(dir)
@@ -1275,16 +1277,16 @@ struct PetLinkTabView: View {
 
                         HStack(spacing: 8) {
                             if link.isConnected {
-                                PillButton(title: "Отключиться", symbol: "xmark.circle", compact: true) {
+                                PillButton(title: LT("Отключиться"), symbol: "xmark.circle", compact: true) {
                                     link.disconnect(keepEnabled: true)
                                 }
                             } else {
-                                PillButton(title: "Подключиться", symbol: "bolt.horizontal.fill", active: true, tint: model.eyeColor.swiftUIColor, compact: true) {
+                                PillButton(title: LT("Подключиться"), symbol: "bolt.horizontal.fill", active: true, tint: model.eyeColor.swiftUIColor, compact: true) {
                                     link.connect()
                                 }
                             }
                             Spacer()
-                            Text("В комнате: \(link.peers.count)")
+                            Text(L("В комнате: \(link.peers.count)", "In room: \(link.peers.count)"))
                                 .font(.system(size: 11.5))
                                 .foregroundStyle(.secondary)
                         }
@@ -1292,7 +1294,7 @@ struct PetLinkTabView: View {
                         if !link.otherPeers.isEmpty {
                             Divider().opacity(0.35)
                             HStack(spacing: 6) {
-                                Text("Онлайн:")
+                                Text(LT("Онлайн:"))
                                     .font(.system(size: 11.5))
                                     .foregroundStyle(.secondary)
                                 ForEach(link.otherPeers) { peer in
@@ -1311,8 +1313,8 @@ struct PetLinkTabView: View {
 
             if link.enabled {
                 SectionCard(
-                    title: "Окно мини-чата",
-                    subtitle: "Отдельное компактное окно для переписки, отправки анимаций и карточек"
+                    title: LT("Окно мини-чата"),
+                    subtitle: LT("Отдельное компактное окно для переписки, отправки анимаций и карточек")
                 ) {
                     HStack(spacing: 12) {
                         Button {
@@ -1321,7 +1323,7 @@ struct PetLinkTabView: View {
                             HStack(spacing: 7) {
                                 Image(systemName: "bubble.left.and.bubble.right.fill")
                                     .font(.system(size: 12, weight: .semibold))
-                                Text("Открыть мини-чат питомцев")
+                                Text(LT("Открыть мини-чат питомцев"))
                                     .font(.system(size: 12.5, weight: .semibold))
                             }
                             .padding(.horizontal, 14)
@@ -1339,26 +1341,26 @@ struct PetLinkTabView: View {
                         Spacer()
 
                         if !link.messages.isEmpty {
-                            PillButton(title: "Очистить историю", symbol: "trash", compact: true) {
+                            PillButton(title: LT("Очистить историю"), symbol: "trash", compact: true) {
                                 confirmClearHistory = true
                             }
                         } else {
-                            Text("Также доступно по ПКМ на питомце")
+                            Text(LT("Также доступно по ПКМ на питомце"))
                                 .font(.system(size: 11))
                                 .foregroundStyle(.secondary)
                         }
                     }
                     .confirmationDialog(
-                        "Очистить историю мини-чата?",
+                        LT("Очистить историю мини-чата?"),
                         isPresented: $confirmClearHistory,
                         titleVisibility: .visible
                     ) {
-                        Button("Очистить", role: .destructive) {
+                        Button(LT("Очистить"), role: .destructive) {
                             link.clearHistory()
                         }
-                        Button("Отмена", role: .cancel) {}
+                        Button(LT("Отмена"), role: .cancel) {}
                     } message: {
-                        Text("Все локально сохранённые сообщения будут удалены.")
+                        Text(LT("Все локально сохранённые сообщения будут удалены."))
                     }
                 }
             }
