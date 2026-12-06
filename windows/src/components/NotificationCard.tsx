@@ -22,6 +22,8 @@ export interface ActiveCard {
   lifetimeMs: number | null;
   speakOverride?: boolean | null;
   senderName?: string | null;
+  senderPeerId?: string | null;
+  senderIsDirect?: boolean;
   fromPeer?: boolean;
 }
 

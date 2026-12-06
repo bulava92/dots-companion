@@ -164,11 +164,11 @@ export interface PetLinkConfig {
 }
 
 export interface PetLinkHandlers {
-  onReaction: (fromName: string, effect: string, caption: string | null) => void;
-  onCard: (fromName: string, title: string | null, text: string, style: CardStyle, speak: boolean | null) => void;
-  onChat: (fromName: string, text: string) => void;
-  onImage?: (fromName: string, base64: string, caption: string | null, isDirect: boolean) => void;
-  onFile?: (fromName: string, fileName: string, savedPath: string | null, fileSize: number, isDirect: boolean) => void;
+  onReaction: (fromPeerId: string, fromName: string, isDirect: boolean, effect: string, caption: string | null) => void;
+  onCard: (fromPeerId: string, fromName: string, isDirect: boolean, title: string | null, text: string, style: CardStyle, speak: boolean | null) => void;
+  onChat: (fromPeerId: string, fromName: string, isDirect: boolean, text: string) => void;
+  onImage?: (fromPeerId: string, fromName: string, base64: string, caption: string | null, isDirect: boolean) => void;
+  onFile?: (fromPeerId: string, fromName: string, fileName: string, savedPath: string | null, fileSize: number, isDirect: boolean) => void;
   onPeerTyping?: (fromName: string, active: boolean) => void;
   onUnreadChange?: (count: number) => void;
 }
@@ -386,6 +386,14 @@ export class PetLinkHost {
       typingPeers: { ...this.typingPeers },
       unreadCount: this.unreadCount,
     };
+  }
+
+  isChatWindowActive(): boolean {
+    return this.chatWindowActive;
+  }
+
+  getOtherPeersCount(): number {
+    return this.getMergedPeers().filter((p) => p.peerId !== this.peerId).length;
   }
 
   setChatWindowActive(active: boolean) {
@@ -704,7 +712,7 @@ export class PetLinkHost {
         toName: isDirect ? cfg.name || "Dots" : null,
         transport,
       });
-      this.handlers.onReaction(senderLabel, effect, caption);
+      this.handlers.onReaction(fromPeerId, senderLabel, isDirect, effect, caption);
     } else if (body.kind === "card") {
       const text = typeof body.text === "string" ? body.text.trim() : "";
       if (!text) return;
@@ -732,7 +740,7 @@ export class PetLinkHost {
         toName: isDirect ? cfg.name || "Dots" : null,
         transport,
       });
-      this.handlers.onCard(senderLabel, title, text, style, speak);
+      this.handlers.onCard(fromPeerId, senderLabel, isDirect, title, text, style, speak);
     } else if (body.kind === "chat") {
       const text = typeof body.text === "string" ? body.text.trim() : "";
       if (!text) return;
@@ -753,7 +761,7 @@ export class PetLinkHost {
         toName: isDirect ? cfg.name || "Dots" : null,
         transport,
       });
-      this.handlers.onChat(senderLabel, text);
+      this.handlers.onChat(fromPeerId, senderLabel, isDirect, text);
     } else if (body.kind === "image") {
       const b64 = typeof body.imageBase64 === "string" ? body.imageBase64 : "";
       if (!b64) return;
@@ -780,7 +788,7 @@ export class PetLinkHost {
         toName: isDirect ? cfg.name || "Dots" : null,
         transport,
       });
-      this.handlers.onImage?.(senderLabel, b64, caption, isDirect);
+      this.handlers.onImage?.(fromPeerId, senderLabel, b64, caption, isDirect);
     } else if (body.kind === "file") {
       const b64 = typeof body.fileBase64 === "string" ? body.fileBase64 : "";
       const fileName = typeof body.fileName === "string" && body.fileName.trim() ? body.fileName.trim() : "file.bin";
@@ -807,7 +815,7 @@ export class PetLinkHost {
         toName: isDirect ? cfg.name || "Dots" : null,
         transport,
       });
-      this.handlers.onFile?.(senderLabel, fileName, savedPath, fileSize, isDirect);
+      this.handlers.onFile?.(fromPeerId, senderLabel, fileName, savedPath, fileSize, isDirect);
     } else if (body.kind === "file_start" || body.kind === "file_chunk" || body.kind === "file_end") {
       const kind = body.kind;
       const bodyCopy = { ...body };
@@ -1062,6 +1070,7 @@ export class PetLinkHost {
     if (!transferId) return;
 
     if (kind === "file_start") {
+      if (this.incomingStreamMeta[transferId]) return;
       const fileName = typeof body.fileName === "string" && body.fileName.trim() ? body.fileName.trim() : "file.bin";
       const totalBytes = typeof body.fileSize === "number" ? body.fileSize : 0;
       try {
@@ -1126,7 +1135,7 @@ export class PetLinkHost {
           toName: meta.isDirect ? cfg.name || "Dots" : null,
           transport: meta.transport,
         });
-        this.handlers.onFile?.(senderLabel, meta.fileName, savedPath, finalSize, meta.isDirect);
+        this.handlers.onFile?.(fromPeerId, senderLabel, meta.fileName, savedPath, finalSize, meta.isDirect);
       } catch {
         // ignore
       }
@@ -1177,9 +1186,17 @@ export class PetLinkHost {
       if (await lanSend(lp.peerId, envJson)) usedLan = true;
     }
     const nonLanPeers = this.peers.filter((p) => p.peerId !== this.peerId && !lanIds.has(p.peerId));
-    if (this.ws && this.ws.readyState === WebSocket.OPEN && (!usedLan || nonLanPeers.length > 0)) {
-      this.ws.send(envJson);
-      return true;
+    if (this.ws && this.ws.readyState === WebSocket.OPEN) {
+      if (!usedLan) {
+        this.ws.send(envJson);
+        return true;
+      }
+      if (nonLanPeers.length > 0) {
+        for (const peer of nonLanPeers) {
+          this.ws.send(JSON.stringify({ ...env, toPeerId: peer.peerId }));
+        }
+        return true;
+      }
     }
     return usedLan;
   }

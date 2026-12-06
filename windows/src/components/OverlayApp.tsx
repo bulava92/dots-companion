@@ -259,6 +259,8 @@ export const OverlayApp: React.FC = () => {
       speakOverride?: boolean | null;
       recordHistory?: boolean;
       senderName?: string | null;
+      senderPeerId?: string | null;
+      senderIsDirect?: boolean;
       fromPeer?: boolean;
     }) => {
       if (cardTimerRef.current) {
@@ -278,6 +280,8 @@ export const OverlayApp: React.FC = () => {
         lifetimeMs,
         speakOverride: params.speakOverride,
         senderName: params.senderName ?? null,
+        senderPeerId: params.senderPeerId ?? null,
+        senderIsDirect: Boolean(params.senderIsDirect),
         fromPeer: Boolean(params.fromPeer),
       });
 
@@ -1400,12 +1404,25 @@ export const OverlayApp: React.FC = () => {
           void openPetChat();
         }}
         onQuickReplyPeer={(replyText) => {
-          void petLinkHostRef.current?.sendChat(replyText);
+          const host = petLinkHostRef.current;
+          const pid = activeCard?.senderPeerId || null;
+          const targetId = pid && (activeCard?.senderIsDirect || (host?.getOtherPeersCount() ?? 0) > 1) ? pid : null;
+          void host?.sendChat(replyText, targetId);
           void setInputFocusable(false);
           setActiveCard(null);
         }}
         onQuickReplyFocus={(focused) => {
           void setInputFocusable(focused);
+          if (focused && cardTimerRef.current) {
+            window.clearTimeout(cardTimerRef.current);
+            cardTimerRef.current = null;
+          } else if (!focused && activeCard && activeCard.lifetimeMs !== null) {
+            const cardId = activeCard.id;
+            cardTimerRef.current = window.setTimeout(() => {
+              setActiveCard((prev) => (prev?.id === cardId ? null : prev));
+              cardTimerRef.current = null;
+            }, 6000);
+          }
         }}
         onResultAction={() => {
           if (!activeCard) return;

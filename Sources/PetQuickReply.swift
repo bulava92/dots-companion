@@ -53,6 +53,7 @@ private final class PetQuickReplyPanel: NSPanel {
 
 private struct PetQuickReplyView: View {
     let recipientName: String
+    let isDirect: Bool
     let onSend: (String) -> Void
     let onOpenChat: () -> Void
     let onDismiss: () -> Void
@@ -61,6 +62,9 @@ private struct PetQuickReplyView: View {
     @FocusState private var focused: Bool
 
     private var accent: Color { BotEyeColor.selected().swiftUIColor }
+    private var cleanName: String {
+        recipientName.replacingOccurrences(of: " · лично", with: "")
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 7) {
@@ -68,7 +72,7 @@ private struct PetQuickReplyView: View {
                 Circle()
                     .fill(accent)
                     .frame(width: 6, height: 6)
-                Text("Ответ для \(recipientName)")
+                Text(isDirect ? "Личный ответ для \(cleanName)" : "Ответ для \(cleanName)")
                     .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(.white.opacity(0.85))
                     .lineLimit(1)
@@ -151,15 +155,21 @@ private struct PetQuickReplyView: View {
 }
 
 @MainActor
-final class PetQuickReplyPopupController {
+final class PetQuickReplyPopupController: NSObject, NSWindowDelegate {
     private var panel: PetQuickReplyPanel?
 
-    func show(near anchorFrame: NSRect, recipientName: String, onOpenChat: @escaping () -> Void) {
+    func show(near anchorFrame: NSRect, recipientName: String, recipientPeerId: String? = nil, isDirect: Bool = false, onOpenChat: @escaping () -> Void) {
         hide()
         let view = PetQuickReplyView(
             recipientName: recipientName,
+            isDirect: isDirect,
             onSend: { [weak self] text in
-                PetLinkManager.shared.sendChat(text: text)
+                let link = PetLinkManager.shared
+                let targetId: String? = {
+                    guard let pid = recipientPeerId, !pid.isEmpty else { return nil }
+                    return (isDirect || link.otherPeers.count > 1) ? pid : nil
+                }()
+                link.sendChat(text: text, toPeerId: targetId)
                 self?.hide()
             },
             onOpenChat: { [weak self] in
@@ -187,6 +197,7 @@ final class PetQuickReplyPopupController {
         p.level = .floating
         p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         p.contentView = hosting
+        p.delegate = self
 
         let screenFrame = NSScreen.screens.first(where: { $0.frame.intersects(anchorFrame) })?.visibleFrame
             ?? NSScreen.main?.visibleFrame
@@ -200,7 +211,12 @@ final class PetQuickReplyPopupController {
         p.makeKeyAndOrderFront(nil)
     }
 
+    func windowDidResignKey(_ notification: Notification) {
+        hide()
+    }
+
     func hide() {
+        panel?.delegate = nil
         panel?.orderOut(nil)
         panel = nil
     }

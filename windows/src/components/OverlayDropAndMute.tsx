@@ -30,30 +30,32 @@ export function useOverlayPetLinkHost(params: {
 
   useEffect(() => {
     const host = new PetLinkHost({
-      onReaction: (fromName, effect, caption) => {
+      onReaction: (fromPeerId, fromName, isDirect, effect, caption) => {
         const cfg = settingsRef.current!;
-        if (!cfg.visible) void setMascotVisible(true);
+        const chatOpen = host.isChatWindowActive();
+        if (!chatOpen && !cfg.visible) void setMascotVisible(true);
+        const quiet = isDndActive(cfg) || chatOpen;
         if (effect === "pet") {
           setPetHearts(true);
           window.setTimeout(() => setPetHearts(false), 1550);
           if (!playOriginal("eye_smile")) playOriginal("hop");
-          if (!isDndActive(cfg)) playChime("purr", 0.38);
+          if (!quiet) playChime("purr", 0.38);
         } else if (effect === "confetti") {
           setBurst(true);
           window.setTimeout(() => setBurst(false), 1750);
           playOriginal("hop");
-          if (!isDndActive(cfg)) playChime(cfg.chime !== "silent" ? cfg.chime : "hero", 0.42);
+          if (!quiet) playChime(cfg.chime !== "silent" ? cfg.chime : "hero", 0.42);
         } else if (SIGNATURE_MOTIONS.has(effect as SignatureMotion)) {
           playSignature(effect as SignatureMotion);
-          if (!isDndActive(cfg)) playChime(cfg.chime !== "silent" ? cfg.chime : "tink", 0.36);
+          if (!quiet) playChime(cfg.chime !== "silent" ? cfg.chime : "tink", 0.36);
         } else if (ORIGINAL_MOTIONS.has(effect as Effect)) {
           playOriginal(effect as Effect);
-          if (!isDndActive(cfg)) playChime(cfg.chime !== "silent" ? cfg.chime : "tink", 0.36);
+          if (!quiet) playChime(cfg.chime !== "silent" ? cfg.chime : "tink", 0.36);
         } else {
           playOriginal("hop");
-          if (!isDndActive(cfg)) playChime("tink", 0.36);
+          if (!quiet) playChime("tink", 0.36);
         }
-        if (!isDndActive(cfg)) {
+        if (!quiet) {
           showCard({
             id: crypto.randomUUID(),
             text: caption || `Прислал реакцию: ${effect}`,
@@ -61,13 +63,15 @@ export function useOverlayPetLinkHost(params: {
             filename: null,
             speakOverride: false,
             senderName: fromName,
+            senderPeerId: fromPeerId,
+            senderIsDirect: isDirect,
             fromPeer: true,
           });
         }
       },
-      onCard: (fromName, title, text, style, speak) => {
+      onCard: (fromPeerId, fromName, isDirect, title, text, style, speak) => {
         const cfg = settingsRef.current!;
-        if (isDndActive(cfg)) return;
+        if (isDndActive(cfg) || host.isChatWindowActive()) return;
         if (!cfg.visible) void setMascotVisible(true);
         if (style === "important") {
           setBurst(true);
@@ -82,12 +86,14 @@ export function useOverlayPetLinkHost(params: {
           filename: null,
           speakOverride: speak,
           senderName: fromName,
+          senderPeerId: fromPeerId,
+          senderIsDirect: isDirect,
           fromPeer: true,
         });
       },
-      onChat: (fromName, text) => {
+      onChat: (fromPeerId, fromName, isDirect, text) => {
         const cfg = settingsRef.current!;
-        if (isDndActive(cfg)) return;
+        if (isDndActive(cfg) || host.isChatWindowActive()) return;
         if (!cfg.visible) void setMascotVisible(true);
         playOriginal("hop");
         playChime(cfg.chime !== "silent" ? cfg.chime : "tink", 0.4);
@@ -98,12 +104,14 @@ export function useOverlayPetLinkHost(params: {
           filename: null,
           speakOverride: false,
           senderName: fromName,
+          senderPeerId: fromPeerId,
+          senderIsDirect: isDirect,
           fromPeer: true,
         });
       },
-      onImage: (fromName, _b64, caption) => {
+      onImage: (fromPeerId, fromName, _b64, caption, isDirect) => {
         const cfg = settingsRef.current!;
-        if (isDndActive(cfg)) return;
+        if (isDndActive(cfg) || host.isChatWindowActive()) return;
         if (!cfg.visible) void setMascotVisible(true);
         playOriginal("hop");
         playChime(cfg.chime !== "silent" ? cfg.chime : "glass", 0.4);
@@ -114,12 +122,14 @@ export function useOverlayPetLinkHost(params: {
           filename: null,
           speakOverride: false,
           senderName: fromName,
+          senderPeerId: fromPeerId,
+          senderIsDirect: isDirect,
           fromPeer: true,
         });
       },
-      onFile: (fromName, fileName, _savedPath, fileSize) => {
+      onFile: (fromPeerId, fromName, fileName, _savedPath, fileSize, isDirect) => {
         const cfg = settingsRef.current!;
-        if (isDndActive(cfg)) return;
+        if (isDndActive(cfg) || host.isChatWindowActive()) return;
         if (!cfg.visible) void setMascotVisible(true);
         playOriginal("hop");
         playChime(cfg.chime !== "silent" ? cfg.chime : "glass", 0.4);
@@ -130,6 +140,8 @@ export function useOverlayPetLinkHost(params: {
           filename: null,
           speakOverride: false,
           senderName: fromName,
+          senderPeerId: fromPeerId,
+          senderIsDirect: isDirect,
           fromPeer: true,
         });
       },

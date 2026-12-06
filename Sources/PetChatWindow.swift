@@ -28,6 +28,11 @@ final class PetChatWindowController: NSObject, NSWindowDelegate {
         super.init()
     }
 
+    var isOpenOnScreen: Bool {
+        guard let w = window else { return false }
+        return w.isVisible && !w.isMiniaturized
+    }
+
     func show() {
         if window == nil {
             let root = PetChatWindowView(onOpenSettings: onOpenSettings)
@@ -52,6 +57,9 @@ final class PetChatWindowController: NSObject, NSWindowDelegate {
         }
         PetLinkManager.shared.isChatWindowVisible = true
         NSApp.activate(ignoringOtherApps: true)
+        if window?.isMiniaturized == true {
+            window?.deminiaturize(nil)
+        }
         window?.makeKeyAndOrderFront(nil)
     }
 
@@ -66,6 +74,42 @@ final class PetChatWindowController: NSObject, NSWindowDelegate {
 
     func windowDidBecomeKey(_ notification: Notification) {
         PetLinkManager.shared.isChatWindowVisible = true
+    }
+
+    func windowWillMiniaturize(_ notification: Notification) {
+        PetLinkManager.shared.isChatWindowVisible = false
+    }
+
+    func windowDidMiniaturize(_ notification: Notification) {
+        PetLinkManager.shared.isChatWindowVisible = false
+    }
+
+    func windowDidDeminiaturize(_ notification: Notification) {
+        PetLinkManager.shared.isChatWindowVisible = true
+    }
+}
+
+private struct SafePointingCursorModifier: ViewModifier {
+    let active: Bool
+    @State private var pushed = false
+
+    func body(content: Content) -> some View {
+        content
+            .onChange(of: active) { _, on in
+                if on && !pushed {
+                    NSCursor.pointingHand.push()
+                    pushed = true
+                } else if !on && pushed {
+                    NSCursor.pop()
+                    pushed = false
+                }
+            }
+            .onDisappear {
+                if pushed {
+                    NSCursor.pop()
+                    pushed = false
+                }
+            }
     }
 }
 
@@ -814,10 +858,8 @@ struct PetChatWindowView: View {
                             withAnimation(reduceMotion ? nil : .easeOut(duration: 0.14)) {
                                 hoveredQuickReaction = inside ? item.effect : (hoveredQuickReaction == item.effect ? nil : hoveredQuickReaction)
                             }
-                            if link.canSendNow {
-                                if inside { NSCursor.pointingHand.push() } else { NSCursor.pop() }
-                            }
                         }
+                        .modifier(SafePointingCursorModifier(active: hovered))
                     }
                 }
                 .padding(.horizontal, 14)
@@ -858,7 +900,7 @@ struct PetChatWindowView: View {
 
                 LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: 3), spacing: 10) {
                     ForEach(PetLinkManager.reactions, id: \.effect) { item in
-                        let hovered = hoveredGridReaction == item.effect && link.isConnected
+                        let hovered = hoveredGridReaction == item.effect && link.canSendNow
                         Button {
                             link.sendReaction(effect: item.effect, caption: reactionCaption)
                             reactionCaption = ""
@@ -897,16 +939,14 @@ struct PetChatWindowView: View {
                         }
                         .buttonStyle(.plain)
                         .focusEffectDisabled()
-                        .disabled(!link.isConnected)
-                        .opacity(link.isConnected ? 1 : 0.45)
+                        .disabled(!link.canSendNow)
+                        .opacity(link.canSendNow ? 1 : 0.45)
                         .onHover { inside in
                             withAnimation(reduceMotion ? nil : .easeOut(duration: 0.14)) {
                                 hoveredGridReaction = inside ? item.effect : (hoveredGridReaction == item.effect ? nil : hoveredGridReaction)
                             }
-                            if link.isConnected {
-                                if inside { NSCursor.pointingHand.push() } else { NSCursor.pop() }
-                            }
                         }
+                        .modifier(SafePointingCursorModifier(active: hovered))
                     }
                 }
             }
@@ -1046,10 +1086,8 @@ struct PetChatWindowView: View {
                     withAnimation(reduceMotion ? nil : .easeOut(duration: 0.14)) {
                         hoveredSendCard = inside
                     }
-                    if canSendCard {
-                        if inside { NSCursor.pointingHand.push() } else { NSCursor.pop() }
-                    }
                 }
+                .modifier(SafePointingCursorModifier(active: canSendCard && hoveredSendCard))
             }
             .padding(.horizontal, 14)
             .padding(.top, 6)
@@ -1134,13 +1172,8 @@ private struct PetChatComposerView: View {
                 withAnimation(reduceMotion ? nil : .easeOut(duration: 0.14)) {
                     hoveredSend = inside
                 }
-                if canSend {
-                    if inside { NSCursor.pointingHand.push() } else { NSCursor.pop() }
-                }
             }
-            .onDisappear {
-                if hoveredSend { hoveredSend = false; NSCursor.pop() }
-            }
+            .modifier(SafePointingCursorModifier(active: canSend && hoveredSend))
             .padding(.trailing, 5)
         }
         .background(

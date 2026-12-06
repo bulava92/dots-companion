@@ -209,6 +209,8 @@ enum CompanionRuntime {
     var resultFile:String?
     var cardSpeakOverride: Bool?
     var cardSenderName: String?
+    var cardSenderPeerId: String?
+    var cardSenderIsDirect: Bool = false
     var cardFromPeer: Bool = false
     @Published var burst = false
     @Published var petHearts = false
@@ -455,7 +457,7 @@ enum CompanionRuntime {
         generation[command.kind] = mark
         switch command.kind {
         case .wink: flashExpression(.wink,seconds:0.6)
-        case .card: cardStyle = command.style ?? .note; resultFile = command.filename; cardSpeakOverride = command.speak; cardSenderName = nil; cardFromPeer = false; card = command.text
+        case .card: cardStyle = command.style ?? .note; resultFile = command.filename; cardSpeakOverride = command.speak; cardSenderName = nil; cardSenderPeerId = nil; cardSenderIsDirect = false; cardFromPeer = false; card = command.text
         case .confetti:
             burst = true
             if !originalMotionBusy { _ = playOriginal(.hop) }
@@ -474,7 +476,7 @@ enum CompanionRuntime {
             }
         }
     }
-    func presentPeerCard(sender: String, text: String, style: CardStyle, speak: Bool?) {
+    func presentPeerCard(sender: String, peerId: String? = nil, isDirect: Bool = false, text: String, style: CardStyle, speak: Bool?) {
         if !active { setVisible?(true) }
         let mark = UUID()
         generation[.card] = mark
@@ -482,6 +484,8 @@ enum CompanionRuntime {
         resultFile = nil
         cardSpeakOverride = speak
         cardSenderName = sender
+        cardSenderPeerId = peerId
+        cardSenderIsDirect = isDirect
         cardFromPeer = true
         card = text
         Task { @MainActor in
@@ -496,6 +500,8 @@ enum CompanionRuntime {
         resultFile=filename
         cardSpeakOverride=nil
         cardSenderName=nil
+        cardSenderPeerId=nil
+        cardSenderIsDirect=false
         cardFromPeer=false
         card=text
     }

@@ -201,11 +201,11 @@ final class PetLinkManager: ObservableObject {
 
     let peerId: String
 
-    var onIncomingReaction: ((_ fromName: String, _ effect: String, _ caption: String?) -> Void)?
-    var onIncomingCard: ((_ fromName: String, _ title: String?, _ text: String, _ style: CardStyle, _ speak: Bool?) -> Void)?
-    var onIncomingChat: ((_ fromName: String, _ text: String) -> Void)?
-    var onIncomingImage: ((_ fromName: String, _ imageData: Data, _ caption: String?, _ isDirect: Bool) -> Void)?
-    var onIncomingFile: ((_ fromName: String, _ fileName: String, _ savedURL: URL, _ fileSize: Int, _ isDirect: Bool) -> Void)?
+    var onIncomingReaction: ((_ fromPeerId: String, _ fromName: String, _ isDirect: Bool, _ effect: String, _ caption: String?) -> Void)?
+    var onIncomingCard: ((_ fromPeerId: String, _ fromName: String, _ isDirect: Bool, _ title: String?, _ text: String, _ style: CardStyle, _ speak: Bool?) -> Void)?
+    var onIncomingChat: ((_ fromPeerId: String, _ fromName: String, _ isDirect: Bool, _ text: String) -> Void)?
+    var onIncomingImage: ((_ fromPeerId: String, _ fromName: String, _ imageData: Data, _ caption: String?, _ isDirect: Bool) -> Void)?
+    var onIncomingFile: ((_ fromPeerId: String, _ fromName: String, _ fileName: String, _ savedURL: URL, _ fileSize: Int, _ isDirect: Bool) -> Void)?
     var onPeerTyping: ((_ fromName: String, _ active: Bool) -> Void)?
     var profileProvider: (() -> (name: String, skin: String, eyeColor: String))?
 
@@ -603,7 +603,7 @@ final class PetLinkManager: ObservableObject {
                 imageBase64: nil,
                 transport: transportTag
             ))
-            onIncomingReaction?(senderLabel, effect, caption?.isEmpty == false ? caption : nil)
+            onIncomingReaction?(fromPeerId, senderLabel, isDirect, effect, caption?.isEmpty == false ? caption : nil)
 
         case "card":
             let text = (body["text"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
@@ -630,7 +630,7 @@ final class PetLinkManager: ObservableObject {
                 imageBase64: nil,
                 transport: transportTag
             ))
-            onIncomingCard?(senderLabel, title?.isEmpty == false ? title : nil, text, style, speak)
+            onIncomingCard?(fromPeerId, senderLabel, isDirect, title?.isEmpty == false ? title : nil, text, style, speak)
 
         case "chat":
             let text = (body["text"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
@@ -653,7 +653,7 @@ final class PetLinkManager: ObservableObject {
                 imageBase64: nil,
                 transport: transportTag
             ))
-            onIncomingChat?(senderLabel, text)
+            onIncomingChat?(fromPeerId, senderLabel, isDirect, text)
 
         case "image":
             guard let b64 = body["imageBase64"] as? String,
@@ -683,7 +683,7 @@ final class PetLinkManager: ObservableObject {
                 fileSize: imgData.count,
                 savedFilePath: savedURL?.path
             ))
-            onIncomingImage?(senderLabel, imgData, caption?.isEmpty == false ? caption : nil, isDirect)
+            onIncomingImage?(fromPeerId, senderLabel, imgData, caption?.isEmpty == false ? caption : nil, isDirect)
 
         case "file":
             guard let b64 = body["fileBase64"] as? String,
@@ -712,7 +712,7 @@ final class PetLinkManager: ObservableObject {
                 fileSize: fileData.count,
                 savedFilePath: savedURL.path
             ))
-            onIncomingFile?(senderLabel, safeName, savedURL, fileData.count, isDirect)
+            onIncomingFile?(fromPeerId, senderLabel, safeName, savedURL, fileData.count, isDirect)
 
         case "file_start", "file_chunk", "file_end":
             handleIncomingFileStream(
@@ -872,8 +872,17 @@ final class PetLinkManager: ObservableObject {
             }
         }
         let nonLanPeers = peers.filter { $0.peerId != peerId && !lanPeerIds.contains($0.peerId) }
-        if !usedLAN || !nonLanPeers.isEmpty {
+        if !usedLAN {
             return await sendRawJSONAsync(envelope)
+        }
+        if !nonLanPeers.isEmpty {
+            var relayOk = false
+            for peer in nonLanPeers {
+                var targeted = envelope
+                targeted["toPeerId"] = peer.peerId
+                if await sendRawJSONAsync(targeted) { relayOk = true }
+            }
+            return usedLAN || relayOk
         }
         return usedLAN
     }

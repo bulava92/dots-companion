@@ -75,6 +75,7 @@ extension PetLinkManager {
 
         switch kind {
         case "file_start":
+            if incomingStreams[transferId] != nil { return }
             let rawName = (body["fileName"] as? String) ?? "file.bin"
             let safeName = Self.sanitizedFileName(rawName)
             let totalBytes = (body["fileSize"] as? NSNumber)?.int64Value ?? 0
@@ -83,7 +84,6 @@ extension PetLinkManager {
             let partURL = dir.appendingPathComponent(".\(transferId).part")
             FileManager.default.createFile(atPath: partURL.path, contents: nil)
             guard let handle = try? FileHandle(forWritingTo: partURL) else { return }
-            incomingStreams[transferId]?.closeAndCleanupOnError()
             incomingStreams[transferId] = IncomingFileStream(
                 transferId: transferId,
                 fileName: safeName,
@@ -177,7 +177,7 @@ extension PetLinkManager {
                 fileSize: finalSize,
                 savedFilePath: finalURL.path
             ))
-            onIncomingFile?(senderLabel, finalURL.lastPathComponent, finalURL, finalSize, stream.isDirect)
+            onIncomingFile?(fromPeerId, senderLabel, finalURL.lastPathComponent, finalURL, finalSize, stream.isDirect)
 
         default:
             break
