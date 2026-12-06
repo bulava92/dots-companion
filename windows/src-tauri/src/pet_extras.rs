@@ -28,7 +28,7 @@ use tauri::{AppHandle, Emitter};
 use uuid::Uuid;
 
 const LAN_UDP_PORT: u16 = 41877;
-const MAX_LAN_PAYLOAD_BYTES: usize = 22 * 1024 * 1024;
+const MAX_LAN_PAYLOAD_BYTES: usize = 4 * 1024 * 1024; // 4 MB frame for 512 KB stream chunks + E2EE
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -376,13 +376,257 @@ pub fn prepare_file_for_transfer(path: String, max_bytes: usize) -> Result<Prepa
     })
 }
 
-#[tauri::command]
-pub fn save_received_file(file_name: String, base64: String) -> Result<String, String> {
-    let bytes = decode_base64(&base64).ok_or_else(|| "bad base64".to_string())?;
-    let base = dirs::data_dir()
+fn resolve_download_dir(custom: Option<&str>) -> PathBuf {
+    if let Some(raw) = custom {
+        let trimmed = raw.trim();
+        if !trimmed.is_empty() {
+            return PathBuf::from(trimmed);
+        }
+    }
+    dirs::download_dir()
+        .or_else(dirs::data_dir)
         .unwrap_or_else(std::env::temp_dir)
-        .join("dots-companion")
-        .join("received");
+        .join("Dots Companion")
+}
+
+#[tauri::command]
+pub fn get_default_download_dir() -> String {
+    resolve_download_dir(None).to_string_lossy().into_owned()
+}
+
+#[tauri::command]
+pub fn pick_download_folder(initial_dir: Option<String>) -> Option<String> {
+    #[cfg(target_os = "windows")]
+    {
+        let start = resolve_download_dir(initial_dir.as_deref());
+        let _ = fs::create_dir_all(&start);
+        let script = format!(
+            r#"Add-Type -AssemblyName System.Windows.Forms;
+$d = New-Object System.Windows.Forms.FolderBrowserDialog;
+$d.Description = 'Выберите папку для загрузок Dots Companion';
+$d.SelectedPath = '{}';
+if ($d.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {{
+  [Console]::OutputEncoding = [System.Text.Encoding]::UTF8;
+  Write-Output $d.SelectedPath
+}}"#,
+            start.to_string_lossy().replace('\'', "''")
+        );
+        return hidden_command("powershell")
+            .args(["-NoProfile", "-STA", "-WindowStyle", "Hidden", "-Command", &script])
+            .output()
+            .ok()
+            .filter(|o| o.status.success())
+            .and_then(|o| String::from_utf8(o.stdout).ok())
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = initial_dir;
+        None
+    }
+}
+
+struct OpenReadStream {
+    file: fs::File,
+    temp_zip: Option<PathBuf>,
+}
+
+struct OpenWriteStream {
+    file: fs::File,
+    part_path: PathBuf,
+    dir: PathBuf,
+    file_name: String,
+}
+
+static READ_STREAMS: OnceLock<Mutex<HashMap<String, OpenReadStream>>> = OnceLock::new();
+static WRITE_STREAMS: OnceLock<Mutex<HashMap<String, OpenWriteStream>>> = OnceLock::new();
+
+fn read_streams() -> &'static Mutex<HashMap<String, OpenReadStream>> {
+    READ_STREAMS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn write_streams() -> &'static Mutex<HashMap<String, OpenWriteStream>> {
+    WRITE_STREAMS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StreamOpenInfo {
+    pub stream_id: String,
+    pub file_name: String,
+    pub file_size: u64,
+    pub is_directory: bool,
+}
+
+#[tauri::command]
+pub fn stream_open_read(path: String) -> Result<StreamOpenInfo, String> {
+    let src = PathBuf::from(&path);
+    if !src.exists() {
+        return Err("Файл не найден".to_string());
+    }
+    let is_dir = src.is_dir();
+    let base_name = src
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or("file.bin")
+        .to_string();
+
+    let (open_path, final_name, temp_zip) = if is_dir {
+        let zip_name = format!("{base_name}.zip");
+        let tmp = std::env::temp_dir().join(format!("dots-{}-{zip_name}", Uuid::new_v4()));
+        let parent = src.parent().unwrap_or_else(|| Path::new("."));
+        let ok = hidden_command("tar")
+            .args(["-a", "-cf", &tmp.to_string_lossy(), "-C", &parent.to_string_lossy(), &base_name])
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false);
+        if !ok {
+            let _ = fs::remove_file(&tmp);
+            return Err("Не удалось сжать папку в ZIP".to_string());
+        }
+        (tmp.clone(), zip_name, Some(tmp))
+    } else {
+        (src, base_name, None)
+    };
+
+    let file = fs::File::open(&open_path).map_err(|e| {
+        if let Some(ref z) = temp_zip {
+            let _ = fs::remove_file(z);
+        }
+        e.to_string()
+    })?;
+    let file_size = file.metadata().map(|m| m.len()).unwrap_or(0);
+    let stream_id = Uuid::new_v4().to_string();
+    if let Ok(mut map) = read_streams().lock() {
+        map.insert(stream_id.clone(), OpenReadStream { file, temp_zip });
+    }
+    Ok(StreamOpenInfo {
+        stream_id,
+        file_name: final_name,
+        file_size,
+        is_directory: is_dir,
+    })
+}
+
+#[tauri::command]
+pub fn stream_read_chunk(stream_id: String, chunk_size: usize) -> Result<Option<String>, String> {
+    let size = chunk_size.clamp(64 * 1024, 1024 * 1024);
+    let mut buf = vec![0u8; size];
+    let mut eof = false;
+    let n = {
+        let mut map = read_streams().lock().map_err(|_| "lock poisoned".to_string())?;
+        let Some(entry) = map.get_mut(&stream_id) else {
+            return Ok(None);
+        };
+        let read_n = entry.file.read(&mut buf).map_err(|e| e.to_string())?;
+        if read_n == 0 {
+            eof = true;
+        }
+        read_n
+    };
+    if eof {
+        if let Ok(mut map) = read_streams().lock() {
+            if let Some(entry) = map.remove(&stream_id) {
+                if let Some(tmp) = entry.temp_zip {
+                    let _ = fs::remove_file(tmp);
+                }
+            }
+        }
+        return Ok(None);
+    }
+    Ok(Some(encode_base64(&buf[..n])))
+}
+
+#[tauri::command]
+pub fn stream_close_read(stream_id: String) {
+    if let Ok(mut map) = read_streams().lock() {
+        if let Some(entry) = map.remove(&stream_id) {
+            if let Some(tmp) = entry.temp_zip {
+                let _ = fs::remove_file(tmp);
+            }
+        }
+    }
+}
+
+#[tauri::command]
+pub fn stream_open_write(
+    transfer_id: String,
+    file_name: String,
+    download_dir: Option<String>,
+) -> Result<(), String> {
+    let dir = resolve_download_dir(download_dir.as_deref());
+    fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let safe: String = Path::new(&file_name)
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or("file.bin")
+        .chars()
+        .map(|c| if c == '/' || c == '\\' || c == ':' { '_' } else { c })
+        .take(120)
+        .collect();
+    let part_path = dir.join(format!(".{transfer_id}.part"));
+    let file = fs::File::create(&part_path).map_err(|e| e.to_string())?;
+    if let Ok(mut map) = write_streams().lock() {
+        if let Some(old) = map.remove(&transfer_id) {
+            let _ = fs::remove_file(old.part_path);
+        }
+        map.insert(
+            transfer_id,
+            OpenWriteStream {
+                file,
+                part_path,
+                dir,
+                file_name: safe,
+            },
+        );
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub fn stream_write_chunk(transfer_id: String, base64: String) -> Result<usize, String> {
+    let bytes = decode_base64(&base64).ok_or_else(|| "bad base64".to_string())?;
+    let mut map = write_streams().lock().map_err(|_| "lock poisoned".to_string())?;
+    let Some(entry) = map.get_mut(&transfer_id) else {
+        return Err("stream not open".to_string());
+    };
+    entry.file.write_all(&bytes).map_err(|e| e.to_string())?;
+    Ok(bytes.len())
+}
+
+#[tauri::command]
+pub fn stream_finish_write(transfer_id: String) -> Result<String, String> {
+    let entry = {
+        let mut map = write_streams().lock().map_err(|_| "lock poisoned".to_string())?;
+        map.remove(&transfer_id)
+    };
+    let Some(mut entry) = entry else {
+        return Err("stream not open".to_string());
+    };
+    let _ = entry.file.flush();
+    drop(entry.file);
+    let mut target = entry.dir.join(&entry.file_name);
+    if target.exists() {
+        target = entry
+            .dir
+            .join(format!("{}-{}", &Uuid::new_v4().to_string()[..6], entry.file_name));
+    }
+    fs::rename(&entry.part_path, &target).map_err(|e| {
+        let _ = fs::remove_file(&entry.part_path);
+        e.to_string()
+    })?;
+    Ok(target.to_string_lossy().into_owned())
+}
+
+#[tauri::command]
+pub fn save_received_file(
+    file_name: String,
+    base64: String,
+    download_dir: Option<String>,
+) -> Result<String, String> {
+    let bytes = decode_base64(&base64).ok_or_else(|| "bad base64".to_string())?;
+    let base = resolve_download_dir(download_dir.as_deref());
     fs::create_dir_all(&base).map_err(|e| e.to_string())?;
     let safe: String = Path::new(&file_name)
         .file_name()

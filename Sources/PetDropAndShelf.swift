@@ -498,19 +498,40 @@ struct PetShelfWindowView: View {
         ZStack {
             LinearGradient(
                 colors: [
-                    Color(red: 0.075, green: 0.082, blue: 0.115),
-                    Color(red: 0.058, green: 0.064, blue: 0.092),
+                    Color(red: 0.085, green: 0.082, blue: 0.092),
+                    Color(red: 0.068, green: 0.066, blue: 0.075),
                 ],
                 startPoint: .top,
                 endPoint: .bottom
             )
 
+            RadialGradient(
+                colors: [accent.opacity(0.14), .clear],
+                center: .topTrailing,
+                startRadius: 10,
+                endRadius: 340
+            )
+            .allowsHitTesting(false)
+
+            RadialGradient(
+                colors: [accent.opacity(0.06), .clear],
+                center: .bottomLeading,
+                startRadius: 20,
+                endRadius: 280
+            )
+            .allowsHitTesting(false)
+
             VStack(spacing: 0) {
                 HStack(spacing: 8) {
-                    Spacer().frame(width: 58)
-                    Image(systemName: "tray.full.fill")
-                        .font(.system(size: 13.5, weight: .semibold))
-                        .foregroundStyle(accent)
+                    Spacer().frame(width: 56)
+                    ZStack {
+                        Circle()
+                            .fill(accent.opacity(0.18))
+                            .frame(width: 24, height: 24)
+                        Image(systemName: "tray.full.fill")
+                            .font(.system(size: 11.5, weight: .semibold))
+                            .foregroundStyle(accent)
+                    }
                     VStack(alignment: .leading, spacing: 1) {
                         HStack(spacing: 6) {
                             Text("Кармашек")
@@ -521,24 +542,26 @@ struct PetShelfWindowView: View {
                                 .foregroundStyle(accent)
                                 .padding(.horizontal, 6)
                                 .padding(.vertical, 1.5)
-                                .background(Capsule().fill(accent.opacity(0.15)))
+                                .background(Capsule().fill(accent.opacity(0.16)))
                         }
                         Text("Дроп на питомца или ⌘V при наведении")
                             .font(.system(size: 10.5, weight: .medium))
-                            .foregroundStyle(.white.opacity(0.52))
+                            .foregroundStyle(.white.opacity(0.58))
                             .lineLimit(1)
                     }
                     Spacer(minLength: 6)
                     if !store.items.isEmpty {
-                        ShelfIconButton(
-                            symbol: "trash",
+                        HudCircleButton(
+                            systemName: "trash",
                             tint: Color(red: 1.0, green: 0.46, blue: 0.46),
                             size: 26,
                             iconSize: 11,
-                            help: "Очистить кармашек"
+                            iconWeight: .medium
                         ) {
                             store.clear()
                         }
+                        .focusEffectDisabled()
+                        .help("Очистить кармашек")
                     }
                 }
                 .padding(.horizontal, 14)

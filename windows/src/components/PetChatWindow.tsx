@@ -358,19 +358,37 @@ export const PetChatWindow: React.FC = () => {
                     </button>
                   </div>
                   {m.imageBase64 && (
-                    <img
-                      src={`data:image/jpeg;base64,${m.imageBase64}`}
-                      alt={m.text || "Картинка"}
-                      style={{
-                        maxWidth: 220,
-                        maxHeight: 160,
-                        borderRadius: 9,
-                        marginTop: 4,
-                        marginBottom: 4,
-                        display: "block",
-                        border: "1px solid rgba(255,255,255,0.14)",
-                      }}
-                    />
+                    <div style={{ position: "relative", display: "inline-block", marginTop: 4, marginBottom: 4 }}>
+                      <img
+                        src={`data:image/jpeg;base64,${m.imageBase64}`}
+                        alt={m.text || "Картинка"}
+                        style={{
+                          maxWidth: 220,
+                          maxHeight: 160,
+                          borderRadius: 9,
+                          display: "block",
+                          border: "1px solid rgba(255,255,255,0.14)",
+                        }}
+                      />
+                      {m.savedFilePath && (
+                        <button
+                          type="button"
+                          className="pc-icon-btn"
+                          title="Показать в Проводнике"
+                          onClick={() => void openPathInExplorer(m.savedFilePath!, true)}
+                          style={{
+                            position: "absolute",
+                            right: 6,
+                            bottom: 6,
+                            background: "rgba(0,0,0,0.72)",
+                            borderColor: `${accent}aa`,
+                            color: "#fff",
+                          }}
+                        >
+                          📁
+                        </button>
+                      )}
+                    </div>
                   )}
                   {m.kind === "file" ? (
                     <div style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 3 }}>
@@ -407,6 +425,40 @@ export const PetChatWindow: React.FC = () => {
             )}
             <div ref={chatEndRef} />
           </div>
+
+          {petSnap.activeTransfers && petSnap.activeTransfers.length > 0 && (
+            <div style={{ padding: "4px 14px", display: "flex", flexDirection: "column", gap: 5 }}>
+              {petSnap.activeTransfers.map((tr) => {
+                const pct = tr.totalBytes > 0 ? Math.min(100, Math.round((tr.transferredBytes / tr.totalBytes) * 100)) : 0;
+                return (
+                  <div
+                    key={tr.id}
+                    style={{
+                      padding: "6px 10px",
+                      borderRadius: 9,
+                      background: "rgba(255,255,255,0.06)",
+                      display: "flex",
+                      flexDirection: "column",
+                      gap: 4,
+                    }}
+                  >
+                    <div style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 11 }}>
+                      <span style={{ color: accent }}>{tr.direction === "out" ? "⬆" : "⬇"}</span>
+                      <span style={{ fontWeight: 600, color: "#fff", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", flex: 1 }}>
+                        {tr.fileName}
+                      </span>
+                      <span style={{ fontSize: 10, opacity: 0.65, flexShrink: 0 }}>
+                        {pct}% · {formatByteCount(tr.transferredBytes)} / {formatByteCount(tr.totalBytes)}
+                      </span>
+                    </div>
+                    <div style={{ height: 4, borderRadius: 99, background: "rgba(255,255,255,0.10)", overflow: "hidden" }}>
+                      <div style={{ width: `${Math.max(2, pct)}%`, height: "100%", background: accent }} />
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
 
           {petSnap.typingPeers && Object.keys(petSnap.typingPeers).length > 0 && (
             <div className="pc-typing-row">

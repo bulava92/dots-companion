@@ -94,6 +94,7 @@ export interface AppSettings {
   petLinkRoomCode: string;
   petLinkE2ee: boolean;
   petLinkDisplayName?: string;
+  petLinkDownloadDir?: string;
   clickToMuteMic?: boolean;
   voiceEnabled: boolean;
   autoSpeakCards: boolean;

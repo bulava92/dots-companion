@@ -39,11 +39,14 @@ import {
 } from "../lib/customPets";
 import {
   getBootstrap,
+  getDefaultDownloadDir,
   isTauriEnv,
   listenSelectTab,
   listenSettingsUpdated,
   openChat,
+  openPathInExplorer,
   openPetChat,
+  pickDownloadFolder,
   setAutostart,
   triggerAction,
   updateSettings,
@@ -1335,12 +1338,15 @@ export const ControlCenter: React.FC = () => {
                   <>
                     <div className="cc-field-group">
                       <span className="cc-field-label">Имя в чате (опционально)</span>
-                      <input
-                        className="cc-input"
-                        value={settings.petLinkDisplayName ?? ""}
-                        placeholder={settings.companionName || "Dots"}
-                        onChange={(e) => void patchSettings({ petLinkDisplayName: e.target.value })}
-                      />
+                      <input className="cc-input" value={settings.petLinkDisplayName ?? ""} placeholder={settings.companionName || "Dots"} onChange={(e) => void patchSettings({ petLinkDisplayName: e.target.value })} />
+                    </div>
+                    <div className="cc-field-group">
+                      <span className="cc-field-label">Папка загрузок</span>
+                      <div className="cc-inline-field">
+                        <input className="cc-input cc-mono" value={settings.petLinkDownloadDir ?? ""} placeholder="Загрузки\\Dots Companion" onChange={(e) => void patchSettings({ petLinkDownloadDir: e.target.value })} />
+                        <button type="button" className="cc-pill-btn" onClick={async () => { const p = await pickDownloadFolder(settings.petLinkDownloadDir || null); if (p) void patchSettings({ petLinkDownloadDir: p }); }}>Выбрать…</button>
+                        <button type="button" className="cc-pill-btn" onClick={async () => { const d = (settings.petLinkDownloadDir || "").trim() || (await getDefaultDownloadDir()); if (d) void openPathInExplorer(d, false); }}>Открыть</button>
+                      </div>
                     </div>
 
                     <div className="cc-field-group">

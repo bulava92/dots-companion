@@ -101,8 +101,7 @@ export function useOverlayPetLinkHost(params: {
           fromPeer: true,
         });
       },
-      onImage: (fromName, b64, caption) => {
-        addShelfImage(b64, `От ${fromName}`);
+      onImage: (fromName, _b64, caption) => {
         const cfg = settingsRef.current!;
         if (isDndActive(cfg)) return;
         if (!cfg.visible) void setMascotVisible(true);
@@ -110,7 +109,7 @@ export function useOverlayPetLinkHost(params: {
         playChime(cfg.chime !== "silent" ? cfg.chime : "glass", 0.4);
         showCard({
           id: crypto.randomUUID(),
-          text: caption ? `Картинка: ${caption}` : "Прислал картинку (в кармашке и чате)",
+          text: caption ? `Картинка: ${caption}` : "Прислал картинку (сохранена в папку загрузок)",
           style: "praise",
           filename: null,
           speakOverride: false,
@@ -118,8 +117,7 @@ export function useOverlayPetLinkHost(params: {
           fromPeer: true,
         });
       },
-      onFile: (fromName, fileName, savedPath, fileSize) => {
-        if (savedPath) addShelfFile(savedPath, false);
+      onFile: (fromName, fileName, _savedPath, fileSize) => {
         const cfg = settingsRef.current!;
         if (isDndActive(cfg)) return;
         if (!cfg.visible) void setMascotVisible(true);
@@ -127,7 +125,7 @@ export function useOverlayPetLinkHost(params: {
         playChime(cfg.chime !== "silent" ? cfg.chime : "glass", 0.4);
         showCard({
           id: crypto.randomUUID(),
-          text: `Прислал файл: ${fileName} (${formatByteCount(fileSize)})`,
+          text: `Прислал файл: ${fileName} (${formatByteCount(fileSize)})\nСохранён в папку загрузок`,
           style: "praise",
           filename: null,
           speakOverride: false,
@@ -158,6 +156,7 @@ export function useOverlayPetLinkHost(params: {
       name: chatName,
       skin: settings.skin,
       eyeColor: settings.eyeColor,
+      downloadDir: settings.petLinkDownloadDir || "",
     });
   }, [
     settings.petLinkEnabled,
@@ -165,6 +164,7 @@ export function useOverlayPetLinkHost(params: {
     settings.petLinkRoomCode,
     settings.petLinkE2ee,
     settings.petLinkDisplayName,
+    settings.petLinkDownloadDir,
     settings.companionName,
     settings.skin,
     settings.eyeColor,

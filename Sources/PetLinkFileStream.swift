@@ -1,0 +1,367 @@
+import AppKit
+import Foundation
+
+struct ActiveFileTransfer: Identifiable, Equatable {
+    let id: String
+    let direction: String // "in" | "out"
+    let fileName: String
+    let totalBytes: Int64
+    var transferredBytes: Int64
+    let peerName: String
+
+    var progress: Double {
+        guard totalBytes > 0 else { return 0 }
+        return min(1.0, max(0.0, Double(transferredBytes) / Double(totalBytes)))
+    }
+}
+
+final class IncomingFileStream {
+    let transferId: String
+    let fileName: String
+    let totalBytes: Int64
+    let partURL: URL
+    let handle: FileHandle
+    let fromName: String
+    let fromPlatform: String
+    let isDirect: Bool
+    let transportTag: String
+    var receivedBytes: Int64 = 0
+    var expectedSeq: Int = 0
+    var pendingChunks: [Int: Data] = [:]
+
+    init(
+        transferId: String,
+        fileName: String,
+        totalBytes: Int64,
+        partURL: URL,
+        handle: FileHandle,
+        fromName: String,
+        fromPlatform: String,
+        isDirect: Bool,
+        transportTag: String
+    ) {
+        self.transferId = transferId
+        self.fileName = fileName
+        self.totalBytes = totalBytes
+        self.partURL = partURL
+        self.handle = handle
+        self.fromName = fromName
+        self.fromPlatform = fromPlatform
+        self.isDirect = isDirect
+        self.transportTag = transportTag
+    }
+
+    func closeAndCleanupOnError() {
+        try? handle.close()
+        try? FileManager.default.removeItem(at: partURL)
+    }
+}
+
+extension PetLinkManager {
+    nonisolated static let streamChunkSize = 512 * 1024 // 512 KB raw per chunk -> ~682 KB base64
+
+    func handleIncomingFileStream(
+        kind: String,
+        body: [String: Any],
+        fromPeerId: String,
+        fromName: String,
+        fromPlatform: String,
+        isDirect: Bool,
+        transportTag: String,
+        at: TimeInterval
+    ) {
+        guard let transferId = body["transferId"] as? String, !transferId.isEmpty else { return }
+        let senderLabel = isDirect ? "\(fromName) · лично" : fromName
+
+        switch kind {
+        case "file_start":
+            let rawName = (body["fileName"] as? String) ?? "file.bin"
+            let safeName = Self.sanitizedFileName(rawName)
+            let totalBytes = (body["fileSize"] as? NSNumber)?.int64Value ?? 0
+            let dir = effectiveDownloadDirectoryURL
+            try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            let partURL = dir.appendingPathComponent(".\(transferId).part")
+            FileManager.default.createFile(atPath: partURL.path, contents: nil)
+            guard let handle = try? FileHandle(forWritingTo: partURL) else { return }
+            incomingStreams[transferId]?.closeAndCleanupOnError()
+            incomingStreams[transferId] = IncomingFileStream(
+                transferId: transferId,
+                fileName: safeName,
+                totalBytes: totalBytes,
+                partURL: partURL,
+                handle: handle,
+                fromName: fromName,
+                fromPlatform: fromPlatform,
+                isDirect: isDirect,
+                transportTag: transportTag
+            )
+            upsertTransfer(ActiveFileTransfer(
+                id: transferId,
+                direction: "in",
+                fileName: safeName,
+                totalBytes: totalBytes,
+                transferredBytes: 0,
+                peerName: fromName
+            ))
+
+        case "file_chunk":
+            guard let stream = incomingStreams[transferId],
+                  let b64 = body["data"] as? String,
+                  let chunk = Data(base64Encoded: b64) else { return }
+            let seq = (body["seq"] as? Int) ?? stream.expectedSeq
+            do {
+                if seq == stream.expectedSeq {
+                    try stream.handle.write(contentsOf: chunk)
+                    stream.receivedBytes += Int64(chunk.count)
+                    stream.expectedSeq += 1
+                    while let next = stream.pendingChunks.removeValue(forKey: stream.expectedSeq) {
+                        try stream.handle.write(contentsOf: next)
+                        stream.receivedBytes += Int64(next.count)
+                        stream.expectedSeq += 1
+                    }
+                } else if seq > stream.expectedSeq {
+                    stream.pendingChunks[seq] = chunk
+                }
+                updateTransferProgress(id: transferId, bytes: stream.receivedBytes)
+            } catch {
+                stream.closeAndCleanupOnError()
+                incomingStreams.removeValue(forKey: transferId)
+                removeTransfer(id: transferId)
+            }
+
+        case "file_end":
+            guard let stream = incomingStreams.removeValue(forKey: transferId) else { return }
+            for key in stream.pendingChunks.keys.sorted() {
+                if let leftover = stream.pendingChunks[key] {
+                    try? stream.handle.write(contentsOf: leftover)
+                    stream.receivedBytes += Int64(leftover.count)
+                }
+            }
+            stream.pendingChunks.removeAll()
+            try? stream.handle.close()
+            removeTransfer(id: transferId)
+            let dir = effectiveDownloadDirectoryURL
+            var finalURL = dir.appendingPathComponent(stream.fileName)
+            if FileManager.default.fileExists(atPath: finalURL.path) {
+                let ext = finalURL.pathExtension
+                let stem = finalURL.deletingPathExtension().lastPathComponent
+                let suffix = String(Int(Date().timeIntervalSince1970) % 100000)
+                let alt = ext.isEmpty ? "\(stem)-\(suffix)" : "\(stem)-\(suffix).\(ext)"
+                finalURL = dir.appendingPathComponent(alt)
+            }
+            do {
+                try FileManager.default.moveItem(at: stream.partURL, to: finalURL)
+            } catch {
+                try? FileManager.default.removeItem(at: stream.partURL)
+                return
+            }
+            if !isChatWindowVisible { unreadCount += 1 }
+            if !fromPeerId.isEmpty { typingPeers.removeValue(forKey: fromPeerId) }
+            let finalSize = Int(min(Int64(Int.max), stream.receivedBytes > 0 ? stream.receivedBytes : stream.totalBytes))
+            recordMessage(PetLinkMessage(
+                id: transferId,
+                direction: "in",
+                kind: "file",
+                senderName: stream.fromName,
+                senderPlatform: stream.fromPlatform,
+                text: finalURL.lastPathComponent,
+                title: nil,
+                effect: nil,
+                style: nil,
+                at: at,
+                toPeerId: stream.isDirect ? peerId : nil,
+                toName: stream.isDirect ? effectiveDisplayName : nil,
+                imageBase64: nil,
+                transport: stream.transportTag,
+                fileName: finalURL.lastPathComponent,
+                fileSize: finalSize,
+                savedFilePath: finalURL.path
+            ))
+            onIncomingFile?(senderLabel, finalURL.lastPathComponent, finalURL, finalSize, stream.isDirect)
+
+        default:
+            break
+        }
+    }
+
+    func streamFile(url: URL, toPeerId: String? = nil, completion: @escaping @MainActor (Result<String, Error>) -> Void) {
+        guard canSendNow else {
+            completion(.failure(NSError(domain: "PetLink", code: 1, userInfo: [NSLocalizedDescriptionKey: "Нет подключения к Pet Link"])))
+            return
+        }
+        let target = resolvedTarget(overridePeerId: toPeerId)
+        let myName = effectiveDisplayName
+        let transferId = UUID().uuidString.lowercased()
+        let sourceURL = url
+
+        Task.detached(priority: .userInitiated) { [weak self] in
+            var isDir: ObjCBool = false
+            guard FileManager.default.fileExists(atPath: sourceURL.path, isDirectory: &isDir) else {
+                await MainActor.run {
+                    completion(.failure(NSError(domain: "PetLink", code: 2, userInfo: [NSLocalizedDescriptionKey: "Файл не найден"])))
+                }
+                return
+            }
+
+            var sendURL = sourceURL
+            var tempZipURL: URL? = nil
+            var finalName = sourceURL.lastPathComponent
+
+            if isDir.boolValue {
+                let zipName = "\(sourceURL.lastPathComponent).zip"
+                let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("dots-\(UUID().uuidString)-\(zipName)")
+                let proc = Process()
+                proc.executableURL = URL(fileURLWithPath: "/usr/bin/ditto")
+                proc.arguments = ["-c", "-k", "--sequesterRsrc", "--keepParent", sourceURL.path, tmp.path]
+                do {
+                    try proc.run()
+                    proc.waitUntilExit()
+                    guard proc.terminationStatus == 0 else {
+                        try? FileManager.default.removeItem(at: tmp)
+                        await MainActor.run {
+                            completion(.failure(NSError(domain: "PetLink", code: 3, userInfo: [NSLocalizedDescriptionKey: "Не удалось сжать папку в ZIP"])))
+                        }
+                        return
+                    }
+                    sendURL = tmp
+                    tempZipURL = tmp
+                    finalName = zipName
+                } catch {
+                    try? FileManager.default.removeItem(at: tmp)
+                    await MainActor.run { completion(.failure(error)) }
+                    return
+                }
+            }
+
+            defer {
+                if let tempZipURL { try? FileManager.default.removeItem(at: tempZipURL) }
+            }
+
+            let attrs = try? FileManager.default.attributesOfItem(atPath: sendURL.path)
+            let totalBytes = (attrs?[.size] as? NSNumber)?.int64Value ?? 0
+            guard let handle = try? FileHandle(forReadingFrom: sendURL) else {
+                await MainActor.run {
+                    completion(.failure(NSError(domain: "PetLink", code: 4, userInfo: [NSLocalizedDescriptionKey: "Не удалось открыть файл"])))
+                }
+                return
+            }
+            defer { try? handle.close() }
+
+            let cleanName = Self.sanitizedFileName(finalName)
+            let totalChunks = max(1, Int((totalBytes + Int64(Self.streamChunkSize) - 1) / Int64(Self.streamChunkSize)))
+
+            await MainActor.run { [weak self] in
+                self?.upsertTransfer(ActiveFileTransfer(
+                    id: transferId,
+                    direction: "out",
+                    fileName: cleanName,
+                    totalBytes: totalBytes,
+                    transferredBytes: 0,
+                    peerName: target.name ?? "Все"
+                ))
+            }
+
+            let startBody: [String: Any] = [
+                "kind": "file_start",
+                "transferId": transferId,
+                "fileName": cleanName,
+                "fileSize": totalBytes,
+                "totalChunks": totalChunks
+            ]
+            guard let self else { return }
+            let startOk = await self.sendStreamPacket(body: startBody, toPeerId: target.peerId)
+            guard startOk else {
+                await MainActor.run {
+                    self.removeTransfer(id: transferId)
+                    completion(.failure(NSError(domain: "PetLink", code: 5, userInfo: [NSLocalizedDescriptionKey: "Обрыв связи при старте передачи"])))
+                }
+                return
+            }
+
+            var seq = 0
+            var sentBytes: Int64 = 0
+            while true {
+                let chunkData: Data
+                do {
+                    guard let d = try handle.read(upToCount: Self.streamChunkSize), !d.isEmpty else { break }
+                    chunkData = d
+                } catch {
+                    break
+                }
+                let chunkBody: [String: Any] = [
+                    "kind": "file_chunk",
+                    "transferId": transferId,
+                    "seq": seq,
+                    "data": chunkData.base64EncodedString()
+                ]
+                let ok = await self.sendStreamPacket(body: chunkBody, toPeerId: target.peerId)
+                if !ok {
+                    let failedSeq = seq
+                    await MainActor.run {
+                        self.removeTransfer(id: transferId)
+                        completion(.failure(NSError(domain: "PetLink", code: 6, userInfo: [NSLocalizedDescriptionKey: "Обрыв связи на чанке \(failedSeq)"])))
+                    }
+                    return
+                }
+                sentBytes += Int64(chunkData.count)
+                seq += 1
+                let currentSent = sentBytes
+                await MainActor.run {
+                    self.updateTransferProgress(id: transferId, bytes: currentSent)
+                }
+            }
+
+            let endBody: [String: Any] = [
+                "kind": "file_end",
+                "transferId": transferId,
+                "fileName": cleanName,
+                "fileSize": sentBytes
+            ]
+            _ = await self.sendStreamPacket(body: endBody, toPeerId: target.peerId)
+
+            let finalSize = Int(min(Int64(Int.max), sentBytes))
+            let origPath = sourceURL.path
+            await MainActor.run {
+                self.removeTransfer(id: transferId)
+                self.recordMessage(PetLinkMessage(
+                    id: transferId,
+                    direction: "out",
+                    kind: "file",
+                    senderName: myName,
+                    senderPlatform: "macos",
+                    text: cleanName,
+                    title: nil,
+                    effect: nil,
+                    style: nil,
+                    at: Date().timeIntervalSince1970,
+                    toPeerId: target.peerId,
+                    toName: target.name,
+                    imageBase64: nil,
+                    transport: self.isPureLanTarget(target.peerId) ? "lan" : "relay",
+                    fileName: cleanName,
+                    fileSize: finalSize,
+                    savedFilePath: origPath
+                ))
+                completion(.success(cleanName))
+            }
+        }
+    }
+
+    private func upsertTransfer(_ item: ActiveFileTransfer) {
+        if let idx = activeTransfers.firstIndex(where: { $0.id == item.id }) {
+            activeTransfers[idx] = item
+        } else {
+            activeTransfers.append(item)
+        }
+    }
+
+    private func updateTransferProgress(id: String, bytes: Int64) {
+        if let idx = activeTransfers.firstIndex(where: { $0.id == id }) {
+            activeTransfers[idx].transferredBytes = bytes
+        }
+    }
+
+    private func removeTransfer(id: String) {
+        activeTransfers.removeAll { $0.id == id }
+    }
+}

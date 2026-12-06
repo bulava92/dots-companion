@@ -6,14 +6,29 @@ import {
   LanPeerInfo,
   listenLanIncoming,
   listenLanPeers,
-  prepareFileForTransfer,
   saveReceivedFile,
+  streamCloseRead,
+  streamFinishWrite,
+  streamOpenRead,
+  streamOpenWrite,
+  streamReadChunk,
+  streamWriteChunk,
 } from "./tauri";
+
+export interface ActiveFileTransfer {
+  id: string;
+  direction: "in" | "out";
+  fileName: string;
+  totalBytes: number;
+  transferredBytes: number;
+  peerName: string;
+}
 
 export function formatByteCount(bytes: number): string {
   if (bytes < 1024) return `${bytes} Б`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} КБ`;
-  return `${(bytes / (1024 * 1024)).toFixed(1)} МБ`;
+  if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} МБ`;
+  return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} ГБ`;
 }
 
 const PEER_ID_KEY = "dots-pet-link-peer-id";
@@ -129,6 +144,7 @@ export interface PetLinkSnapshot {
   lanPeerIds?: string[];
   selectedTargetPeerId?: string | null;
   messages: PetLinkMessage[];
+  activeTransfers?: ActiveFileTransfer[];
   peerId: string;
   myStatus?: PetLinkPresenceStatus;
   peerStatuses?: Record<string, PetLinkPresenceStatus>;
@@ -144,6 +160,7 @@ export interface PetLinkConfig {
   name: string;
   skin: string;
   eyeColor: string;
+  downloadDir?: string;
 }
 
 export interface PetLinkHandlers {
@@ -205,6 +222,12 @@ export class PetLinkHost {
   private unlistenLanPeers: (() => void) | null = null;
   private unlistenLanIncoming: (() => void) | null = null;
   private messages: PetLinkMessage[] = loadHistory();
+  private activeTransfers: ActiveFileTransfer[] = [];
+  private streamRxQueue: Promise<void> = Promise.resolve();
+  private incomingStreamMeta: Record<
+    string,
+    { fileName: string; totalBytes: number; receivedBytes: number; fromName: string; fromPlatform: string; isDirect: boolean; transport: "lan" | "relay" }
+  > = {};
   private myStatus: PetLinkPresenceStatus = (() => {
     try {
       const s = localStorage.getItem(STATUS_KEY);
@@ -356,6 +379,7 @@ export class PetLinkHost {
       lanPeerIds: this.lanPeers.map((p) => p.peerId),
       selectedTargetPeerId: this.selectedTargetPeerId,
       messages: this.messages,
+      activeTransfers: [...this.activeTransfers],
       peerId: this.peerId,
       myStatus: this.myStatus,
       peerStatuses: { ...this.peerStatuses },
@@ -734,6 +758,8 @@ export class PetLinkHost {
       const b64 = typeof body.imageBase64 === "string" ? body.imageBase64 : "";
       if (!b64) return;
       const caption = typeof body.caption === "string" && body.caption.trim() ? body.caption.trim() : null;
+      const imgFileName = `image-${Math.floor(at)}.jpg`;
+      const savedPath = await saveReceivedFile(imgFileName, b64, cfg.downloadDir || null);
       if (!this.chatWindowActive) {
         this.unreadCount += 1;
         this.handlers.onUnreadChange?.(this.unreadCount);
@@ -747,6 +773,8 @@ export class PetLinkHost {
         senderPlatform: fromPlatform,
         text: caption ?? "Картинка",
         imageBase64: b64,
+        fileName: imgFileName,
+        savedFilePath: savedPath,
         at,
         toPeerId: isDirect ? this.peerId : null,
         toName: isDirect ? cfg.name || "Dots" : null,
@@ -758,7 +786,7 @@ export class PetLinkHost {
       const fileName = typeof body.fileName === "string" && body.fileName.trim() ? body.fileName.trim() : "file.bin";
       const fileSize = typeof body.fileSize === "number" ? body.fileSize : Math.floor((b64.length * 3) / 4);
       if (!b64) return;
-      const savedPath = await saveReceivedFile(fileName, b64);
+      const savedPath = await saveReceivedFile(fileName, b64, cfg.downloadDir || null);
       if (!this.chatWindowActive) {
         this.unreadCount += 1;
         this.handlers.onUnreadChange?.(this.unreadCount);
@@ -780,6 +808,14 @@ export class PetLinkHost {
         transport,
       });
       this.handlers.onFile?.(senderLabel, fileName, savedPath, fileSize, isDirect);
+    } else if (body.kind === "file_start" || body.kind === "file_chunk" || body.kind === "file_end") {
+      const kind = body.kind;
+      const bodyCopy = { ...body };
+      this.streamRxQueue = this.streamRxQueue
+        .then(() =>
+          this.handleStreamBody(kind, bodyCopy, fromPeerId, fromName, fromPlatform, senderLabel, isDirect, transport, at)
+        )
+        .catch(() => {});
     } else if (body.kind === "typing") {
       const active = Boolean(body.active);
       const key = fromPeerId || fromName;
@@ -1009,43 +1045,224 @@ export class PetLinkHost {
     return true;
   }
 
+  private async handleStreamBody(
+    kind: string,
+    body: Record<string, unknown>,
+    fromPeerId: string,
+    fromName: string,
+    fromPlatform: string,
+    senderLabel: string,
+    isDirect: boolean,
+    transport: "lan" | "relay",
+    at: number
+  ) {
+    const cfg = this.config;
+    if (!cfg) return;
+    const transferId = typeof body.transferId === "string" ? body.transferId : "";
+    if (!transferId) return;
+
+    if (kind === "file_start") {
+      const fileName = typeof body.fileName === "string" && body.fileName.trim() ? body.fileName.trim() : "file.bin";
+      const totalBytes = typeof body.fileSize === "number" ? body.fileSize : 0;
+      try {
+        await streamOpenWrite(transferId, fileName, cfg.downloadDir || null);
+        this.incomingStreamMeta[transferId] = {
+          fileName,
+          totalBytes,
+          receivedBytes: 0,
+          fromName,
+          fromPlatform,
+          isDirect,
+          transport,
+        };
+        this.upsertTransfer({
+          id: transferId,
+          direction: "in",
+          fileName,
+          totalBytes,
+          transferredBytes: 0,
+          peerName: fromName,
+        });
+      } catch {
+        // ignore
+      }
+    } else if (kind === "file_chunk") {
+      const b64 = typeof body.data === "string" ? body.data : "";
+      const meta = this.incomingStreamMeta[transferId];
+      if (!meta || !b64) return;
+      try {
+        const written = await streamWriteChunk(transferId, b64);
+        meta.receivedBytes += written;
+        this.updateTransferProgress(transferId, meta.receivedBytes);
+      } catch {
+        delete this.incomingStreamMeta[transferId];
+        this.removeTransfer(transferId);
+      }
+    } else if (kind === "file_end") {
+      const meta = this.incomingStreamMeta[transferId];
+      if (!meta) return;
+      delete this.incomingStreamMeta[transferId];
+      this.removeTransfer(transferId);
+      try {
+        const savedPath = await streamFinishWrite(transferId);
+        const finalSize = meta.receivedBytes || meta.totalBytes;
+        if (!this.chatWindowActive) {
+          this.unreadCount += 1;
+          this.handlers.onUnreadChange?.(this.unreadCount);
+        }
+        if (fromPeerId) delete this.typingPeers[fromPeerId];
+        this.record({
+          id: transferId,
+          direction: "in",
+          kind: "file",
+          senderName: meta.fromName,
+          senderPlatform: meta.fromPlatform,
+          text: meta.fileName,
+          fileName: meta.fileName,
+          fileSize: finalSize,
+          savedFilePath: savedPath,
+          at,
+          toPeerId: meta.isDirect ? this.peerId : null,
+          toName: meta.isDirect ? cfg.name || "Dots" : null,
+          transport: meta.transport,
+        });
+        this.handlers.onFile?.(senderLabel, meta.fileName, savedPath, finalSize, meta.isDirect);
+      } catch {
+        // ignore
+      }
+    }
+  }
+
+  private upsertTransfer(item: ActiveFileTransfer) {
+    const idx = this.activeTransfers.findIndex((t) => t.id === item.id);
+    if (idx >= 0) this.activeTransfers[idx] = item;
+    else this.activeTransfers.push(item);
+    this.broadcastState();
+  }
+
+  private updateTransferProgress(id: string, bytes: number) {
+    const idx = this.activeTransfers.findIndex((t) => t.id === id);
+    if (idx >= 0) {
+      this.activeTransfers[idx] = { ...this.activeTransfers[idx], transferredBytes: bytes };
+      this.broadcastState();
+    }
+  }
+
+  private removeTransfer(id: string) {
+    this.activeTransfers = this.activeTransfers.filter((t) => t.id !== id);
+    this.broadcastState();
+  }
+
+  private async sendStreamPacket(body: Record<string, unknown>, toPeerId: string | null): Promise<boolean> {
+    if (!this.canSendNow()) return false;
+    const env = await this.makeEnvelope(crypto.randomUUID().toLowerCase(), Date.now() / 1000, body, toPeerId);
+    if (!env) return false;
+    env.stream = true;
+    const envJson = JSON.stringify(env);
+
+    if (toPeerId) {
+      if (this.hasLanPeer(toPeerId)) {
+        if (await lanSend(toPeerId, envJson)) return true;
+      }
+      if (this.ws && this.ws.readyState === WebSocket.OPEN) {
+        this.ws.send(envJson);
+        return true;
+      }
+      return false;
+    }
+
+    let usedLan = false;
+    const lanIds = new Set(this.lanPeers.map((p) => p.peerId));
+    for (const lp of this.lanPeers) {
+      if (await lanSend(lp.peerId, envJson)) usedLan = true;
+    }
+    const nonLanPeers = this.peers.filter((p) => p.peerId !== this.peerId && !lanIds.has(p.peerId));
+    if (this.ws && this.ws.readyState === WebSocket.OPEN && (!usedLan || nonLanPeers.length > 0)) {
+      this.ws.send(envJson);
+      return true;
+    }
+    return usedLan;
+  }
+
   async sendFilePath(path: string, toPeerId?: string | null): Promise<{ ok: boolean; fileName?: string; error?: string }> {
     if (!path || !this.canSendNow()) {
       return { ok: false, error: "Нет подключения к Pet Link" };
     }
     const target = this.resolveTarget(toPeerId);
-    const lanIds = new Set(this.lanPeers.map((p) => p.peerId));
-    const isPureLan = target.peerId
-      ? lanIds.has(target.peerId)
-      : this.lanPeers.length > 0 && this.peers.filter((p) => p.peerId !== this.peerId && !lanIds.has(p.peerId)).length === 0;
-    const maxBytes = isPureLan ? 15 * 1024 * 1024 : 350 * 1024;
+    const transferId = crypto.randomUUID().toLowerCase();
+    const chunkSize = 512 * 1024;
+    let streamId: string | null = null;
+
     try {
-      const prepared = await prepareFileForTransfer(path, maxBytes);
-      await this.sendRelay(
+      const info = await streamOpenRead(path);
+      streamId = info.streamId;
+      const totalChunks = Math.max(1, Math.ceil(info.fileSize / chunkSize));
+      this.upsertTransfer({
+        id: transferId,
+        direction: "out",
+        fileName: info.fileName,
+        totalBytes: info.fileSize,
+        transferredBytes: 0,
+        peerName: target.name ?? "Все",
+      });
+
+      const startOk = await this.sendStreamPacket(
         {
-          kind: "file",
-          fileName: prepared.fileName,
-          fileSize: prepared.fileSize,
-          fileBase64: prepared.base64,
-        },
-        {
-          id: crypto.randomUUID().toLowerCase(),
-          direction: "out",
-          kind: "file",
-          senderName: this.config?.name || "Dots",
-          senderPlatform: "windows",
-          text: prepared.fileName,
-          fileName: prepared.fileName,
-          fileSize: prepared.fileSize,
-          savedFilePath: path,
-          at: Date.now() / 1000,
-          toPeerId: target.peerId,
-          toName: target.name,
+          kind: "file_start",
+          transferId,
+          fileName: info.fileName,
+          fileSize: info.fileSize,
+          totalChunks,
         },
         target.peerId
       );
-      return { ok: true, fileName: prepared.fileName };
+      if (!startOk) throw new Error("Обрыв связи при старте передачи");
+
+      let seq = 0;
+      let sentBytes = 0;
+      while (true) {
+        const b64 = await streamReadChunk(streamId, chunkSize);
+        if (!b64) break;
+        const ok = await this.sendStreamPacket(
+          { kind: "file_chunk", transferId, seq, data: b64 },
+          target.peerId
+        );
+        if (!ok) throw new Error(`Обрыв связи на чанке ${seq}`);
+        sentBytes += Math.floor((b64.length * 3) / 4);
+        seq += 1;
+        this.updateTransferProgress(transferId, Math.min(info.fileSize, sentBytes));
+      }
+      streamId = null;
+
+      await this.sendStreamPacket(
+        { kind: "file_end", transferId, fileName: info.fileName, fileSize: info.fileSize },
+        target.peerId
+      );
+
+      this.removeTransfer(transferId);
+      const lanIds = new Set(this.lanPeers.map((p) => p.peerId));
+      const isPureLan = target.peerId
+        ? lanIds.has(target.peerId)
+        : this.lanPeers.length > 0 && this.peers.filter((p) => p.peerId !== this.peerId && !lanIds.has(p.peerId)).length === 0;
+      this.record({
+        id: transferId,
+        direction: "out",
+        kind: "file",
+        senderName: this.config?.name || "Dots",
+        senderPlatform: "windows",
+        text: info.fileName,
+        fileName: info.fileName,
+        fileSize: info.fileSize,
+        savedFilePath: path,
+        at: Date.now() / 1000,
+        toPeerId: target.peerId,
+        toName: target.name,
+        transport: isPureLan ? "lan" : "relay",
+      });
+      return { ok: true, fileName: info.fileName };
     } catch (e) {
+      if (streamId) await streamCloseRead(streamId);
+      this.removeTransfer(transferId);
       return { ok: false, error: e instanceof Error ? e.message : String(e) };
     }
   }

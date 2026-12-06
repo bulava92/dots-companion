@@ -20,7 +20,7 @@ struct PetLinkLANPeer: Equatable {
 final class PetLinkLANTransport {
     nonisolated static let serviceType = "_dots-petlink._tcp"
     nonisolated static let udpDiscoveryPort: UInt16 = 41877
-    nonisolated static let maxPayloadBytes = 22 * 1024 * 1024 // 22 MB direct LAN limit (~15 MB file after base64)
+    nonisolated static let maxPayloadBytes = 36 * 1024 * 1024 // 36 MB direct LAN limit (~25 MB file after base64)
 
     private let queue = DispatchQueue(label: "guru.shd.alya.petlink.lan", qos: .utility)
     private var listener: NWListener?
@@ -269,6 +269,14 @@ final class PetLinkLANTransport {
 
     func hasPeer(_ peerId: String) -> Bool {
         discoveredPeers[peerId] != nil
+    }
+
+    func sendAsync(envelope: [String: Any], toPeerId: String) async -> Bool {
+        await withCheckedContinuation { cont in
+            self.send(envelope: envelope, toPeerId: toPeerId) { ok in
+                cont.resume(returning: ok)
+            }
+        }
     }
 
     func send(envelope: [String: Any], toPeerId: String, completion: @escaping @MainActor (Bool) -> Void) {

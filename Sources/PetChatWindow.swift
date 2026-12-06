@@ -118,8 +118,8 @@ struct PetChatWindowView: View {
                 ZStack {
                     LinearGradient(
                         colors: [
-                            Color(red: 0.075, green: 0.082, blue: 0.115),
-                            Color(red: 0.060, green: 0.065, blue: 0.095),
+                            Color(red: 0.085, green: 0.082, blue: 0.092),
+                            Color(red: 0.068, green: 0.066, blue: 0.075),
                         ],
                         startPoint: .top,
                         endPoint: .bottom
@@ -575,15 +575,33 @@ struct PetChatWindowView: View {
                                         if let b64 = msg.imageBase64,
                                            let data = Data(base64Encoded: b64),
                                            let nsImg = NSImage(data: data) {
-                                            Image(nsImage: nsImg)
-                                                .resizable()
-                                                .aspectRatio(contentMode: .fit)
-                                                .frame(maxWidth: 220, maxHeight: 170)
-                                                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                                                .overlay(
-                                                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                                        .strokeBorder(Color.white.opacity(0.14), lineWidth: 1)
-                                                )
+                                            ZStack(alignment: .bottomTrailing) {
+                                                Image(nsImage: nsImg)
+                                                    .resizable()
+                                                    .aspectRatio(contentMode: .fit)
+                                                    .frame(maxWidth: 220, maxHeight: 170)
+                                                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                                                    .overlay(
+                                                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                                            .strokeBorder(Color.white.opacity(0.14), lineWidth: 1)
+                                                    )
+                                                if let path = msg.savedFilePath, FileManager.default.fileExists(atPath: path) {
+                                                    Button {
+                                                        NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)])
+                                                    } label: {
+                                                        Image(systemName: "folder.fill")
+                                                            .font(.system(size: 11, weight: .semibold))
+                                                            .foregroundStyle(.white)
+                                                            .padding(6)
+                                                            .background(Circle().fill(Color.black.opacity(0.68)))
+                                                            .overlay(Circle().strokeBorder(accent.opacity(0.75), lineWidth: 1))
+                                                    }
+                                                    .buttonStyle(.plain)
+                                                    .focusEffectDisabled()
+                                                    .padding(6)
+                                                    .help("Показать в Finder")
+                                                }
+                                            }
                                         }
                                         if msg.kind == "file" {
                                             HStack(spacing: 8) {
@@ -709,6 +727,40 @@ struct PetChatWindowView: View {
                 .onChange(of: link.messages.last?.id) { _, _ in
                     scrollToBottom(proxy, animated: true)
                 }
+            }
+
+            if !link.activeTransfers.isEmpty {
+                VStack(spacing: 5) {
+                    ForEach(link.activeTransfers) { tr in
+                        VStack(alignment: .leading, spacing: 3) {
+                            HStack(spacing: 6) {
+                                Image(systemName: tr.direction == "out" ? "arrow.up.circle.fill" : "arrow.down.circle.fill")
+                                    .font(.system(size: 11, weight: .semibold))
+                                    .foregroundStyle(accent)
+                                Text(tr.fileName)
+                                    .font(.system(size: 11, weight: .semibold))
+                                    .foregroundStyle(.white.opacity(0.92))
+                                    .lineLimit(1)
+                                Spacer()
+                                Text("\(Int(tr.progress * 100))% · \(PetLinkManager.formatByteCount(Int(min(Int64(Int.max), tr.transferredBytes)))) / \(PetLinkManager.formatByteCount(Int(min(Int64(Int.max), tr.totalBytes))))")
+                                    .font(.system(size: 10, design: .monospaced))
+                                    .foregroundStyle(.white.opacity(0.62))
+                            }
+                            GeometryReader { g in
+                                ZStack(alignment: .leading) {
+                                    Capsule().fill(Color.white.opacity(0.10))
+                                    Capsule().fill(accent).frame(width: max(4, g.size.width * tr.progress))
+                                }
+                            }
+                            .frame(height: 4)
+                        }
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 6)
+                        .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Color.white.opacity(0.06)))
+                    }
+                }
+                .padding(.horizontal, 14)
+                .padding(.top, 4)
             }
 
             if !link.typingPeers.isEmpty {

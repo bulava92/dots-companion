@@ -1034,31 +1034,25 @@ import IOKit.ps
             self.playCardChime(sound, volume: 0.40)
             self.figure.presentPeerCard(sender: fromName, text: text, style: .praise, speak: false)
         }
-        link.onIncomingImage = { [weak self] fromName, imgData, caption, _ in
-            guard let self else { return }
-            if let img = NSImage(data: imgData) {
-                PetShelfStore.shared.addImage(img, title: "От \(fromName)", runOCR: false)
-            }
-            guard !self.shouldSuppressIncomingCards() else { return }
+        link.onIncomingImage = { [weak self] fromName, _, caption, _ in
+            guard let self, !self.shouldSuppressIncomingCards() else { return }
             if !self.figure.active { self.revealPet() }
             if self.isTucked { self.moveDock(tucked: false, animated: true) }
             self.figure.act(Command(id: UUID(), kind: .hop, text: nil, expiresAt: Date().timeIntervalSince1970 + 15))
             let sound = CardChime.selected() == .silent ? .glass : CardChime.selected()
             self.playCardChime(sound, volume: 0.40)
-            let body = (caption?.isEmpty == false) ? "Прислал картинку: \(caption!)" : "Прислал картинку (сохранена в кармашек и мини-чат)"
+            let body = (caption?.isEmpty == false) ? "Прислал картинку: \(caption!)" : "Прислал картинку (сохранена в папку загрузок)"
             self.figure.presentPeerCard(sender: fromName, text: body, style: .praise, speak: false)
         }
-        link.onIncomingFile = { [weak self] fromName, fileName, savedURL, fileSize, _ in
-            guard let self else { return }
-            PetShelfStore.shared.addFile(savedURL)
-            guard !self.shouldSuppressIncomingCards() else { return }
+        link.onIncomingFile = { [weak self] fromName, fileName, _, fileSize, _ in
+            guard let self, !self.shouldSuppressIncomingCards() else { return }
             if !self.figure.active { self.revealPet() }
             if self.isTucked { self.moveDock(tucked: false, animated: true) }
             self.figure.act(Command(id: UUID(), kind: .hop, text: nil, expiresAt: Date().timeIntervalSince1970 + 15))
             let sound = CardChime.selected() == .silent ? .glass : CardChime.selected()
             self.playCardChime(sound, volume: 0.40)
             let sz = PetLinkManager.formatByteCount(fileSize)
-            self.figure.presentPeerCard(sender: fromName, text: "Прислал файл: \(fileName) (\(sz))\nСохранён в кармашек и мини-чат", style: .praise, speak: false)
+            self.figure.presentPeerCard(sender: fromName, text: "Прислал файл: \(fileName) (\(sz))\nСохранён в папку загрузок", style: .praise, speak: false)
         }
         link.onPeerTyping = { [weak self] _, active in
             guard let self, active, self.figure.active, !self.figure.isWorking else { return }

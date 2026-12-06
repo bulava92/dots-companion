@@ -125,6 +125,59 @@ try {
   assert.equal(cReceivedDirect, false);
   assert.deepEqual(decryptPayload(code, dmRelayed.payload), { kind: "chat", text: "Только тебе" });
 
+  // Streamed multi-chunk file transfer (> 25 packets in < 1s) must not hit rate_limited
+  const totalChunks = 32;
+  const receivedChunks = new Map();
+  let streamError = null;
+  const onAError = (ev) => {
+    const m = JSON.parse(String(ev.data));
+    if (m.type === "error") streamError = m.code;
+  };
+  a.addEventListener("error", onAError);
+  a.addEventListener("message", onAError);
+  const allChunksDone = new Promise((resolve, reject) => {
+    const t = setTimeout(() => reject(new Error("timeout waiting for stream chunks")), 4000);
+    const onBMsg = (ev) => {
+      const m = JSON.parse(String(ev.data));
+      if (m.type === "relay") {
+        const dec = decryptPayload(code, m.payload);
+        if (dec.kind === "file_chunk") {
+          receivedChunks.set(dec.seq, Buffer.from(dec.data, "base64"));
+        } else if (dec.kind === "file_end" && dec.transferId === "tr-big-1") {
+          clearTimeout(t);
+          b.removeEventListener("message", onBMsg);
+          resolve();
+        }
+      }
+    };
+    b.addEventListener("message", onBMsg);
+  });
+
+  const expectedParts = [];
+  a.send(JSON.stringify({
+    type: "relay", id: "tr-start", toPeerId: "win-1", stream: true, encrypted: true,
+    payload: encryptPayload(code, { kind: "file_start", transferId: "tr-big-1", fileName: "big.bin", fileSize: totalChunks * 8192, totalChunks }),
+  }));
+  for (let i = 0; i < totalChunks; i++) {
+    const chunk = randomBytes(8192);
+    expectedParts.push(chunk);
+    a.send(JSON.stringify({
+      type: "relay", id: `tr-ch-${i}`, toPeerId: "win-1", stream: true, encrypted: true,
+      payload: encryptPayload(code, { kind: "file_chunk", transferId: "tr-big-1", seq: i, data: chunk.toString("base64") }),
+    }));
+  }
+  a.send(JSON.stringify({
+    type: "relay", id: "tr-end", toPeerId: "win-1", stream: true, encrypted: true,
+    payload: encryptPayload(code, { kind: "file_end", transferId: "tr-big-1", fileName: "big.bin", fileSize: totalChunks * 8192 }),
+  }));
+  await allChunksDone;
+  a.removeEventListener("message", onAError);
+  assert.equal(streamError, null);
+  assert.equal(receivedChunks.size, totalChunks);
+  for (let i = 0; i < totalChunks; i++) {
+    assert.deepEqual(receivedChunks.get(i), expectedParts[i]);
+  }
+
   // Disconnect C and B -> A sees 1 peer
   c.close();
   const peersAfterLeave = waitMessage(a, (m) => m.type === "peers" && m.peers.length === 1);
@@ -134,7 +187,7 @@ try {
   assert.equal(left.peers[0].peerId, "mac-1");
 
   a.close();
-  console.log("Pet Link WebSocket relay + E2EE + direct toPeerId tests OK");
+  console.log("Pet Link WebSocket relay + E2EE + direct toPeerId + 32-chunk stream tests OK");
 } finally {
   await new Promise((resolve) => server.close(resolve));
 }

@@ -211,13 +211,81 @@ export async function prepareFileForTransfer(
   return invoke<PreparedFilePayload>("prepare_file_for_transfer", { path, maxBytes });
 }
 
-export async function saveReceivedFile(fileName: string, base64: string): Promise<string | null> {
+export async function saveReceivedFile(
+  fileName: string,
+  base64: string,
+  downloadDir?: string | null
+): Promise<string | null> {
   if (!isTauriEnv()) return null;
   try {
-    return await invoke<string>("save_received_file", { fileName, base64 });
+    return await invoke<string>("save_received_file", {
+      fileName,
+      base64,
+      downloadDir: downloadDir || null,
+    });
   } catch {
     return null;
   }
+}
+
+export async function getDefaultDownloadDir(): Promise<string> {
+  if (!isTauriEnv()) return "";
+  try {
+    return await invoke<string>("get_default_download_dir");
+  } catch {
+    return "";
+  }
+}
+
+export async function pickDownloadFolder(initialDir?: string | null): Promise<string | null> {
+  if (!isTauriEnv()) return null;
+  try {
+    return await invoke<string | null>("pick_download_folder", {
+      initialDir: initialDir || null,
+    });
+  } catch {
+    return null;
+  }
+}
+
+export interface StreamOpenInfo {
+  streamId: string;
+  fileName: string;
+  fileSize: number;
+  isDirectory: boolean;
+}
+
+export async function streamOpenRead(path: string): Promise<StreamOpenInfo> {
+  return invoke<StreamOpenInfo>("stream_open_read", { path });
+}
+
+export async function streamReadChunk(streamId: string, chunkSize: number): Promise<string | null> {
+  return invoke<string | null>("stream_read_chunk", { streamId, chunkSize });
+}
+
+export async function streamCloseRead(streamId: string): Promise<void> {
+  if (!isTauriEnv()) return;
+  await invoke("stream_close_read", { streamId }).catch(() => {});
+}
+
+export async function streamOpenWrite(
+  transferId: string,
+  fileName: string,
+  downloadDir?: string | null
+): Promise<void> {
+  await invoke("stream_open_write", {
+    transferId,
+    fileName,
+    downloadDir: downloadDir || null,
+  });
+}
+
+export async function streamWriteChunk(transferId: string, base64: string): Promise<number> {
+  return invoke<number>("stream_write_chunk", { transferId, base64 });
+}
+
+export async function streamFinishWrite(transferId: string): Promise<string> {
+  return invoke<string>("stream_finish_write", { transferId });
 }
 
 export async function openPathInExplorer(path: string, reveal: boolean): Promise<boolean> {

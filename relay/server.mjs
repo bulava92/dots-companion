@@ -14,7 +14,7 @@ import { createServer } from "node:http";
 import { createHash } from "node:crypto";
 
 const WS_MAGIC = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
-const MAX_FRAME_BYTES = 512 * 1024;
+const MAX_FRAME_BYTES = 2 * 1024 * 1024; // 2 MB frame for 512 KB stream chunks + E2EE
 const MAX_ROOM_PEERS = 16;
 const MAX_ROOMS = 2048;
 
@@ -275,12 +275,15 @@ export function createRelayServer() {
         return;
       }
       const now = Date.now();
-      client.msgTimestamps = client.msgTimestamps.filter((t) => now - t < 5000);
-      if (client.msgTimestamps.length >= 25) {
-        client.sendJson({ type: "error", code: "rate_limited" });
-        return;
+      const isStream = Boolean(msg.stream);
+      if (!isStream) {
+        client.msgTimestamps = client.msgTimestamps.filter((t) => now - t < 5000);
+        if (client.msgTimestamps.length >= 25) {
+          client.sendJson({ type: "error", code: "rate_limited" });
+          return;
+        }
+        client.msgTimestamps.push(now);
       }
-      client.msgTimestamps.push(now);
 
       const members = rooms.get(client.room);
       if (!members) return;
