@@ -27,7 +27,7 @@ A lightweight floating 3D desktop companion for **macOS** (`NSPanel`, Apple Sili
 | `Sources/SmartBehaviors.swift` | Control Center **Behavior** tab (`BehaviorTabView`): night visor, auto-dock on calls, battery reactions, gaze toggle, edge docking, hotkeys, and system monitors. |
 | `Sources/VoiceTTS.swift` | Optional Voice TTS engine (`VoiceTTSManager`) supporting OpenAI (`gpt-4o-mini-tts` / `tts-1` / `tts-1-hd`), Google Gemini TTS, and offline macOS `AVSpeechSynthesizer`, 24-entry audio cache, call/DND suppression, and **Voice & Sound** tab (`VoiceAndSoundTabView`). |
 | `Sources/SystemUtilitiesBridge.swift` | Autonomous **Lid Awake** & **MagSafe 3 LED** engines (`IOKit` lid/power/thermal sensors, `CoreGraphics` external display check, native screen lock, weekly schedule engine, Unix socket daemon client, one-click helper/CLI installer). |
-| `Sources/SystemMonitorsAndIntegrations.swift` | Global `CoreAudio` mic mute (`⌃⌥M`), Pomodoro ↔ Auto-DND & MagSafe LED sync, and event-driven system health monitor (`NWPathMonitor` network, VPN tunnel drop, macOS thermal state alerts). |
+| `Sources/SystemMonitorsAndIntegrations.swift` | Global `CoreAudio` mic mute (`⌃⌥M` and optional single-click on pet while mic is active — sets both `Mute = 1` and `VolumeScalar = 0` with saved volume restore), Pomodoro ↔ Auto-DND & MagSafe LED sync, and event-driven system health monitor (`NWPathMonitor` network, VPN tunnel drop, macOS thermal state alerts). |
 | `Sources/ControlCenterWindow.swift`, `Sources/ControlCenterTabs.swift`, `Sources/CompanionMenus.swift` | Native macOS Control Center window (`NSVisualEffectView` sidebar, live 3D mascot preview, Overview, Appearance & Custom Pets, Behavior, Voice & Sound, Pets, Pomodoro, Lid Awake, MagSafe LED tabs) and compact menu bar / context menus. |
 | `Sources/ControlCenterUtilitiesViews.swift` | Control Center tabs for **Lid Awake** and **MagSafe LED** (stylized MagSafe 3 LED preview, timers, Codex CLI profiles, diagnostics sheet). |
 | `Sources/ScheduleEditorSheet.swift` | Built-in SwiftUI weekly schedule editor sheet (day chips, midnight-crossing intervals, fallback actions) shared by Lid Awake and MagSafe LED. |
@@ -61,7 +61,7 @@ All settings live in a native macOS **Control Center** window (`⌘,` from the m
   - **Cursor Gaze**: radius mode (default) + optional **Follow Across Entire Screen** child toggle with smooth nonlinear clamp and CPU-friendly polling.
   - **Optional Dots / MCP**: disable to run as a fully standalone desktop companion (stops `companion-inbox.json` watcher, hides Dots chat & working indicators). Configurable chat launch mode (**App** vs **Website (Browser)**) on both macOS and Windows.
   - **Optional Lid Awake & MagSafe LED** (macOS): disable unused modules to hide their tabs/menus and stop background polling without altering system settings.
-  - **4-Edge Docking**, **Auto-Dock on Calls**, **Battery Reactions**, **Music Reaction** (Apple Music / Spotify), **Global Hotkeys**, **Launch at Login**, **Do Not Disturb**, and **System Health Monitor**.
+  - **4-Edge Docking**, **Auto-Dock on Calls**, **Click-to-Mute Mic on Calls**, **Battery Reactions**, **Music Reaction** (Apple Music / Spotify), **Global Hotkeys**, **Launch at Login**, **Do Not Disturb**, and **System Health Monitor**.
 - **Voice & Sound**: **14 chime presets** (Silent + 13 system/synthesized sounds: Pop, Tink, Glass, Purr, Ping, Hero, Submarine, Bottle, Blow, Morse, Frog, Funk, Basso) + optional **Voice TTS** (`OpenAI`, `Google Gemini`, or offline OS speech).
 
 ### 3. Pet-to-Pet Link & Standalone Mini-Chat (macOS ↔ Windows)
@@ -105,7 +105,7 @@ Direct AppleSMC (`ACLC`) control for Apple Silicon MacBooks with MagSafe 3:
 ## Mouse, Gestures & Performance
 
 - **Cursor Gaze Tracking**: smooth 3D head yaw/pitch and 3D LED eye-plane (`eyeNode`) via `LiveGazeFace` → `CALayer` with automatic `latencyCritical` release after 0.65 s of stillness.
-- **Single Click** — playful reaction; **Double Click** — open chat (`companion-chat-url` in `UserDefaults`, defaults to `https://chatgpt.com/`).
+- **Single Click** — instant system microphone mute/unmute (`MUTE` ↔ `MIC`) when the microphone is active or muted (enabled by default, toggleable in **Voice & Sound**), otherwise a playful reaction; **Double Click** — open chat (`companion-chat-url` in `UserDefaults`, defaults to `https://chatgpt.com/`).
 - **Circular Petting** — trace a smooth circle (~1.15 turns) for hearts, happy eyes, and a soft purr.
 - **4-Edge Docking** — drag to any screen edge to tuck away; single click while docked opens chat immediately.
 - **GPU Ambient Breathing**: ~0.1% idle CPU, ~33–45 MB RAM; 3D render ~0.3–0.5 ms/frame on Apple Silicon (verified by a 300-frame `< 2.0 ms/frame` benchmark in `--self-test`).

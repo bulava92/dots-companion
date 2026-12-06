@@ -9,7 +9,11 @@ import Darwin
 
 @MainActor
 final class SystemMicController {
-    private static var savedVolumeBeforeMute: Float32 = 0.75
+    private static let savedVolumeKey = "mic-saved-input-volume"
+    private static var savedVolumeBeforeMute: Float32 = {
+        let saved = UserDefaults.standard.float(forKey: savedVolumeKey)
+        return saved > 0.01 ? saved : 0.75
+    }()
 
     static func defaultInputDeviceID() -> AudioDeviceID? {
         var devID = AudioDeviceID(0)
@@ -35,12 +39,11 @@ final class SystemMicController {
             if AudioObjectHasProperty(devID, &addr) {
                 var muted: UInt32 = 0
                 var size = UInt32(MemoryLayout<UInt32>.size)
-                if AudioObjectGetPropertyData(devID, &addr, 0, nil, &size, &muted) == noErr {
-                    return muted != 0
+                if AudioObjectGetPropertyData(devID, &addr, 0, nil, &size, &muted) == noErr, muted != 0 {
+                    return true
                 }
             }
         }
-        // Fallback: check scalar volume == 0
         if let vol = readInputVolume(devID: devID) {
             return vol <= 0.001
         }
@@ -50,7 +53,26 @@ final class SystemMicController {
     @discardableResult
     static func setMuted(_ mute: Bool) -> Bool {
         guard let devID = defaultInputDeviceID() else { return false }
-        var appliedMuteProp = false
+        if mute {
+            if let cur = readInputVolume(devID: devID), cur > 0.01 {
+                savedVolumeBeforeMute = cur
+                UserDefaults.standard.set(cur, forKey: savedVolumeKey)
+            }
+            writeMuteProperty(devID: devID, mute: true)
+            writeInputVolume(devID: devID, volume: 0.0)
+        } else {
+            writeMuteProperty(devID: devID, mute: false)
+            let target = max(0.25, savedVolumeBeforeMute)
+            if let cur = readInputVolume(devID: devID), cur <= 0.01 {
+                writeInputVolume(devID: devID, volume: target)
+            } else if readInputVolume(devID: devID) == nil {
+                writeInputVolume(devID: devID, volume: target)
+            }
+        }
+        return isMuted()
+    }
+
+    private static func writeMuteProperty(devID: AudioDeviceID, mute: Bool) {
         for element: UInt32 in [kAudioObjectPropertyElementMain, 1, 2] {
             var addr = AudioObjectPropertyAddress(
                 mSelector: kAudioDevicePropertyMute,
@@ -62,23 +84,9 @@ final class SystemMicController {
                AudioObjectIsPropertySettable(devID, &addr, &settable) == noErr,
                settable.boolValue {
                 var val: UInt32 = mute ? 1 : 0
-                if AudioObjectSetPropertyData(devID, &addr, 0, nil, UInt32(MemoryLayout<UInt32>.size), &val) == noErr {
-                    appliedMuteProp = true
-                }
+                _ = AudioObjectSetPropertyData(devID, &addr, 0, nil, UInt32(MemoryLayout<UInt32>.size), &val)
             }
         }
-        if appliedMuteProp { return isMuted() }
-
-        // Fallback via scalar input volume
-        if mute {
-            if let cur = readInputVolume(devID: devID), cur > 0.01 {
-                savedVolumeBeforeMute = cur
-            }
-            writeInputVolume(devID: devID, volume: 0.0)
-        } else {
-            writeInputVolume(devID: devID, volume: max(0.25, savedVolumeBeforeMute))
-        }
-        return isMuted()
     }
 
     @discardableResult
