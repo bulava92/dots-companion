@@ -17,7 +17,7 @@ struct PetLinkPeer: Codable, Equatable, Identifiable {
 struct PetLinkMessage: Codable, Equatable, Identifiable {
     let id: String
     let direction: String // "in" | "out"
-    let kind: String      // "chat" | "reaction" | "card"
+    let kind: String      // "chat" | "reaction" | "card" | "image"
     let senderName: String
     let senderPlatform: String
     let text: String
@@ -25,6 +25,10 @@ struct PetLinkMessage: Codable, Equatable, Identifiable {
     let effect: String?
     let style: String?
     let at: TimeInterval
+    var toPeerId: String? = nil
+    var toName: String? = nil
+    var imageBase64: String? = nil
+    var transport: String? = nil // "lan" | "relay"
 }
 
 enum PetLinkStatus: Equatable {
@@ -142,6 +146,8 @@ final class PetLinkManager: ObservableObject {
 
     @Published var status: PetLinkStatus = .disabled
     @Published var peers: [PetLinkPeer] = []
+    @Published var lanPeerIds: Set<String> = []
+    @Published var selectedTargetPeerId: String? = nil
     @Published var messages: [PetLinkMessage] = []
     @Published var myStatus: PetLinkPresenceStatus = .free {
         didSet {
@@ -158,6 +164,10 @@ final class PetLinkManager: ObservableObject {
         }
     }
 
+    private let lanTransport = PetLinkLANTransport()
+    private var lanPeersMap: [String: PetLinkLANPeer] = [:]
+    private var seenMessageIds: [String] = []
+
     var effectiveDisplayName: String {
         let clean = displayName.trimmingCharacters(in: .whitespacesAndNewlines)
         if !clean.isEmpty { return String(clean.prefix(32)) }
@@ -169,6 +179,7 @@ final class PetLinkManager: ObservableObject {
     var onIncomingReaction: ((_ fromName: String, _ effect: String, _ caption: String?) -> Void)?
     var onIncomingCard: ((_ fromName: String, _ title: String?, _ text: String, _ style: CardStyle, _ speak: Bool?) -> Void)?
     var onIncomingChat: ((_ fromName: String, _ text: String) -> Void)?
+    var onIncomingImage: ((_ fromName: String, _ imageData: Data, _ caption: String?, _ isDirect: Bool) -> Void)?
     var onPeerTyping: ((_ fromName: String, _ active: Bool) -> Void)?
     var profileProvider: (() -> (name: String, skin: String, eyeColor: String))?
 
@@ -215,6 +226,15 @@ final class PetLinkManager: ObservableObject {
         }
         self.status = enabled ? .disconnected : .disabled
         loadHistory()
+        lanTransport.onPeersChanged = { [weak self] map in
+            guard let self else { return }
+            self.lanPeersMap = map
+            self.lanPeerIds = Set(map.keys)
+            self.pruneSelectedTargetIfOffline()
+        }
+        lanTransport.onIncomingEnvelope = { [weak self] env in
+            self?.handleIncomingRelay(env, viaLAN: true)
+        }
     }
 
     func markAllRead() {
@@ -248,12 +268,41 @@ final class PetLinkManager: ObservableObject {
     }
 
     var otherPeers: [PetLinkPeer] {
-        peers.filter { $0.peerId != peerId }
+        var result: [PetLinkPeer] = []
+        var seen = Set<String>()
+        for p in peers where p.peerId != peerId {
+            result.append(p)
+            seen.insert(p.peerId)
+        }
+        for (_, lp) in lanPeersMap where lp.peerId != peerId && !seen.contains(lp.peerId) {
+            result.append(PetLinkPeer(peerId: lp.peerId, name: lp.name, skin: "obsidian", eyeColor: "ice", platform: lp.platform))
+            seen.insert(lp.peerId)
+        }
+        return result.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+    }
+
+    var selectedTargetPeer: PetLinkPeer? {
+        guard let tid = selectedTargetPeerId else { return nil }
+        return otherPeers.first(where: { $0.peerId == tid })
     }
 
     var isConnected: Bool {
         if case .connected = status { return true }
         return false
+    }
+
+    var canSendNow: Bool {
+        isConnected || !lanPeerIds.isEmpty
+    }
+
+    func hasDuplicateName(_ peer: PetLinkPeer) -> Bool {
+        otherPeers.filter { $0.name.caseInsensitiveCompare(peer.name) == .orderedSame }.count > 1
+    }
+
+    private func pruneSelectedTargetIfOffline() {
+        if let tid = selectedTargetPeerId, !otherPeers.contains(where: { $0.peerId == tid }) {
+            selectedTargetPeerId = nil
+        }
     }
 
     func connectIfConfigured() {
@@ -298,6 +347,9 @@ final class PetLinkManager: ObservableObject {
         sendJoin()
         startReceiveLoop(task: task)
         startPingLoop(task: task)
+
+        let roomTag = e2eeEnabled ? PetLinkCrypto.deriveRoomId(code: cleanRoom) : PetLinkCrypto.normalizedCode(cleanRoom)
+        lanTransport.start(roomTag: roomTag, peerId: peerId, displayName: effectiveDisplayName)
     }
 
     func disconnect(keepEnabled: Bool = false) {
@@ -305,13 +357,16 @@ final class PetLinkManager: ObservableObject {
         reconnectTask = nil
         reconnectAttempt = 0
         teardownSocket()
+        lanTransport.stop()
         peers = []
+        selectedTargetPeerId = nil
         status = (enabled && keepEnabled) ? .disconnected : (enabled ? .disconnected : .disabled)
     }
 
     func refreshProfileOnServer() {
         profileSyncTask?.cancel()
         profileSyncTask = nil
+        lanTransport.updateDisplayName(effectiveDisplayName)
         guard isConnected else { return }
         sendJoin()
     }
@@ -447,24 +502,40 @@ final class PetLinkManager: ObservableObject {
                 if !nextIds.subtracting(prevIds).isEmpty {
                     broadcastMyStatus()
                 }
+                pruneSelectedTargetIfOffline()
             }
         case "error":
             let code = (json["code"] as? String) ?? "unknown"
             status = .error(code)
         case "relay":
-            handleIncomingRelay(json)
+            handleIncomingRelay(json, viaLAN: false)
         default:
             break
         }
     }
 
-    private func handleIncomingRelay(_ envelope: [String: Any]) {
+    private func markSeen(id: String) -> Bool {
+        if seenMessageIds.contains(id) { return false }
+        seenMessageIds.append(id)
+        if seenMessageIds.count > 120 {
+            seenMessageIds.removeFirst(seenMessageIds.count - 120)
+        }
+        return true
+    }
+
+    private func handleIncomingRelay(_ envelope: [String: Any], viaLAN: Bool = false) {
         let msgId = (envelope["id"] as? String) ?? UUID().uuidString
         let fromPeerId = (envelope["fromPeerId"] as? String) ?? ""
+        if fromPeerId == peerId { return }
+        if let targetId = envelope["toPeerId"] as? String, !targetId.isEmpty, targetId != peerId {
+            return
+        }
+        let isDirect = (envelope["toPeerId"] as? String) == peerId
         let fromName = (envelope["fromName"] as? String) ?? "Питомец"
         let fromPlatform = (envelope["fromPlatform"] as? String) ?? "unknown"
         let at = (envelope["at"] as? TimeInterval) ?? Date().timeIntervalSince1970
         let encrypted = (envelope["encrypted"] as? Bool) ?? false
+        let transportTag = viaLAN ? "lan" : "relay"
 
         let body: [String: Any]?
         if encrypted {
@@ -478,6 +549,10 @@ final class PetLinkManager: ObservableObject {
         }
 
         guard let body, let kind = body["kind"] as? String else { return }
+        if kind != "typing" && kind != "status" {
+            guard markSeen(id: msgId) else { return }
+        }
+        let senderLabel = isDirect ? "\(fromName) · лично" : fromName
 
         switch kind {
         case "reaction":
@@ -495,9 +570,13 @@ final class PetLinkManager: ObservableObject {
                 title: nil,
                 effect: effect,
                 style: nil,
-                at: at
+                at: at,
+                toPeerId: isDirect ? peerId : nil,
+                toName: isDirect ? effectiveDisplayName : nil,
+                imageBase64: nil,
+                transport: transportTag
             ))
-            onIncomingReaction?(fromName, effect, caption?.isEmpty == false ? caption : nil)
+            onIncomingReaction?(senderLabel, effect, caption?.isEmpty == false ? caption : nil)
 
         case "card":
             let text = (body["text"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
@@ -518,9 +597,13 @@ final class PetLinkManager: ObservableObject {
                 title: title?.isEmpty == false ? title : nil,
                 effect: nil,
                 style: style.rawValue,
-                at: at
+                at: at,
+                toPeerId: isDirect ? peerId : nil,
+                toName: isDirect ? effectiveDisplayName : nil,
+                imageBase64: nil,
+                transport: transportTag
             ))
-            onIncomingCard?(fromName, title?.isEmpty == false ? title : nil, text, style, speak)
+            onIncomingCard?(senderLabel, title?.isEmpty == false ? title : nil, text, style, speak)
 
         case "chat":
             let text = (body["text"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
@@ -537,9 +620,38 @@ final class PetLinkManager: ObservableObject {
                 title: nil,
                 effect: nil,
                 style: nil,
-                at: at
+                at: at,
+                toPeerId: isDirect ? peerId : nil,
+                toName: isDirect ? effectiveDisplayName : nil,
+                imageBase64: nil,
+                transport: transportTag
             ))
-            onIncomingChat?(fromName, text)
+            onIncomingChat?(senderLabel, text)
+
+        case "image":
+            guard let b64 = body["imageBase64"] as? String,
+                  let imgData = Data(base64Encoded: b64), !imgData.isEmpty else { return }
+            let caption = (body["caption"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let displayText = (caption?.isEmpty == false) ? caption! : "Картинка"
+            if !isChatWindowVisible { unreadCount += 1 }
+            if !fromPeerId.isEmpty { typingPeers.removeValue(forKey: fromPeerId) }
+            recordMessage(PetLinkMessage(
+                id: msgId,
+                direction: "in",
+                kind: "image",
+                senderName: fromName,
+                senderPlatform: fromPlatform,
+                text: displayText,
+                title: nil,
+                effect: nil,
+                style: nil,
+                at: at,
+                toPeerId: isDirect ? peerId : nil,
+                toName: isDirect ? effectiveDisplayName : nil,
+                imageBase64: b64,
+                transport: transportTag
+            ))
+            onIncomingImage?(senderLabel, imgData, caption?.isEmpty == false ? caption : nil, isDirect)
 
         case "typing":
             let active = (body["active"] as? Bool) ?? false
@@ -569,47 +681,123 @@ final class PetLinkManager: ObservableObject {
         }
     }
 
+    private func makeEnvelope(id: String, at: TimeInterval, body: [String: Any], toPeerId: String?) -> [String: Any]? {
+        var envelope: [String: Any] = [
+            "type": "relay",
+            "id": id,
+            "fromPeerId": peerId,
+            "fromName": effectiveDisplayName,
+            "fromPlatform": "macos",
+            "at": at,
+            "encrypted": e2eeEnabled
+        ]
+        if let toPeerId, !toPeerId.isEmpty {
+            envelope["toPeerId"] = toPeerId
+        }
+        if e2eeEnabled {
+            guard let enc = PetLinkCrypto.encrypt(jsonObject: body, code: roomCode) else { return nil }
+            envelope["payload"] = enc
+        } else {
+            envelope["payload"] = body
+        }
+        return envelope
+    }
+
     private func sendEphemeralRelay(_ body: [String: Any]) {
-        guard let task = socketTask, isConnected else { return }
-        var envelope: [String: Any] = [
-            "type": "relay",
-            "id": UUID().uuidString.lowercased(),
-            "at": Date().timeIntervalSince1970,
-            "encrypted": e2eeEnabled
-        ]
-        if e2eeEnabled {
-            guard let enc = PetLinkCrypto.encrypt(jsonObject: body, code: roomCode) else { return }
-            envelope["payload"] = enc
+        guard canSendNow else { return }
+        let targetId = selectedTargetPeerId
+        guard let envelope = makeEnvelope(id: UUID().uuidString.lowercased(), at: Date().timeIntervalSince1970, body: body, toPeerId: targetId) else { return }
+        if let task = socketTask, isConnected {
+            sendRawJSON(envelope, on: task)
         } else {
-            envelope["payload"] = body
+            let lanTargets = targetId.map { [$0] } ?? Array(lanPeerIds)
+            for pid in lanTargets where lanTransport.hasPeer(pid) {
+                lanTransport.send(envelope: envelope, toPeerId: pid) { _ in }
+            }
         }
-        sendRawJSON(envelope, on: task)
     }
 
-    private func sendRelayBody(_ body: [String: Any], message: PetLinkMessage) {
-        guard let task = socketTask, isConnected else { return }
-        var envelope: [String: Any] = [
-            "type": "relay",
-            "id": message.id,
-            "at": message.at,
-            "encrypted": e2eeEnabled
-        ]
-        if e2eeEnabled {
-            guard let enc = PetLinkCrypto.encrypt(jsonObject: body, code: roomCode) else { return }
-            envelope["payload"] = enc
-        } else {
-            envelope["payload"] = body
+    private func sendRelayBody(_ body: [String: Any], message: PetLinkMessage, toPeerId: String?) {
+        guard canSendNow else { return }
+        guard let envelope = makeEnvelope(id: message.id, at: message.at, body: body, toPeerId: toPeerId) else { return }
+
+        var recorded = message
+        if let tid = toPeerId, !tid.isEmpty {
+            if lanTransport.hasPeer(tid) {
+                recorded.transport = "lan"
+                recordMessage(recorded)
+                lanTransport.send(envelope: envelope, toPeerId: tid) { [weak self] ok in
+                    guard !ok, let self, let task = self.socketTask, self.isConnected else { return }
+                    self.sendRawJSON(envelope, on: task)
+                }
+                return
+            }
+            if let task = socketTask, isConnected {
+                recorded.transport = "relay"
+                sendRawJSON(envelope, on: task)
+                recordMessage(recorded)
+            }
+            return
         }
-        sendRawJSON(envelope, on: task)
-        recordMessage(message)
+
+        // Broadcast to all peers: send directly via LAN to peers on the same network,
+        // and via WebSocket relay for everyone else (or as fallback).
+        let lanTargets = Array(lanPeerIds)
+        var usedLAN = false
+        for pid in lanTargets where lanTransport.hasPeer(pid) {
+            usedLAN = true
+            lanTransport.send(envelope: envelope, toPeerId: pid) { [weak self] ok in
+                guard !ok, let self, let task = self.socketTask, self.isConnected else { return }
+                var fallbackEnv = envelope
+                fallbackEnv["toPeerId"] = pid
+                self.sendRawJSON(fallbackEnv, on: task)
+            }
+        }
+        let nonLanRelayPeers = peers.filter { $0.peerId != peerId && !lanPeerIds.contains($0.peerId) }
+        if let task = socketTask, isConnected, (!usedLAN || !nonLanRelayPeers.isEmpty) {
+            sendRawJSON(envelope, on: task)
+        }
+        recorded.transport = (usedLAN && nonLanRelayPeers.isEmpty) ? "lan" : "relay"
+        recordMessage(recorded)
     }
 
-    func sendReaction(effect: String, caption: String?) {
+    private func resolvedTarget(overridePeerId: String? = nil) -> (peerId: String?, name: String?) {
+        let tid = overridePeerId ?? selectedTargetPeerId
+        guard let tid, !tid.isEmpty else { return (nil, nil) }
+        let name = otherPeers.first(where: { $0.peerId == tid })?.name
+        return (tid, name)
+    }
+
+    private func parseMentionTarget(from text: String) -> (peer: PetLinkPeer, cleanedText: String)? {
+        guard text.hasPrefix("@") else { return nil }
+        let rest = String(text.dropFirst())
+        // Match longest peer name first so multi-word names work too
+        let sortedPeers = otherPeers.sorted { $0.name.count > $1.name.count }
+        for peer in sortedPeers {
+            let candidate = peer.name
+            guard !candidate.isEmpty else { continue }
+            if rest.lowercased().hasPrefix(candidate.lowercased()) {
+                let after = rest.dropFirst(candidate.count)
+                if after.isEmpty { continue }
+                if let first = after.first, first == " " || first == "," || first == ":" {
+                    let cleaned = after.drop(while: { $0 == " " || $0 == "," || $0 == ":" })
+                        .trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !cleaned.isEmpty {
+                        return (peer, cleaned)
+                    }
+                }
+            }
+        }
+        return nil
+    }
+
+    func sendReaction(effect: String, caption: String?, toPeerId: String? = nil) {
         let cleanCaption = caption?.trimmingCharacters(in: .whitespacesAndNewlines)
         var body: [String: Any] = ["kind": "reaction", "effect": effect]
         if let cleanCaption, !cleanCaption.isEmpty {
             body["caption"] = String(cleanCaption.prefix(120))
         }
+        let target = resolvedTarget(overridePeerId: toPeerId)
         let myName = effectiveDisplayName
         let msg = PetLinkMessage(
             id: UUID().uuidString.lowercased(),
@@ -621,12 +809,14 @@ final class PetLinkManager: ObservableObject {
             title: nil,
             effect: effect,
             style: nil,
-            at: Date().timeIntervalSince1970
+            at: Date().timeIntervalSince1970,
+            toPeerId: target.peerId,
+            toName: target.name
         )
-        sendRelayBody(body, message: msg)
+        sendRelayBody(body, message: msg, toPeerId: target.peerId)
     }
 
-    func sendCard(title: String?, text: String, style: CardStyle, speak: Bool) {
+    func sendCard(title: String?, text: String, style: CardStyle, speak: Bool, toPeerId: String? = nil) {
         let cleanText = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !cleanText.isEmpty else { return }
         let cleanTitle = title?.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -639,6 +829,7 @@ final class PetLinkManager: ObservableObject {
         if let cleanTitle, !cleanTitle.isEmpty {
             body["title"] = String(cleanTitle.prefix(48))
         }
+        let target = resolvedTarget(overridePeerId: toPeerId)
         let myName = effectiveDisplayName
         let msg = PetLinkMessage(
             id: UUID().uuidString.lowercased(),
@@ -650,15 +841,23 @@ final class PetLinkManager: ObservableObject {
             title: cleanTitle?.isEmpty == false ? cleanTitle : nil,
             effect: nil,
             style: style.rawValue,
-            at: Date().timeIntervalSince1970
+            at: Date().timeIntervalSince1970,
+            toPeerId: target.peerId,
+            toName: target.name
         )
-        sendRelayBody(body, message: msg)
+        sendRelayBody(body, message: msg, toPeerId: target.peerId)
     }
 
-    func sendChat(text: String) {
+    func sendChat(text: String, toPeerId: String? = nil) {
         let cleanText = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !cleanText.isEmpty else { return }
-        let clipped = String(cleanText.prefix(240))
+        var effectiveText = cleanText
+        var target = resolvedTarget(overridePeerId: toPeerId)
+        if toPeerId == nil, let mention = parseMentionTarget(from: cleanText) {
+            target = (mention.peer.peerId, mention.peer.name)
+            effectiveText = mention.cleanedText
+        }
+        let clipped = String(effectiveText.prefix(400))
         let body: [String: Any] = ["kind": "chat", "text": clipped]
         let myName = effectiveDisplayName
         let msg = PetLinkMessage(
@@ -671,9 +870,93 @@ final class PetLinkManager: ObservableObject {
             title: nil,
             effect: nil,
             style: nil,
-            at: Date().timeIntervalSince1970
+            at: Date().timeIntervalSince1970,
+            toPeerId: target.peerId,
+            toName: target.name
         )
-        sendRelayBody(body, message: msg)
+        sendRelayBody(body, message: msg, toPeerId: target.peerId)
+    }
+
+    @discardableResult
+    func sendImage(image: NSImage, caption: String? = nil, toPeerId: String? = nil) -> Bool {
+        guard canSendNow else { return false }
+        let target = resolvedTarget(overridePeerId: toPeerId)
+        let isPureLAN: Bool = {
+            if let tid = target.peerId { return lanTransport.hasPeer(tid) }
+            return !lanPeerIds.isEmpty && peers.filter({ $0.peerId != peerId && !lanPeerIds.contains($0.peerId) }).isEmpty
+        }()
+        let maxSide: CGFloat = isPureLAN ? 1280 : 900
+        let maxBytes = isPureLAN ? 650_000 : 250_000
+        guard let jpegData = Self.compressImageForTransfer(image, maxSide: maxSide, maxBytes: maxBytes) else { return false }
+        let b64 = jpegData.base64EncodedString()
+        let cleanCaption = caption?.trimmingCharacters(in: .whitespacesAndNewlines)
+        var body: [String: Any] = [
+            "kind": "image",
+            "imageBase64": b64
+        ]
+        if let cleanCaption, !cleanCaption.isEmpty {
+            body["caption"] = String(cleanCaption.prefix(160))
+        }
+        let myName = effectiveDisplayName
+        let msg = PetLinkMessage(
+            id: UUID().uuidString.lowercased(),
+            direction: "out",
+            kind: "image",
+            senderName: myName,
+            senderPlatform: "macos",
+            text: (cleanCaption?.isEmpty == false) ? cleanCaption! : "Картинка",
+            title: nil,
+            effect: nil,
+            style: nil,
+            at: Date().timeIntervalSince1970,
+            toPeerId: target.peerId,
+            toName: target.name,
+            imageBase64: b64
+        )
+        sendRelayBody(body, message: msg, toPeerId: target.peerId)
+        return true
+    }
+
+    static func compressImageForTransfer(_ image: NSImage, maxSide: CGFloat, maxBytes: Int) -> Data? {
+        guard let tiff = image.tiffRepresentation, let rep = NSBitmapImageRep(data: tiff) else { return nil }
+        let origW = CGFloat(rep.pixelsWide > 0 ? rep.pixelsWide : Int(image.size.width))
+        let origH = CGFloat(rep.pixelsHigh > 0 ? rep.pixelsHigh : Int(image.size.height))
+        guard origW > 0, origH > 0 else { return nil }
+
+        let scale = min(1.0, maxSide / max(origW, origH))
+        let targetW = max(1, Int((origW * scale).rounded()))
+        let targetH = max(1, Int((origH * scale).rounded()))
+
+        let resizedRep: NSBitmapImageRep
+        if scale < 0.999,
+           let cg = rep.cgImage,
+           let ctx = CGContext(
+            data: nil,
+            width: targetW,
+            height: targetH,
+            bitsPerComponent: 8,
+            bytesPerRow: 0,
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+           ) {
+            ctx.interpolationQuality = .high
+            ctx.draw(cg, in: CGRect(x: 0, y: 0, width: targetW, height: targetH))
+            if let scaledCG = ctx.makeImage() {
+                resizedRep = NSBitmapImageRep(cgImage: scaledCG)
+            } else {
+                resizedRep = rep
+            }
+        } else {
+            resizedRep = rep
+        }
+
+        for q in [0.78, 0.65, 0.52, 0.38] as [CGFloat] {
+            if let data = resizedRep.representation(using: .jpeg, properties: [.compressionFactor: q]),
+               data.count <= maxBytes {
+                return data
+            }
+        }
+        return resizedRep.representation(using: .jpeg, properties: [.compressionFactor: 0.30])
     }
 
     func deleteMessage(id: String) {

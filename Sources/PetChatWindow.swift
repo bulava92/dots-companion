@@ -81,6 +81,7 @@ struct PetChatWindowView: View {
     @State private var cardSpeak = false
     @State private var confirmClearHistory = false
     @State private var hoveredStatus = false
+    @State private var hoveredPeerChip: String?
     @State private var hoveredMode: PetChatMode?
     @State private var hoveredQuickReaction: String?
     @State private var hoveredGridReaction: String?
@@ -143,7 +144,7 @@ struct PetChatWindowView: View {
                     VStack(spacing: 0) {
                         headerBar
 
-                        if !link.enabled || !link.isConnected {
+                        if !link.enabled || !link.canSendNow {
                             connectionBanner
                         }
 
@@ -215,8 +216,8 @@ struct PetChatWindowView: View {
                             .fill(link.status.color)
                             .frame(width: 6, height: 6)
                             .shadow(color: link.status.color.opacity(0.75), radius: 3)
-                        Text(link.isConnected && !link.otherPeers.isEmpty
-                             ? "\(link.otherPeers.count) онлайн"
+                        Text(link.canSendNow && !link.otherPeers.isEmpty
+                             ? "\(link.otherPeers.count) онлайн" + (!link.lanPeerIds.isEmpty ? " · LAN" : "")
                              : link.status.label)
                             .font(.system(size: 10.5, weight: .medium))
                             .foregroundStyle(.white.opacity(0.62))
@@ -300,30 +301,84 @@ struct PetChatWindowView: View {
             if !link.otherPeers.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 6) {
+                        if link.otherPeers.count > 1 {
+                            let allSelected = link.selectedTargetPeerId == nil
+                            let allHovered = hoveredPeerChip == "__all__"
+                            Button {
+                                link.selectedTargetPeerId = nil
+                            } label: {
+                                HStack(spacing: 4) {
+                                    Image(systemName: "person.2.fill")
+                                        .font(.system(size: 9.5, weight: .semibold))
+                                    Text("Все")
+                                        .font(.system(size: 11, weight: .semibold))
+                                }
+                                .foregroundStyle(allSelected || allHovered ? accent : .white.opacity(0.74))
+                                .padding(.horizontal, 9)
+                                .padding(.vertical, 4)
+                                .background(Capsule().fill(allSelected ? accent.opacity(allHovered ? 0.28 : 0.18) : Color.white.opacity(allHovered ? 0.12 : 0.06)))
+                                .overlay(Capsule().strokeBorder(allSelected || allHovered ? accent.opacity(allHovered ? 0.80 : 0.55) : Color.white.opacity(0.10), lineWidth: 1))
+                                .scaleEffect(allHovered && !reduceMotion ? 1.04 : 1.0)
+                                .contentShape(Capsule())
+                            }
+                            .buttonStyle(.plain)
+                            .focusEffectDisabled()
+                            .onHover { inside in
+                                withAnimation(reduceMotion ? nil : .easeOut(duration: 0.14)) {
+                                    hoveredPeerChip = inside ? "__all__" : (hoveredPeerChip == "__all__" ? nil : hoveredPeerChip)
+                                }
+                                if inside { NSCursor.pointingHand.push() } else { NSCursor.pop() }
+                            }
+                            .help("Отправлять всем участникам комнаты")
+                        }
                         ForEach(link.otherPeers) { peer in
                             let st = link.peerStatuses[peer.peerId] ?? .free
-                            HStack(spacing: 5) {
-                                Circle()
-                                    .fill(st.color)
-                                    .frame(width: 6, height: 6)
-                                    .shadow(color: st.color.opacity(0.7), radius: 3)
-                                Text(peer.name)
-                                    .font(.system(size: 11, weight: .semibold))
-                                    .foregroundStyle(.white.opacity(0.92))
-                                Text(st.shortTitle)
-                                    .font(.system(size: 9.5, weight: .medium))
-                                    .foregroundStyle(st.color.opacity(0.9))
+                            let selected = link.selectedTargetPeerId == peer.peerId
+                            let isHovered = hoveredPeerChip == peer.peerId
+                            let isLAN = link.lanPeerIds.contains(peer.peerId)
+                            let dup = link.hasDuplicateName(peer)
+                            Button {
+                                link.selectedTargetPeerId = selected ? nil : peer.peerId
+                            } label: {
+                                HStack(spacing: 5) {
+                                    Circle()
+                                        .fill(st.color)
+                                        .frame(width: 6, height: 6)
+                                        .shadow(color: st.color.opacity(0.7), radius: 3)
+                                    Text(dup ? "\(peer.name) · \(peer.platform == "windows" ? "Win" : "Mac")" : peer.name)
+                                        .font(.system(size: 11, weight: .semibold))
+                                        .foregroundStyle(selected || isHovered ? .white : .white.opacity(0.90))
+                                    if isLAN {
+                                        Image(systemName: "bolt.fill")
+                                            .font(.system(size: 8.5, weight: .bold))
+                                            .foregroundStyle(.green)
+                                    }
+                                    Text(st.shortTitle)
+                                        .font(.system(size: 9.5, weight: .medium))
+                                        .foregroundStyle(st.color.opacity(0.9))
+                                }
+                                .padding(.horizontal, 9)
+                                .padding(.vertical, 4)
+                                .background(
+                                    Capsule()
+                                        .fill(selected ? accent.opacity(isHovered ? 0.30 : 0.22) : st.color.opacity(isHovered ? 0.20 : 0.11))
+                                )
+                                .overlay(
+                                    Capsule()
+                                        .strokeBorder(selected || isHovered ? accent.opacity(isHovered ? 0.85 : 0.78) : st.color.opacity(0.28), lineWidth: selected ? 1.3 : 1)
+                                )
+                                .scaleEffect(isHovered && !reduceMotion ? 1.04 : 1.0)
+                                .contentShape(Capsule())
                             }
-                            .padding(.horizontal, 9)
-                            .padding(.vertical, 4)
-                            .background(
-                                Capsule()
-                                    .fill(st.color.opacity(0.12))
-                            )
-                            .overlay(
-                                Capsule()
-                                    .strokeBorder(st.color.opacity(0.28), lineWidth: 1)
-                            )
+                            .buttonStyle(.plain)
+                            .focusEffectDisabled()
+                            .onHover { inside in
+                                withAnimation(reduceMotion ? nil : .easeOut(duration: 0.14)) {
+                                    hoveredPeerChip = inside ? peer.peerId : (hoveredPeerChip == peer.peerId ? nil : hoveredPeerChip)
+                                }
+                                if inside { NSCursor.pointingHand.push() } else { NSCursor.pop() }
+                            }
+                            .help(selected ? "Снять личный выбор (писать всем)" : "Писать лично для \(peer.name)" + (isLAN ? " (напрямую по LAN P2P)" : ""))
                         }
                     }
                     .padding(.horizontal, 14)
@@ -471,17 +526,37 @@ struct PetChatWindowView: View {
                                                 Image(systemName: "rectangle.portrait.and.arrow.right")
                                                     .font(.system(size: 9.5, weight: .semibold))
                                                     .foregroundStyle(accent)
+                                            } else if msg.kind == "image" {
+                                                Image(systemName: "photo.fill")
+                                                    .font(.system(size: 9.5, weight: .semibold))
+                                                    .foregroundStyle(accent)
                                             }
                                             Text(isOut ? "Ты" : msg.senderName)
                                                 .font(.system(size: 10.5, weight: .semibold))
                                                 .foregroundStyle(isOut ? accent : .white.opacity(0.72))
-                                            if msg.kind != "chat" {
+                                            if let toName = msg.toName, !toName.isEmpty {
+                                                Text(isOut ? "лично → \(toName)" : "лично")
+                                                    .font(.system(size: 9, weight: .semibold))
+                                                    .padding(.horizontal, 5)
+                                                    .padding(.vertical, 1)
+                                                    .background(Capsule().fill(accent.opacity(0.20)))
+                                                    .foregroundStyle(accent)
+                                            }
+                                            if msg.kind != "chat" && msg.kind != "image" {
                                                 Text(msg.kind == "reaction" ? "реакция" : "карточка")
                                                     .font(.system(size: 9, weight: .semibold))
                                                     .padding(.horizontal, 5)
                                                     .padding(.vertical, 1)
                                                     .background(Capsule().fill(Color.white.opacity(0.09)))
                                                     .foregroundStyle(.white.opacity(0.65))
+                                            }
+                                            if msg.transport == "lan" {
+                                                Text("LAN")
+                                                    .font(.system(size: 8.5, weight: .bold, design: .monospaced))
+                                                    .padding(.horizontal, 4)
+                                                    .padding(.vertical, 1)
+                                                    .background(Capsule().fill(Color.green.opacity(0.18)))
+                                                    .foregroundStyle(.green)
                                             }
                                             Text(Self.timeFmt.string(from: Date(timeIntervalSince1970: msg.at)))
                                                 .font(.system(size: 9.5, design: .monospaced))
@@ -493,10 +568,25 @@ struct PetChatWindowView: View {
                                                 .font(.system(size: 12, weight: .semibold))
                                                 .foregroundStyle(.white)
                                         }
-                                        Text(msg.text)
-                                            .font(.system(size: 12.5))
-                                            .foregroundStyle(.white.opacity(0.94))
-                                            .textSelection(.enabled)
+                                        if let b64 = msg.imageBase64,
+                                           let data = Data(base64Encoded: b64),
+                                           let nsImg = NSImage(data: data) {
+                                            Image(nsImage: nsImg)
+                                                .resizable()
+                                                .aspectRatio(contentMode: .fit)
+                                                .frame(maxWidth: 220, maxHeight: 170)
+                                                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                                                .overlay(
+                                                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                                        .strokeBorder(Color.white.opacity(0.14), lineWidth: 1)
+                                                )
+                                        }
+                                        if msg.kind != "image" || (msg.text != "Картинка" && !msg.text.isEmpty) {
+                                            Text(msg.text)
+                                                .font(.system(size: 12.5))
+                                                .foregroundStyle(.white.opacity(0.94))
+                                                .textSelection(.enabled)
+                                        }
                                     }
                                     .padding(.horizontal, 12)
                                     .padding(.vertical, 8)
@@ -524,6 +614,21 @@ struct PetChatWindowView: View {
                                     if !isOut { Spacer(minLength: 42) }
                                 }
                                 .contextMenu {
+                                    if let b64 = msg.imageBase64,
+                                       let data = Data(base64Encoded: b64),
+                                       let nsImg = NSImage(data: data) {
+                                        Button {
+                                            NSPasteboard.general.clearContents()
+                                            NSPasteboard.general.writeObjects([nsImg])
+                                        } label: {
+                                            Label("Копировать картинку", systemImage: "photo.on.rectangle")
+                                        }
+                                        Button {
+                                            PetShelfStore.shared.addImage(nsImg, title: "Из чата от \(msg.senderName)", runOCR: false)
+                                        } label: {
+                                            Label("Сохранить в кармашек", systemImage: "tray.and.arrow.down")
+                                        }
+                                    }
                                     Button {
                                         let copied = [msg.title, msg.text]
                                             .compactMap { $0 }
@@ -532,7 +637,7 @@ struct PetChatWindowView: View {
                                         NSPasteboard.general.clearContents()
                                         NSPasteboard.general.setString(copied, forType: .string)
                                     } label: {
-                                        Label("Копировать", systemImage: "doc.on.doc")
+                                        Label("Копировать текст", systemImage: "doc.on.doc")
                                     }
                                     Button(role: .destructive) {
                                         link.deleteMessage(id: msg.id)
@@ -590,7 +695,7 @@ struct PetChatWindowView: View {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 6) {
                     ForEach(PetLinkManager.reactions.prefix(6), id: \.effect) { item in
-                        let hovered = hoveredQuickReaction == item.effect && link.isConnected
+                        let hovered = hoveredQuickReaction == item.effect && link.canSendNow
                         Button {
                             link.sendReaction(effect: item.effect, caption: nil)
                         } label: {
@@ -616,13 +721,13 @@ struct PetChatWindowView: View {
                         }
                         .buttonStyle(.plain)
                         .focusEffectDisabled()
-                        .disabled(!link.isConnected)
-                        .opacity(link.isConnected ? 1 : 0.45)
+                        .disabled(!link.canSendNow)
+                        .opacity(link.canSendNow ? 1 : 0.45)
                         .onHover { inside in
                             withAnimation(reduceMotion ? nil : .easeOut(duration: 0.14)) {
                                 hoveredQuickReaction = inside ? item.effect : (hoveredQuickReaction == item.effect ? nil : hoveredQuickReaction)
                             }
-                            if link.isConnected {
+                            if link.canSendNow {
                                 if inside { NSCursor.pointingHand.push() } else { NSCursor.pop() }
                             }
                         }
@@ -636,7 +741,9 @@ struct PetChatWindowView: View {
             // Isolated capsule composer so typing doesn't re-render messages or header
             PetChatComposerView(
                 accent: accent,
-                isConnected: link.isConnected,
+                isConnected: link.canSendNow,
+                targetName: link.selectedTargetPeer?.name,
+                hasMultiplePeers: link.otherPeers.count > 1,
                 onTypingChanged: { link.notifyTyping($0) },
                 onSend: { text in
                     link.notifyTyping(false)
@@ -827,7 +934,7 @@ struct PetChatWindowView: View {
                 }
                 .padding(.horizontal, 4)
 
-                let canSendCard = link.isConnected && !cardText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                let canSendCard = link.canSendNow && !cardText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                 Button(action: submitCard) {
                     HStack(spacing: 7) {
                         Image(systemName: "paperplane.fill")
@@ -879,7 +986,7 @@ struct PetChatWindowView: View {
 
     private func submitCard() {
         let clean = cardText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !clean.isEmpty, link.isConnected else { return }
+        guard !clean.isEmpty, link.canSendNow else { return }
         link.sendCard(title: cardTitle, text: clean, style: cardStyle, speak: cardSpeak)
         cardTitle = ""
         cardText = ""
@@ -889,6 +996,8 @@ struct PetChatWindowView: View {
 private struct PetChatComposerView: View {
     let accent: Color
     let isConnected: Bool
+    let targetName: String?
+    let hasMultiplePeers: Bool
     let onTypingChanged: (Bool) -> Void
     let onSend: (String) -> Void
 
@@ -897,10 +1006,17 @@ private struct PetChatComposerView: View {
     @FocusState private var focused: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
+    private var placeholder: String {
+        if let targetName, !targetName.isEmpty {
+            return "Лично для \(targetName)…"
+        }
+        return hasMultiplePeers ? "Написать всем… (@имя для лички)" : "Написать питомцу…"
+    }
+
     var body: some View {
         let canSend = isConnected && !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         HStack(spacing: 8) {
-            TextField("Написать питомцу…", text: $draft)
+            TextField(placeholder, text: $draft)
                 .textFieldStyle(.plain)
                 .font(.system(size: 13))
                 .foregroundStyle(.white)

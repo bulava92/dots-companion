@@ -112,6 +112,12 @@ extension CompanionDelegate {
             menu.addItem(petChat)
         }
 
+        let shelfCount = PetShelfStore.shared.items.count
+        let shelfTitle = shelfCount > 0 ? "Кармашек… (\(shelfCount))" : "Кармашек…"
+        let shelfItem = NSMenuItem(title: shelfTitle, action: #selector(openPetShelfAction), keyEquivalent: "")
+        shelfItem.target = self
+        menu.addItem(shelfItem)
+
         let displayName = CompanionBranding.name()
         let toggleVis = NSMenuItem(
             title: figure.active ? "Спрятать \(displayName)" : "Показать \(displayName)",

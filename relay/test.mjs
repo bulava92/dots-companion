@@ -98,7 +98,35 @@ try {
   const decrypted = decryptPayload(code, relayed.payload);
   assert.deepEqual(decrypted, { kind: "reaction", effect: "heart", caption: "Привет с Mac!" });
 
-  // Disconnect B -> A sees 1 peer
+  // Direct message with toPeerId: join peer C, send A -> B only, verify C does not receive it
+  const c = new WebSocket(wsUrl);
+  await new Promise((r) => c.addEventListener("open", r, { once: true }));
+  const peersA3 = waitMessage(a, (m) => m.type === "peers" && m.peers.length === 3);
+  c.send(JSON.stringify({ type: "join", room, peerId: "mac-2", name: "Третий", skin: "copper", eyeColor: "amber", platform: "macos" }));
+  await peersA3;
+
+  let cReceivedDirect = false;
+  const onCMsg = (ev) => {
+    const m = JSON.parse(String(ev.data));
+    if (m.type === "relay" && m.id === "msg-direct-1") cReceivedDirect = true;
+  };
+  c.addEventListener("message", onCMsg);
+
+  const recvDirectB = waitMessage(b, (m) => m.type === "relay" && m.id === "msg-direct-1");
+  const ackDirectA = waitMessage(a, (m) => m.type === "ack" && m.id === "msg-direct-1");
+  const dmPayload = encryptPayload(code, { kind: "chat", text: "Только тебе" });
+  a.send(JSON.stringify({ type: "relay", id: "msg-direct-1", toPeerId: "win-1", encrypted: true, payload: dmPayload }));
+  const [dmRelayed, dmAck] = await Promise.all([recvDirectB, ackDirectA]);
+  await new Promise((r) => setTimeout(r, 80));
+  c.removeEventListener("message", onCMsg);
+
+  assert.equal(dmAck.delivered, 1);
+  assert.equal(dmRelayed.toPeerId, "win-1");
+  assert.equal(cReceivedDirect, false);
+  assert.deepEqual(decryptPayload(code, dmRelayed.payload), { kind: "chat", text: "Только тебе" });
+
+  // Disconnect C and B -> A sees 1 peer
+  c.close();
   const peersAfterLeave = waitMessage(a, (m) => m.type === "peers" && m.peers.length === 1);
   b.close();
   const left = await peersAfterLeave;
@@ -106,7 +134,7 @@ try {
   assert.equal(left.peers[0].peerId, "mac-1");
 
   a.close();
-  console.log("Pet Link WebSocket relay + E2EE tests OK");
+  console.log("Pet Link WebSocket relay + E2EE + direct toPeerId tests OK");
 } finally {
   await new Promise((resolve) => server.close(resolve));
 }

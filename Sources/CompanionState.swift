@@ -214,6 +214,7 @@ enum CompanionRuntime {
     @Published var petHearts = false
     private var petHeartsGeneration = UUID()
     @Published var hoveringFace = false
+    @Published var dropTargeted = false
     let gaze = GazeState()
     @Published var dragTilt = 0.0
     @Published var landingBounce = false

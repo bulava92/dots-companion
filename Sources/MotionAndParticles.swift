@@ -419,8 +419,9 @@ struct OverlayView: View {
     var body: some View {
         let still = reduceMotion || app.dragging
         let hovered = !still && app.hoveringFace
-        let hoverScale = hovered ? 1.02 : 1.0
-        let hoverLift = hovered ? -3.0 : 0.0
+        let dropHot = !reduceMotion && app.dropTargeted
+        let hoverScale = dropHot ? 1.09 : (hovered ? 1.02 : 1.0)
+        let hoverLift = dropHot ? -6.0 : (hovered ? -3.0 : 0.0)
         let popScale = (!reduceMotion && app.burst) ? 1.03 : 1.0
         let bounceX = (!reduceMotion && app.landingBounce) ? 1.06 : 1.0
         let bounceY = (!reduceMotion && app.landingBounce) ? 0.93 : 1.0
@@ -438,7 +439,7 @@ struct OverlayView: View {
                         MusicGrooveFace(size:app.size,skin:app.skin,eyeColor:app.effectiveEyeColor,visorLabel:app.activeVisorLabel,ringAlert:app.ringAlertActive,workingGlow:app.isWorking ? 1 : 0,playing:app.musicPlaying,entryLook:app.musicEntryLook,nightDim:app.nightVisorActive).transition(.identity)
                     }
                     else {
-                        LiveGazeFace(size:app.size,skin:app.skin,eyeColor:app.effectiveEyeColor,visorLabel:app.activeVisorLabel,ringAlert:app.ringAlertActive,sleepy:app.lowBattery,blink:app.blink,sly:hovered ? 0.85 : 0.35,gaze:app.gaze,workingGlow:app.isWorking ? 1 : 0,nightDim:app.nightVisorActive)
+                        LiveGazeFace(size:app.size,skin:app.skin,eyeColor:app.effectiveEyeColor,visorLabel:app.activeVisorLabel,ringAlert:app.ringAlertActive,sleepy:app.lowBattery,blink:app.blink,sly:(hovered || app.dropTargeted) ? 0.92 : 0.35,gaze:app.gaze,workingGlow:app.isWorking ? 1 : 0,nightDim:app.nightVisorActive)
                             .frame(width:app.size,height:app.size)
                             .accessibilityLabel(CompanionBranding.name())
                             .transition(.identity)
@@ -455,11 +456,19 @@ struct OverlayView: View {
                 .animation(.spring(response: 0.36, dampingFraction: 0.55), value: app.burst)
                 .overlay {
                     ZStack {
+                        if app.dropTargeted {
+                            Circle()
+                                .strokeBorder(app.effectiveEyeColor.swiftUIColor.opacity(0.82), style: StrokeStyle(lineWidth: 2.2, dash: [6, 4]))
+                                .frame(width: app.size * 1.12, height: app.size * 1.12)
+                                .shadow(color: app.effectiveEyeColor.swiftUIColor.opacity(0.65), radius: 10)
+                                .transition(.scale(scale: 0.82).combined(with: .opacity))
+                        }
                         if app.burst { Confetti(size: app.size).offset(y: -app.size * 0.12) }
                         if app.petHearts { PetHearts(size: app.size).offset(y: -app.size * 0.22) }
                     }
                     .allowsHitTesting(false)
                 }
+                .animation(.spring(response: 0.24, dampingFraction: 0.72), value: app.dropTargeted)
                 if app.micMuted {
                     let badgeSize: CGFloat = app.size <= 48 ? 16 : (app.size <= 76 ? 19 : 22)
                     ZStack {
@@ -495,12 +504,48 @@ final class DragHost: NSHostingView<OverlayView> {
     var drag: (() -> Void)?
     var up: (() -> Void)?
     var right: ((NSEvent) -> Void)?
+    var onDropHoverChanged: ((Bool) -> Void)?
+    var onDropPasteboard: ((NSPasteboard) -> Bool)?
+
+    required init(rootView: OverlayView) {
+        super.init(rootView: rootView)
+        registerForDraggedTypes([.fileURL, .png, .tiff, .URL, .string])
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
     override func mouseDown(with event: NSEvent) { left?(event) }
     override func mouseDragged(with event:NSEvent) {drag?()}
     override func mouseUp(with event:NSEvent) {up?()}
     override func rightMouseDown(with event: NSEvent) { right?(event) }
     override func hitTest(_ point: NSPoint) -> NSView? { self }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
+        onDropHoverChanged?(true)
+        return .copy
+    }
+
+    override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
+        onDropHoverChanged?(true)
+        return .copy
+    }
+
+    override func draggingExited(_ sender: NSDraggingInfo?) {
+        onDropHoverChanged?(false)
+    }
+
+    override func draggingEnded(_ sender: NSDraggingInfo) {
+        onDropHoverChanged?(false)
+    }
+
+    override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        onDropHoverChanged?(false)
+        return onDropPasteboard?(sender.draggingPasteboard) ?? false
+    }
 }
 final class FloatingFigure: NSPanel {
     override var canBecomeKey: Bool { false }

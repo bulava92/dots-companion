@@ -58,6 +58,8 @@ import IOKit.ps
     var statusItem:NSStatusItem?
     var statusMenu:NSMenu?
     var hotKeys:GlobalHotKeyManager?
+    var hoverPasteHotKey: HoverPasteHotKey?
+    var shelfController: PetShelfWindowController?
     private var dndTimer:Timer?
     private var pendingSingleClick:Task<Void,Never>?
     private var petDetector = PetGestureDetector()
@@ -241,7 +243,10 @@ import IOKit.ps
     }
     @objc private func motionPreferenceChanged(_ note:Notification) { restartAmbient() }
     func updateTracking() {
-        guard let p=panel,p.isVisible,!interacting,!screenLocked else {return}
+        guard let p=panel,p.isVisible,!interacting,!screenLocked else {
+            hoverPasteHotKey?.setArmed(false)
+            return
+        }
         let pointer=NSEvent.mouseLocation
         (bubble?.contentView as? CardHost)?.trackPointer(pointer)
         trackEdge(pointer)
@@ -408,7 +413,9 @@ import IOKit.ps
                 playCardChime(.purr, volume: 0.22)
             }
         }
-        let ignore = !onFace
+        let shouldArmPaste = figure.hoveringFace && !interacting && !figure.dragging && !isTucked && !screenLocked && figure.active
+        hoverPasteHotKey?.setArmed(shouldArmPaste)
+        let ignore = !onFace && !figure.dropTargeted
         if p.ignoresMouseEvents != ignore {p.ignoresMouseEvents=ignore}
     }
     private func setupMainMenu() {
@@ -486,6 +493,9 @@ import IOKit.ps
         host.drag={ [weak self] in self?.dragFigure() }
         host.up={ [weak self] in self?.endDrag() }
         host.right={ [weak self] e in self?.rightClick(e) }
+        host.onDropHoverChanged={ [weak self] active in self?.figure.dropTargeted = active }
+        host.onDropPasteboard={ [weak self] pb in self?.handleDropPasteboard(pb) ?? false }
+        hoverPasteHotKey = HoverPasteHotKey { [weak self] in self?.handleHoverPaste() }
         p.contentView=host
         panel=p; p.delegate=self
         place()
@@ -1023,6 +1033,20 @@ import IOKit.ps
             self.playCardChime(sound, volume: 0.40)
             self.figure.presentPeerCard(sender: fromName, text: text, style: .praise, speak: false)
         }
+        link.onIncomingImage = { [weak self] fromName, imgData, caption, _ in
+            guard let self else { return }
+            if let img = NSImage(data: imgData) {
+                PetShelfStore.shared.addImage(img, title: "От \(fromName)", runOCR: false)
+            }
+            guard !self.shouldSuppressIncomingCards() else { return }
+            if !self.figure.active { self.revealPet() }
+            if self.isTucked { self.moveDock(tucked: false, animated: true) }
+            self.figure.act(Command(id: UUID(), kind: .hop, text: nil, expiresAt: Date().timeIntervalSince1970 + 15))
+            let sound = CardChime.selected() == .silent ? .glass : CardChime.selected()
+            self.playCardChime(sound, volume: 0.40)
+            let body = (caption?.isEmpty == false) ? "Прислал картинку: \(caption!)" : "Прислал картинку (сохранена в кармашек и мини-чат)"
+            self.figure.presentPeerCard(sender: fromName, text: body, style: .praise, speak: false)
+        }
         link.onPeerTyping = { [weak self] _, active in
             guard let self, active, self.figure.active, !self.figure.isWorking else { return }
             self.figure.act(Command(id: UUID(), kind: .typing, text: nil, expiresAt: Date().timeIntervalSince1970 + 4))
@@ -1042,9 +1066,114 @@ import IOKit.ps
         }
         workspace.open(url)
     }
+    func openPetShelfWindow() {
+        if shelfController == nil {
+            shelfController = PetShelfWindowController()
+        }
+        shelfController?.show()
+    }
+
+    @objc func openPetShelfAction() {
+        openPetShelfWindow()
+    }
+
+    func handleHoverPaste() {
+        guard let payload = PetPastePayload.extract(from: .general) else {
+            figure.act(Command(id: UUID(), kind: .tilt, text: nil, expiresAt: Date().timeIntervalSince1970 + 10))
+            return
+        }
+        let link = PetLinkManager.shared
+        let canPushToPeer = link.enabled && link.canSendNow && !link.otherPeers.isEmpty
+        let targetDesc = link.selectedTargetPeer.map { "для \($0.name)" } ?? "в комнату"
+        figure.act(Command(id: UUID(), kind: .hop, text: nil, expiresAt: Date().timeIntervalSince1970 + 15))
+        if !isDNDCurrentlyActive() { playCardChime(.tink, volume: 0.34) }
+
+        switch payload {
+        case .image(let img, let title):
+            if canPushToPeer {
+                PetShelfStore.shared.addImage(img, title: title, runOCR: false)
+                _ = link.sendImage(image: img, caption: nil)
+                figure.act(Command(id: UUID(), kind: .card, text: "Отправила картинку \(targetDesc) и положила в кармашек", expiresAt: Date().timeIntervalSince1970 + 20, style: .praise))
+            } else {
+                ingestImageWithOCR(img, title: title)
+            }
+        case .url(let url):
+            PetShelfStore.shared.addURL(url)
+            if canPushToPeer {
+                link.sendChat(text: url.absoluteString)
+                figure.act(Command(id: UUID(), kind: .card, text: "Отправила ссылку \(targetDesc): \(url.host ?? url.absoluteString)", expiresAt: Date().timeIntervalSince1970 + 20, style: .praise))
+            } else {
+                figure.act(Command(id: UUID(), kind: .card, text: "Сохранила ссылку в кармашек: \(url.host ?? url.absoluteString)", expiresAt: Date().timeIntervalSince1970 + 20, style: .note))
+            }
+        case .text(let text):
+            PetShelfStore.shared.addText(text)
+            let preview = String(text.prefix(80))
+            if canPushToPeer {
+                link.sendChat(text: text)
+                figure.act(Command(id: UUID(), kind: .card, text: "Отправила \(targetDesc): «\(preview)»", expiresAt: Date().timeIntervalSince1970 + 20, style: .praise))
+            } else {
+                figure.act(Command(id: UUID(), kind: .card, text: "Сохранила в кармашек: «\(preview)»", expiresAt: Date().timeIntervalSince1970 + 20, style: .note))
+            }
+        case .file(let url):
+            PetShelfStore.shared.addFile(url)
+            figure.act(Command(id: UUID(), kind: .card, text: "Положила в кармашек: \(url.lastPathComponent)", expiresAt: Date().timeIntervalSince1970 + 20, style: .note))
+        }
+    }
+
+    func handleDropPasteboard(_ pb: NSPasteboard) -> Bool {
+        guard let payload = PetPastePayload.extract(from: pb) else { return false }
+        figure.act(Command(id: UUID(), kind: .hop, text: nil, expiresAt: Date().timeIntervalSince1970 + 15))
+        if !isDNDCurrentlyActive() { playCardChime(.pop, volume: 0.36) }
+
+        switch payload {
+        case .image(let img, let title):
+            ingestImageWithOCR(img, title: title)
+        case .url(let url):
+            PetShelfStore.shared.addURL(url)
+            figure.act(Command(id: UUID(), kind: .card, text: "Поймала ссылку в кармашек: \(url.host ?? url.absoluteString)", expiresAt: Date().timeIntervalSince1970 + 20, style: .praise))
+        case .file(let url):
+            PetShelfStore.shared.addFile(url)
+            figure.act(Command(id: UUID(), kind: .card, text: "Поймала файл в кармашек: \(url.lastPathComponent)", expiresAt: Date().timeIntervalSince1970 + 20, style: .praise))
+        case .text(let text):
+            PetShelfStore.shared.addText(text)
+            let preview = String(text.prefix(90))
+            figure.act(Command(id: UUID(), kind: .card, text: "Сохранила в кармашек: «\(preview)»", expiresAt: Date().timeIntervalSince1970 + 20, style: .praise))
+        }
+        return true
+    }
+
+    private func ingestImageWithOCR(_ img: NSImage, title: String) {
+        PetShelfStore.shared.addImage(img, title: title, runOCR: true) { [weak self] recognized, _ in
+            guard let self else { return }
+            if let recognized, !recognized.isEmpty {
+                let pb = NSPasteboard.general
+                pb.clearContents()
+                pb.setString(recognized, forType: .string)
+                let preview = String(recognized.replacingOccurrences(of: "\n", with: " ").prefix(130))
+                self.figure.act(Command(
+                    id: UUID(),
+                    kind: .card,
+                    text: "OCR скопирован в буфер:\n\(preview)",
+                    expiresAt: Date().timeIntervalSince1970 + 28,
+                    style: .praise
+                ))
+            } else {
+                self.figure.act(Command(
+                    id: UUID(),
+                    kind: .card,
+                    text: "Поймала картинку «\(title)» в кармашек",
+                    expiresAt: Date().timeIntervalSince1970 + 20,
+                    style: .note
+                ))
+            }
+        }
+    }
+
     func applicationWillTerminate(_ notification: Notification) {
         hotKeys?.unregister()
         hotKeys = nil
+        hoverPasteHotKey?.disarm()
+        hoverPasteHotKey = nil
         healthMonitor.stop()
         PetLinkManager.shared.disconnect(keepEnabled: true)
     }

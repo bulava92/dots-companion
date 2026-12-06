@@ -14,7 +14,7 @@ import { createServer } from "node:http";
 import { createHash } from "node:crypto";
 
 const WS_MAGIC = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
-const MAX_FRAME_BYTES = 65536;
+const MAX_FRAME_BYTES = 512 * 1024;
 const MAX_ROOM_PEERS = 16;
 const MAX_ROOMS = 2048;
 
@@ -285,6 +285,7 @@ export function createRelayServer() {
       const members = rooms.get(client.room);
       if (!members) return;
 
+      const toPeerId = cleanString(msg.toPeerId, 64);
       const packet = {
         type: "relay",
         id: cleanString(msg.id, 64, `${now}-${Math.random().toString(16).slice(2, 8)}`),
@@ -295,13 +296,16 @@ export function createRelayServer() {
         encrypted: Boolean(msg.encrypted),
         payload: msg.payload,
       };
+      if (toPeerId) {
+        packet.toPeerId = toPeerId;
+      }
 
       let delivered = 0;
       for (const peer of members) {
-        if (peer !== client) {
-          peer.sendJson(packet);
-          delivered++;
-        }
+        if (peer === client) continue;
+        if (toPeerId && peer.peer?.peerId !== toPeerId) continue;
+        peer.sendJson(packet);
+        delivered++;
       }
       client.sendJson({ type: "ack", id: packet.id, delivered });
     }
