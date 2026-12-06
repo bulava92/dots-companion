@@ -44,7 +44,13 @@ export const DEFAULT_SETTINGS: AppSettings = {
   petLinkRoomCode: "",
   petLinkE2ee: true,
   petLinkDisplayName: "",
+  petLinkDownloadDir: "",
   clickToMuteMic: true,
+  edgeDockEnabled: true,
+  autoDockOnCalls: true,
+  musicReactionEnabled: true,
+  healthMonitorEnabled: true,
+  pomodoroAutoDnd: false,
   voiceEnabled: true,
   autoSpeakCards: false,
   voiceProvider: "local",
@@ -175,6 +181,7 @@ interface MascotAnchorProps {
   dropSendMode?: boolean;
   dropBadgeText?: string;
   accent?: string;
+  edgeDock?: { edge: "left" | "right" | "top" | "bottom" | null; tucked: boolean };
   dragHandlers?: {
     onDragEnter: React.DragEventHandler<HTMLDivElement>;
     onDragOver: React.DragEventHandler<HTMLDivElement>;
@@ -204,13 +211,23 @@ export const MascotAnchor: React.FC<MascotAnchorProps> = ({
   dropSendMode = false,
   dropBadgeText = "",
   accent = "#bde0ff",
+  edgeDock,
   dragHandlers,
   onPointerDown,
   onPointerMove,
   onPointerUp,
   onPointerCancel,
   onContextMenu,
-}) => (
+}) => {
+  let edgeTransform = "none";
+  if (edgeDock?.tucked && edgeDock.edge && !dragging) {
+    const shift = Math.round(size * 0.62);
+    if (edgeDock.edge === "left") edgeTransform = `translateX(${-shift}px) rotate(14deg)`;
+    else if (edgeDock.edge === "right") edgeTransform = `translateX(${shift}px) rotate(-14deg)`;
+    else if (edgeDock.edge === "top") edgeTransform = `translateY(${-shift}px) rotate(180deg)`;
+    else if (edgeDock.edge === "bottom") edgeTransform = `translateY(${shift}px)`;
+  }
+  return (
   <div
     ref={faceRef}
     className="mascot-anchor"
@@ -220,6 +237,8 @@ export const MascotAnchor: React.FC<MascotAnchorProps> = ({
       width: size,
       height: size,
       cursor: dragging ? "grabbing" : "grab",
+      transform: edgeTransform,
+      transition: dragging ? "none" : "transform 0.24s cubic-bezier(0.22, 1, 0.36, 1)",
     }}
     onPointerDown={onPointerDown}
     onPointerMove={onPointerMove}
@@ -247,7 +266,8 @@ export const MascotAnchor: React.FC<MascotAnchorProps> = ({
     <MicMutedBadge size={size} muted={micMuted} />
     {showWorkingBadge && <WorkingBadge status={workingStatus} />}
   </div>
-);
+  );
+};
 
 interface OverlayFloatingSlotProps {
   qtInputOpen: boolean;

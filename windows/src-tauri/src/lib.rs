@@ -11,9 +11,9 @@ use crate::protocol::{
 use crate::settings::{save_settings, AppSettings, CardSnapshot};
 use crate::tray::{build_companion_menu, handle_menu_action, refresh_tray, setup_tray};
 use crate::window_ctrl::{
-    open_control_center, open_control_center_tab, open_pet_chat_window, open_pet_shelf_window,
-    set_main_visible, start_cursor_tracker, sync_main_window_position, AppState, HitRect,
-    MascotLocalPos, PomodoroTraySummary,
+    detect_edge_dock, open_control_center, open_control_center_tab, open_pet_chat_window,
+    open_pet_shelf_window, set_main_visible, start_cursor_tracker, sync_main_window_position,
+    AppState, HitRect, MascotLocalPos, PomodoroTraySummary,
 };
 use serde::Serialize;
 use std::path::PathBuf;
@@ -161,14 +161,37 @@ fn begin_drag(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> 
 }
 
 #[tauri::command]
-fn end_drag(state: State<'_, AppState>) -> Result<(), String> {
-    let mut inner = state.inner.lock().map_err(|_| "lock poisoned".to_string())?;
-    inner.dragging = false;
-    if let Some((cx, cy)) = inner.mascot_phys {
-        inner.settings.mascot_x = Some(cx);
-        inner.settings.mascot_y = Some(cy);
-        save_settings(&inner.runtime_dir, &inner.settings);
+fn end_drag(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
+    let edge_out: Option<String>;
+    {
+        let mut inner = state.inner.lock().map_err(|_| "lock poisoned".to_string())?;
+        inner.dragging = false;
+        if let Some((cx, cy)) = inner.mascot_phys {
+            inner.settings.mascot_x = Some(cx);
+            inner.settings.mascot_y = Some(cy);
+            save_settings(&inner.runtime_dir, &inner.settings);
+        }
+        edge_out = detect_edge_dock(&app, &inner);
+        inner.docked_edge = edge_out.clone();
+        inner.tucked = false;
     }
+    let _ = app.emit("companion://edge-state", serde_json::json!({ "edge": edge_out, "tucked": false }));
+    Ok(())
+}
+
+#[tauri::command]
+fn set_edge_dock_state(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    edge: Option<String>,
+    tucked: bool,
+) -> Result<(), String> {
+    {
+        let mut inner = state.inner.lock().map_err(|_| "lock poisoned".to_string())?;
+        inner.docked_edge = edge.clone();
+        inner.tucked = tucked;
+    }
+    let _ = app.emit("companion://edge-state", serde_json::json!({ "edge": edge, "tucked": tucked }));
     Ok(())
 }
 
@@ -515,6 +538,9 @@ pub fn run() {
             pet_extras::ocr_image_base64,
             pet_extras::get_system_mic_state,
             pet_extras::toggle_system_mic_mute,
+            pet_extras::get_system_media_playing,
+            pet_extras::get_system_health,
+            set_edge_dock_state,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Dots Companion");

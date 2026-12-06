@@ -96,6 +96,11 @@ export interface AppSettings {
   petLinkDisplayName?: string;
   petLinkDownloadDir?: string;
   clickToMuteMic?: boolean;
+  edgeDockEnabled?: boolean;
+  autoDockOnCalls?: boolean;
+  musicReactionEnabled?: boolean;
+  healthMonitorEnabled?: boolean;
+  pomodoroAutoDnd?: boolean;
   voiceEnabled: boolean;
   autoSpeakCards: boolean;
   voiceProvider: VoiceProvider;

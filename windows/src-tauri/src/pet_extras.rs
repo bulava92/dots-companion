@@ -813,3 +813,77 @@ Write-Output ([MicCtrl]::Toggle().ToString().ToLower())
         false
     }
 }
+
+// MARK: - Windows Media Playing (SMTC) & Network/VPN Health Monitor
+
+#[tauri::command]
+pub fn get_system_media_playing() -> bool {
+    #[cfg(target_os = "windows")]
+    {
+        let script = r#"Add-Type -AssemblyName System.Runtime.WindowsRuntime;
+$null = [Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager, Windows.Media.Control, ContentType=WindowsRuntime];
+function Await($Op, $Type) {
+  $m = ([System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object { $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation`1' })[0].MakeGenericMethod($Type);
+  $t = $m.Invoke($null, @($Op)); $t.Wait(); return $t.Result;
+}
+$mgr = Await ([Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager]::RequestAsync()) ([Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager]);
+$s = $mgr.GetCurrentSession();
+if ($s -and $s.GetPlaybackInfo().PlaybackStatus -eq 'Playing') { Write-Output 'true' } else { Write-Output 'false' }"#;
+        return hidden_command("powershell")
+            .args(["-NoProfile", "-WindowStyle", "Hidden", "-Command", script])
+            .output()
+            .ok()
+            .and_then(|o| String::from_utf8(o.stdout).ok())
+            .map(|s| s.trim() == "true")
+            .unwrap_or(false);
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        false
+    }
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SystemHealthState {
+    pub network_online: bool,
+    pub vpn_active: bool,
+}
+
+#[tauri::command]
+pub fn get_system_health() -> SystemHealthState {
+    let network_online = "1.1.1.1:443"
+        .parse::<SocketAddr>()
+        .ok()
+        .and_then(|a| TcpStream::connect_timeout(&a, Duration::from_millis(1200)).ok())
+        .is_some()
+        || "8.8.8.8:53"
+            .parse::<SocketAddr>()
+            .ok()
+            .and_then(|a| TcpStream::connect_timeout(&a, Duration::from_millis(1200)).ok())
+            .is_some();
+
+    #[cfg(target_os = "windows")]
+    let vpn_active = {
+        let script = r#"
+$v = Get-NetAdapter -ErrorAction SilentlyContinue | Where-Object {
+  $_.Status -eq 'Up' -and ($_.InterfaceDescription -match 'WireGuard|TAP|TUN|VPN|Wintun|OpenVPN|Cisco|Fortinet|Amnezia|sing-box|Nekoray|Tailscale|ZeroTier')
+}
+if ($v) { Write-Output 'true' } else { Write-Output 'false' }
+"#;
+        hidden_command("powershell")
+            .args(["-NoProfile", "-WindowStyle", "Hidden", "-Command", script])
+            .output()
+            .ok()
+            .and_then(|o| String::from_utf8(o.stdout).ok())
+            .map(|s| s.trim() == "true")
+            .unwrap_or(false)
+    };
+    #[cfg(not(target_os = "windows"))]
+    let vpn_active = false;
+
+    SystemHealthState {
+        network_online,
+        vpn_active,
+    }
+}

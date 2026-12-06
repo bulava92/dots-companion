@@ -329,3 +329,40 @@ export async function getSystemMicState(): Promise<SystemMicState> {
     return { inUse: false, muted: false };
   }
 }
+
+export async function getSystemMediaPlaying(): Promise<boolean> {
+  if (!isTauriEnv()) return false;
+  try {
+    return await invoke<boolean>("get_system_media_playing");
+  } catch {
+    return false;
+  }
+}
+
+export interface SystemHealthState {
+  networkOnline: boolean;
+  vpnActive: boolean;
+}
+
+export async function getSystemHealth(): Promise<SystemHealthState> {
+  if (!isTauriEnv()) return { networkOnline: true, vpnActive: false };
+  try {
+    return await invoke<SystemHealthState>("get_system_health");
+  } catch {
+    return { networkOnline: true, vpnActive: false };
+  }
+}
+
+export interface EdgeDockState {
+  edge: "left" | "right" | "top" | "bottom" | null;
+  tucked: boolean;
+}
+
+export async function setEdgeDockState(edge: EdgeDockState["edge"], tucked: boolean): Promise<void> {
+  if (!isTauriEnv()) return;
+  await invoke("set_edge_dock_state", { edge, tucked }).catch(() => {});
+}
+
+export function listenEdgeState(handler: (st: EdgeDockState) => void): Promise<UnlistenFn> {
+  return listen<EdgeDockState>("companion://edge-state", (e) => handler(e.payload));
+}

@@ -28,6 +28,7 @@ import {
 import { playChime, voiceTTS } from "../lib/audio";
 import { useOverlayDropAndPaste, useOverlayPetLinkHost } from "./OverlayDropAndMute";
 import { PetGestureDetector } from "../lib/petDetector";
+import { useSmartMonitors } from "../lib/smartMonitors";
 import {
   beginDrag,
   drainPendingCommands,
@@ -770,6 +771,15 @@ export const OverlayApp: React.FC = () => {
     onCard: (text, style) => showCard({ id: crypto.randomUUID(), text, style, filename: null, speakOverride: false }),
   });
 
+  const edgeDock = useSmartMonitors({
+    settings,
+    settingsRef,
+    pomodoroPhase: pomodoro.phase,
+    onMusicPlay: playSignature,
+    onAlertCard: (text, style) => showCard({ id: crypto.randomUUID(), text, style, filename: null, speakOverride: false }),
+    onSettingsPatched: setSettings,
+  });
+
   // Bootstrap & Event Listeners
   useEffect(() => {
     let active = true;
@@ -1342,6 +1352,7 @@ export const OverlayApp: React.FC = () => {
         dropSendMode={drop.dropSendMode}
         dropBadgeText={drop.dropBadgeText}
         accent={activeAccent}
+        edgeDock={edgeDock}
         dragHandlers={drop.dragHandlers}
         onPointerDown={handleFacePointerDown}
         onPointerMove={handleFacePointerMove}

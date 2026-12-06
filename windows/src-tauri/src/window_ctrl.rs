@@ -68,6 +68,8 @@ pub struct InnerState {
     pub quick_timer_formatted: String,
     pub is_working: bool,
     pub working_status: Option<String>,
+    pub docked_edge: Option<String>,
+    pub tucked: bool,
 }
 
 pub struct AppState {
@@ -108,6 +110,8 @@ impl AppState {
                 quick_timer_formatted: String::new(),
                 is_working: false,
                 working_status: None,
+                docked_edge: None,
+                tucked: false,
             })),
             seen_ids: Arc::new(Mutex::new(seen)),
             pending_commands: Arc::new(Mutex::new(Vec::new())),
@@ -115,6 +119,39 @@ impl AppState {
             dots_enabled: Arc::new(AtomicBool::new(dots_on)),
         }
     }
+}
+
+pub fn detect_edge_dock(app: &AppHandle, state: &InnerState) -> Option<String> {
+    if !state.settings.edge_dock_enabled {
+        return None;
+    }
+    let (cx, cy) = state.mascot_phys?;
+    let win = app.get_webview_window("main")?;
+    let monitor = win.current_monitor().ok().flatten()?;
+    let mpos = monitor.position();
+    let msize = monitor.size();
+    let sf = state.scale_factor.max(0.5);
+    let half = state.settings.size * 0.5 * sf;
+    let margin = 26.0 * sf;
+
+    let left = mpos.x as f64;
+    let right = (mpos.x + msize.width as i32) as f64;
+    let top = mpos.y as f64;
+    let bottom = (mpos.y + msize.height as i32) as f64;
+
+    if (cx - half) - left <= margin {
+        return Some("left".to_string());
+    }
+    if right - (cx + half) <= margin {
+        return Some("right".to_string());
+    }
+    if (cy - half) - top <= margin {
+        return Some("top".to_string());
+    }
+    if bottom - (cy + half) <= margin {
+        return Some("bottom".to_string());
+    }
+    None
 }
 
 pub fn sync_main_window_position(app: &AppHandle, state: &mut InnerState) -> MascotLocalPos {
@@ -447,6 +484,7 @@ fn track_cursor(
 
     let mut emit_pos: Option<MascotLocalPos> = None;
     let mut emit_cursor: Option<CursorTelemetry> = None;
+    let mut emit_edge: Option<(Option<String>, bool)> = None;
     let mut set_ignore: Option<bool> = None;
     let mut sleep_ms = 40;
 
@@ -540,6 +578,15 @@ fn track_cursor(
             } else if gaze_on && gaze_everywhere {
                 sleep_ms = 64;
             }
+            if let Some(ref edge) = st.docked_edge.clone() {
+                if !st.tucked && !inside_face && dist > mascot_size * 0.92 {
+                    st.tucked = true;
+                    emit_edge = Some((Some(edge.clone()), true));
+                } else if st.tucked && (inside_face || dist <= mascot_size * 0.72) {
+                    st.tucked = false;
+                    emit_edge = Some((Some(edge.clone()), false));
+                }
+            }
             if inside_face != *was_inside_face {
                 if let Ok(sc) = "ctrl+v".parse::<Shortcut>() {
                     if inside_face && !is_dragging {
@@ -563,6 +610,9 @@ fn track_cursor(
     }
     if let Some(telemetry) = emit_cursor {
         let _ = app.emit("companion://cursor", telemetry);
+    }
+    if let Some((edge, tucked)) = emit_edge {
+        let _ = app.emit("companion://edge-state", serde_json::json!({ "edge": edge, "tucked": tucked }));
     }
 
     sleep_ms

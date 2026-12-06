@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { Bot3DCanvas } from "./Bot3DCanvas";
 import { CustomPetSection } from "./CustomPetSection";
+import { SmartFeaturesCard } from "./SmartFeaturesCard";
 import {
   IconChat,
   IconCheck,
@@ -1122,6 +1123,7 @@ export const ControlCenter: React.FC = () => {
                 onChange={(v) => void patchSettings({ clickToMuteMic: v })}
               />
             </section>
+            <SmartFeaturesCard settings={settings} patchSettings={patchSettings} />
           </div>
         )}
 
