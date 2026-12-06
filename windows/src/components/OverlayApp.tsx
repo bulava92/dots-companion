@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ActiveCard } from "./NotificationCard";
 import {
+  CLICK_REACTION_POOL,
   DEFAULT_SETTINGS,
   MascotAnchor,
   OverlayFloatingSlot,
@@ -25,13 +26,14 @@ import {
   sampleSignatureMotion,
 } from "../lib/animations";
 import { playChime, voiceTTS } from "../lib/audio";
+import { useOverlayDropAndPaste, useOverlayPetLinkHost } from "./OverlayDropAndMute";
 import { PetGestureDetector } from "../lib/petDetector";
-import { PetLinkHost } from "../lib/petLink";
 import {
   beginDrag,
   drainPendingCommands,
   endDrag,
   getBootstrap,
+  getSystemMicState,
   listenAction,
   listenCursor,
   listenInboxCommands,
@@ -48,16 +50,18 @@ import {
   setMascotVisible,
   showContextMenu,
   syncRuntimeStatus,
+  toggleSystemMicMute,
   updateSettings,
   writeDisplayedReceipt,
 } from "../lib/tauri";
 import { formatClock } from "../lib/timers";
-import type {
-  AppSettings,
-  Bot3DPose,
-  BotEyeColor,
-  CardStyle,
-  Command,
+import {
+  EYE_COLORS,
+  type AppSettings,
+  type Bot3DPose,
+  type BotEyeColor,
+  type CardStyle,
+  type Command,
   Effect,
   HitRect,
   MascotLocalPos,
@@ -743,113 +747,28 @@ export const OverlayApp: React.FC = () => {
     ]
   );
 
-  // Pet Link WebSocket Host
-  const petLinkHostRef = useRef<PetLinkHost | null>(null);
-  useEffect(() => {
-    const host = new PetLinkHost({
-      onReaction: (fromName, effect, caption) => {
-        const cfg = settingsRef.current;
-        if (!cfg.visible) void setMascotVisible(true);
-        if (effect === "pet") {
-          setPetHearts(true);
-          window.setTimeout(() => setPetHearts(false), 1550);
-          if (!playOriginal("eye_smile")) playOriginal("hop");
-          if (!isDndActive(cfg)) playChime("purr", 0.38);
-        } else if (effect === "confetti") {
-          setBurst(true);
-          window.setTimeout(() => setBurst(false), 1750);
-          playOriginal("hop");
-          if (!isDndActive(cfg)) playChime(cfg.chime !== "silent" ? cfg.chime : "hero", 0.42);
-        } else if (SIGNATURE_MOTIONS.has(effect as SignatureMotion)) {
-          playSignature(effect as SignatureMotion);
-          if (!isDndActive(cfg)) playChime(cfg.chime !== "silent" ? cfg.chime : "tink", 0.36);
-        } else if (ORIGINAL_MOTIONS.has(effect as Effect)) {
-          playOriginal(effect as Effect);
-          if (!isDndActive(cfg)) playChime(cfg.chime !== "silent" ? cfg.chime : "tink", 0.36);
-        } else {
-          playOriginal("hop");
-          if (!isDndActive(cfg)) playChime("tink", 0.36);
-        }
-        if (!isDndActive(cfg)) {
-          showCard({
-            id: crypto.randomUUID(),
-            text: caption || `Прислал реакцию: ${effect}`,
-            style: "praise",
-            filename: null,
-            speakOverride: false,
-            senderName: fromName,
-            fromPeer: true,
-          });
-        }
-      },
-      onCard: (fromName, title, text, style, speak) => {
-        const cfg = settingsRef.current;
-        if (isDndActive(cfg)) return;
-        if (!cfg.visible) void setMascotVisible(true);
-        if (style === "important") {
-          setBurst(true);
-          window.setTimeout(() => setBurst(false), 1750);
-        }
-        playOriginal("hop");
-        playChime(cfg.chime !== "silent" ? cfg.chime : style === "important" ? "hero" : "glass", 0.42);
-        showCard({
-          id: crypto.randomUUID(),
-          text: title ? `${title}\n${text}` : text,
-          style,
-          filename: null,
-          speakOverride: speak,
-          senderName: fromName,
-          fromPeer: true,
-        });
-      },
-      onChat: (fromName, text) => {
-        const cfg = settingsRef.current;
-        if (isDndActive(cfg)) return;
-        if (!cfg.visible) void setMascotVisible(true);
-        playOriginal("hop");
-        playChime(cfg.chime !== "silent" ? cfg.chime : "tink", 0.4);
-        showCard({
-          id: crypto.randomUUID(),
-          text,
-          style: "praise",
-          filename: null,
-          speakOverride: false,
-          senderName: fromName,
-          fromPeer: true,
-        });
-      },
-      onPeerTyping: (_fromName, active) => {
-        if (active && settingsRef.current.visible) {
-          playOriginal("typing");
-        }
-      },
-    });
-    petLinkHostRef.current = host;
-    return () => {
-      host.destroy();
-      petLinkHostRef.current = null;
-    };
-  }, [playOriginal, playSignature, showCard]);
+  // Pet Link WebSocket + LAN P2P Host
+  const petLinkHostRef = useOverlayPetLinkHost({
+    settings,
+    settingsRef,
+    playOriginal,
+    playSignature,
+    showCard,
+    setBurst,
+    setPetHearts,
+  });
 
-  useEffect(() => {
-    petLinkHostRef.current?.applyConfig({
-      enabled: settings.petLinkEnabled,
-      serverUrl: settings.petLinkServerUrl,
-      roomCode: settings.petLinkRoomCode,
-      e2ee: settings.petLinkE2ee,
-      name: settings.companionName || "Dots",
-      skin: settings.skin,
-      eyeColor: settings.eyeColor,
-    });
-  }, [
-    settings.petLinkEnabled,
-    settings.petLinkServerUrl,
-    settings.petLinkRoomCode,
-    settings.petLinkE2ee,
-    settings.companionName,
-    settings.skin,
-    settings.eyeColor,
-  ]);
+  const [micMuted, setMicMuted] = useState(false);
+  const micMutedRef = useRef(false);
+  micMutedRef.current = micMuted;
+
+  const drop = useOverlayDropAndPaste({
+    petLinkHostRef,
+    hoveringFace,
+    onReactionHop: () => playOriginal("hop"),
+    onChime: (s) => { if (!isDndActive(settingsRef.current)) playChime(s, 0.35); },
+    onCard: (text, style) => showCard({ id: crypto.randomUUID(), text, style, filename: null, speakOverride: false }),
+  });
 
   // Bootstrap & Event Listeners
   useEffect(() => {
@@ -1077,7 +996,7 @@ export const OverlayApp: React.FC = () => {
       const effectiveEye: BotEyeColor = nightVisor ? "amber" : cfg.eyeColor;
       const visorLabel =
         timerAlertLabel ?? (lowBattery ? "LOW" : null);
-      const ringAlert = Boolean(timerAlertLabel || lowBattery);
+      const ringAlert = Boolean(timerAlertLabel || lowBattery || micMutedRef.current);
 
       // Frame-rate independent smooth gaze interpolation
       const gazeAlpha = 1 - Math.exp(-dt * 14);
@@ -1196,8 +1115,10 @@ export const OverlayApp: React.FC = () => {
 
       const lx = gazeCurrentRef.current.x;
       const ly = gazeCurrentRef.current.y;
+      const eyeLeadX = Math.max(-1, Math.min(1, lx * 1.12 + Math.sin(tSec * 0.47) * (Math.hypot(lx, ly) < 0.06 ? 0.24 : 0)));
+      const eyeLeadY = Math.max(-1, Math.min(1, ly * 1.12 + Math.cos(tSec * 0.31) * (Math.hypot(lx, ly) < 0.06 ? 0.14 : 0)));
       const ga = gazeAngles(lx, ly);
-      const hoverScale = !dragging && hoveringFace ? 1.02 : 1.0;
+      const hoverScale = drop.dropTargeted ? 1.09 : (!dragging && hoveringFace ? 1.02 : 1.0);
       const popScale = burst ? 1.03 : 1.0;
       const bounceX = landingBounce ? 1.06 : 1.0;
       const bounceY = landingBounce ? 0.93 : 1.0;
@@ -1217,9 +1138,9 @@ export const OverlayApp: React.FC = () => {
           : {
               type: "neutral",
               blink: blinkRef.current ? 1 : 0,
-              lookX: lx,
-              lookY: ly,
-              sly: hoveringFace ? 0.85 : 0.35,
+              lookX: eyeLeadX,
+              lookY: eyeLeadY,
+              sly: hoveringFace || drop.dropTargeted ? 0.9 : 0.35,
             },
         skin: cfg.skin,
         eyeColor: effectiveEye,
@@ -1295,32 +1216,24 @@ export const OverlayApp: React.FC = () => {
         void openPetChat();
       }
     } else {
-      clickTimerRef.current = window.setTimeout(() => {
+      clickTimerRef.current = window.setTimeout(async () => {
         clickTimerRef.current = null;
+        if (settingsRef.current.clickToMuteMic ?? true) {
+          const st = await getSystemMicState();
+          if (st.inUse || st.muted || micMutedRef.current) {
+            const nextMuted = await toggleSystemMicMute();
+            setMicMuted(nextMuted);
+            playOriginal(nextMuted ? "nod" : "hop");
+            if (!isDndActive(settingsRef.current)) playChime(nextMuted ? "pop" : "tink", 0.32);
+            return;
+          }
+        }
         if (originalClipRef.current || signatureClipRef.current || burst) return;
-        const pool: Effect[] = [
-          "wink",
-          "wave",
-          "hop",
-          "bow",
-          "eye_smile",
-          "pirouette",
-          "tilt",
-          "nod",
-          "skillet",
-          "comet",
-          "heart",
-          "music",
-          "coffee",
-        ];
-        const candidates = pool.filter((x) => x !== lastClickReactionRef.current);
+        const candidates = CLICK_REACTION_POOL.filter((x) => x !== lastClickReactionRef.current);
         const chosen = candidates[Math.floor(Math.random() * candidates.length)] ?? "wink";
         lastClickReactionRef.current = chosen;
-        if (SIGNATURE_MOTIONS.has(chosen as SignatureMotion)) {
-          playSignature(chosen as SignatureMotion);
-        } else {
-          playOriginal(chosen);
-        }
+        if (SIGNATURE_MOTIONS.has(chosen as SignatureMotion)) playSignature(chosen as SignatureMotion);
+        else playOriginal(chosen);
       }, 240);
     }
   };
@@ -1368,6 +1281,7 @@ export const OverlayApp: React.FC = () => {
   }, [activeCard, speakingText]);
 
   const activeEyeColor: BotEyeColor = nightVisor ? "amber" : settings.eyeColor;
+  const activeAccent = EYE_COLORS.find((e) => e.id === activeEyeColor)?.accent ?? "#bde0ff";
 
   return (
     <div className="overlay-root" style={settings.visible ? undefined : { display: "none" }}>
@@ -1382,6 +1296,12 @@ export const OverlayApp: React.FC = () => {
         activeSigMotion={activeSigMotion}
         showWorkingBadge={settings.dotsEnabled && isWorking}
         workingStatus={workingStatus}
+        micMuted={micMuted}
+        dropTargeted={drop.dropTargeted}
+        dropSendMode={drop.dropSendMode}
+        dropBadgeText={drop.dropBadgeText}
+        accent={activeAccent}
+        dragHandlers={drop.dragHandlers}
         onPointerDown={handleFacePointerDown}
         onPointerMove={handleFacePointerMove}
         onPointerUp={finishFaceDrag}

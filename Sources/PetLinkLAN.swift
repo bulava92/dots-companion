@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 import Network
 
@@ -18,13 +19,19 @@ struct PetLinkLANPeer: Equatable {
 @MainActor
 final class PetLinkLANTransport {
     nonisolated static let serviceType = "_dots-petlink._tcp"
+    nonisolated static let udpDiscoveryPort: UInt16 = 41877
     nonisolated static let maxPayloadBytes = 22 * 1024 * 1024 // 22 MB direct LAN limit (~15 MB file after base64)
 
     private let queue = DispatchQueue(label: "guru.shd.alya.petlink.lan", qos: .utility)
     private var listener: NWListener?
     private var browser: NWBrowser?
+    private var udpRunning = false
+    private var udpStopFlag: OnceFlag?
+    private var bonjourPeers: [String: PetLinkLANPeer] = [:]
+    private var udpPeers: [String: (peer: PetLinkLANPeer, seenAt: Date)] = [:]
     private var activeRoomTag: String = ""
     private var myPeerId: String = ""
+    private var myDisplayName: String = "Dots"
     private(set) var discoveredPeers: [String: PetLinkLANPeer] = [:]
 
     var onPeersChanged: (([String: PetLinkLANPeer]) -> Void)?
@@ -36,8 +43,11 @@ final class PetLinkLANTransport {
         guard !cleanTag.isEmpty, !peerId.isEmpty else { return }
         activeRoomTag = cleanTag
         myPeerId = peerId
+        myDisplayName = String(displayName.prefix(32))
 
-        // 1. Start TCP listener advertised via Bonjour
+        // 1. Start TCP listener advertised via Bonjour (+ cross-platform UDP beacon once port is ready)
+        let stopFlag = OnceFlag()
+        udpStopFlag = stopFlag
         do {
             let params = NWParameters.tcp
             params.includePeerToPeer = true
@@ -45,7 +55,7 @@ final class PetLinkLANTransport {
             var txt = NWTXTRecord()
             txt["r"] = cleanTag
             txt["p"] = peerId
-            txt["n"] = String(displayName.prefix(32))
+            txt["n"] = myDisplayName
             txt["pl"] = "macos"
             tcpListener.service = NWListener.Service(
                 name: "dots-\(String(peerId.prefix(8)))",
@@ -56,14 +66,21 @@ final class PetLinkLANTransport {
             tcpListener.newConnectionHandler = { [weak self] conn in
                 self?.handleIncomingConnection(conn)
             }
-            tcpListener.stateUpdateHandler = { _ in }
+            let capturedName = myDisplayName
+            tcpListener.stateUpdateHandler = { [weak self] state in
+                if case .ready = state, let port = tcpListener.port?.rawValue, port > 0 {
+                    Task { @MainActor [weak self] in
+                        self?.startUDPDiscovery(roomTag: cleanTag, peerId: peerId, name: capturedName, tcpPort: port, stopFlag: stopFlag)
+                    }
+                }
+            }
             tcpListener.start(queue: queue)
             listener = tcpListener
         } catch {
             // Non-fatal: WebSocket relay remains available
         }
 
-        // 2. Start Bonjour browser for peers in the same room
+        // 2. Start Bonjour browser for macOS peers in the same room
         let browseParams = NWParameters.tcp
         browseParams.includePeerToPeer = true
         let descriptor = NWBrowser.Descriptor.bonjourWithTXTRecord(type: Self.serviceType, domain: nil)
@@ -85,12 +102,137 @@ final class PetLinkLANTransport {
             }
             Task { @MainActor [weak self] in
                 guard let self, self.activeRoomTag == cleanTag else { return }
-                self.discoveredPeers = matched
-                self.onPeersChanged?(matched)
+                self.bonjourPeers = matched
+                self.rebuildMergedPeers()
             }
         }
         nwBrowser.start(queue: queue)
         browser = nwBrowser
+    }
+
+    private func rebuildMergedPeers() {
+        let now = Date()
+        udpPeers = udpPeers.filter { now.timeIntervalSince($0.value.seenAt) < 12.0 }
+        var merged = bonjourPeers
+        for (pid, entry) in udpPeers where merged[pid] == nil {
+            merged[pid] = entry.peer
+        }
+        if merged != discoveredPeers {
+            discoveredPeers = merged
+            onPeersChanged?(merged)
+        }
+    }
+
+    private func startUDPDiscovery(roomTag: String, peerId: String, name: String, tcpPort: UInt16, stopFlag: OnceFlag) {
+        guard !udpRunning else { return }
+        udpRunning = true
+        let beaconObj: [String: Any] = [
+            "t": "dots-lan",
+            "r": roomTag,
+            "p": peerId,
+            "n": name,
+            "pl": "macos",
+            "port": Int(tcpPort)
+        ]
+        guard let beaconData = try? JSONSerialization.data(withJSONObject: beaconObj) else { return }
+
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            let recvFd = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP)
+            if recvFd >= 0 {
+                var yes: Int32 = 1
+                setsockopt(recvFd, SOL_SOCKET, SO_REUSEADDR, &yes, socklen_t(MemoryLayout<Int32>.size))
+                setsockopt(recvFd, SOL_SOCKET, SO_REUSEPORT, &yes, socklen_t(MemoryLayout<Int32>.size))
+                var addr = sockaddr_in()
+                addr.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+                addr.sin_family = sa_family_t(AF_INET)
+                addr.sin_port = Self.udpDiscoveryPort.bigEndian
+                addr.sin_addr = in_addr(s_addr: INADDR_ANY)
+                let bindOk = withUnsafePointer(to: &addr) {
+                    $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                        Darwin.bind(recvFd, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) == 0
+                    }
+                }
+                if bindOk {
+                    _ = fcntl(recvFd, F_SETFL, O_NONBLOCK)
+                }
+            }
+
+            let sendFd = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP)
+            if sendFd >= 0 {
+                var yes: Int32 = 1
+                setsockopt(sendFd, SOL_SOCKET, SO_BROADCAST, &yes, socklen_t(MemoryLayout<Int32>.size))
+            }
+
+            var bcastAddr = sockaddr_in()
+            bcastAddr.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+            bcastAddr.sin_family = sa_family_t(AF_INET)
+            bcastAddr.sin_port = Self.udpDiscoveryPort.bigEndian
+            bcastAddr.sin_addr = in_addr(s_addr: INADDR_BROADCAST)
+
+            var lastBeacon = Date.distantPast
+            var lastPrune = Date()
+            var buf = [UInt8](repeating: 0, count: 1024)
+
+            while !stopFlag.isClaimed {
+                let now = Date()
+                if sendFd >= 0 && now.timeIntervalSince(lastBeacon) >= 3.0 {
+                    lastBeacon = now
+                    beaconData.withUnsafeBytes { raw in
+                        guard let base = raw.baseAddress else { return }
+                        withUnsafePointer(to: &bcastAddr) { ptr in
+                            ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) { sa in
+                                _ = sendto(sendFd, base, beaconData.count, 0, sa, socklen_t(MemoryLayout<sockaddr_in>.size))
+                            }
+                        }
+                    }
+                }
+
+                if recvFd >= 0 {
+                    while true {
+                        var srcAddr = sockaddr_in()
+                        var srcLen = socklen_t(MemoryLayout<sockaddr_in>.size)
+                        let n = withUnsafeMutablePointer(to: &srcAddr) { ptr in
+                            ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) { sa in
+                                recvfrom(recvFd, &buf, buf.count, 0, sa, &srcLen)
+                            }
+                        }
+                        if n <= 0 { break }
+                        let data = Data(buf[0..<n])
+                        guard let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                              (obj["t"] as? String) == "dots-lan",
+                              (obj["r"] as? String) == roomTag,
+                              let pid = obj["p"] as? String, !pid.isEmpty, pid != peerId,
+                              let portNum = obj["port"] as? Int, portNum > 0, portNum <= 65535 else { continue }
+                        var ipBuf = [CChar](repeating: 0, count: Int(INET_ADDRSTRLEN))
+                        var inAddr = srcAddr.sin_addr
+                        guard inet_ntop(AF_INET, &inAddr, &ipBuf, socklen_t(INET_ADDRSTRLEN)) != nil else { continue }
+                        let ipStr = String(cString: ipBuf)
+                        let pName = (obj["n"] as? String)?.isEmpty == false ? (obj["n"] as! String) : "Dots"
+                        let pPlat = (obj["pl"] as? String)?.isEmpty == false ? (obj["pl"] as! String) : "windows"
+                        if let nwPort = NWEndpoint.Port(rawValue: UInt16(portNum)) {
+                            let ep = NWEndpoint.hostPort(host: NWEndpoint.Host(ipStr), port: nwPort)
+                            let lanPeer = PetLinkLANPeer(peerId: pid, name: pName, platform: pPlat, endpoint: ep)
+                            Task { @MainActor [weak self] in
+                                guard let self, self.activeRoomTag == roomTag else { return }
+                                self.udpPeers[pid] = (lanPeer, Date())
+                                self.rebuildMergedPeers()
+                            }
+                        }
+                    }
+                }
+
+                if now.timeIntervalSince(lastPrune) >= 4.0 {
+                    lastPrune = now
+                    Task { @MainActor [weak self] in
+                        self?.rebuildMergedPeers()
+                    }
+                }
+                Thread.sleep(forTimeInterval: 0.12)
+            }
+
+            if recvFd >= 0 { close(recvFd) }
+            if sendFd >= 0 { close(sendFd) }
+        }
     }
 
     func updateDisplayName(_ displayName: String) {
@@ -109,11 +251,16 @@ final class PetLinkLANTransport {
     }
 
     func stop() {
+        _ = udpStopFlag?.claim()
+        udpStopFlag = nil
+        udpRunning = false
         listener?.cancel()
         listener = nil
         browser?.cancel()
         browser = nil
         activeRoomTag = ""
+        bonjourPeers = [:]
+        udpPeers = [:]
         if !discoveredPeers.isEmpty {
             discoveredPeers = [:]
             onPeersChanged?([:])
@@ -145,6 +292,11 @@ final class PetLinkLANTransport {
     private final class OnceFlag: @unchecked Sendable {
         private let lock = NSLock()
         private var done = false
+        var isClaimed: Bool {
+            lock.lock()
+            defer { lock.unlock() }
+            return done
+        }
         func claim() -> Bool {
             lock.lock()
             defer { lock.unlock() }

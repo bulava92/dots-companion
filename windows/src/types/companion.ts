@@ -93,6 +93,8 @@ export interface AppSettings {
   petLinkServerUrl: string;
   petLinkRoomCode: string;
   petLinkE2ee: boolean;
+  petLinkDisplayName?: string;
+  clickToMuteMic?: boolean;
   voiceEnabled: boolean;
   autoSpeakCards: boolean;
   voiceProvider: VoiceProvider;
@@ -183,7 +185,7 @@ export interface PetLinkPeer {
 export interface PetLinkMessage {
   id: string;
   direction: "in" | "out";
-  kind: "chat" | "reaction" | "card";
+  kind: "chat" | "reaction" | "card" | "image" | "file";
   senderName: string;
   senderPlatform: string;
   text: string;
@@ -191,6 +193,13 @@ export interface PetLinkMessage {
   effect?: string | null;
   style?: CardStyle | null;
   at: number;
+  toPeerId?: string | null;
+  toName?: string | null;
+  imageBase64?: string | null;
+  transport?: "lan" | "relay" | null;
+  fileName?: string | null;
+  fileSize?: number | null;
+  savedFilePath?: string | null;
 }
 
 export type PetLinkStatus = "disabled" | "disconnected" | "connecting" | "connected" | "error";

@@ -2,12 +2,13 @@ import React, { useEffect, useRef, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
   createPetLinkBridgeClient,
+  formatByteCount,
   PET_LINK_REACTIONS,
   PET_LINK_STATUSES,
   PetLinkPresenceStatus,
   PetLinkSnapshot,
 } from "../lib/petLink";
-import { getBootstrap, listenSettingsUpdated, openControlTab } from "../lib/tauri";
+import { getBootstrap, listenSettingsUpdated, openControlTab, openPathInExplorer } from "../lib/tauri";
 import { AppSettings, CardStyle, EYE_COLORS } from "../types/companion";
 import { IconPets, IconSend, IconSliders } from "./Icons";
 
@@ -84,8 +85,12 @@ export const PetChatWindow: React.FC = () => {
   const accent =
     (settings && EYE_COLORS.find((e) => e.id === settings.eyeColor)?.accent) || "#bde0ff";
   const petEnabled = settings ? settings.petLinkEnabled : petSnap.status !== "disabled";
-  const connected = petSnap.status === "connected";
+  const lanPeerSet = new Set(petSnap.lanPeerIds ?? []);
+  const connected = petSnap.status === "connected" || lanPeerSet.size > 0;
   const otherPeers = petSnap.peers.filter((p) => p.peerId !== petSnap.peerId);
+  const selectedTarget = otherPeers.find((p) => p.peerId === petSnap.selectedTargetPeerId) ?? null;
+  const hasDupName = (name: string) =>
+    otherPeers.filter((p) => p.name.toLowerCase() === name.toLowerCase()).length > 1;
 
   const statusLabel =
     petSnap.status === "connected"
@@ -207,22 +212,45 @@ export const PetChatWindow: React.FC = () => {
 
       {otherPeers.length > 0 && (
         <div className="pc-peers-bar">
+          {otherPeers.length > 1 && (
+            <button
+              type="button"
+              className={`pc-peer-chip pc-peer-btn ${!selectedTarget ? "is-selected" : ""}`}
+              onClick={() => bridgeRef.current?.setTargetPeer(null)}
+              title="Отправлять всем в комнате"
+            >
+              Все
+            </button>
+          )}
           {otherPeers.map((peer) => {
             const stId = petSnap.peerStatuses?.[peer.peerId] ?? "free";
             const stMeta =
               PET_LINK_STATUSES.find((s) => s.id === stId) ?? PET_LINK_STATUSES[0];
+            const isSelected = petSnap.selectedTargetPeerId === peer.peerId;
+            const isLan = lanPeerSet.has(peer.peerId);
+            const label = hasDupName(peer.name)
+              ? `${peer.name} · ${peer.platform === "macos" ? "Mac" : "Win"}`
+              : peer.name;
             return (
-              <span
+              <button
                 key={peer.peerId}
-                className="pc-peer-chip"
-                style={{ borderColor: `${stMeta.color}44` }}
+                type="button"
+                className={`pc-peer-chip pc-peer-btn ${isSelected ? "is-selected" : ""}`}
+                style={{ borderColor: isSelected ? accent : `${stMeta.color}44` }}
+                onClick={() => bridgeRef.current?.setTargetPeer(isSelected ? null : peer.peerId)}
+                title={
+                  isSelected
+                    ? "Снять личный выбор (писать всем)"
+                    : `Писать лично для ${peer.name}${isLan ? " (напрямую по LAN P2P)" : ""}`
+                }
               >
                 <span className="pc-peer-dot" style={{ background: stMeta.color }} />
-                {peer.name}
+                {label}
+                {isLan && <span style={{ color: "#4ade80", fontWeight: 700, fontSize: 10 }}>⚡</span>}
                 <span className="pc-peer-plat" style={{ color: stMeta.color }}>
                   {stMeta.shortTitle}
                 </span>
-              </span>
+              </button>
             );
           })}
         </div>
@@ -304,16 +332,76 @@ export const PetChatWindow: React.FC = () => {
                     <span className="pc-msg-sender">
                       {m.direction === "out" ? "Ты" : m.senderName}
                     </span>
-                    {m.kind !== "chat" && (
+                    {m.toName && (
+                      <span className="pc-msg-kind" style={{ color: accent }}>
+                        {m.direction === "out" ? `лично → ${m.toName}` : "лично"}
+                      </span>
+                    )}
+                    {m.kind !== "chat" && m.kind !== "image" && m.kind !== "file" && (
                       <span className="pc-msg-kind">
                         {m.kind === "reaction" ? "реакция" : "карточка"}
                       </span>
                     )}
+                    {m.transport === "lan" && (
+                      <span className="pc-msg-kind" style={{ color: "#4ade80" }}>
+                        LAN
+                      </span>
+                    )}
                     <span className="pc-msg-time">{formatMsgTime(m.at)}</span>
+                    <button
+                      type="button"
+                      className="pc-msg-del"
+                      title="Удалить сообщение"
+                      onClick={() => bridgeRef.current?.deleteMessage(m.id)}
+                    >
+                      ×
+                    </button>
                   </div>
-                  <div className="pc-msg-text">
-                    {m.title ? `${m.title}: ${m.text}` : m.text}
-                  </div>
+                  {m.imageBase64 && (
+                    <img
+                      src={`data:image/jpeg;base64,${m.imageBase64}`}
+                      alt={m.text || "Картинка"}
+                      style={{
+                        maxWidth: 220,
+                        maxHeight: 160,
+                        borderRadius: 9,
+                        marginTop: 4,
+                        marginBottom: 4,
+                        display: "block",
+                        border: "1px solid rgba(255,255,255,0.14)",
+                      }}
+                    />
+                  )}
+                  {m.kind === "file" ? (
+                    <div style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 3 }}>
+                      <span style={{ fontSize: 15 }}>{m.fileName?.endsWith(".zip") ? "🗜️" : "📄"}</span>
+                      <div style={{ minWidth: 0, flex: 1 }}>
+                        <div className="pc-msg-text" style={{ fontWeight: 600 }}>
+                          {m.fileName ?? m.text}
+                        </div>
+                        {typeof m.fileSize === "number" && (
+                          <div style={{ fontSize: 10.5, opacity: 0.6 }}>
+                            {formatByteCount(m.fileSize)}
+                          </div>
+                        )}
+                      </div>
+                      {m.savedFilePath && (
+                        <button
+                          type="button"
+                          className="cc-pill-btn"
+                          onClick={() => void openPathInExplorer(m.savedFilePath!, true)}
+                        >
+                          Показать
+                        </button>
+                      )}
+                    </div>
+                  ) : (
+                    (m.kind !== "image" || (m.text && m.text !== "Картинка")) && (
+                      <div className="pc-msg-text">
+                        {m.title ? `${m.title}: ${m.text}` : m.text}
+                      </div>
+                    )
+                  )}
                 </div>
               ))
             )}
@@ -344,7 +432,13 @@ export const PetChatWindow: React.FC = () => {
             <div className="pc-composer-capsule">
               <input
                 className="pc-composer-input"
-                placeholder="Написать питомцу…"
+                placeholder={
+                  selectedTarget
+                    ? `Лично для ${selectedTarget.name}…`
+                    : otherPeers.length > 1
+                    ? "Написать всем… (@имя для лички)"
+                    : "Написать питомцу…"
+                }
                 value={chatDraft}
                 onChange={(e) => {
                   const val = e.target.value;

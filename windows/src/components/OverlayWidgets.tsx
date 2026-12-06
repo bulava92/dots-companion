@@ -5,6 +5,7 @@ import {
   PetHeartsOverlay,
   Signature2DOverlay,
 } from "./Bot3DCanvas";
+import { DropRingOverlay, MicMutedBadge } from "./OverlayDropAndMute";
 import { NotificationCard, type ActiveCard } from "./NotificationCard";
 import { PomodoroHUD, QuickTimerHUD, QuickTimerInputBubble } from "./TimerHUDs";
 import type {
@@ -42,6 +43,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   petLinkServerUrl: "ws://127.0.0.1:8787/ws",
   petLinkRoomCode: "",
   petLinkE2ee: true,
+  petLinkDisplayName: "",
+  clickToMuteMic: true,
   voiceEnabled: true,
   autoSpeakCards: false,
   voiceProvider: "local",
@@ -151,6 +154,11 @@ export const WorkingBadge: React.FC<{ status: string | null }> = ({ status }) =>
   </div>
 );
 
+export const CLICK_REACTION_POOL: Effect[] = [
+  "wink", "wave", "hop", "bow", "eye_smile", "pirouette", "tilt", "nod",
+  "skillet", "comet", "heart", "music", "coffee",
+];
+
 interface MascotAnchorProps {
   faceRef: React.RefObject<HTMLDivElement>;
   mascotPos: MascotLocalPos;
@@ -162,6 +170,17 @@ interface MascotAnchorProps {
   activeSigMotion: SignatureMotion | null;
   showWorkingBadge: boolean;
   workingStatus: string | null;
+  micMuted?: boolean;
+  dropTargeted?: boolean;
+  dropSendMode?: boolean;
+  dropBadgeText?: string;
+  accent?: string;
+  dragHandlers?: {
+    onDragEnter: React.DragEventHandler<HTMLDivElement>;
+    onDragOver: React.DragEventHandler<HTMLDivElement>;
+    onDragLeave: React.DragEventHandler<HTMLDivElement>;
+    onDrop: React.DragEventHandler<HTMLDivElement>;
+  };
   onPointerDown: React.PointerEventHandler<HTMLDivElement>;
   onPointerMove: React.PointerEventHandler<HTMLDivElement>;
   onPointerUp: React.PointerEventHandler<HTMLDivElement>;
@@ -180,6 +199,12 @@ export const MascotAnchor: React.FC<MascotAnchorProps> = ({
   activeSigMotion,
   showWorkingBadge,
   workingStatus,
+  micMuted = false,
+  dropTargeted = false,
+  dropSendMode = false,
+  dropBadgeText = "",
+  accent = "#bde0ff",
+  dragHandlers,
   onPointerDown,
   onPointerMove,
   onPointerUp,
@@ -201,13 +226,25 @@ export const MascotAnchor: React.FC<MascotAnchorProps> = ({
     onPointerUp={onPointerUp}
     onPointerCancel={onPointerCancel}
     onContextMenu={onContextMenu}
+    onDragEnter={dragHandlers?.onDragEnter}
+    onDragOver={dragHandlers?.onDragOver}
+    onDragLeave={dragHandlers?.onDragLeave}
+    onDrop={dragHandlers?.onDrop}
   >
     <div className="mascot-canvas-center">
       <Bot3DCanvas size={size} poseRef={poseRef} />
     </div>
+    <DropRingOverlay
+      size={size}
+      active={dropTargeted}
+      sendMode={dropSendMode}
+      badgeText={dropBadgeText}
+      accent={accent}
+    />
     <ConfettiOverlay size={size} active={burst} />
     <PetHeartsOverlay size={size} active={petHearts} />
     <Signature2DOverlay motion={activeSigMotion} size={size} />
+    <MicMutedBadge size={size} muted={micMuted} />
     {showWorkingBadge && <WorkingBadge status={workingStatus} />}
   </div>
 );

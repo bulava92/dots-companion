@@ -1,0 +1,526 @@
+import React, { useEffect, useRef, useState } from "react";
+import { getCurrentWebview } from "@tauri-apps/api/webview";
+import { ORIGINAL_MOTIONS, SIGNATURE_MOTIONS } from "../lib/animations";
+import { playChime } from "../lib/audio";
+import { formatByteCount, PetLinkHost } from "../lib/petLink";
+import {
+  addShelfFile,
+  addShelfImage,
+  addShelfText,
+  addShelfUrl,
+  compressBlobToJpegBase64,
+  runShelfOcr,
+} from "../lib/petShelf";
+import { isTauriEnv, listenAction, setMascotVisible } from "../lib/tauri";
+import type { AppSettings, CardStyle, Effect, SignatureMotion } from "../types/companion";
+import { isDndActive } from "./OverlayWidgets";
+import type { ActiveCard } from "./NotificationCard";
+
+export function useOverlayPetLinkHost(params: {
+  settings: AppSettings;
+  settingsRef: React.RefObject<AppSettings>;
+  playOriginal: (k: Effect) => boolean;
+  playSignature: (m: SignatureMotion) => void;
+  showCard: (c: Omit<ActiveCard, "postedAtMs" | "lifetimeMs">) => void;
+  setBurst: (v: boolean) => void;
+  setPetHearts: (v: boolean) => void;
+}) {
+  const hostRef = useRef<PetLinkHost | null>(null);
+  const { settings, settingsRef, playOriginal, playSignature, showCard, setBurst, setPetHearts } = params;
+
+  useEffect(() => {
+    const host = new PetLinkHost({
+      onReaction: (fromName, effect, caption) => {
+        const cfg = settingsRef.current!;
+        if (!cfg.visible) void setMascotVisible(true);
+        if (effect === "pet") {
+          setPetHearts(true);
+          window.setTimeout(() => setPetHearts(false), 1550);
+          if (!playOriginal("eye_smile")) playOriginal("hop");
+          if (!isDndActive(cfg)) playChime("purr", 0.38);
+        } else if (effect === "confetti") {
+          setBurst(true);
+          window.setTimeout(() => setBurst(false), 1750);
+          playOriginal("hop");
+          if (!isDndActive(cfg)) playChime(cfg.chime !== "silent" ? cfg.chime : "hero", 0.42);
+        } else if (SIGNATURE_MOTIONS.has(effect as SignatureMotion)) {
+          playSignature(effect as SignatureMotion);
+          if (!isDndActive(cfg)) playChime(cfg.chime !== "silent" ? cfg.chime : "tink", 0.36);
+        } else if (ORIGINAL_MOTIONS.has(effect as Effect)) {
+          playOriginal(effect as Effect);
+          if (!isDndActive(cfg)) playChime(cfg.chime !== "silent" ? cfg.chime : "tink", 0.36);
+        } else {
+          playOriginal("hop");
+          if (!isDndActive(cfg)) playChime("tink", 0.36);
+        }
+        if (!isDndActive(cfg)) {
+          showCard({
+            id: crypto.randomUUID(),
+            text: caption || `Прислал реакцию: ${effect}`,
+            style: "praise",
+            filename: null,
+            speakOverride: false,
+            senderName: fromName,
+            fromPeer: true,
+          });
+        }
+      },
+      onCard: (fromName, title, text, style, speak) => {
+        const cfg = settingsRef.current!;
+        if (isDndActive(cfg)) return;
+        if (!cfg.visible) void setMascotVisible(true);
+        if (style === "important") {
+          setBurst(true);
+          window.setTimeout(() => setBurst(false), 1750);
+        }
+        playOriginal("hop");
+        playChime(cfg.chime !== "silent" ? cfg.chime : style === "important" ? "hero" : "glass", 0.42);
+        showCard({
+          id: crypto.randomUUID(),
+          text: title ? `${title}\n${text}` : text,
+          style,
+          filename: null,
+          speakOverride: speak,
+          senderName: fromName,
+          fromPeer: true,
+        });
+      },
+      onChat: (fromName, text) => {
+        const cfg = settingsRef.current!;
+        if (isDndActive(cfg)) return;
+        if (!cfg.visible) void setMascotVisible(true);
+        playOriginal("hop");
+        playChime(cfg.chime !== "silent" ? cfg.chime : "tink", 0.4);
+        showCard({
+          id: crypto.randomUUID(),
+          text,
+          style: "praise",
+          filename: null,
+          speakOverride: false,
+          senderName: fromName,
+          fromPeer: true,
+        });
+      },
+      onImage: (fromName, b64, caption) => {
+        addShelfImage(b64, `От ${fromName}`);
+        const cfg = settingsRef.current!;
+        if (isDndActive(cfg)) return;
+        if (!cfg.visible) void setMascotVisible(true);
+        playOriginal("hop");
+        playChime(cfg.chime !== "silent" ? cfg.chime : "glass", 0.4);
+        showCard({
+          id: crypto.randomUUID(),
+          text: caption ? `Картинка: ${caption}` : "Прислал картинку (в кармашке и чате)",
+          style: "praise",
+          filename: null,
+          speakOverride: false,
+          senderName: fromName,
+          fromPeer: true,
+        });
+      },
+      onFile: (fromName, fileName, savedPath, fileSize) => {
+        if (savedPath) addShelfFile(savedPath, false);
+        const cfg = settingsRef.current!;
+        if (isDndActive(cfg)) return;
+        if (!cfg.visible) void setMascotVisible(true);
+        playOriginal("hop");
+        playChime(cfg.chime !== "silent" ? cfg.chime : "glass", 0.4);
+        showCard({
+          id: crypto.randomUUID(),
+          text: `Прислал файл: ${fileName} (${formatByteCount(fileSize)})`,
+          style: "praise",
+          filename: null,
+          speakOverride: false,
+          senderName: fromName,
+          fromPeer: true,
+        });
+      },
+      onPeerTyping: (_fromName, active) => {
+        if (active && settingsRef.current?.visible) {
+          playOriginal("typing");
+        }
+      },
+    });
+    hostRef.current = host;
+    return () => {
+      host.destroy();
+      hostRef.current = null;
+    };
+  }, [playOriginal, playSignature, showCard, setBurst, setPetHearts, settingsRef]);
+
+  useEffect(() => {
+    const chatName = (settings.petLinkDisplayName || "").trim() || settings.companionName || "Dots";
+    hostRef.current?.applyConfig({
+      enabled: settings.petLinkEnabled,
+      serverUrl: settings.petLinkServerUrl,
+      roomCode: settings.petLinkRoomCode,
+      e2ee: settings.petLinkE2ee,
+      name: chatName,
+      skin: settings.skin,
+      eyeColor: settings.eyeColor,
+    });
+  }, [
+    settings.petLinkEnabled,
+    settings.petLinkServerUrl,
+    settings.petLinkRoomCode,
+    settings.petLinkE2ee,
+    settings.petLinkDisplayName,
+    settings.companionName,
+    settings.skin,
+    settings.eyeColor,
+  ]);
+
+  return hostRef;
+}
+
+export const DropRingOverlay: React.FC<{
+  size: number;
+  active: boolean;
+  sendMode: boolean;
+  badgeText: string;
+  accent: string;
+}> = ({ size, active, sendMode, badgeText, accent }) => {
+  if (!active) return null;
+  const ringColor = sendMode ? "#4ade80" : accent;
+  const ringSize = Math.round(size * 1.14);
+  return (
+    <div
+      style={{
+        position: "absolute",
+        inset: 0,
+        pointerEvents: "none",
+        display: "flex",
+        alignItems: "center",
+        justifyContent: "center",
+      }}
+    >
+      <div
+        style={{
+          width: ringSize,
+          height: ringSize,
+          borderRadius: "50%",
+          border: sendMode ? `2.8px solid ${ringColor}` : `2.2px dashed ${ringColor}`,
+          boxShadow: `0 0 ${sendMode ? 14 : 10}px ${ringColor}aa`,
+          transition: "all 0.2s ease",
+        }}
+      />
+      {badgeText && (
+        <div
+          style={{
+            position: "absolute",
+            top: -(size * 0.14 + 22),
+            padding: "3px 8px",
+            borderRadius: 999,
+            background: "rgba(10,12,18,0.84)",
+            border: `1px solid ${ringColor}`,
+            boxShadow: `0 2px 8px ${ringColor}66`,
+            color: "#fff",
+            fontSize: 10,
+            fontWeight: 600,
+            whiteSpace: "nowrap",
+          }}
+        >
+          {sendMode ? "✈ " : "📥 "}
+          {badgeText}
+        </div>
+      )}
+    </div>
+  );
+};
+
+export const MicMutedBadge: React.FC<{ size: number; muted: boolean }> = ({ size, muted }) => {
+  if (!muted) return null;
+  const badgeSize = size <= 48 ? 16 : size <= 76 ? 19 : 22;
+  return (
+    <div
+      style={{
+        position: "absolute",
+        right: 2,
+        bottom: 2,
+        width: badgeSize,
+        height: badgeSize,
+        borderRadius: "50%",
+        background: "#eb383d",
+        border: "1.5px solid rgba(255,255,255,0.88)",
+        boxShadow: "0 1px 6px rgba(235,56,61,0.65)",
+        display: "flex",
+        alignItems: "center",
+        justifyContent: "center",
+        pointerEvents: "none",
+      }}
+    >
+      <svg
+        width={Math.round(badgeSize * 0.56)}
+        height={Math.round(badgeSize * 0.56)}
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="#fff"
+        strokeWidth="2.4"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      >
+        <line x1="2" y1="2" x2="22" y2="22" />
+        <path d="M18.89 13.23A7.12 7.12 0 0 0 19 12v-2" />
+        <path d="M5 10v2a7 7 0 0 0 12 5" />
+        <path d="M15 9.34V5a3 3 0 0 0-5.68-1.33" />
+        <path d="M9 9v3a3 3 0 0 0 5.12 2.12" />
+        <line x1="12" y1="19" x2="12" y2="22" />
+      </svg>
+    </div>
+  );
+};
+
+export interface DropAndPasteCallbacks {
+  petLinkHostRef: React.RefObject<PetLinkHost | null>;
+  hoveringFace: boolean;
+  onReactionHop: () => void;
+  onChime: (sound: "tink" | "pop" | "glass") => void;
+  onCard: (text: string, style: CardStyle) => void;
+}
+
+export function useOverlayDropAndPaste(cb: DropAndPasteCallbacks) {
+  const [dropTargeted, setDropTargeted] = useState(false);
+  const [dropSendMode, setDropSendMode] = useState(false);
+  const [dropBadgeText, setDropBadgeText] = useState("");
+  const holdTimerRef = useRef<number | null>(null);
+  const dropSendModeRef = useRef(false);
+  const dropTargetedRef = useRef(false);
+  const cbRef = useRef(cb);
+  cbRef.current = cb;
+
+  const clearHold = () => {
+    if (holdTimerRef.current !== null) {
+      window.clearTimeout(holdTimerRef.current);
+      holdTimerRef.current = null;
+    }
+    dropTargetedRef.current = false;
+    dropSendModeRef.current = false;
+    setDropTargeted(false);
+    setDropSendMode(false);
+    setDropBadgeText("");
+  };
+
+  const startHold = () => {
+    if (dropTargetedRef.current) return;
+    dropTargetedRef.current = true;
+    dropSendModeRef.current = false;
+    setDropTargeted(true);
+    setDropSendMode(false);
+    setDropBadgeText("В кармашек");
+    const host = cbRef.current.petLinkHostRef.current;
+    if (host && host.canSendNow() && host.getOtherPeers().length > 0) {
+      holdTimerRef.current = window.setTimeout(() => {
+        if (!dropTargetedRef.current) return;
+        const snap = host.getSnapshot();
+        const target = snap.peers.find((p) => p.peerId === snap.selectedTargetPeerId);
+        dropSendModeRef.current = true;
+        setDropSendMode(true);
+        setDropBadgeText(target ? `→ ${target.name}` : "Отправить");
+        cbRef.current.onChime("tink");
+      }, 850);
+    }
+  };
+
+  const ingestImageBlob = async (blob: Blob, title: string, sendNow: boolean) => {
+    const host = cbRef.current.petLinkHostRef.current;
+    const canPush = sendNow && !!host && host.canSendNow() && host.getOtherPeers().length > 0;
+    const b64 = await compressBlobToJpegBase64(blob, canPush ? 1024 : 1280, canPush ? 250_000 : 750_000);
+    if (!b64) return;
+    const item = addShelfImage(b64, title);
+    if (canPush && host) {
+      const snap = host.getSnapshot();
+      const target = snap.peers.find((p) => p.peerId === snap.selectedTargetPeerId);
+      await host.sendImage(b64, null);
+      cbRef.current.onCard(
+        `Отправила картинку ${target ? `для ${target.name}` : "в комнату"} и положила в кармашек`,
+        "praise"
+      );
+      return;
+    }
+    const ocr = await runShelfOcr(item);
+    if (ocr) {
+      cbRef.current.onCard(`OCR скопирован в буфер:\n${ocr.replace(/\n+/g, " ").slice(0, 130)}`, "praise");
+    } else {
+      cbRef.current.onCard(`Поймала картинку «${title}» в кармашек`, "note");
+    }
+  };
+
+  const handleFilePaths = async (paths: string[], sendNow: boolean) => {
+    const first = paths[0];
+    if (!first) return;
+    const host = cbRef.current.petLinkHostRef.current;
+    const canPush = sendNow && !!host && host.canSendNow() && host.getOtherPeers().length > 0;
+    const snap = host?.getSnapshot();
+    const target = snap?.peers.find((p) => p.peerId === snap.selectedTargetPeerId);
+    const targetDesc = target ? `для ${target.name}` : "в комнату";
+    cbRef.current.onReactionHop();
+    cbRef.current.onChime(canPush ? "glass" : "pop");
+
+    addShelfFile(first, false);
+    if (canPush && host) {
+      const res = await host.sendFilePath(first);
+      if (res.ok) {
+        cbRef.current.onCard(`Отправила ${targetDesc}: ${res.fileName}`, "praise");
+      } else {
+        cbRef.current.onCard(
+          `Сохранила в кармашек, но отправить не вышло: ${res.error ?? "ошибка"}`,
+          "important"
+        );
+      }
+    } else {
+      const name = first.split(/[\\/]/).filter(Boolean).pop() || first;
+      cbRef.current.onCard(`Поймала в кармашек: ${name}`, "praise");
+    }
+  };
+
+  const handleHtmlDrop = async (dt: DataTransfer, sendNow: boolean) => {
+    const host = cbRef.current.petLinkHostRef.current;
+    const canPush = sendNow && !!host && host.canSendNow() && host.getOtherPeers().length > 0;
+    const snap = host?.getSnapshot();
+    const target = snap?.peers.find((p) => p.peerId === snap.selectedTargetPeerId);
+    const targetDesc = target ? `для ${target.name}` : "в комнату";
+
+    cbRef.current.onReactionHop();
+    cbRef.current.onChime(canPush ? "glass" : "pop");
+
+    const file = dt.files?.[0];
+    if (file && file.type.startsWith("image/")) {
+      await ingestImageBlob(file, file.name || "Картинка", sendNow);
+      return;
+    }
+    const text = (dt.getData("text/uri-list") || dt.getData("text/plain") || "").trim();
+    if (!text) return;
+    const isUrl = /^https?:\/\//i.test(text);
+    if (isUrl) {
+      addShelfUrl(text);
+    } else {
+      addShelfText(text);
+    }
+    if (canPush && host) {
+      await host.sendChat(text);
+      cbRef.current.onCard(`Отправила ${targetDesc}: «${text.slice(0, 80)}»`, "praise");
+    } else {
+      cbRef.current.onCard(`Сохранила в кармашек: «${text.slice(0, 80)}»`, "praise");
+    }
+  };
+
+  // Tauri native drag-and-drop (handles Explorer files & folders)
+  useEffect(() => {
+    if (!isTauriEnv()) return;
+    let unlisten: (() => void) | null = null;
+    void getCurrentWebview()
+      .onDragDropEvent((event) => {
+        const p = event.payload;
+        if (p.type === "enter" || p.type === "over") {
+          startHold();
+        } else if (p.type === "leave") {
+          clearHold();
+        } else if (p.type === "drop") {
+          const sendNow = dropSendModeRef.current;
+          clearHold();
+          if (p.paths && p.paths.length > 0) {
+            void handleFilePaths(p.paths, sendNow);
+          }
+        }
+      })
+      .then((fn) => {
+        unlisten = fn;
+      })
+      .catch(() => {});
+    return () => {
+      if (unlisten) unlisten();
+      clearHold();
+    };
+  }, []);
+
+  // Hover Ctrl+V (both global shortcut from Rust when hovering non-focusable pet & local keydown)
+  useEffect(() => {
+    const triggerHoverPaste = async () => {
+      const host = cbRef.current.petLinkHostRef.current;
+      const canPush = !!host && host.canSendNow() && host.getOtherPeers().length > 0;
+      const snap = host?.getSnapshot();
+      const target = snap?.peers.find((p) => p.peerId === snap.selectedTargetPeerId);
+      const targetDesc = target ? `для ${target.name}` : "в комнату";
+      cbRef.current.onReactionHop();
+      cbRef.current.onChime("tink");
+
+      try {
+        if (navigator.clipboard?.read) {
+          const items = await navigator.clipboard.read();
+          for (const ci of items) {
+            const imgType = ci.types.find((t) => t.startsWith("image/"));
+            if (imgType) {
+              const blob = await ci.getType(imgType);
+              await ingestImageBlob(blob, "Скриншот из буфера", canPush);
+              return;
+            }
+          }
+        }
+      } catch {
+        // fallback to readText
+      }
+      try {
+        const text = (await navigator.clipboard?.readText())?.trim();
+        if (!text) return;
+        if (/^https?:\/\//i.test(text)) addShelfUrl(text);
+        else addShelfText(text);
+        if (canPush && host) {
+          await host.sendChat(text);
+          cbRef.current.onCard(`Отправила ${targetDesc}: «${text.slice(0, 80)}»`, "praise");
+        } else {
+          cbRef.current.onCard(`Сохранила в кармашек: «${text.slice(0, 80)}»`, "note");
+        }
+      } catch {
+        // ignore clipboard permission errors
+      }
+    };
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (!cbRef.current.hoveringFace) return;
+      if (!(e.ctrlKey || e.metaKey) || e.key.toLowerCase() !== "v") return;
+      e.preventDefault();
+      void triggerHoverPaste();
+    };
+    window.addEventListener("keydown", onKeyDown);
+
+    let unlistenAction: (() => void) | null = null;
+    if (isTauriEnv()) {
+      void listenAction((act) => {
+        if (act?.type === "hoverPaste") void triggerHoverPaste();
+      })
+        .then((fn) => {
+          unlistenAction = fn;
+        })
+        .catch(() => {});
+    }
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      if (unlistenAction) unlistenAction();
+    };
+  }, []);
+
+  return {
+    dropTargeted,
+    dropSendMode,
+    dropBadgeText,
+    dragHandlers: {
+      onDragEnter: (e: React.DragEvent) => {
+        e.preventDefault();
+        startHold();
+      },
+      onDragOver: (e: React.DragEvent) => {
+        e.preventDefault();
+        startHold();
+      },
+      onDragLeave: () => {
+        clearHold();
+      },
+      onDrop: (e: React.DragEvent) => {
+        e.preventDefault();
+        const sendNow = dropSendModeRef.current;
+        clearHold();
+        void handleHtmlDrop(e.dataTransfer, sendNow);
+      },
+    },
+  };
+}

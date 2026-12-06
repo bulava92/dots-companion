@@ -6,6 +6,7 @@ use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, LogicalSize, Manager, PhysicalPosition, WebviewUrl, WebviewWindowBuilder};
+use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut};
 
 pub const MAIN_WIN_W: f64 = 380.0;
 pub const MAIN_WIN_H: f64 = 620.0;
@@ -293,6 +294,46 @@ pub fn open_pet_chat_window(app: &AppHandle) {
     });
 }
 
+pub fn open_pet_shelf_window(app: &AppHandle) {
+    if let Some(win) = app.get_webview_window("shelf") {
+        let _ = win.unminimize();
+        let _ = win.show();
+        let _ = win.set_focus();
+        return;
+    }
+
+    let handle = app.clone();
+    tauri::async_runtime::spawn(async move {
+        if let Some(win) = handle.get_webview_window("shelf") {
+            let _ = win.unminimize();
+            let _ = win.show();
+            let _ = win.set_focus();
+            return;
+        }
+        if let Ok(win) = WebviewWindowBuilder::new(
+            &handle,
+            "shelf",
+            WebviewUrl::App("index.html?view=shelf".into()),
+        )
+        .title("Кармашек — Dots Companion")
+        .inner_size(430.0, 500.0)
+        .min_inner_size(400.0, 380.0)
+        .center()
+        .resizable(true)
+        .decorations(false)
+        .build()
+        {
+            let win_clone = win.clone();
+            win.on_window_event(move |event| {
+                if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                    api.prevent_close();
+                    let _ = win_clone.hide();
+                }
+            });
+        }
+    });
+}
+
 pub fn start_cursor_tracker(app: AppHandle, inner: Arc<Mutex<InnerState>>) {
     std::thread::spawn(move || {
         let mut was_near_gaze = false;
@@ -376,6 +417,11 @@ fn track_cursor(
     };
 
     if !is_visible {
+        if *was_inside_face {
+            if let Ok(sc) = "ctrl+v".parse::<Shortcut>() {
+                let _ = app.global_shortcut().unregister(sc);
+            }
+        }
         *was_near_gaze = false;
         *was_inside_face = false;
         return 120;
@@ -492,6 +538,15 @@ fn track_cursor(
                 };
             } else if gaze_on && gaze_everywhere {
                 sleep_ms = 64;
+            }
+            if inside_face != *was_inside_face {
+                if let Ok(sc) = "ctrl+v".parse::<Shortcut>() {
+                    if inside_face && !is_dragging {
+                        let _ = app.global_shortcut().register(sc);
+                    } else {
+                        let _ = app.global_shortcut().unregister(sc);
+                    }
+                }
             }
             *was_near_gaze = active;
             *was_inside_face = inside_face;

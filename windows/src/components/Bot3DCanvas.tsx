@@ -908,9 +908,15 @@ export const Bot3DCanvas: React.FC<Bot3DCanvasProps> = ({ size, poseRef, customP
       const eyeBaseY = currentMetrics.visorY;
       const eyeBaseZ = 0.778 + currentMetrics.visorZOffset;
       if (pose.mood.type === "neutral" && !pose.visorLabel) {
-        eyePlane.position.set(pose.mood.lookX * 0.082, eyeBaseY - pose.mood.lookY * 0.055, eyeBaseZ);
+        eyePlane.position.set(
+          pose.mood.lookX * 0.118,
+          eyeBaseY - pose.mood.lookY * 0.078,
+          eyeBaseZ + 0.004
+        );
+        eyePlane.rotation.set(pose.mood.lookY * 0.05, pose.mood.lookX * 0.08, 0);
       } else {
         eyePlane.position.set(0, eyeBaseY, eyeBaseZ);
+        eyePlane.rotation.set(0, 0, 0);
       }
 
       let eL = pose.earL;

@@ -1,8 +1,8 @@
 use crate::protocol::unix_now;
 use crate::settings::save_settings;
 use crate::window_ctrl::{
-    open_control_center, open_pet_chat_window, set_main_visible, sync_main_window_position,
-    AppState, InnerState,
+    open_control_center, open_pet_chat_window, open_pet_shelf_window, set_main_visible,
+    sync_main_window_position, AppState, InnerState,
 };
 use std::sync::{Arc, Mutex};
 use tauri::{
@@ -295,7 +295,8 @@ pub fn build_companion_menu(app: &AppHandle, state: &InnerState) -> tauri::Resul
         let pet_chat_item = MenuItemBuilder::with_id("open_pet_chat", "Мини-чат питомцев…").build(app)?;
         root = root.item(&pet_chat_item);
     }
-    root = root.item(&vis_item).item(&qt_item);
+    let shelf_item = MenuItemBuilder::with_id("open_pet_shelf", "Кармашек…").build(app)?;
+    root = root.item(&shelf_item).item(&vis_item).item(&qt_item);
 
     if state.settings.dots_enabled && state.is_working {
         let reset_work =
@@ -380,6 +381,9 @@ pub fn handle_menu_action(app: &AppHandle, id: &str) {
         }
         "open_pet_chat" => {
             open_pet_chat_window(app);
+        }
+        "open_pet_shelf" => {
+            open_pet_shelf_window(app);
         }
         "open_chat" => {
             if let Ok(settings) = state.inner.lock().map(|s| s.settings.clone()) {

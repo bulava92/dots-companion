@@ -2145,3 +2145,34 @@ body,
   opacity: 0.35;
   cursor: not-allowed;
 }
+
+.pc-peer-btn {
+  cursor: pointer;
+  background: rgba(255, 255, 255, 0.06);
+  transition: transform 0.14s ease, border-color 0.14s ease, background 0.14s ease;
+}
+.pc-peer-btn:hover {
+  transform: scale(1.04);
+  background: rgba(255, 255, 255, 0.12);
+}
+.pc-peer-btn.is-selected {
+  background: rgba(189, 224, 255, 0.2);
+}
+.pc-msg-del {
+  margin-left: auto;
+  border: none;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.35);
+  cursor: pointer;
+  font-size: 13px;
+  line-height: 1;
+  padding: 0 3px;
+  opacity: 0;
+  transition: opacity 0.14s ease, color 0.14s ease;
+}
+.pc-msg:hover .pc-msg-del {
+  opacity: 1;
+}
+.pc-msg-del:hover {
+  color: #f87171;
+}

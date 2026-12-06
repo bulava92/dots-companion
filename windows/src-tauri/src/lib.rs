@@ -1,3 +1,4 @@
+mod pet_extras;
 mod protocol;
 mod settings;
 mod tray;
@@ -10,9 +11,9 @@ use crate::protocol::{
 use crate::settings::{save_settings, AppSettings, CardSnapshot};
 use crate::tray::{build_companion_menu, handle_menu_action, refresh_tray, setup_tray};
 use crate::window_ctrl::{
-    open_control_center, open_control_center_tab, open_pet_chat_window, set_main_visible,
-    start_cursor_tracker, sync_main_window_position, AppState, HitRect, MascotLocalPos,
-    PomodoroTraySummary,
+    open_control_center, open_control_center_tab, open_pet_chat_window, open_pet_shelf_window,
+    set_main_visible, start_cursor_tracker, sync_main_window_position, AppState, HitRect,
+    MascotLocalPos, PomodoroTraySummary,
 };
 use serde::Serialize;
 use std::path::PathBuf;
@@ -214,6 +215,11 @@ fn open_control_tab(app: AppHandle, tab: String) {
 #[tauri::command]
 fn open_pet_chat(app: AppHandle) {
     open_pet_chat_window(&app);
+}
+
+#[tauri::command]
+fn open_pet_shelf(app: AppHandle) {
+    open_pet_shelf_window(&app);
 }
 
 pub fn open_chat_with_settings(app: &AppHandle, settings: &AppSettings) -> Result<(), String> {
@@ -421,6 +427,8 @@ pub fn run() {
                         handle_menu_action(app, "quick_timer");
                     } else if shortcut.matches(mods, Code::KeyK) {
                         handle_menu_action(app, "open_control");
+                    } else if shortcut.matches(Modifiers::CONTROL, Code::KeyV) {
+                        let _ = app.emit("companion://action", serde_json::json!({ "type": "hoverPaste" }));
                     }
                 })
                 .build(),
@@ -481,6 +489,7 @@ pub fn run() {
             open_control,
             open_control_tab,
             open_pet_chat,
+            open_pet_shelf,
             open_chat,
             reveal_result_file,
             record_card_history,
@@ -489,6 +498,15 @@ pub fn run() {
             set_autostart,
             trigger_action,
             mark_seen_ids,
+            pet_extras::lan_start,
+            pet_extras::lan_stop,
+            pet_extras::lan_send,
+            pet_extras::prepare_file_for_transfer,
+            pet_extras::save_received_file,
+            pet_extras::open_path_in_explorer,
+            pet_extras::ocr_image_base64,
+            pet_extras::get_system_mic_state,
+            pet_extras::toggle_system_mic_mute,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Dots Companion");

@@ -148,3 +148,116 @@ export function listenSettingsUpdated(handler: () => void): Promise<UnlistenFn> 
 export function listenSelectTab(handler: (tab: string) => void): Promise<UnlistenFn> {
   return listen<string>("companion://select-tab", (e) => handler(e.payload));
 }
+
+export async function openPetShelf(): Promise<void> {
+  if (!isTauriEnv()) return;
+  await invoke("open_pet_shelf");
+}
+
+export interface LanPeerInfo {
+  peerId: string;
+  name: string;
+  platform: string;
+  addr: string;
+  port: number;
+}
+
+export async function lanStart(roomTag: string, peerId: string, displayName: string): Promise<void> {
+  if (!isTauriEnv()) return;
+  try {
+    await invoke("lan_start", { roomTag, peerId, displayName });
+  } catch {
+    // non-fatal
+  }
+}
+
+export async function lanStop(): Promise<void> {
+  if (!isTauriEnv()) return;
+  try {
+    await invoke("lan_stop");
+  } catch {
+    // non-fatal
+  }
+}
+
+export async function lanSend(toPeerId: string, envelopeJson: string): Promise<boolean> {
+  if (!isTauriEnv()) return false;
+  try {
+    return await invoke<boolean>("lan_send", { toPeerId, envelopeJson });
+  } catch {
+    return false;
+  }
+}
+
+export function listenLanPeers(handler: (peers: LanPeerInfo[]) => void): Promise<UnlistenFn> {
+  return listen<LanPeerInfo[]>("petlink://lan-peers", (e) => handler(e.payload));
+}
+
+export function listenLanIncoming(handler: (envelopeJson: string) => void): Promise<UnlistenFn> {
+  return listen<string>("petlink://lan-incoming", (e) => handler(e.payload));
+}
+
+export interface PreparedFilePayload {
+  fileName: string;
+  fileSize: number;
+  base64: string;
+  isDirectory: boolean;
+}
+
+export async function prepareFileForTransfer(
+  path: string,
+  maxBytes: number
+): Promise<PreparedFilePayload> {
+  return invoke<PreparedFilePayload>("prepare_file_for_transfer", { path, maxBytes });
+}
+
+export async function saveReceivedFile(fileName: string, base64: string): Promise<string | null> {
+  if (!isTauriEnv()) return null;
+  try {
+    return await invoke<string>("save_received_file", { fileName, base64 });
+  } catch {
+    return null;
+  }
+}
+
+export async function openPathInExplorer(path: string, reveal: boolean): Promise<boolean> {
+  if (!isTauriEnv()) return false;
+  try {
+    return await invoke<boolean>("open_path_in_explorer", { path, reveal });
+  } catch {
+    return false;
+  }
+}
+
+export async function ocrImageBase64(base64: string): Promise<string | null> {
+  if (!isTauriEnv()) return null;
+  try {
+    const res = await invoke<string | null>("ocr_image_base64", { base64 });
+    return res && res.trim() ? res.trim() : null;
+  } catch {
+    return null;
+  }
+}
+
+export interface SystemMicState {
+  inUse: boolean;
+  muted: boolean;
+}
+
+export async function toggleSystemMicMute(): Promise<boolean> {
+  if (!isTauriEnv()) return false;
+  try {
+    return await invoke<boolean>("toggle_system_mic_mute");
+  } catch {
+    return false;
+  }
+}
+
+export async function getSystemMicState(): Promise<SystemMicState> {
+  if (!isTauriEnv()) return { inUse: false, muted: false };
+  try {
+    return await invoke<SystemMicState>("get_system_mic_state");
+  } catch {
+    return { inUse: false, muted: false };
+  }
+}

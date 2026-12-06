@@ -1113,6 +1113,11 @@ export const ControlCenter: React.FC = () => {
                 checked={settings.quietCalls}
                 onChange={(v) => void patchSettings({ quietCalls: v })}
               />
+              <SwitchRow
+                title="Клик по питомцу мьютит микрофон"
+                checked={settings.clickToMuteMic ?? true}
+                onChange={(v) => void patchSettings({ clickToMuteMic: v })}
+              />
             </section>
           </div>
         )}
@@ -1328,6 +1333,16 @@ export const ControlCenter: React.FC = () => {
 
                 {settings.petLinkEnabled && (
                   <>
+                    <div className="cc-field-group">
+                      <span className="cc-field-label">Имя в чате (опционально)</span>
+                      <input
+                        className="cc-input"
+                        value={settings.petLinkDisplayName ?? ""}
+                        placeholder={settings.companionName || "Dots"}
+                        onChange={(e) => void patchSettings({ petLinkDisplayName: e.target.value })}
+                      />
+                    </div>
+
                     <div className="cc-field-group">
                       <span className="cc-field-label">Relay URL (ws:// или wss://)</span>
                       <input

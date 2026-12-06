@@ -2,7 +2,7 @@
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
   "description": "Default capabilities for Dots Companion Windows",
-  "windows": ["main", "control", "petchat"],
+  "windows": ["main", "control", "petchat", "shelf"],
   "permissions": [
     "core:default",
     "core:window:allow-set-ignore-cursor-events",
