@@ -24,6 +24,7 @@ struct BotBodyFace: View {
     var earR: Double = 0
     var armL: Double = 0
     var armR: Double = 0
+    var customPet: CustomPetSpec? = nil
     var body: some View {
         let pose = Bot3DPose(
             mood: mood,
@@ -47,9 +48,9 @@ struct BotBodyFace: View {
             armL: armL,
             armR: armR
         )
-        let px = size <= 66 ? 192 : (size <= 96 ? 256 : (size <= 126 ? 320 : 384))
+        let px = size <= 66 ? 192 : (size <= 96 ? 256 : (size <= 126 ? 320 : (size <= 165 ? 384 : 480)))
         Group {
-            if let snap = Bot3DSnapshot.render(pose: pose, side: px) {
+            if let snap = Bot3DSnapshot.render(pose: pose, side: px, customPet: customPet) {
                 Image(decorative: snap, scale: 1).resizable().interpolation(.high)
             } else {
                 Face(wink: false, blink: false, size: size)
@@ -145,9 +146,18 @@ struct LiveGazeFace: NSViewRepresentable {
         var config: LiveGazeFace
         weak var targetLayer: CALayer?
         private var cancellable: AnyCancellable?
+        private var customPetCancellable: AnyCancellable?
+        private var lastCustomSig: String = CustomPetStore.currentOverride?.signature ?? ""
 
         init(_ config: LiveGazeFace) {
             self.config = config
+            self.customPetCancellable = NotificationCenter.default.publisher(for: .customPetDidChange)
+                .receive(on: DispatchQueue.main)
+                .sink { [weak self] _ in
+                    guard let self else { return }
+                    self.lastCustomSig = CustomPetStore.currentOverride?.signature ?? ""
+                    self.draw(look: self.config.gaze.look)
+                }
         }
 
         func bind(layer: CALayer, gaze: GazeState) {
@@ -160,7 +170,10 @@ struct LiveGazeFace: NSViewRepresentable {
 
         func update(_ newConfig: LiveGazeFace) {
             let gazeChanged = config.gaze !== newConfig.gaze
+            let currentCustomSig = CustomPetStore.currentOverride?.signature ?? ""
+            let customChanged = currentCustomSig != lastCustomSig
             let visualChanged =
+                customChanged ||
                 config.size != newConfig.size ||
                 config.skin != newConfig.skin ||
                 config.eyeColor != newConfig.eyeColor ||
@@ -171,6 +184,7 @@ struct LiveGazeFace: NSViewRepresentable {
                 config.sly != newConfig.sly ||
                 config.workingGlow != newConfig.workingGlow ||
                 config.nightDim != newConfig.nightDim
+            lastCustomSig = currentCustomSig
             config = newConfig
             if gazeChanged, let layer = targetLayer {
                 bind(layer: layer, gaze: newConfig.gaze)

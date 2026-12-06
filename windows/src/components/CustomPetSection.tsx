@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
   AI_PET_PROMPT,
   CUSTOM_PET_PRESETS,
@@ -10,16 +10,62 @@ import {
   subscribeCustomPets,
   type CustomPetSpec,
 } from "../lib/customPets";
+import { Bot3DCanvas } from "./Bot3DCanvas";
+import type { Bot3DPose } from "../types/companion";
 
 interface CustomPetSectionProps {
   activeCustomId: string | null;
 }
+
+const FINISH_PRESETS = [
+  { title: "Керамика", metal: 0.06, rough: 0.44, opacity: 1.0 },
+  { title: "Металл", metal: 0.78, rough: 0.24, opacity: 1.0 },
+  { title: "Глянец", metal: 0.18, rough: 0.14, opacity: 1.0 },
+  { title: "Стекло", metal: 0.14, rough: 0.16, opacity: 0.56 },
+];
+
+const CAMERA_ANGLES: [number, string][] = [
+  [0, "Спереди"],
+  [22, "¾"],
+  [88, "Сбоку"],
+  [180, "Сзади"],
+];
 
 export const CustomPetSection: React.FC<CustomPetSectionProps> = ({ activeCustomId }) => {
   const [customPets, setCustomPets] = useState<CustomPetSpec[]>(() => loadCustomPets());
   const [promptCopied, setPromptCopied] = useState(false);
   const [petImportMsg, setPetImportMsg] = useState<string | null>(null);
   const [studioDraft, setStudioDraft] = useState<CustomPetSpec | null>(null);
+  const [editingExistingId, setEditingExistingId] = useState<string | null>(null);
+  const [yaw, setYaw] = useState(22);
+  const [pitch, setPitch] = useState(-5);
+  const dragRef = useRef<{ x: number; y: number; yaw: number; pitch: number } | null>(null);
+
+  const previewPoseRef = useRef<Bot3DPose>({
+    mood: { type: "neutral", blink: 0, lookX: 0.1, lookY: -0.04, sly: 0.25 },
+    skin: "obsidian",
+    eyeColor: "ice",
+    prop: { type: "none" },
+    visorLabel: null,
+    ringAlert: false,
+    yaw: 22,
+    pitch: -5,
+    roll: 0,
+    scaleX: 1,
+    scaleY: 1,
+    scaleZ: 1,
+    dx: 0,
+    dy: 0,
+    workingGlow: 0,
+    nightDim: false,
+    earL: 0,
+    earR: 0,
+    armL: 0,
+    armR: 0,
+  });
+
+  previewPoseRef.current.yaw = yaw;
+  previewPoseRef.current.pitch = pitch;
 
   useEffect(() => {
     return subscribeCustomPets(() => {
@@ -33,7 +79,7 @@ export const CustomPetSection: React.FC<CustomPetSectionProps> = ({ activeCustom
         <div>
           <h2 className="cc-card-title">Конструктор и свои питомцы</h2>
           <p className="cc-card-sub">
-            Создай питомца вручную или вставь JSON из ChatGPT / Claude / Gemini по подписке
+            Создай питомца вручную с 3D-превью или вставь JSON из ChatGPT / Claude / Gemini по подписке
           </p>
         </div>
       </div>
@@ -41,11 +87,13 @@ export const CustomPetSection: React.FC<CustomPetSectionProps> = ({ activeCustom
         <button
           type="button"
           className="cc-pill-btn is-accent"
-          onClick={() =>
-            setStudioDraft(
-              customPets.find((p) => p.id === activeCustomId) ?? CUSTOM_PET_PRESETS[0]
-            )
-          }
+          onClick={() => {
+            setYaw(22);
+            setPitch(-5);
+            const active = customPets.find((p) => p.id === activeCustomId) ?? null;
+            setEditingExistingId(active?.id ?? null);
+            setStudioDraft(active ?? { ...CUSTOM_PET_PRESETS[0], id: `${CUSTOM_PET_PRESETS[0].id}-${Math.floor(100 + Math.random() * 900)}` });
+          }}
         >
           Конструктор
         </button>
@@ -124,22 +172,77 @@ export const CustomPetSection: React.FC<CustomPetSectionProps> = ({ activeCustom
 
       {studioDraft && (
         <div className="cc-sub-panel" style={{ marginTop: 12 }}>
-          <div className="cc-row-between">
-            <strong style={{ fontSize: 12.5 }}>Редактор питомца</strong>
-            <div style={{ display: "flex", gap: 6 }}>
+          <div className="cc-row-between" style={{ flexWrap: "wrap", gap: 6 }}>
+            <strong style={{ fontSize: 12.5 }}>3D-студия питомца</strong>
+            <div style={{ display: "flex", flexWrap: "wrap", gap: 5 }}>
               {CUSTOM_PET_PRESETS.map((pr) => (
                 <button
                   key={pr.id}
                   type="button"
                   className="cc-pill-btn"
-                  onClick={() => setStudioDraft(pr)}
+                  onClick={() =>
+                    setStudioDraft({
+                      ...pr,
+                      id: editingExistingId ?? `${pr.id}-${Math.floor(100 + Math.random() * 900)}`,
+                    })
+                  }
                 >
                   {pr.name}
                 </button>
               ))}
             </div>
           </div>
-          <div className="cc-inline-field">
+
+          {/* Interactive 360° 3D Turntable Preview */}
+          <div
+            style={{
+              display: "flex",
+              flexDirection: "column",
+              alignItems: "center",
+              padding: "10px 8px 8px",
+              marginTop: 8,
+              borderRadius: 14,
+              background: `radial-gradient(circle at 50% 45%, ${studioDraft.visor.eyeGlow}33, #0e1019 72%)`,
+              border: "1px solid rgba(255,255,255,0.08)",
+              cursor: "grab",
+              userSelect: "none",
+            }}
+            onPointerDown={(e) => {
+              (e.currentTarget as HTMLDivElement).setPointerCapture(e.pointerId);
+              dragRef.current = { x: e.clientX, y: e.clientY, yaw, pitch };
+            }}
+            onPointerMove={(e) => {
+              if (!dragRef.current) return;
+              const dx = e.clientX - dragRef.current.x;
+              const dy = e.clientY - dragRef.current.y;
+              setYaw(dragRef.current.yaw + dx * 0.9);
+              setPitch(Math.max(-25, Math.min(25, dragRef.current.pitch + dy * 0.25)));
+            }}
+            onPointerUp={() => {
+              dragRef.current = null;
+            }}
+          >
+            <Bot3DCanvas size={120} poseRef={previewPoseRef} customPetOverride={studioDraft} />
+            <div style={{ display: "flex", gap: 5, marginTop: 4 }}>
+              {CAMERA_ANGLES.map(([deg, label]) => (
+                <button
+                  key={deg}
+                  type="button"
+                  className="cc-pill-btn"
+                  style={{ fontSize: 10.5, padding: "2px 8px" }}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setYaw(deg);
+                    setPitch(deg === 22 ? -5 : 0);
+                  }}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="cc-inline-field" style={{ marginTop: 10 }}>
             <input
               className="cc-input"
               value={studioDraft.name}
@@ -156,10 +259,10 @@ export const CustomPetSection: React.FC<CustomPetSectionProps> = ({ activeCustom
                 })
               }
             >
-              <option value="classic">Обычный</option>
-              <option value="round">Шар</option>
-              <option value="tall">Вытянутый</option>
-              <option value="chibi">Чиби</option>
+              <option value="classic">Корпус: Обычный</option>
+              <option value="round">Корпус: Шар</option>
+              <option value="tall">Корпус: Вытянутый</option>
+              <option value="chibi">Корпус: Чиби</option>
             </select>
             <select
               className="cc-select"
@@ -175,6 +278,7 @@ export const CustomPetSection: React.FC<CustomPetSectionProps> = ({ activeCustom
               <option value="cat">Ушки: Кошачьи</option>
               <option value="bunny">Ушки: Кроличьи</option>
               <option value="fox">Ушки: Лисьи</option>
+              <option value="bear">Ушки: Мишка</option>
               <option value="antenna">Ушки: Антенны</option>
               <option value="headphones">Наушники</option>
               <option value="horns">Рожки</option>
@@ -196,6 +300,8 @@ export const CustomPetSection: React.FC<CustomPetSectionProps> = ({ activeCustom
               <option value="halo">Аксессуар: Нимб</option>
               <option value="crown">Аксессуар: Корона</option>
               <option value="bow">Аксессуар: Бантик</option>
+              <option value="glasses">Аксессуар: Очки</option>
+              <option value="sprout">Аксессуар: Росток</option>
             </select>
             <select
               className="cc-select"
@@ -215,8 +321,109 @@ export const CustomPetSection: React.FC<CustomPetSectionProps> = ({ activeCustom
               <option value="dots">Глаза: Точки</option>
               <option value="star">Глаза: Звёзды</option>
             </select>
+            <label className="cc-field-label" style={{ minWidth: 110 }}>
+              Размер {studioDraft.ears.scale.toFixed(2)}×
+              <input
+                type="range"
+                min={0.7}
+                max={1.5}
+                step={0.05}
+                value={studioDraft.ears.scale}
+                onChange={(e) =>
+                  setStudioDraft({
+                    ...studioDraft,
+                    ears: { ...studioDraft.ears, scale: Number(e.target.value) },
+                  })
+                }
+              />
+            </label>
           </div>
-          <div className="cc-row-between">
+          <div className="cc-row-between" style={{ flexWrap: "wrap", gap: 6 }}>
+            <div style={{ display: "flex", gap: 5 }}>
+              {FINISH_PRESETS.map((fin) => (
+                <button
+                  key={fin.title}
+                  type="button"
+                  className="cc-pill-btn"
+                  style={{ fontSize: 11 }}
+                  onClick={() =>
+                    setStudioDraft({
+                      ...studioDraft,
+                      body: {
+                        ...studioDraft.body,
+                        metalness: fin.metal,
+                        roughness: fin.rough,
+                        opacity: fin.opacity,
+                      },
+                    })
+                  }
+                >
+                  {fin.title}
+                </button>
+              ))}
+            </div>
+            <label className="cc-field-label">
+              <input
+                type="checkbox"
+                checked={studioDraft.visor.blush}
+                onChange={(e) =>
+                  setStudioDraft({ ...studioDraft, visor: { ...studioDraft.visor, blush: e.target.checked } })
+                }
+              />{" "}
+              Румянец
+            </label>
+          </div>
+          <div className="cc-row-between" style={{ gap: 10, flexWrap: "wrap" }}>
+            <label className="cc-field-label" style={{ flex: 1, minWidth: 110 }}>
+              Металл {Math.round(studioDraft.body.metalness * 100)}%
+              <input
+                type="range"
+                min={0}
+                max={1}
+                step={0.02}
+                value={studioDraft.body.metalness}
+                onChange={(e) =>
+                  setStudioDraft({
+                    ...studioDraft,
+                    body: { ...studioDraft.body, metalness: Number(e.target.value) },
+                  })
+                }
+              />
+            </label>
+            <label className="cc-field-label" style={{ flex: 1, minWidth: 110 }}>
+              Матовость {Math.round(studioDraft.body.roughness * 100)}%
+              <input
+                type="range"
+                min={0.1}
+                max={0.95}
+                step={0.02}
+                value={studioDraft.body.roughness}
+                onChange={(e) =>
+                  setStudioDraft({
+                    ...studioDraft,
+                    body: { ...studioDraft.body, roughness: Number(e.target.value) },
+                  })
+                }
+              />
+            </label>
+            <label className="cc-field-label" style={{ flex: 1, minWidth: 110 }}>
+              Плотность {Math.round(studioDraft.body.opacity * 100)}%
+              <input
+                type="range"
+                min={0.45}
+                max={1}
+                step={0.02}
+                value={studioDraft.body.opacity}
+                onChange={(e) =>
+                  setStudioDraft({
+                    ...studioDraft,
+                    body: { ...studioDraft.body, opacity: Number(e.target.value) },
+                  })
+                }
+              />
+            </label>
+          </div>
+          <div className="cc-row-between" style={{ flexWrap: "wrap", gap: 8 }}>
             <label className="cc-field-label">
               Корпус{" "}
               <input
@@ -245,32 +452,47 @@ export const CustomPetSection: React.FC<CustomPetSectionProps> = ({ activeCustom
                 onChange={(e) =>
                   setStudioDraft({
                     ...studioDraft,
-                    visor: { ...studioDraft.visor, eyeColor: e.target.value, eyeGlow: e.target.value },
+                    visor: { ...studioDraft.visor, eyeColor: e.target.value },
                   })
                 }
               />
             </label>
             <label className="cc-field-label">
+              Свечение{" "}
               <input
-                type="checkbox"
-                checked={studioDraft.visor.blush}
+                type="color"
+                value={studioDraft.visor.eyeGlow}
                 onChange={(e) =>
-                  setStudioDraft({ ...studioDraft, visor: { ...studioDraft.visor, blush: e.target.checked } })
+                  setStudioDraft({
+                    ...studioDraft,
+                    visor: { ...studioDraft.visor, eyeGlow: e.target.value },
+                  })
                 }
-              />{" "}
-              Румянец
+              />
             </label>
           </div>
           <div className="cc-row-between">
-            <button type="button" className="cc-pill-btn" onClick={() => setStudioDraft(null)}>
+            <button
+              type="button"
+              className="cc-pill-btn"
+              onClick={() => {
+                setStudioDraft(null);
+                setEditingExistingId(null);
+              }}
+            >
               Отмена
             </button>
             <button
               type="button"
               className="cc-cta-primary"
               onClick={() => {
-                saveCustomPet(studioDraft, true);
+                const toSave =
+                  !editingExistingId && customPets.some((p) => p.id === studioDraft.id)
+                    ? { ...studioDraft, id: `${studioDraft.id}-${Math.floor(100 + Math.random() * 900)}` }
+                    : studioDraft;
+                saveCustomPet(toSave, true);
                 setStudioDraft(null);
+                setEditingExistingId(null);
               }}
             >
               Сохранить и применить

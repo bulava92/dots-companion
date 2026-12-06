@@ -1,6 +1,5 @@
 import React, { useEffect, useMemo, useRef } from "react";
 import * as THREE from "three";
-import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeometry.js";
 import {
   EYE_COLORS,
   type Bot3DPose,
@@ -14,10 +13,18 @@ import {
   getActiveCustomPet,
   subscribeCustomPets,
   type CustomAccessoryStyle,
+  type CustomBodyShape,
   type CustomEarStyle,
   type CustomEyeStyle,
   type CustomPetSpec,
 } from "../lib/customPets";
+import {
+  buildCustomAccessory,
+  buildCustomEars,
+  getBodyMetrics,
+  type Bot3DMaterialSet,
+  type BotBodyMetrics,
+} from "../lib/bot3dCustomParts";
 
 interface Bot3DCanvasProps {
   size: number;
@@ -137,41 +144,79 @@ function drawVisorCanvas(
     ctx.shadowBlur = nightDim ? 8 : 16;
     ctx.fillStyle = color;
     if (ah > 14 && eyeStyle === "dots") {
-      const r = Math.min(pw, rh) * 0.46;
+      const d = Math.min(pw * 1.12, rh * 0.94);
+      const r = d / 2;
       ctx.beginPath();
       ctx.arc(cx, midY, r, 0, Math.PI * 2);
+      ctx.fill();
+      // Kawaii dual specular catchlights
+      ctx.shadowBlur = 0;
+      ctx.fillStyle = "rgba(255,255,255,0.9)";
+      ctx.beginPath();
+      ctx.arc(cx - d * 0.18, midY - d * 0.2, d * 0.14, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = "rgba(255,255,255,0.55)";
+      ctx.beginPath();
+      ctx.arc(cx + d * 0.23, midY + d * 0.23, d * 0.07, 0, Math.PI * 2);
       ctx.fill();
     } else if (ah > 14 && eyeStyle === "cat") {
       const side = cx < w * 0.5 ? -1 : 1;
       ctx.translate(cx, midY);
       ctx.rotate(side * 0.22);
-      const ex = pw * 0.56;
+      const ex = pw * 0.72;
       const ey = rh * 0.54;
       ctx.beginPath();
-      ctx.moveTo(-ex, 0);
-      ctx.quadraticCurveTo(0, -ey * 1.18, ex, 0);
-      ctx.quadraticCurveTo(0, ey * 0.85, -ex, 0);
+      ctx.moveTo(-ex * 0.95, ey * 0.18);
+      ctx.bezierCurveTo(-ex * 0.35, -ey * 1.12, ex * 0.48, -ey * 1.08, ex * 1.12, -ey * 0.26);
+      ctx.bezierCurveTo(ex * 0.52, ey * 0.88, -ex * 0.35, ey * 0.82, -ex * 0.95, ey * 0.18);
       ctx.closePath();
       ctx.fill();
+      // Crisp dark vertical feline slit pupil + catchlight sparkle
+      ctx.shadowBlur = 0;
+      ctx.fillStyle = "rgba(10,10,18,0.86)";
+      const sw = ex * 0.28;
+      const sh = ey * 1.08;
+      ctx.beginPath();
+      ctx.moveTo(0, -sh * 0.52);
+      ctx.quadraticCurveTo(sw, 0, 0, sh * 0.52);
+      ctx.quadraticCurveTo(-sw, 0, 0, -sh * 0.52);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = "rgba(255,255,255,0.92)";
+      ctx.beginPath();
+      ctx.ellipse(-ex * 0.24, -ey * 0.28, ex * 0.14, ey * 0.16, 0, 0, Math.PI * 2);
+      ctx.fill();
     } else if (ah > 14 && eyeStyle === "star") {
-      const r = Math.min(pw, rh) * 0.68;
-      const ir = r * 0.34;
+      const r = Math.min(pw * 1.15, rh * 0.88) * 0.64;
       ctx.translate(cx, midY);
       ctx.beginPath();
-      for (let i = 0; i < 8; i++) {
-        const ang = (i * Math.PI) / 4 - Math.PI / 2;
-        const rad = i % 2 === 0 ? r : ir;
-        const px = Math.cos(ang) * rad;
-        const py = Math.sin(ang) * rad;
-        if (i === 0) ctx.moveTo(px, py);
-        else ctx.lineTo(px, py);
-      }
+      ctx.moveTo(0, -r);
+      ctx.quadraticCurveTo(r * 0.2, -r * 0.2, r, 0);
+      ctx.quadraticCurveTo(r * 0.2, r * 0.2, 0, r);
+      ctx.quadraticCurveTo(-r * 0.2, r * 0.2, -r, 0);
+      ctx.quadraticCurveTo(-r * 0.2, -r * 0.2, 0, -r);
       ctx.closePath();
+      ctx.fill();
+      ctx.shadowBlur = 0;
+      ctx.fillStyle = "rgba(255,255,255,0.85)";
+      ctx.beginPath();
+      ctx.arc(0, 0, r * 0.17, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.beginPath();
+      ctx.arc(r * 0.73, -r * 0.67, r * 0.11, 0, Math.PI * 2);
       ctx.fill();
     } else {
       const cr = Math.min(pw, rh) * 0.48;
       drawRoundedRectPath(ctx, rx, ry, pw, rh, cr);
       ctx.fill();
+      if (ah > 22) {
+        ctx.shadowBlur = 0;
+        ctx.fillStyle = "rgba(255,255,255,0.28)";
+        const hw = pw * 0.34;
+        const hh = rh * 0.36;
+        drawRoundedRectPath(ctx, rx + pw * 0.2, ry + rh * 0.12, hw, hh, Math.min(hw, hh) * 0.48);
+        ctx.fill();
+      }
     }
     ctx.restore();
   };
@@ -335,15 +380,20 @@ function drawVisorCanvas(
   }
 
   if (customVisor?.blush) {
-    ctx.save();
-    ctx.fillStyle = "rgba(255, 108, 174, 0.42)";
-    ctx.shadowColor = "rgba(255, 108, 174, 0.6)";
-    ctx.shadowBlur = 10;
-    ctx.beginPath();
-    ctx.ellipse(59, 120, 17, 7.5, 0, 0, Math.PI * 2);
-    ctx.ellipse(w - 59, 120, 17, 7.5, 0, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.restore();
+    for (const bx of [56, w - 56]) {
+      ctx.save();
+      ctx.translate(bx, 128);
+      ctx.scale(1.55, 0.78);
+      const rg = ctx.createRadialGradient(0, 0, 0, 0, 0, 17);
+      rg.addColorStop(0, "rgba(255, 112, 184, 0.58)");
+      rg.addColorStop(0.55, "rgba(255, 112, 184, 0.18)");
+      rg.addColorStop(1, "rgba(255, 112, 184, 0)");
+      ctx.fillStyle = rg;
+      ctx.beginPath();
+      ctx.arc(0, 0, 17, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
   }
 
   if (label) {
@@ -424,6 +474,33 @@ export const Bot3DCanvas: React.FC<Bot3DCanvasProps> = ({ size, poseRef, customP
       metalness: 0.84,
       envMapIntensity: 1.35,
     });
+    const accentMat = new THREE.MeshPhysicalMaterial({
+      color: 0xff73c7,
+      roughness: 0.34,
+      metalness: 0.08,
+      clearcoat: 0.35,
+      clearcoatRoughness: 0.25,
+      envMapIntensity: 1.0,
+    });
+    const cushionMat = new THREE.MeshStandardMaterial({
+      color: 0x14171f,
+      roughness: 0.86,
+      metalness: 0.04,
+      envMapIntensity: 0.45,
+    });
+    const emissiveAccentMat = new THREE.MeshStandardMaterial({
+      color: 0xbfeaff,
+      emissive: new THREE.Color(0x7ad1ff),
+      emissiveIntensity: 1.65,
+      roughness: 0.2,
+    });
+    const materialSet: Bot3DMaterialSet = {
+      ceramic: ceramicMat,
+      titanium: titaniumMat,
+      accent: accentMat,
+      cushion: cushionMat,
+      emissiveAccent: emissiveAccentMat,
+    };
     const darkScreenMat = new THREE.MeshStandardMaterial({
       color: 0x030407,
       roughness: 0.92,
@@ -491,69 +568,21 @@ export const Bot3DCanvas: React.FC<Bot3DCanvasProps> = ({ size, poseRef, customP
     shell.position.set(0, 0.02, 0);
     rig.add(shell);
 
-    // Cat-owl ear ridges (rebuilt dynamically for custom pets)
+    // Cat-owl ear ridges + static headband mount (rebuilt dynamically for custom pets)
     const leftEarPivot = new THREE.Group();
     const rightEarPivot = new THREE.Group();
-    rig.add(leftEarPivot, rightEarPivot);
+    const headbandGroup = new THREE.Group();
+    rig.add(leftEarPivot, rightEarPivot, headbandGroup);
 
+    let appliedBodyShape: CustomBodyShape = "classic";
     let appliedEarStyle: CustomEarStyle = "classic";
     let appliedEarScale = 1.0;
+    let currentMetrics: BotBodyMetrics = getBodyMetrics("classic");
 
     const rebuildEars = (style: CustomEarStyle, scale: number) => {
       appliedEarStyle = style;
       appliedEarScale = scale;
-      for (const side of [-1, 1]) {
-        const pivot = side < 0 ? leftEarPivot : rightEarPivot;
-        while (pivot.children.length > 0) pivot.remove(pivot.children[0]);
-        pivot.position.set(side * 0.42, 0.68, -0.02);
-        pivot.scale.set(scale, scale, scale);
-        if (style === "none") continue;
-        if (style === "classic") {
-          const ear = new THREE.Mesh(new RoundedBoxGeometry(0.4, 0.34, 0.28, 4, 0.1), ceramicMat);
-          ear.position.set(side * 0.04, 0.1, 0);
-          ear.rotation.set(-0.1, side * 0.2, -side * 0.34);
-          pivot.add(ear);
-        } else if (style === "cat") {
-          const ear = new THREE.Mesh(new THREE.ConeGeometry(0.22, 0.5, 24), ceramicMat);
-          ear.position.set(side * 0.06, 0.18, 0);
-          ear.rotation.set(-0.08, side * 0.18, -side * 0.32);
-          const inner = new THREE.Mesh(new THREE.ConeGeometry(0.12, 0.32, 18), titaniumMat);
-          inner.position.set(side * 0.06, 0.15, 0.08);
-          inner.rotation.copy(ear.rotation);
-          pivot.add(ear, inner);
-        } else if (style === "bunny") {
-          const ear = new THREE.Mesh(new THREE.CapsuleGeometry(0.12, 0.62, 14, 24), ceramicMat);
-          ear.scale.set(0.95, 1.0, 0.58);
-          ear.position.set(side * 0.02, 0.36, -0.02);
-          ear.rotation.set(-0.08, side * 0.12, -side * 0.14);
-          pivot.add(ear);
-        } else if (style === "antenna") {
-          const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.026, 0.026, 0.42, 16), titaniumMat);
-          stem.position.set(side * 0.04, 0.18, 0);
-          stem.rotation.z = -side * 0.22;
-          const orb = new THREE.Mesh(new THREE.SphereGeometry(0.095, 20, 20), titaniumMat);
-          orb.position.set(side * 0.1, 0.38, 0);
-          pivot.add(stem, orb);
-        } else if (style === "headphones") {
-          const cup = new THREE.Mesh(new THREE.CylinderGeometry(0.26, 0.26, 0.16, 28), titaniumMat);
-          cup.position.set(side * 0.44, -0.52, 0.04);
-          cup.rotation.z = Math.PI / 2;
-          pivot.add(cup);
-        } else if (style === "fox") {
-          const ear = new THREE.Mesh(new THREE.ConeGeometry(0.23, 0.66, 24), ceramicMat);
-          ear.position.set(side * 0.1, 0.26, -0.02);
-          ear.rotation.set(-0.08, side * 0.16, -side * 0.42);
-          const tip = new THREE.Mesh(new THREE.ConeGeometry(0.12, 0.26, 18), titaniumMat);
-          tip.position.set(side * 0.18, 0.44, -0.01);
-          tip.rotation.copy(ear.rotation);
-          pivot.add(ear, tip);
-        } else if (style === "horns") {
-          const horn = new THREE.Mesh(new THREE.ConeGeometry(0.13, 0.42, 20), titaniumMat);
-          horn.position.set(side * 0.06, 0.16, 0.04);
-          horn.rotation.set(0.18, 0, -side * 0.46);
-          pivot.add(horn);
-        }
-      }
+      buildCustomEars(style, scale, currentMetrics, leftEarPivot, rightEarPivot, headbandGroup, materialSet);
     };
     rebuildEars("classic", 1.0);
 
@@ -563,40 +592,7 @@ export const Bot3DCanvas: React.FC<Bot3DCanvasProps> = ({ size, poseRef, customP
 
     const rebuildAccessory = (style: CustomAccessoryStyle) => {
       appliedAccessory = style;
-      while (accessoryGroup.children.length > 0) accessoryGroup.remove(accessoryGroup.children[0]);
-      if (style === "halo") {
-        const mat = new THREE.MeshStandardMaterial({
-          color: 0xffe073,
-          emissive: 0xffd159,
-          emissiveIntensity: 1.5,
-        });
-        const ring = new THREE.Mesh(new THREE.TorusGeometry(0.42, 0.036, 16, 48), mat);
-        ring.position.set(0, 1.18, 0);
-        ring.rotation.x = Math.PI / 2 - 0.12;
-        accessoryGroup.add(ring);
-      } else if (style === "crown") {
-        const gold = new THREE.MeshStandardMaterial({ color: 0xffcc42, metalness: 0.9, roughness: 0.2 });
-        const band = new THREE.Mesh(new THREE.TorusGeometry(0.24, 0.048, 14, 36), gold);
-        band.position.set(0, 0.96, 0.02);
-        band.rotation.x = Math.PI / 2;
-        accessoryGroup.add(band);
-        for (let i = 0; i < 5; i++) {
-          const ang = (i * Math.PI * 2) / 5;
-          const sp = new THREE.Mesh(new THREE.ConeGeometry(0.07, 0.22, 12), gold);
-          sp.position.set(Math.sin(ang) * 0.22, 1.07, Math.cos(ang) * 0.22 + 0.02);
-          accessoryGroup.add(sp);
-        }
-      } else if (style === "bow") {
-        for (const side of [-1, 1]) {
-          const wing = new THREE.Mesh(new THREE.ConeGeometry(0.14, 0.24, 16), titaniumMat);
-          wing.position.set(side * 0.13, 0.96, 0.18);
-          wing.rotation.z = side * (Math.PI / 2);
-          accessoryGroup.add(wing);
-        }
-        const knot = new THREE.Mesh(new THREE.SphereGeometry(0.065, 16, 16), titaniumMat);
-        knot.position.set(0, 0.96, 0.18);
-        accessoryGroup.add(knot);
-      }
+      buildCustomAccessory(style, currentMetrics, accessoryGroup, materialSet);
     };
 
     // Side titanium pod-arms
@@ -632,28 +628,31 @@ export const Bot3DCanvas: React.FC<Bot3DCanvasProps> = ({ size, poseRef, customP
     topRing.rotation.x = Math.PI / 2 + 0.42;
     rig.add(topRing);
 
-    // Flush titanium visor bezel
+    // Flush titanium visor bezel (slightly angled to hug capsule curvature cleanly)
     const bezel = new THREE.Mesh(new THREE.TorusGeometry(0.64, 0.022, 20, 72), titaniumMat);
     bezel.scale.set(1.04, 0.82, 0.42);
-    bezel.position.set(0, 0.16, 0.59);
+    bezel.position.set(0, 0.16, 0.612);
+    bezel.rotation.x = -0.09;
     rig.add(bezel);
 
-    // Dark recessed visor backing
+    // Dark recessed visor backing (tilted with bezel so light ceramic never pokes through!)
     const backScreen = new THREE.Mesh(new THREE.SphereGeometry(0.67, 48, 36), darkScreenMat);
-    backScreen.scale.set(0.96, 0.76, 0.26);
-    backScreen.position.set(0, 0.16, 0.57);
+    backScreen.scale.set(0.98, 0.78, 0.25);
+    backScreen.position.set(0, 0.16, 0.598);
+    backScreen.rotation.x = -0.09;
     rig.add(backScreen);
 
     // Glowing LED eye plane
     const eyePlane = new THREE.Mesh(new THREE.PlaneGeometry(0.94, 0.7), visorEyeMat);
-    eyePlane.position.set(0, 0.16, 0.765);
+    eyePlane.position.set(0, 0.16, 0.778);
     eyePlane.renderOrder = 10;
     rig.add(eyePlane);
 
     // Smoked-glass curved dome
     const dome = new THREE.Mesh(new THREE.SphereGeometry(0.69, 48, 36), glassDomeMat);
-    dome.scale.set(0.96, 0.77, 0.34);
-    dome.position.set(0, 0.16, 0.6);
+    dome.scale.set(0.98, 0.79, 0.34);
+    dome.position.set(0, 0.16, 0.618);
+    dome.rotation.x = -0.09;
     dome.renderOrder = 20;
     rig.add(dome);
 
@@ -793,38 +792,69 @@ export const Bot3DCanvas: React.FC<Bot3DCanvasProps> = ({ size, poseRef, customP
       activeCustomPet = getActiveCustomPet();
     });
 
+    const applyBodyMetrics = (m: BotBodyMetrics) => {
+      currentMetrics = m;
+      shell.scale.set(m.shellScale[0], m.shellScale[1], m.shellScale[2]);
+      const vs = m.visorScale;
+      const vy = m.visorY;
+      const vz = m.visorZOffset;
+      bezel.position.set(0, vy, 0.612 + vz);
+      bezel.scale.set(1.04 * vs, 0.82 * vs, 0.42);
+      backScreen.position.set(0, vy, 0.598 + vz);
+      backScreen.rotation.x = -0.09;
+      backScreen.scale.set(0.98 * vs, 0.78 * vs, 0.25);
+      eyePlane.scale.set(vs, vs, 1);
+      dome.position.set(0, vy, 0.618 + vz);
+      dome.rotation.x = -0.09;
+      dome.scale.set(0.98 * vs, 0.79 * vs, 0.34);
+      topRing.position.set(m.topRingPos[0], m.topRingPos[1], m.topRingPos[2]);
+      backAccent.position.set(0, 0.06, m.backAccentZ);
+    };
+
     const applyCustomPet = (spec: CustomPetSpec | null) => {
       const sig = customPetSignature(spec);
       if (sig === lastCustomSig) return;
       lastCustomSig = sig;
       if (!spec) {
-        shell.scale.set(1.04, 0.94, 0.86);
+        appliedBodyShape = "classic";
+        applyBodyMetrics(getBodyMetrics("classic"));
         if (appliedEarStyle !== "classic" || appliedEarScale !== 1.0) rebuildEars("classic", 1.0);
         if (appliedAccessory !== "none") rebuildAccessory("none");
         if (appliedSkin) applySkin(appliedSkin);
         return;
       }
-      if (spec.body.shape === "round") shell.scale.set(1.12, 0.86, 0.96);
-      else if (spec.body.shape === "tall") shell.scale.set(0.96, 1.06, 0.84);
-      else if (spec.body.shape === "chibi") shell.scale.set(1.16, 0.82, 0.94);
-      else shell.scale.set(1.04, 0.94, 0.86);
+      const shapeChanged = appliedBodyShape !== spec.body.shape;
+      appliedBodyShape = spec.body.shape;
+      applyBodyMetrics(getBodyMetrics(spec.body.shape));
 
-      if (appliedEarStyle !== spec.ears.style || appliedEarScale !== spec.ears.scale) {
-        rebuildEars(spec.ears.style, spec.ears.scale);
-      }
-      const nextAcc = spec.accessory ?? "none";
-      if (appliedAccessory !== nextAcc) rebuildAccessory(nextAcc);
       ceramicMat.color.set(spec.body.color);
       ceramicMat.roughness = spec.body.roughness;
       ceramicMat.metalness = spec.body.metalness;
-      ceramicMat.clearcoat = spec.body.opacity < 0.9 ? 0.9 : 0.35;
+      ceramicMat.clearcoat = spec.body.opacity < 0.9 ? 0.92 : spec.body.roughness < 0.25 ? 0.75 : 0.28;
+      ceramicMat.clearcoatRoughness = spec.body.opacity < 0.9 ? 0.06 : 0.24;
       ceramicMat.transparent = spec.body.opacity < 0.99;
       ceramicMat.opacity = spec.body.opacity;
       ceramicMat.needsUpdate = true;
+
       titaniumMat.color.set(spec.body.trimColor);
-      titaniumMat.metalness = Math.max(0.55, spec.body.metalness);
-      titaniumMat.roughness = Math.min(0.36, spec.body.roughness);
+      titaniumMat.metalness = Math.max(0.42, Math.min(0.86, spec.body.metalness + 0.28));
+      titaniumMat.roughness = Math.max(0.18, Math.min(0.36, spec.body.roughness));
+
+      accentMat.color.set(spec.body.trimColor);
+      accentMat.metalness = 0.08;
+      accentMat.roughness = 0.34;
+
+      emissiveAccentMat.color.set(spec.visor.eyeColor);
+      emissiveAccentMat.emissive.set(spec.visor.eyeGlow || spec.visor.eyeColor);
+      emissiveAccentMat.emissiveIntensity = 1.65;
+
       innerCore.visible = spec.body.opacity <= 0.85;
+
+      if (shapeChanged || appliedEarStyle !== spec.ears.style || appliedEarScale !== spec.ears.scale) {
+        rebuildEars(spec.ears.style, spec.ears.scale);
+      }
+      const nextAcc = spec.accessory ?? "none";
+      if (shapeChanged || appliedAccessory !== nextAcc) rebuildAccessory(nextAcc);
     };
 
     let lastVisorKey = "";
@@ -852,10 +882,12 @@ export const Bot3DCanvas: React.FC<Bot3DCanvasProps> = ({ size, poseRef, customP
       rig.position.set(pose.dx * 1.75, -pose.dy * 1.55, 0);
 
       const lift = Math.max(0, -pose.dy);
+      const eyeBaseY = currentMetrics.visorY;
+      const eyeBaseZ = 0.778 + currentMetrics.visorZOffset;
       if (pose.mood.type === "neutral" && !pose.visorLabel) {
-        eyePlane.position.set(pose.mood.lookX * 0.082, 0.16 - pose.mood.lookY * 0.055, 0.765);
+        eyePlane.position.set(pose.mood.lookX * 0.082, eyeBaseY - pose.mood.lookY * 0.055, eyeBaseZ);
       } else {
-        eyePlane.position.set(0, 0.16, 0.765);
+        eyePlane.position.set(0, eyeBaseY, eyeBaseZ);
       }
 
       let eL = pose.earL;
@@ -957,10 +989,12 @@ export const Bot3DCanvas: React.FC<Bot3DCanvasProps> = ({ size, poseRef, customP
       leftEarPivot.rotation.set(-0.08 * clEL, 0.14 * clEL, -0.32 * clEL);
       rightEarPivot.rotation.set(-0.08 * clER, -0.14 * clER, 0.32 * clER);
 
+      const armBaseX = currentMetrics.armX;
+      const armBaseY = currentMetrics.armY - (appliedEarStyle === "headphones" ? 0.1 : 0);
       leftArmPivot.rotation.set(-aFwdL, 0.08 * clAL, -0.62 * clAL);
       rightArmPivot.rotation.set(-aFwdR, -0.08 * clAR, 0.62 * clAR);
-      leftArmPivot.position.set(-0.84 - clAL * 0.04, -0.04 + clAL * 0.06, aFwdL * 0.07);
-      rightArmPivot.position.set(0.84 + clAR * 0.04, -0.04 + clAR * 0.06, aFwdR * 0.07);
+      leftArmPivot.position.set(-armBaseX - clAL * 0.04, armBaseY + clAL * 0.06, aFwdL * 0.07);
+      rightArmPivot.position.set(armBaseX + clAR * 0.04, armBaseY + clAR * 0.06, aFwdR * 0.07);
 
       // Update visor texture only when quantized mood/color/label changes
       const moodKey =

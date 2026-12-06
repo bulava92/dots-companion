@@ -4,11 +4,13 @@ Dots Companion supports instant custom pets on **macOS** and **Windows** without
 
 ## 1. Built-in Skin Studio (no AI or Blender needed)
 Open **Control Center → Appearance → «Конструктор и свои питомцы» → «Конструктор»**:
-- Live 3D preview of your pet.
+- Live 3D 360° interactive preview of your pet.
 - **Body shape**: `classic`, `round`, `tall`, `chibi`.
-- **Ears**: `classic`, `cat`, `bunny`, `antenna`, `headphones`, `none` + size slider (`0.7×`–`1.5×`).
-- **PBR Materials & Colors**: body color, trim/accent color, eye color, glow color, metalness, roughness, opacity (smoked glass), and visor blush.
-- 4 ready-to-tweak starter presets (**Кибер-котик**, **Сакура-кролик**, **Неон-DJ**, **Золотой бот**).
+- **Ears / Headgear**: `classic`, `cat`, `bunny`, `fox`, `bear`, `antenna`, `headphones`, `horns`, `none` + size slider (`0.7×`–`1.5×`).
+- **Accessories**: `none`, `halo`, `crown`, `bow`, `glasses`, `sprout`.
+- **Visor Eyes**: `led`, `cat`, `dots`, `star` + soft gradient blush.
+- **PBR Materials & Colors**: body color, trim/accent color, eye color, glow color, metalness, roughness, opacity (smoked glass).
+- 8 curated starter presets (**Кибер-котик**, **Сакура-кролик**, **Ледяной лис**, **Неон-DJ**, **Золотой король**, **Дымчатый бесёнок**, **Матча-мишка**, **Индиго-хакер**).
 
 ## 2. Creating Pets via Any AI Subscription (No API Tokens Needed)
 1. Click **«Промпт для ИИ»** in Control Center → Appearance.
@@ -25,6 +27,7 @@ Files live in `~/.config/dots-companion/pets/<id>.json` (override with `DOTS_COM
 {
   "id": "cyber-cat",
   "name": "Кибер-котик",
+  "accessory": "none",
   "body": {
     "shape": "round",
     "color": "#191726",
@@ -40,6 +43,7 @@ Files live in `~/.config/dots-companion/pets/<id>.json` (override with `DOTS_COM
   "visor": {
     "eyeColor": "#ff85eb",
     "eyeGlow": "#ff2ec4",
+    "eyeStyle": "cat",
     "blush": true
   }
 }

@@ -218,10 +218,10 @@ def tool_schemas() -> list[dict]:
             "properties": {
                 "id": {"type": "string", "description": "Slug id (latin letters, digits, - or _)"},
                 "name": {"type": "string", "description": "Display name of the custom pet"},
-                "accessory": {"type": "string", "enum": ["none", "halo", "crown", "bow"], "description": "Optional head accessory"},
-                "body": {"type": "object", "description": "{shape, color, trimColor, metalness, roughness, opacity}"},
-                "ears": {"type": "object", "description": "{style, scale}"},
-                "visor": {"type": "object", "description": "{eyeColor, eyeGlow, eyeStyle, blush}"},
+                "accessory": {"type": "string", "enum": ["none", "halo", "crown", "bow", "glasses", "sprout"], "description": "Optional head/face accessory"},
+                "body": {"type": "object", "description": "{shape: classic|round|tall|chibi, color, trimColor, metalness, roughness, opacity}"},
+                "ears": {"type": "object", "description": "{style: classic|cat|bunny|fox|bear|antenna|headphones|horns|none, scale}"},
+                "visor": {"type": "object", "description": "{eyeColor, eyeGlow, eyeStyle: led|cat|dots|star, blush}"},
             },
             "required": ["id", "name", "body", "ears", "visor"],
             "additionalProperties": False,
@@ -522,7 +522,7 @@ class MCPDispatcher:
                 pets_dir.mkdir(parents=True, exist_ok=True)
                 pet_path = pets_dir / f"{clean_id}.json"
                 acc = str(args.get("accessory", "none")).strip().lower()
-                if acc not in ("none", "halo", "crown", "bow"):
+                if acc not in ("none", "halo", "crown", "bow", "glasses", "sprout"):
                     acc = "none"
                 pet_doc = {
                     "id": clean_id,

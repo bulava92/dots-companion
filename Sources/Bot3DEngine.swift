@@ -349,7 +349,7 @@ enum Bot3DTextures {
         return ctx.makeImage()!
     }()
 
-    static func visor(mood: VisorMood, eyeColor: BotEyeColor = .ice, label: String? = nil) -> CGImage {
+    static func visor(mood: VisorMood, eyeColor: BotEyeColor = .ice, label: String? = nil, customVisor: CustomPetVisor? = nil) -> CGImage {
         let w: CGFloat = 256, h: CGFloat = 192
         let ctx = CGContext(data: nil, width: Int(w), height: Int(h), bitsPerComponent: 8, bytesPerRow: 0,
                             space: CGColorSpace(name: CGColorSpace.sRGB)!,
@@ -358,50 +358,101 @@ enum Bot3DTextures {
         ctx.translateBy(x: 0, y: h)
         ctx.scaleBy(x: 1, y: -1)
 
-        let customVisor = CustomPetStore.currentOverride?.visor
-        let eyeCol: CGColor = customVisor.flatMap({ NSColor(hexString: $0.eyeColor)?.cgColor }) ?? eyeColor.primaryCG
-        let glowCol: CGColor = customVisor.flatMap({ NSColor(hexString: $0.eyeGlow)?.cgColor }) ?? eyeColor.glowCG
-        let showBlush = customVisor?.blush ?? false
-        let eyeStyle = customVisor?.eyeStyle ?? .led
+        let effectiveVisor = customVisor ?? CustomPetStore.currentOverride?.visor
+        let eyeCol: CGColor = effectiveVisor.flatMap({ NSColor(hexString: $0.eyeColor)?.cgColor }) ?? eyeColor.primaryCG
+        let glowCol: CGColor = effectiveVisor.flatMap({ NSColor(hexString: $0.eyeGlow)?.cgColor }) ?? eyeColor.glowCG
+        let showBlush = effectiveVisor?.blush ?? false
+        let eyeStyle = effectiveVisor?.eyeStyle ?? .led
 
         func drawPill(cx: CGFloat, cy: CGFloat, pw: CGFloat, ph: CGFloat, color: CGColor = eyeCol, glow: CGColor = glowCol, topCut: CGFloat = 0) {
             let ah = max(5, ph)
             let rect = CGRect(x: cx - pw / 2, y: cy - ah / 2 + topCut, width: pw, height: max(5, ah - topCut))
             ctx.saveGState()
-            ctx.setShadow(offset: .zero, blur: 14, color: glow)
+            ctx.setShadow(offset: .zero, blur: 15, color: glow)
             ctx.setFillColor(color)
             if ah > 14 && eyeStyle == .dots {
-                let d = min(rect.width, rect.height) * 0.92
-                ctx.fillEllipse(in: CGRect(x: cx - d / 2, y: rect.midY - d / 2, width: d, height: d))
+                let d = min(rect.width * 1.12, rect.height * 0.94)
+                let er = CGRect(x: cx - d / 2, y: rect.midY - d / 2, width: d, height: d)
+                ctx.fillEllipse(in: er)
+                // Kawaii dual specular catchlights
+                ctx.setShadow(offset: .zero, blur: 0, color: nil)
+                ctx.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 0.90))
+                let sp1 = d * 0.28
+                ctx.fillEllipse(in: CGRect(x: er.minX + d * 0.18, y: er.minY + d * 0.16, width: sp1, height: sp1))
+                ctx.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 0.55))
+                let sp2 = d * 0.14
+                ctx.fillEllipse(in: CGRect(x: er.maxX - d * 0.30, y: er.maxY - d * 0.30, width: sp2, height: sp2))
             } else if ah > 14 && eyeStyle == .cat {
                 let side: CGFloat = cx < w * 0.5 ? -1 : 1
                 ctx.translateBy(x: cx, y: rect.midY)
                 ctx.rotate(by: side * 0.22)
-                let rx = rect.width * 0.56
+                let rx = rect.width * 0.72
                 let ry = rect.height * 0.54
+                // Expressive slanted feline eye with sharp outer corner
                 ctx.beginPath()
-                ctx.move(to: CGPoint(x: -rx, y: 0))
-                ctx.addQuadCurve(to: CGPoint(x: rx, y: 0), control: CGPoint(x: 0, y: -ry * 1.18))
-                ctx.addQuadCurve(to: CGPoint(x: -rx, y: 0), control: CGPoint(x: 0, y: ry * 0.85))
+                ctx.move(to: CGPoint(x: -rx * 0.95, y: ry * 0.18))
+                ctx.addCurve(
+                    to: CGPoint(x: rx * 1.12, y: -ry * 0.26),
+                    control1: CGPoint(x: -rx * 0.35, y: -ry * 1.12),
+                    control2: CGPoint(x: rx * 0.48, y: -ry * 1.08)
+                )
+                ctx.addCurve(
+                    to: CGPoint(x: -rx * 0.95, y: ry * 0.18),
+                    control1: CGPoint(x: rx * 0.52, y: ry * 0.88),
+                    control2: CGPoint(x: -rx * 0.35, y: ry * 0.82)
+                )
                 ctx.closePath()
                 ctx.fillPath()
+                // Crisp dark vertical feline slit pupil + bright catchlight sparkle
+                ctx.setShadow(offset: .zero, blur: 0, color: nil)
+                ctx.setFillColor(CGColor(red: 0.04, green: 0.04, blue: 0.07, alpha: 0.86))
+                let sw = rx * 0.28
+                let sh = ry * 1.08
+                ctx.beginPath()
+                ctx.move(to: CGPoint(x: 0, y: -sh * 0.52))
+                ctx.addQuadCurve(to: CGPoint(x: 0, y: sh * 0.52), control: CGPoint(x: sw, y: 0))
+                ctx.addQuadCurve(to: CGPoint(x: 0, y: -sh * 0.52), control: CGPoint(x: -sw, y: 0))
+                ctx.closePath()
+                ctx.fillPath()
+                ctx.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 0.92))
+                ctx.fillEllipse(in: CGRect(x: -rx * 0.38, y: -ry * 0.44, width: rx * 0.28, height: ry * 0.32))
             } else if ah > 14 && eyeStyle == .star {
-                let r = min(rect.width, rect.height) * 0.68
-                let ir = r * 0.34
+                let r = min(rect.width * 1.15, rect.height * 0.88) * 0.64
                 ctx.translateBy(x: cx, y: rect.midY)
+                // Crisp radiant 4-point concave sparkle star
                 ctx.beginPath()
-                for i in 0..<8 {
-                    let ang = CGFloat(i) * .pi / 4.0 - .pi / 2.0
-                    let rad = (i % 2 == 0) ? r : ir
-                    let pt = CGPoint(x: cos(ang) * rad, y: sin(ang) * rad)
-                    if i == 0 { ctx.move(to: pt) } else { ctx.addLine(to: pt) }
-                }
+                ctx.move(to: CGPoint(x: 0, y: -r))
+                ctx.addQuadCurve(to: CGPoint(x: r, y: 0), control: CGPoint(x: r * 0.20, y: -r * 0.20))
+                ctx.addQuadCurve(to: CGPoint(x: 0, y: r), control: CGPoint(x: r * 0.20, y: r * 0.20))
+                ctx.addQuadCurve(to: CGPoint(x: -r, y: 0), control: CGPoint(x: -r * 0.20, y: r * 0.20))
+                ctx.addQuadCurve(to: CGPoint(x: 0, y: -r), control: CGPoint(x: -r * 0.20, y: -r * 0.20))
                 ctx.closePath()
                 ctx.fillPath()
+                // Bright white inner star core + tiny companion twinkle
+                ctx.setShadow(offset: .zero, blur: 0, color: nil)
+                ctx.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 0.85))
+                let cr = r * 0.34
+                ctx.fillEllipse(in: CGRect(x: -cr / 2, y: -cr / 2, width: cr, height: cr))
+                let sr = r * 0.22
+                ctx.fillEllipse(in: CGRect(x: r * 0.62, y: -r * 0.78, width: sr, height: sr))
             } else {
                 let cr = min(rect.width, rect.height) * 0.48
                 ctx.addPath(CGPath(roundedRect: rect, cornerWidth: cr, cornerHeight: cr, transform: nil))
                 ctx.fillPath()
+                // Subtle OLED bright inner core sheen
+                if ah > 22 {
+                    ctx.setShadow(offset: .zero, blur: 0, color: nil)
+                    ctx.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 0.28))
+                    let hiRect = CGRect(
+                        x: rect.minX + rect.width * 0.20,
+                        y: rect.minY + rect.height * 0.12,
+                        width: rect.width * 0.34,
+                        height: rect.height * 0.36
+                    )
+                    let hcr = min(hiRect.width, hiRect.height) * 0.48
+                    ctx.addPath(CGPath(roundedRect: hiRect, cornerWidth: hcr, cornerHeight: hcr, transform: nil))
+                    ctx.fillPath()
+                }
             }
             ctx.restoreGState()
         }
@@ -583,13 +634,31 @@ enum Bot3DTextures {
             ctx.restoreGState()
         }
         if showBlush {
-            ctx.saveGState()
-            let blushCol = CGColor(red: 1.0, green: 0.42, blue: 0.68, alpha: 0.42)
-            ctx.setShadow(offset: .zero, blur: 10, color: blushCol)
-            ctx.setFillColor(blushCol)
-            ctx.fillEllipse(in: CGRect(x: 42, y: 112, width: 34, height: 15))
-            ctx.fillEllipse(in: CGRect(x: w - 76, y: 112, width: 34, height: 15))
-            ctx.restoreGState()
+            let cs = CGColorSpace(name: CGColorSpace.sRGB)!
+            if let blushGrad = CGGradient(
+                colorsSpace: cs,
+                colors: [
+                    CGColor(red: 1.0, green: 0.44, blue: 0.72, alpha: 0.58),
+                    CGColor(red: 1.0, green: 0.44, blue: 0.72, alpha: 0.18),
+                    CGColor(red: 1.0, green: 0.44, blue: 0.72, alpha: 0.0)
+                ] as CFArray,
+                locations: [0.0, 0.55, 1.0]
+            ) {
+                for bx in [CGFloat(56), w - CGFloat(56)] {
+                    ctx.saveGState()
+                    ctx.translateBy(x: bx, y: 128)
+                    ctx.scaleBy(x: 1.55, y: 0.78)
+                    ctx.drawRadialGradient(
+                        blushGrad,
+                        startCenter: .zero,
+                        startRadius: 0,
+                        endCenter: .zero,
+                        endRadius: 17,
+                        options: []
+                    )
+                    ctx.restoreGState()
+                }
+            }
         }
         return ctx.makeImage()!
     }
@@ -600,22 +669,42 @@ final class Bot3DScene {
     let rigNode = SCNNode()
     let ceramicMaterial = SCNMaterial()
     let titaniumMaterial = SCNMaterial()
+    let accentMaterial = SCNMaterial()
+    let cushionMaterial = SCNMaterial()
+    let emissiveAccentMaterial = SCNMaterial()
     let visorEyeMaterial = SCNMaterial()
     let amberMaterial = SCNMaterial()
     let shadowNode = SCNNode()
     let innerCoreNode = SCNNode()
     let eyeNode = SCNNode()
+    let bezelNode = SCNNode()
+    let backScreenNode = SCNNode()
+    let domeNode = SCNNode()
+    let topRingNode = SCNNode()
+    let backAccentNode = SCNNode()
     let leftEarNode = SCNNode()
     let rightEarNode = SCNNode()
+    let headbandNode = SCNNode()
     let leftArmNode = SCNNode()
     let rightArmNode = SCNNode()
     let shellNode = SCNNode()
     let accessoryNode = SCNNode()
     private var currentSkin: BotSkin = .obsidian
     private var lastCustomSig: String = ""
+    private var appliedBodyShape: CustomBodyShape = .classic
     private var appliedEarStyle: CustomEarStyle = .classic
     private var appliedEarScale: Double = 1.0
     private var appliedAccessory: CustomAccessoryStyle = .none
+    private var currentMetrics: BotBodyMetrics = .forShape(.classic)
+    private var materialSet: Bot3DMaterialSet {
+        Bot3DMaterialSet(
+            ceramic: ceramicMaterial,
+            titanium: titaniumMaterial,
+            accent: accentMaterial,
+            cushion: cushionMaterial,
+            emissiveAccent: emissiveAccentMaterial
+        )
+    }
     private var lastVisorKey: (VisorMood, BotEyeColor, String?, String)?
     private var visorCache: [String: CGImage] = [:]
     private func quantizeMood(_ mood: VisorMood) -> VisorMood {
@@ -699,9 +788,25 @@ final class Bot3DScene {
         ambient.light?.intensity = 240
         scene.rootNode.addChildNode(ambient)
 
-        // PBR Materials — dynamically switched by applySkin()
+        // PBR Materials — dynamically switched by applySkin() / applyCustomPet()
         ceramicMaterial.lightingModel = .physicallyBased
         titaniumMaterial.lightingModel = .physicallyBased
+        accentMaterial.lightingModel = .physicallyBased
+        accentMaterial.diffuse.contents = NSColor(red: 1.0, green: 0.45, blue: 0.78, alpha: 1)
+        accentMaterial.metalness.contents = 0.08
+        accentMaterial.roughness.contents = 0.34
+        accentMaterial.clearCoat.contents = 0.35
+        accentMaterial.clearCoatRoughness.contents = 0.25
+
+        cushionMaterial.lightingModel = .physicallyBased
+        cushionMaterial.diffuse.contents = NSColor(red: 0.08, green: 0.09, blue: 0.12, alpha: 1)
+        cushionMaterial.metalness.contents = 0.04
+        cushionMaterial.roughness.contents = 0.86
+
+        emissiveAccentMaterial.lightingModel = .constant
+        emissiveAccentMaterial.diffuse.contents = NSColor(red: 0.75, green: 0.92, blue: 1.0, alpha: 1)
+        emissiveAccentMaterial.emission.contents = NSColor(red: 0.48, green: 0.82, blue: 1.0, alpha: 1)
+        emissiveAccentMaterial.emission.intensity = 1.65
         applySkin(.obsidian)
 
         let darkScreen = SCNMaterial()
@@ -760,10 +865,11 @@ final class Bot3DScene {
         shellNode.position = SCNVector3(0, 0.02, 0)
         rigNode.addChildNode(shellNode)
 
-        // Sleek sculpted cat-owl ear ridges on animated base pivots
+        // Sleek sculpted cat-owl ear ridges on animated base pivots + static headband mount
         rebuildEars(style: .classic, scale: 1.0)
         rigNode.addChildNode(leftEarNode)
         rigNode.addChildNode(rightEarNode)
+        rigNode.addChildNode(headbandNode)
         rigNode.addChildNode(accessoryNode)
 
         // Side titanium pod-arms on shoulder pivots
@@ -794,44 +900,45 @@ final class Bot3DScene {
         // Rear subtle titanium spine accent (visible on 360° pirouette)
         let backAccentGeo = SCNCapsule(capRadius: 0.048, height: 0.48)
         backAccentGeo.materials = [titaniumMaterial]
-        let backAccent = SCNNode(geometry: backAccentGeo)
-        backAccent.scale = SCNVector3(1.0, 1.0, 0.32)
-        backAccent.position = SCNVector3(0, 0.06, -0.70)
-        rigNode.addChildNode(backAccent)
+        backAccentNode.geometry = backAccentGeo
+        backAccentNode.scale = SCNVector3(1.0, 1.0, 0.32)
+        backAccentNode.position = SCNVector3(0, 0.06, -0.70)
+        rigNode.addChildNode(backAccentNode)
 
         // Top amber LED status ring
         let ringGeo = SCNTorus(ringRadius: 0.068, pipeRadius: 0.017)
         ringGeo.ringSegmentCount = 36
         ringGeo.materials = [amberMaterial]
-        let ringNode = SCNNode(geometry: ringGeo)
-        ringNode.position = SCNVector3(0, 0.82, 0.32)
-        ringNode.eulerAngles = SCNVector3(0.42, 0, 0)
-        rigNode.addChildNode(ringNode)
+        topRingNode.geometry = ringGeo
+        topRingNode.position = SCNVector3(0, 0.82, 0.32)
+        topRingNode.eulerAngles = SCNVector3(0.42, 0, 0)
+        rigNode.addChildNode(topRingNode)
 
-        // Flush titanium visor bezel
+        // Flush titanium visor bezel (note: SCNTorus lies in XZ, rotated pi/2 around X => local Z is vertical Y!)
         let bezelGeo = SCNTorus(ringRadius: 0.64, pipeRadius: 0.022)
         bezelGeo.ringSegmentCount = 96
         bezelGeo.materials = [titaniumMaterial]
-        let bezelNode = SCNNode(geometry: bezelGeo)
-        bezelNode.scale = SCNVector3(1.04, 0.82, 0.42)
-        bezelNode.position = SCNVector3(0, 0.16, 0.59)
-        bezelNode.eulerAngles = SCNVector3(Double.pi / 2, 0, 0)
+        bezelNode.geometry = bezelGeo
+        bezelNode.scale = SCNVector3(1.04, 0.42, 0.82)
+        bezelNode.position = SCNVector3(0, 0.16, 0.612)
+        bezelNode.eulerAngles = SCNVector3(Double.pi / 2 - 0.09, 0, 0)
         rigNode.addChildNode(bezelNode)
 
-        // Recessed matte black visor backing (cleanly in front of shellNode z=0.705 so white ceramic never pokes through!)
+        // Recessed matte black visor backing (tilted with the bezel so white ceramic NEVER pokes through!)
         let backScreenGeo = SCNSphere(radius: 0.67)
         backScreenGeo.segmentCount = 80
         backScreenGeo.materials = [darkScreen]
-        let backScreenNode = SCNNode(geometry: backScreenGeo)
-        backScreenNode.scale = SCNVector3(0.96, 0.76, 0.26)
-        backScreenNode.position = SCNVector3(0, 0.16, 0.57)
+        backScreenNode.geometry = backScreenGeo
+        backScreenNode.scale = SCNVector3(0.98, 0.78, 0.25)
+        backScreenNode.position = SCNVector3(0, 0.16, 0.598)
+        backScreenNode.eulerAngles = SCNVector3(-0.09, 0, 0)
         rigNode.addChildNode(backScreenNode)
 
         // Glowing LED eye plane — clearly visible inside the smoked-glass dome!
         let eyePlaneGeo = SCNPlane(width: 0.94, height: 0.70)
         eyePlaneGeo.materials = [visorEyeMaterial]
         eyeNode.geometry = eyePlaneGeo
-        eyeNode.position = SCNVector3(0, 0.16, 0.765)
+        eyeNode.position = SCNVector3(0, 0.16, 0.778)
         eyeNode.renderingOrder = 10
         rigNode.addChildNode(eyeNode)
 
@@ -839,9 +946,10 @@ final class Bot3DScene {
         let domeGeo = SCNSphere(radius: 0.69)
         domeGeo.segmentCount = 80
         domeGeo.materials = [glassDome]
-        let domeNode = SCNNode(geometry: domeGeo)
-        domeNode.scale = SCNVector3(0.96, 0.77, 0.34)
-        domeNode.position = SCNVector3(0, 0.16, 0.60)
+        domeNode.geometry = domeGeo
+        domeNode.scale = SCNVector3(0.98, 0.79, 0.34)
+        domeNode.position = SCNVector3(0, 0.16, 0.618)
+        domeNode.eulerAngles = SCNVector3(-0.09, 0, 0)
         domeNode.renderingOrder = 20
         rigNode.addChildNode(domeNode)
 
@@ -964,6 +1072,8 @@ final class Bot3DScene {
 
     func applySkin(_ skin: BotSkin) {
         currentSkin = skin
+        ceramicMaterial.clearCoat.contents = 0.0
+        ceramicMaterial.clearCoatRoughness.contents = 0.25
         switch skin {
         case .obsidian:
             ceramicMaterial.diffuse.contents = NSColor(red: 0.085, green: 0.092, blue: 0.115, alpha: 1)
@@ -1004,146 +1114,48 @@ final class Bot3DScene {
         }
     }
 
+    private func applyBodyMetrics(_ metrics: BotBodyMetrics) {
+        currentMetrics = metrics
+        shellNode.scale = metrics.shellScale
+        let vs = metrics.visorScale
+        let vy = metrics.visorY
+        let vz = metrics.visorZOffset
+        bezelNode.position = SCNVector3(0, vy, 0.612 + vz)
+        bezelNode.eulerAngles = SCNVector3(Double.pi / 2 - 0.09, 0, 0)
+        bezelNode.scale = SCNVector3(1.04 * vs, 0.42, 0.82 * vs)
+        backScreenNode.position = SCNVector3(0, vy, 0.598 + vz)
+        backScreenNode.eulerAngles = SCNVector3(-0.09, 0, 0)
+        backScreenNode.scale = SCNVector3(0.98 * vs, 0.78 * vs, 0.25)
+        eyeNode.scale = SCNVector3(vs, vs, 1.0)
+        domeNode.position = SCNVector3(0, vy, 0.618 + vz)
+        domeNode.eulerAngles = SCNVector3(-0.09, 0, 0)
+        domeNode.scale = SCNVector3(0.98 * vs, 0.79 * vs, 0.34)
+        topRingNode.position = metrics.topRingPos
+        backAccentNode.position = SCNVector3(0, 0.06, metrics.backAccentZ)
+    }
+
     private func rebuildEars(style: CustomEarStyle, scale: Double) {
         appliedEarStyle = style
         appliedEarScale = scale
-        let s = CGFloat(scale)
-        for side in [-1.0, 1.0] {
-            let pivot = side < 0 ? leftEarNode : rightEarNode
-            pivot.childNodes.forEach { $0.removeFromParentNode() }
-            pivot.position = SCNVector3(side * 0.42, 0.68, -0.02)
-            pivot.scale = SCNVector3(s, s, s)
-            switch style {
-            case .none:
-                break
-            case .classic:
-                let earGeo = SCNBox(width: 0.40, height: 0.34, length: 0.28, chamferRadius: 0.10)
-                earGeo.chamferSegmentCount = 16
-                earGeo.materials = [ceramicMaterial]
-                let earNode = SCNNode(geometry: earGeo)
-                earNode.position = SCNVector3(side * 0.04, 0.10, 0.0)
-                earNode.eulerAngles = SCNVector3(-0.10, side * 0.20, -side * 0.34)
-                pivot.addChildNode(earNode)
-            case .cat:
-                let earGeo = SCNCone(topRadius: 0.04, bottomRadius: 0.22, height: 0.50)
-                earGeo.radialSegmentCount = 24
-                earGeo.materials = [ceramicMaterial]
-                let earNode = SCNNode(geometry: earGeo)
-                earNode.position = SCNVector3(side * 0.06, 0.18, 0.0)
-                earNode.eulerAngles = SCNVector3(-0.08, side * 0.18, -side * 0.32)
-                pivot.addChildNode(earNode)
-                let inner = SCNCone(topRadius: 0.02, bottomRadius: 0.12, height: 0.32)
-                inner.materials = [titaniumMaterial]
-                let innerNode = SCNNode(geometry: inner)
-                innerNode.position = SCNVector3(side * 0.06, 0.15, 0.08)
-                innerNode.eulerAngles = earNode.eulerAngles
-                pivot.addChildNode(innerNode)
-            case .bunny:
-                let earGeo = SCNCapsule(capRadius: 0.12, height: 0.86)
-                earGeo.radialSegmentCount = 28
-                earGeo.materials = [ceramicMaterial]
-                let earNode = SCNNode(geometry: earGeo)
-                earNode.scale = SCNVector3(0.95, 1.0, 0.58)
-                earNode.position = SCNVector3(side * 0.02, 0.36, -0.02)
-                earNode.eulerAngles = SCNVector3(-0.08, side * 0.12, -side * 0.14)
-                pivot.addChildNode(earNode)
-            case .antenna:
-                let stem = SCNCylinder(radius: 0.026, height: 0.42)
-                stem.materials = [titaniumMaterial]
-                let stemNode = SCNNode(geometry: stem)
-                stemNode.position = SCNVector3(side * 0.04, 0.18, 0)
-                stemNode.eulerAngles = SCNVector3(0, 0, -side * 0.22)
-                pivot.addChildNode(stemNode)
-                let orb = SCNSphere(radius: 0.095)
-                orb.materials = [titaniumMaterial]
-                let orbNode = SCNNode(geometry: orb)
-                orbNode.position = SCNVector3(side * 0.10, 0.38, 0)
-                pivot.addChildNode(orbNode)
-            case .headphones:
-                let cup = SCNCylinder(radius: 0.26, height: 0.16)
-                cup.materials = [titaniumMaterial]
-                let cupNode = SCNNode(geometry: cup)
-                cupNode.position = SCNVector3(side * 0.44, -0.52, 0.04)
-                cupNode.eulerAngles = SCNVector3(0, 0, Double.pi / 2)
-                pivot.addChildNode(cupNode)
-            case .fox:
-                let earGeo = SCNCone(topRadius: 0.02, bottomRadius: 0.23, height: 0.66)
-                earGeo.radialSegmentCount = 24
-                earGeo.materials = [ceramicMaterial]
-                let earNode = SCNNode(geometry: earGeo)
-                earNode.position = SCNVector3(side * 0.10, 0.26, -0.02)
-                earNode.eulerAngles = SCNVector3(-0.08, side * 0.16, -side * 0.42)
-                pivot.addChildNode(earNode)
-                let tip = SCNCone(topRadius: 0.02, bottomRadius: 0.12, height: 0.26)
-                tip.materials = [titaniumMaterial]
-                let tipNode = SCNNode(geometry: tip)
-                tipNode.position = SCNVector3(side * 0.18, 0.44, -0.01)
-                tipNode.eulerAngles = earNode.eulerAngles
-                pivot.addChildNode(tipNode)
-            case .horns:
-                let horn = SCNCone(topRadius: 0.02, bottomRadius: 0.13, height: 0.42)
-                horn.radialSegmentCount = 20
-                horn.materials = [titaniumMaterial]
-                let hornNode = SCNNode(geometry: horn)
-                hornNode.position = SCNVector3(side * 0.06, 0.16, 0.04)
-                hornNode.eulerAngles = SCNVector3(0.18, 0, -side * 0.46)
-                pivot.addChildNode(hornNode)
-            }
-        }
+        Bot3DCustomGeometry.buildEars(
+            style: style,
+            scale: scale,
+            metrics: currentMetrics,
+            leftPivot: leftEarNode,
+            rightPivot: rightEarNode,
+            headbandNode: headbandNode,
+            mats: materialSet
+        )
     }
 
     private func rebuildAccessory(_ style: CustomAccessoryStyle) {
         appliedAccessory = style
-        accessoryNode.childNodes.forEach { $0.removeFromParentNode() }
-        switch style {
-        case .none:
-            break
-        case .halo:
-            let haloMat = SCNMaterial()
-            haloMat.diffuse.contents = NSColor(red: 1.0, green: 0.88, blue: 0.45, alpha: 1)
-            haloMat.emission.contents = NSColor(red: 1.0, green: 0.82, blue: 0.35, alpha: 1)
-            haloMat.emission.intensity = 1.6
-            let ring = SCNTorus(ringRadius: 0.42, pipeRadius: 0.036)
-            ring.ringSegmentCount = 48
-            ring.materials = [haloMat]
-            let n = SCNNode(geometry: ring)
-            n.position = SCNVector3(0, 1.18, 0)
-            n.eulerAngles = SCNVector3(-0.12, 0, 0)
-            accessoryNode.addChildNode(n)
-        case .crown:
-            let goldMat = SCNMaterial()
-            goldMat.lightingModel = .physicallyBased
-            goldMat.diffuse.contents = NSColor(red: 1.0, green: 0.80, blue: 0.26, alpha: 1)
-            goldMat.metalness.contents = 0.92
-            goldMat.roughness.contents = 0.20
-            let band = SCNTorus(ringRadius: 0.24, pipeRadius: 0.048)
-            band.materials = [goldMat]
-            let bandNode = SCNNode(geometry: band)
-            bandNode.position = SCNVector3(0, 0.96, 0.02)
-            accessoryNode.addChildNode(bandNode)
-            for i in 0..<5 {
-                let ang = Double(i) * (2.0 * Double.pi / 5.0)
-                let spike = SCNCone(topRadius: 0.01, bottomRadius: 0.07, height: 0.22)
-                spike.materials = [goldMat]
-                let sn = SCNNode(geometry: spike)
-                sn.position = SCNVector3(sin(ang) * 0.22, 1.07, cos(ang) * 0.22 + 0.02)
-                accessoryNode.addChildNode(sn)
-            }
-        case .bow:
-            for side in [-1.0, 1.0] {
-                let wing = SCNCone(topRadius: 0.03, bottomRadius: 0.14, height: 0.24)
-                wing.materials = [titaniumMaterial]
-                let wn = SCNNode(geometry: wing)
-                wn.position = SCNVector3(side * 0.13, 0.96, 0.18)
-                wn.eulerAngles = SCNVector3(0, 0, side * Double.pi / 2)
-                accessoryNode.addChildNode(wn)
-            }
-            let knot = SCNSphere(radius: 0.065)
-            knot.materials = [titaniumMaterial]
-            let kn = SCNNode(geometry: knot)
-            kn.position = SCNVector3(0, 0.96, 0.18)
-            accessoryNode.addChildNode(kn)
-        }
+        Bot3DCustomGeometry.buildAccessory(
+            style: style,
+            metrics: currentMetrics,
+            parent: accessoryNode,
+            mats: materialSet
+        )
     }
 
     private func applyCustomPet(_ spec: CustomPetSpec?) {
@@ -1151,7 +1163,8 @@ final class Bot3DScene {
         guard sig != lastCustomSig else { return }
         lastCustomSig = sig
         guard let spec else {
-            shellNode.scale = SCNVector3(1.04, 0.94, 0.86)
+            appliedBodyShape = .classic
+            applyBodyMetrics(.forShape(.classic))
             if appliedEarStyle != .classic || appliedEarScale != 1.0 {
                 rebuildEars(style: .classic, scale: 1.0)
             }
@@ -1159,32 +1172,49 @@ final class Bot3DScene {
             applySkin(currentSkin)
             return
         }
-        switch spec.body.shape {
-        case .classic: shellNode.scale = SCNVector3(1.04, 0.94, 0.86)
-        case .round:   shellNode.scale = SCNVector3(1.12, 0.86, 0.96)
-        case .tall:    shellNode.scale = SCNVector3(0.96, 1.06, 0.84)
-        case .chibi:   shellNode.scale = SCNVector3(1.16, 0.82, 0.94)
-        }
-        if appliedEarStyle != spec.ears.style || appliedEarScale != spec.ears.scale {
-            rebuildEars(style: spec.ears.style, scale: spec.ears.scale)
-        }
-        if appliedAccessory != spec.accessory {
-            rebuildAccessory(spec.accessory)
-        }
-        ceramicMaterial.diffuse.contents = NSColor(hexString: spec.body.color) ?? NSColor(red: 0.12, green: 0.12, blue: 0.16, alpha: 1)
+        let shapeChanged = appliedBodyShape != spec.body.shape
+        appliedBodyShape = spec.body.shape
+        applyBodyMetrics(.forShape(spec.body.shape))
+
+        let bodyCol = NSColor(hexString: spec.body.color) ?? NSColor(red: 0.12, green: 0.12, blue: 0.16, alpha: 1)
+        let trimCol = NSColor(hexString: spec.body.trimColor) ?? NSColor(red: 0.55, green: 0.60, blue: 0.72, alpha: 1)
+        let eyeCol = NSColor(hexString: spec.visor.eyeColor) ?? NSColor(red: 0.78, green: 0.92, blue: 1.0, alpha: 1)
+        let glowCol = NSColor(hexString: spec.visor.eyeGlow) ?? eyeCol
+
+        ceramicMaterial.diffuse.contents = bodyCol
         ceramicMaterial.roughness.contents = spec.body.roughness
         ceramicMaterial.metalness.contents = spec.body.metalness
+        ceramicMaterial.clearCoat.contents = spec.body.opacity < 0.9 ? 0.92 : (spec.body.roughness < 0.25 ? 0.75 : 0.28)
+        ceramicMaterial.clearCoatRoughness.contents = spec.body.opacity < 0.9 ? 0.06 : 0.24
         ceramicMaterial.transparency = CGFloat(spec.body.opacity)
-        titaniumMaterial.diffuse.contents = NSColor(hexString: spec.body.trimColor) ?? NSColor(red: 0.55, green: 0.60, blue: 0.72, alpha: 1)
-        titaniumMaterial.metalness.contents = max(0.55, spec.body.metalness)
-        titaniumMaterial.roughness.contents = min(0.36, spec.body.roughness)
+
+        titaniumMaterial.diffuse.contents = trimCol
+        titaniumMaterial.metalness.contents = max(0.42, min(0.86, spec.body.metalness + 0.28))
+        titaniumMaterial.roughness.contents = max(0.18, min(0.36, spec.body.roughness))
+
+        // Satin true-color accent for organic parts (bow, inner ears, ear tips, curved horns)
+        accentMaterial.diffuse.contents = trimCol
+        accentMaterial.metalness.contents = 0.08
+        accentMaterial.roughness.contents = 0.34
+
+        emissiveAccentMaterial.diffuse.contents = eyeCol
+        emissiveAccentMaterial.emission.contents = glowCol
+        emissiveAccentMaterial.emission.intensity = 1.65
+
         innerCoreNode.isHidden = spec.body.opacity > 0.85
+
+        if shapeChanged || appliedEarStyle != spec.ears.style || appliedEarScale != spec.ears.scale {
+            rebuildEars(style: spec.ears.style, scale: spec.ears.scale)
+        }
+        if shapeChanged || appliedAccessory != spec.accessory {
+            rebuildAccessory(spec.accessory)
+        }
     }
 
-    func apply(_ pose: Bot3DPose) {
+    func apply(_ pose: Bot3DPose, customPet: CustomPetSpec? = nil) {
         SCNTransaction.begin()
         SCNTransaction.disableActions = true
-        let customSpec = CustomPetStore.currentOverride
+        let customSpec = customPet ?? CustomPetStore.currentOverride
         if let customSpec {
             applyCustomPet(customSpec)
         } else {
@@ -1202,10 +1232,12 @@ final class Bot3DScene {
         let shadowScale = max(0.55, 1.0 - lift * 1.4)
         shadowNode.scale = SCNVector3(shadowScale, shadowScale, 1)
         shadowNode.opacity = max(0.25, 1.0 - lift * 2.2)
+        let eyeBaseY = Double(currentMetrics.visorY)
+        let eyeBaseZ = 0.778 + Double(currentMetrics.visorZOffset)
         if case .neutral(_, let lx, let ly, _) = pose.mood, pose.visorLabel == nil {
-            eyeNode.position = SCNVector3(lx * 0.082, 0.16 - ly * 0.055, 0.765)
+            eyeNode.position = SCNVector3(lx * 0.082, eyeBaseY - ly * 0.055, eyeBaseZ)
         } else {
-            eyeNode.position = SCNVector3(0, 0.16, 0.765)
+            eyeNode.position = SCNVector3(0, eyeBaseY, eyeBaseZ)
         }
 
         // Expressive animated ears & floating pod-arms
@@ -1282,19 +1314,21 @@ final class Bot3DScene {
         leftEarNode.eulerAngles = SCNVector3(-0.08 * clEL, 0.14 * clEL, -0.32 * clEL)
         rightEarNode.eulerAngles = SCNVector3(-0.08 * clER, -0.14 * clER, 0.32 * clER)
 
+        let armBaseX = Double(currentMetrics.armX)
+        let armBaseY = Double(currentMetrics.armY) - (appliedEarStyle == .headphones ? 0.10 : 0.0)
         leftArmNode.eulerAngles = SCNVector3(-aFwdL, 0.08 * clAL, -0.62 * clAL)
         rightArmNode.eulerAngles = SCNVector3(-aFwdR, -0.08 * clAR, 0.62 * clAR)
-        leftArmNode.position = SCNVector3(-0.84 - clAL * 0.04, -0.04 + clAL * 0.06, aFwdL * 0.07)
-        rightArmNode.position = SCNVector3(0.84 + clAR * 0.04, -0.04 + clAR * 0.06, aFwdR * 0.07)
+        leftArmNode.position = SCNVector3(-armBaseX - clAL * 0.04, armBaseY + clAL * 0.06, aFwdL * 0.07)
+        rightArmNode.position = SCNVector3(armBaseX + clAR * 0.04, armBaseY + clAR * 0.06, aFwdR * 0.07)
         let qMood = quantizeMood(pose.mood)
-        let customVisorSig = CustomPetStore.currentOverride.map { "\($0.visor.eyeColor)|\($0.visor.eyeGlow)|\($0.visor.eyeStyle.rawValue)|\($0.visor.blush)" } ?? ""
+        let customVisorSig = customSpec.map { "\($0.visor.eyeColor)|\($0.visor.eyeGlow)|\($0.visor.eyeStyle.rawValue)|\($0.visor.blush)" } ?? ""
         if lastVisorKey == nil || lastVisorKey!.0 != qMood || lastVisorKey!.1 != pose.eyeColor || lastVisorKey!.2 != pose.visorLabel || lastVisorKey!.3 != customVisorSig {
             let tex: CGImage
             let cacheKeyStr = visorCacheKey(qMood, pose.eyeColor, pose.visorLabel).map { "\($0)|\(customVisorSig)" }
             if let key = cacheKeyStr, let cached = visorCache[key] {
                 tex = cached
             } else {
-                tex = Bot3DTextures.visor(mood: qMood, eyeColor: pose.eyeColor, label: pose.visorLabel)
+                tex = Bot3DTextures.visor(mood: qMood, eyeColor: pose.eyeColor, label: pose.visorLabel, customVisor: customSpec?.visor)
                 if let key = cacheKeyStr {
                     if visorCache.count > 64 { visorCache.removeAll() }
                     visorCache[key] = tex
@@ -1391,15 +1425,16 @@ final class Bot3DScene {
     static var cacheHitCount: Int = 0
     static var cacheMissCount: Int = 0
 
-    static func render(pose: Bot3DPose = Bot3DPose(mood: .neutral(blink: 0, lookX: 0, lookY: 0, sly: 0.35)), side: Int = 256) -> CGImage? {
-        let key = CacheKey(pose: pose, side: side, customSig: CustomPetStore.currentOverride?.signature ?? "")
+    static func render(pose: Bot3DPose = Bot3DPose(mood: .neutral(blink: 0, lookX: 0, lookY: 0, sly: 0.35)), side: Int = 256, customPet: CustomPetSpec? = nil) -> CGImage? {
+        let effectiveCustom = customPet ?? CustomPetStore.currentOverride
+        let key = CacheKey(pose: pose, side: side, customSig: effectiveCustom?.signature ?? "")
         if let hit = cache[key] {
             cacheHitCount += 1
             return hit
         }
         guard let r = sharedRenderer else { return nil }
         cacheMissCount += 1
-        sharedBot.apply(pose)
+        sharedBot.apply(pose, customPet: effectiveCustom)
         let img = r.snapshot(atTime: 0, with: CGSize(width: side, height: side), antialiasingMode: .multisampling4X)
         guard let cg = img.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return nil }
         cache[key] = cg

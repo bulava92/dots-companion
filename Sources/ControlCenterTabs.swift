@@ -28,12 +28,14 @@ struct AppearanceTabView: View {
             )
 
             // Live 3D Hero Preview Card
+            let activeCustom = customStore.activePet
+            let heroTint = activeCustom.map { Color(hexString: $0.visor.eyeColor) } ?? model.eyeColor.swiftUIColor
             HStack(spacing: 18) {
                 ZStack {
                     Circle()
                         .fill(
                             RadialGradient(
-                                colors: [model.eyeColor.swiftUIColor.opacity(0.28), .clear],
+                                colors: [heroTint.opacity(0.28), .clear],
                                 center: .center,
                                 startRadius: 8,
                                 endRadius: 62
@@ -46,9 +48,9 @@ struct AppearanceTabView: View {
                         skin: model.skin,
                         eyeColor: model.eyeColor,
                         yaw: 16,
-                        pitch: -5
+                        pitch: -5,
+                        customPet: activeCustom
                     )
-                    .id(customStore.activePet?.signature ?? model.skin.rawValue)
                     .frame(width: 108, height: 108)
                 }
                 .contentShape(Circle())
@@ -57,9 +59,11 @@ struct AppearanceTabView: View {
 
                 VStack(alignment: .leading, spacing: 10) {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(model.skin.title)
+                        Text(activeCustom?.name ?? model.skin.title)
                             .font(.system(size: 15, weight: .semibold))
-                        Text("Глаза: \(model.eyeColor.title) • Размер: \(ControlCenterModel.sizeNames[model.sizeIndex]) (\(Int(CompanionDelegate.sizes[model.sizeIndex])) pt)")
+                        Text(activeCustom != nil
+                             ? "Кастомный скин • \(activeCustom!.ears.style.title) • Размер: \(ControlCenterModel.sizeNames[model.sizeIndex]) (\(Int(CompanionDelegate.sizes[model.sizeIndex])) pt)"
+                             : "Глаза: \(model.eyeColor.title) • Размер: \(ControlCenterModel.sizeNames[model.sizeIndex]) (\(Int(CompanionDelegate.sizes[model.sizeIndex])) pt)")
                             .font(.system(size: 11.5))
                             .foregroundStyle(.secondary)
                     }
@@ -112,6 +116,7 @@ struct AppearanceTabView: View {
                 VStack(spacing: 12) {
                     LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], spacing: 8) {
                         ForEach(BotSkin.allCases, id: \.rawValue) { skin in
+                            let isStockSelected = customStore.activePetId == nil && model.skin == skin
                             Button {
                                 model.pickSkin(skin)
                             } label: {
@@ -121,10 +126,10 @@ struct AppearanceTabView: View {
                                         .frame(width: 22, height: 22)
                                         .overlay(Circle().strokeBorder(Color.white.opacity(0.28), lineWidth: 1))
                                     Text(skin.title)
-                                        .font(.system(size: 12.5, weight: model.skin == skin ? .semibold : .regular))
+                                        .font(.system(size: 12.5, weight: isStockSelected ? .semibold : .regular))
                                         .foregroundStyle(.primary)
                                     Spacer()
-                                    if model.skin == skin {
+                                    if isStockSelected {
                                         Image(systemName: "checkmark.circle.fill")
                                             .foregroundStyle(model.eyeColor.swiftUIColor)
                                     }
@@ -132,11 +137,11 @@ struct AppearanceTabView: View {
                                 .padding(10)
                                 .background(
                                     RoundedRectangle(cornerRadius: 9, style: .continuous)
-                                        .fill(model.skin == skin ? model.eyeColor.swiftUIColor.opacity(0.14) : Color.primary.opacity(0.04))
+                                        .fill(isStockSelected ? model.eyeColor.swiftUIColor.opacity(0.14) : Color.primary.opacity(0.04))
                                 )
                                 .overlay(
                                     RoundedRectangle(cornerRadius: 9, style: .continuous)
-                                        .strokeBorder(model.skin == skin ? model.eyeColor.swiftUIColor.opacity(0.6) : Color.primary.opacity(0.06), lineWidth: 1)
+                                        .strokeBorder(isStockSelected ? model.eyeColor.swiftUIColor.opacity(0.6) : Color.primary.opacity(0.06), lineWidth: 1)
                                 )
                             }
                             .buttonStyle(.plain)

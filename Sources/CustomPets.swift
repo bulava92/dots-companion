@@ -23,6 +23,7 @@ enum CustomEarStyle: String, Codable, CaseIterable, Identifiable {
     case cat
     case bunny
     case fox
+    case bear
     case antenna
     case headphones
     case horns
@@ -35,6 +36,7 @@ enum CustomEarStyle: String, Codable, CaseIterable, Identifiable {
         case .cat: return "Кошачьи"
         case .bunny: return "Кроличьи"
         case .fox: return "Лисьи"
+        case .bear: return "Мишка"
         case .antenna: return "Антенны"
         case .headphones: return "Наушники"
         case .horns: return "Рожки"
@@ -48,6 +50,8 @@ enum CustomAccessoryStyle: String, Codable, CaseIterable, Identifiable {
     case halo
     case crown
     case bow
+    case glasses
+    case sprout
 
     var id: String { rawValue }
     var title: String {
@@ -56,6 +60,8 @@ enum CustomAccessoryStyle: String, Codable, CaseIterable, Identifiable {
         case .halo: return "Нимб"
         case .crown: return "Корона"
         case .bow: return "Бантик"
+        case .glasses: return "Очки"
+        case .sprout: return "Росток"
         }
     }
 }
@@ -199,6 +205,22 @@ struct CustomPetSpec: Codable, Identifiable, Equatable {
             ears: CustomPetEars(style: .horns, scale: 1.15),
             visor: CustomPetVisor(eyeColor: "#ff829b", eyeGlow: "#ff3366", eyeStyle: .cat, blush: true),
             accessory: .none
+        ),
+        CustomPetSpec(
+            id: "matcha-bear",
+            name: "Матча-мишка",
+            body: CustomPetBody(shape: .chibi, color: "#e8efe6", trimColor: "#54c98b", metalness: 0.06, roughness: 0.44, opacity: 1.0),
+            ears: CustomPetEars(style: .bear, scale: 1.10),
+            visor: CustomPetVisor(eyeColor: "#7ef5b8", eyeGlow: "#2ed687", eyeStyle: .dots, blush: true),
+            accessory: .sprout
+        ),
+        CustomPetSpec(
+            id: "cyber-nerd",
+            name: "Индиго-хакер",
+            body: CustomPetBody(shape: .classic, color: "#141422", trimColor: "#9d7aff", metalness: 0.45, roughness: 0.24, opacity: 1.0),
+            ears: CustomPetEars(style: .headphones, scale: 1.05),
+            visor: CustomPetVisor(eyeColor: "#cbb8ff", eyeGlow: "#8c5eff", eyeStyle: .led, blush: false),
+            accessory: .glasses
         )
     ]
 
@@ -222,7 +244,7 @@ struct CustomPetSpec: Codable, Identifiable, Equatable {
                 trimColor: pal.1,
                 metalness: Double.random(in: 0.1...0.75),
                 roughness: Double.random(in: 0.16...0.55),
-                opacity: Bool.random() ? 1.0 : Double.random(in: 0.55...0.85)
+                opacity: Int.random(in: 0..<4) == 0 ? Double.random(in: 0.55...0.82) : 1.0
             ),
             ears: CustomPetEars(
                 style: CustomEarStyle.allCases.filter { $0 != .none }.randomElement()!,
@@ -407,7 +429,7 @@ final class CustomPetStore: ObservableObject {
     {
       "id": "latin-slug-id",
       "name": "Красивое название на русском",
-      "accessory": "none | halo | crown | bow",
+      "accessory": "none | halo | crown | bow | glasses | sprout",
       "body": {
         "shape": "classic | round | tall | chibi",
         "color": "#RRGGBB",
@@ -417,7 +439,7 @@ final class CustomPetStore: ObservableObject {
         "opacity": 0.45..1.0
       },
       "ears": {
-        "style": "classic | cat | bunny | fox | antenna | headphones | horns | none",
+        "style": "classic | cat | bunny | fox | bear | antenna | headphones | horns | none",
         "scale": 0.7..1.5
       },
       "visor": {
@@ -457,6 +479,8 @@ struct PetStudioSheetView: View {
     let onClose: () -> Void
 
     @State private var draft: CustomPetSpec
+    @State private var isEditingExisting: Bool
+    @State private var originalName: String
     @State private var bodyColor: Color
     @State private var trimColor: Color
     @State private var eyeColor: Color
@@ -487,7 +511,10 @@ struct PetStudioSheetView: View {
 
     init(initial: CustomPetSpec? = nil, onClose: @escaping () -> Void) {
         let base = initial ?? CustomPetSpec.presets[0]
+        let existing = CustomPetStore.shared.pets.contains(where: { $0.id == base.id })
         self._draft = State(initialValue: base)
+        self._isEditingExisting = State(initialValue: existing)
+        self._originalName = State(initialValue: base.name)
         self._bodyColor = State(initialValue: Color(hexString: base.body.color))
         self._trimColor = State(initialValue: Color(hexString: base.body.trimColor))
         self._eyeColor = State(initialValue: Color(hexString: base.visor.eyeColor))
@@ -510,16 +537,21 @@ struct PetStudioSheetView: View {
         draft.body.trimColor = NSColor(trimColor).hexString
         draft.visor.eyeColor = NSColor(eyeColor).hexString
         draft.visor.eyeGlow = NSColor(glowColor).hexString
-        CustomPetStore.currentOverride = draft
     }
 
-    private func applySpec(_ p: CustomPetSpec) {
-        draft = p
+    private func applySpec(_ p: CustomPetSpec, asNewTemplate: Bool = true) {
+        var next = p
+        if asNewTemplate && !isEditingExisting {
+            next.id = "\(p.id)-\(Int.random(in: 100...999))"
+        } else if asNewTemplate {
+            // Keep editing current pet's id unless user picks a fresh template when not editing
+            next.id = draft.id
+        }
+        draft = next
         bodyColor = Color(hexString: p.body.color)
         trimColor = Color(hexString: p.body.trimColor)
         eyeColor = Color(hexString: p.visor.eyeColor)
         glowColor = Color(hexString: p.visor.eyeGlow)
-        CustomPetStore.currentOverride = draft
     }
 
     var body: some View {
@@ -543,7 +575,6 @@ struct PetStudioSheetView: View {
                     applySpec(CustomPetSpec.random())
                 }
                 Button("Закрыть") {
-                    CustomPetStore.currentOverride = store.activePet
                     onClose()
                 }
                 .buttonStyle(.bordered)
@@ -573,23 +604,59 @@ struct PetStudioSheetView: View {
                             )
 
                         VStack(spacing: 4) {
-                            BotBodyFace(
-                                size: 176,
-                                mood: previewMood,
-                                skin: .obsidian,
-                                eyeColor: .ice,
-                                yaw: yawAngle,
-                                pitch: pitchAngle
-                            )
-                            .id("\(draft.signature)|\(Int(yawAngle))|\(Int(pitchAngle))|\(moodIdx)")
-                            .frame(width: 186, height: 186)
+                            ZStack {
+                                Ellipse()
+                                    .fill(
+                                        RadialGradient(
+                                            colors: [glowColor.opacity(0.32), Color.clear],
+                                            center: .center,
+                                            startRadius: 4,
+                                            endRadius: 68
+                                        )
+                                    )
+                                    .frame(width: 126, height: 22)
+                                    .offset(y: 78)
 
-                            Text("\(Int(yawAngle))° • тяни для вращения")
-                                .font(.system(size: 10, design: .monospaced))
-                                .foregroundStyle(.white.opacity(0.45))
+                                BotBodyFace(
+                                    size: 192,
+                                    mood: previewMood,
+                                    skin: .obsidian,
+                                    eyeColor: .ice,
+                                    yaw: yawAngle,
+                                    pitch: pitchAngle,
+                                    customPet: draft
+                                )
+                                .frame(width: 196, height: 196)
+                            }
+
+                            HStack(spacing: 5) {
+                                ForEach([(0.0, "Спереди"), (22.0, "¾"), (88.0, "Сбоку"), (180.0, "Сзади")], id: \.0) { deg, lbl in
+                                    Button {
+                                        yawAngle = deg
+                                        pitchAngle = deg == 22.0 ? -5 : 0
+                                        dragStartYaw = yawAngle
+                                        dragStartPitch = pitchAngle
+                                    } label: {
+                                        Text(lbl)
+                                            .font(.system(size: 10, weight: .medium))
+                                            .foregroundStyle(abs(yawAngle.truncatingRemainder(dividingBy: 360) - deg) < 12 ? .white : .white.opacity(0.55))
+                                            .padding(.horizontal, 7)
+                                            .padding(.vertical, 2.5)
+                                            .background(
+                                                Capsule().fill(
+                                                    abs(yawAngle.truncatingRemainder(dividingBy: 360) - deg) < 12
+                                                        ? eyeColor.opacity(0.32)
+                                                        : Color.white.opacity(0.08)
+                                                )
+                                            )
+                                    }
+                                    .buttonStyle(.plain)
+                                    .focusEffectDisabled()
+                                }
+                            }
                         }
                     }
-                    .frame(height: 236)
+                    .frame(height: 244)
                     .contentShape(Rectangle())
                     .gesture(
                         DragGesture()
@@ -830,7 +897,14 @@ struct PetStudioSheetView: View {
                 Spacer()
                 Button("Сохранить и применить") {
                     syncColorsIntoDraft()
-                    store.save(draft, activate: true)
+                    var toSave = draft
+                    // If user started from a preset template and changed its name (or another pet already has this preset id), don't clobber an existing pet
+                    if !isEditingExisting && store.pets.contains(where: { $0.id == toSave.id }) {
+                        toSave.id = "\(toSave.id)-\(Int.random(in: 100...999))"
+                    } else if isEditingExisting && toSave.name != originalName && CustomPetSpec.presets.contains(where: { $0.id == toSave.id }) {
+                        // Keep editing in-place when user explicitly clicked edit on their own saved pet
+                    }
+                    store.save(toSave, activate: true)
                     onClose()
                 }
                 .buttonStyle(.borderedProminent)
@@ -838,13 +912,11 @@ struct PetStudioSheetView: View {
             .padding(.horizontal, 18)
             .padding(.vertical, 12)
         }
-        .frame(width: 750, height: 600)
+        .frame(width: 760, height: 640)
         .preferredColorScheme(.dark)
         .onChange(of: bodyColor) { _, _ in syncColorsIntoDraft() }
         .onChange(of: trimColor) { _, _ in syncColorsIntoDraft() }
         .onChange(of: eyeColor) { _, _ in syncColorsIntoDraft() }
         .onChange(of: glowColor) { _, _ in syncColorsIntoDraft() }
-        .onChange(of: draft) { _, _ in syncColorsIntoDraft() }
-        .onAppear { syncColorsIntoDraft() }
     }
 }

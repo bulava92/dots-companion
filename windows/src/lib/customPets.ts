@@ -1,6 +1,6 @@
 export type CustomBodyShape = "classic" | "round" | "tall" | "chibi";
-export type CustomEarStyle = "classic" | "cat" | "bunny" | "fox" | "antenna" | "headphones" | "horns" | "none";
-export type CustomAccessoryStyle = "none" | "halo" | "crown" | "bow";
+export type CustomEarStyle = "classic" | "cat" | "bunny" | "fox" | "bear" | "antenna" | "headphones" | "horns" | "none";
+export type CustomAccessoryStyle = "none" | "halo" | "crown" | "bow" | "glasses" | "sprout";
 export type CustomEyeStyle = "led" | "cat" | "dots" | "star";
 
 export interface CustomPetSpec {
@@ -76,12 +76,29 @@ export const CUSTOM_PET_PRESETS: CustomPetSpec[] = [
     ears: { style: "horns", scale: 1.15 },
     visor: { eyeColor: "#ff829b", eyeGlow: "#ff3366", eyeStyle: "cat", blush: true },
   },
+  {
+    id: "matcha-bear",
+    name: "Матча-мишка",
+    accessory: "sprout",
+    body: { shape: "chibi", color: "#e8efe6", trimColor: "#54c98b", metalness: 0.06, roughness: 0.44, opacity: 1 },
+    ears: { style: "bear", scale: 1.1 },
+    visor: { eyeColor: "#7ef5b8", eyeGlow: "#2ed687", eyeStyle: "dots", blush: true },
+  },
+  {
+    id: "cyber-nerd",
+    name: "Индиго-хакер",
+    accessory: "glasses",
+    body: { shape: "classic", color: "#141422", trimColor: "#9d7aff", metalness: 0.45, roughness: 0.24, opacity: 1 },
+    ears: { style: "headphones", scale: 1.05 },
+    visor: { eyeColor: "#cbb8ff", eyeGlow: "#8c5eff", eyeStyle: "led", blush: false },
+  },
 ];
 
 export const AI_PET_PROMPT = `Сгенерируй скин питомца для Dots Companion строго в формате JSON (без лишнего текста, только JSON-объект) по этой схеме:
 {
   "id": "latin-slug-id",
   "name": "Красивое название на русском",
+  "accessory": "none | halo | crown | bow | glasses | sprout",
   "body": {
     "shape": "classic | round | tall | chibi",
     "color": "#RRGGBB",
@@ -91,12 +108,13 @@ export const AI_PET_PROMPT = `Сгенерируй скин питомца дл�
     "opacity": 0.45..1.0
   },
   "ears": {
-    "style": "classic | cat | bunny | antenna | headphones | none",
+    "style": "classic | cat | bunny | fox | bear | antenna | headphones | horns | none",
     "scale": 0.7..1.5
   },
   "visor": {
     "eyeColor": "#RRGGBB",
     "eyeGlow": "#RRGGBB",
+    "eyeStyle": "led | cat | dots | star",
     "blush": true | false
   }
 }
@@ -177,7 +195,7 @@ export function saveCustomPet(raw: CustomPetSpec, activate = true): CustomPetSpe
   const spec: CustomPetSpec = {
     id: cleanId,
     name: (raw.name || "Мой питомец").trim().slice(0, 40),
-    accessory: ["none", "halo", "crown", "bow"].includes(raw.accessory || "")
+    accessory: ["none", "halo", "crown", "bow", "glasses", "sprout"].includes(raw.accessory || "")
       ? (raw.accessory as CustomAccessoryStyle)
       : "none",
     body: {
@@ -189,7 +207,7 @@ export function saveCustomPet(raw: CustomPetSpec, activate = true): CustomPetSpe
       opacity: Math.max(0.4, Math.min(1, Number(raw.body?.opacity ?? 1))),
     },
     ears: {
-      style: ["classic", "cat", "bunny", "fox", "antenna", "headphones", "horns", "none"].includes(raw.ears?.style)
+      style: ["classic", "cat", "bunny", "fox", "bear", "antenna", "headphones", "horns", "none"].includes(raw.ears?.style)
         ? raw.ears.style
         : "cat",
       scale: Math.max(0.65, Math.min(1.55, Number(raw.ears?.scale ?? 1.05))),
