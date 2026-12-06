@@ -126,8 +126,8 @@ export function computeOverlayLayout(mascotPos: MascotLocalPos, size: number): O
   const bubbleTailX = Math.min(Math.max(24, mascotPos.x - bubbleLeft), cardWidth - 24);
   const qtInputLeft = Math.min(Math.max(8, mascotPos.x - 38), WIN_W - qtInputWidth - 8);
   const qtInputTailX = Math.min(Math.max(24, mascotPos.x - qtInputLeft), qtInputWidth - 24);
-  const hudLeft = Math.min(Math.max(8, mascotPos.x - 110), WIN_W - 220);
-  const hudBelow = WIN_H - faceBottom >= 96;
+  const hudLeft = Math.min(Math.max(110, mascotPos.x), WIN_W - 110);
+  const hudBelow = WIN_H - faceBottom >= 120;
 
   return {
     cardWidth,

@@ -107,7 +107,6 @@ export const OverlayApp: React.FC = () => {
   const [hoveringFace, setHoveringFace] = useState(false);
   const [dragging, setDragging] = useState(false);
   const [landingBounce, setLandingBounce] = useState(false);
-  const [dragTilt, setDragTilt] = useState(0);
   const [lowBattery, setLowBattery] = useState(false);
   const [nightVisor, setNightVisor] = useState(false);
   const [timerAlertLabel, setTimerAlertLabel] = useState<string | null>(null);
@@ -121,8 +120,8 @@ export const OverlayApp: React.FC = () => {
   const blinkRef = useRef(false);
   const lastClickReactionRef = useRef<Effect | null>(null);
   const petDetectorRef = useRef(new PetGestureDetector());
-  const dragMotionRef = useRef<{ lastX: number; lastT: number; tilt: number }>({
-    lastX: WIN_W / 2,
+  const dragMotionRef = useRef<{ lastScreenX: number; lastT: number; tilt: number }>({
+    lastScreenX: 0,
     lastT: performance.now(),
     tilt: 0,
   });
@@ -134,7 +133,6 @@ export const OverlayApp: React.FC = () => {
   const qtFinishDismissRef = useRef<number | null>(null);
   const pomAlertTimerRef = useRef<number | null>(null);
   const workingTimeoutRef = useRef<number | null>(null);
-  const dragTiltDecayRef = useRef<number | null>(null);
 
   const faceRef = useRef<HTMLDivElement | null>(null);
   const cardRef = useRef<HTMLDivElement | null>(null);
@@ -668,13 +666,13 @@ export const OverlayApp: React.FC = () => {
         const p = cmd.pomodoro;
         const nextPom = {
           ...cfg.pomodoro,
-          ...(p.workMinutes !== undefined ? { workMinutes: p.workMinutes } : {}),
-          ...(p.breakMinutes !== undefined ? { breakMinutes: p.breakMinutes } : {}),
-          ...(p.longBreakMinutes !== undefined ? { longBreakMinutes: p.longBreakMinutes } : {}),
-          ...(p.periods !== undefined ? { periods: p.periods } : {}),
-          ...(p.showTimer !== undefined ? { showTimer: p.showTimer } : {}),
-          ...(p.workSound !== undefined ? { workSound: p.workSound } : {}),
-          ...(p.breakSound !== undefined ? { breakSound: p.breakSound } : {}),
+          ...(p.workMinutes != null ? { workMinutes: p.workMinutes } : {}),
+          ...(p.breakMinutes != null ? { breakMinutes: p.breakMinutes } : {}),
+          ...(p.longBreakMinutes != null ? { longBreakMinutes: p.longBreakMinutes } : {}),
+          ...(p.periods != null ? { periods: p.periods } : {}),
+          ...(p.showTimer != null ? { showTimer: p.showTimer } : {}),
+          ...(p.workSound != null ? { workSound: p.workSound } : {}),
+          ...(p.breakSound != null ? { breakSound: p.breakSound } : {}),
         };
         const nextCfg = { ...cfg, pomodoro: nextPom };
         setSettings(nextCfg);
@@ -1204,6 +1202,13 @@ export const OverlayApp: React.FC = () => {
       const bounceX = landingBounce ? 1.06 : 1.0;
       const bounceY = landingBounce ? 0.93 : 1.0;
 
+      // Smoothly decay drag tilt in rAF without restarting the animation loop
+      if (Math.abs(dragMotionRef.current.tilt) > 0.04) {
+        dragMotionRef.current.tilt *= Math.exp(-dt * (dragging ? 8.5 : 12.0));
+      } else {
+        dragMotionRef.current.tilt = 0;
+      }
+
       poseRef.current = {
         mood: petHearts
           ? { type: "happy", amount: 1 }
@@ -1223,7 +1228,7 @@ export const OverlayApp: React.FC = () => {
         ringAlert,
         yaw: ga.yaw,
         pitch: ga.pitch + (lowBattery ? 8 : 0),
-        roll: swayRoll + dragTilt + ga.roll,
+        roll: swayRoll + dragMotionRef.current.tilt + ga.roll,
         scaleX: (1 / breathScale) * hoverScale * popScale * bounceX,
         scaleY: breathScale * hoverScale * popScale * bounceY,
         scaleZ: hoverScale * popScale,
@@ -1241,19 +1246,7 @@ export const OverlayApp: React.FC = () => {
 
     raf = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(raf);
-  }, [burst, dragTilt, dragging, hoveringFace, landingBounce, lowBattery, nightVisor, petHearts, timerAlertLabel]);
-
-  // Drag tilt computation from mascotPos changes while dragging
-  useEffect(() => {
-    if (!dragging) return;
-    const now = performance.now();
-    const dt = Math.max(0.008, (now - dragMotionRef.current.lastT) / 1000);
-    const vx = (mascotPos.x - dragMotionRef.current.lastX) / dt;
-    dragMotionRef.current.lastX = mascotPos.x;
-    dragMotionRef.current.lastT = now;
-    const targetTilt = Math.max(-16, Math.min(16, vx * 0.022));
-    setDragTilt((prev) => prev + (targetTilt - prev) * 0.4);
-  }, [dragging, mascotPos.x]);
+  }, [burst, dragging, hoveringFace, landingBounce, lowBattery, nightVisor, petHearts, timerAlertLabel]);
 
   // Click / Drag / ContextMenu on Mascot
   const handleFacePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -1263,8 +1256,8 @@ export const OverlayApp: React.FC = () => {
     (e.currentTarget as HTMLDivElement).setPointerCapture(e.pointerId);
     setDragging(true);
     dragDistanceRef.current = 0;
-    dragStartPosRef.current = { x: e.clientX, y: e.clientY };
-    dragMotionRef.current = { lastX: mascotPos.x, lastT: performance.now(), tilt: 0 };
+    dragStartPosRef.current = { x: e.screenX, y: e.screenY };
+    dragMotionRef.current = { lastScreenX: e.screenX, lastT: performance.now(), tilt: 0 };
     void beginDrag();
   };
 
@@ -1272,16 +1265,21 @@ export const OverlayApp: React.FC = () => {
     if (!dragging || !dragStartPosRef.current) return;
     dragDistanceRef.current = Math.max(
       dragDistanceRef.current,
-      Math.hypot(e.clientX - dragStartPosRef.current.x, e.clientY - dragStartPosRef.current.y)
+      Math.hypot(e.screenX - dragStartPosRef.current.x, e.screenY - dragStartPosRef.current.y)
     );
+    const now = performance.now();
+    const dt = Math.max(0.008, (now - dragMotionRef.current.lastT) / 1000);
+    const vx = (e.screenX - dragMotionRef.current.lastScreenX) / dt;
+    dragMotionRef.current.lastScreenX = e.screenX;
+    dragMotionRef.current.lastT = now;
+    const targetTilt = Math.max(-16, Math.min(16, vx * 0.018));
+    dragMotionRef.current.tilt += (targetTilt - dragMotionRef.current.tilt) * 0.35;
   };
 
   const finishFaceDrag = () => {
     if (!dragging) return;
     setDragging(false);
     void endDrag();
-    if (dragTiltDecayRef.current) window.clearTimeout(dragTiltDecayRef.current);
-    setDragTilt(0);
     if (dragDistanceRef.current > 4) {
       setLandingBounce(true);
       window.setTimeout(() => setLandingBounce(false), 160);
@@ -1352,15 +1350,16 @@ export const OverlayApp: React.FC = () => {
   }, [activeCard, pomVisible, qtInputOpen, qtVisible]);
 
   useEffect(() => {
-    const raf = requestAnimationFrame(syncHitRects);
     const ro = new ResizeObserver(syncHitRects);
     [faceRef.current, cardRef.current, qtInputRef.current, pomHudRef.current, qtHudRef.current]
       .filter((n): n is HTMLDivElement => Boolean(n))
       .forEach((n) => ro.observe(n));
-    return () => {
-      cancelAnimationFrame(raf);
-      ro.disconnect();
-    };
+    return () => ro.disconnect();
+  }, [syncHitRects, size, activeCard, qtInputOpen, pomVisible, qtVisible, isWorking]);
+
+  useEffect(() => {
+    const raf = requestAnimationFrame(syncHitRects);
+    return () => cancelAnimationFrame(raf);
   }, [syncHitRects, mascotPos, size, activeCard, qtInputOpen, pomVisible, qtVisible, isWorking]);
 
   const activeSpeechTarget = useMemo(() => {
@@ -1368,14 +1367,10 @@ export const OverlayApp: React.FC = () => {
     return speakingText === activeCard.text.trim();
   }, [activeCard, speakingText]);
 
-  if (!settings.visible) {
-    return null;
-  }
-
   const activeEyeColor: BotEyeColor = nightVisor ? "amber" : settings.eyeColor;
 
   return (
-    <div className="overlay-root">
+    <div className="overlay-root" style={settings.visible ? undefined : { display: "none" }}>
       <MascotAnchor
         faceRef={faceRef}
         mascotPos={mascotPos}

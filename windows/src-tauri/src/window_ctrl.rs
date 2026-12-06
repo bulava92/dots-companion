@@ -58,6 +58,7 @@ pub struct InnerState {
     pub mascot_local: MascotLocalPos,
     pub win_origin_phys: (f64, f64),
     pub scale_factor: f64,
+    pub last_win_size_scale: Option<f64>,
     pub dragging: bool,
     pub drag_offset_phys: (f64, f64),
     pub last_ignore_cursor: Option<bool>,
@@ -97,6 +98,7 @@ impl AppState {
                 },
                 win_origin_phys: (0.0, 0.0),
                 scale_factor: 1.0,
+                last_win_size_scale: None,
                 dragging: false,
                 drag_offset_phys: (0.0, 0.0),
                 last_ignore_cursor: None,
@@ -164,7 +166,10 @@ pub fn sync_main_window_position(app: &AppHandle, state: &mut InnerState) -> Mas
     let win_x = (cx - win_pw * 0.5).clamp(wx, max_win_x);
     let win_y = (cy - win_ph * 0.5).clamp(wy, max_win_y);
 
-    let _ = win.set_size(LogicalSize::new(MAIN_WIN_W, MAIN_WIN_H));
+    if state.last_win_size_scale != Some(scale) {
+        let _ = win.set_size(LogicalSize::new(MAIN_WIN_W, MAIN_WIN_H));
+        state.last_win_size_scale = Some(scale);
+    }
     let _ = win.set_position(PhysicalPosition::new(win_x.round() as i32, win_y.round() as i32));
 
     state.win_origin_phys = (win_x, win_y);
@@ -233,7 +238,7 @@ pub fn open_control_center_tab(app: &AppHandle, tab: Option<&str>) {
             Some(ref t) if !t.is_empty() => format!("index.html?view=control&tab={t}"),
             _ => "index.html?view=control".to_string(),
         };
-        if let Ok(win) = WebviewWindowBuilder::new(
+        let _ = WebviewWindowBuilder::new(
             &handle,
             "control",
             WebviewUrl::App(url_str.into()),
@@ -244,16 +249,7 @@ pub fn open_control_center_tab(app: &AppHandle, tab: Option<&str>) {
         .center()
         .resizable(true)
         .decorations(false)
-        .build()
-        {
-            let win_clone = win.clone();
-            win.on_window_event(move |event| {
-                if let tauri::WindowEvent::CloseRequested { api, .. } = event {
-                    api.prevent_close();
-                    let _ = win_clone.hide();
-                }
-            });
-        }
+        .build();
     });
 }
 

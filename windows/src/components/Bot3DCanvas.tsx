@@ -859,9 +859,32 @@ export const Bot3DCanvas: React.FC<Bot3DCanvasProps> = ({ size, poseRef, customP
 
     let lastVisorKey = "";
     let rafId = 0;
+    let lastRenderAt = 0;
+    let prevYaw = 0;
+    let prevPitch = 0;
+    let prevRoll = 0;
+    let prevDx = 0;
 
-    const renderFrame = () => {
+    const renderFrame = (now = performance.now()) => {
+      rafId = 0;
+      if (document.hidden) return;
       const pose = poseRef.current;
+      const isIdle =
+        pose.mood.type === "neutral" &&
+        pose.prop.type === "none" &&
+        Math.abs(pose.yaw - prevYaw) < 0.05 &&
+        Math.abs(pose.pitch - prevPitch) < 0.05 &&
+        Math.abs(pose.roll - prevRoll) < 0.15 &&
+        Math.abs(pose.dx - prevDx) < 0.002;
+      if (isIdle && now - lastRenderAt < 32) {
+        rafId = requestAnimationFrame(renderFrame);
+        return;
+      }
+      lastRenderAt = now;
+      prevYaw = pose.yaw;
+      prevPitch = pose.pitch;
+      prevRoll = pose.roll;
+      prevDx = pose.dx;
       const effectiveCustom =
         customOverrideRef.current !== undefined ? customOverrideRef.current : activeCustomPet;
       if (effectiveCustom) {
@@ -1094,12 +1117,30 @@ export const Bot3DCanvas: React.FC<Bot3DCanvasProps> = ({ size, poseRef, customP
     renderer.domElement.style.width = `${initSide}px`;
     renderer.domElement.style.height = `${initSide}px`;
 
+    const onVisibilityChange = () => {
+      if (!document.hidden && rafId === 0) {
+        rafId = requestAnimationFrame(renderFrame);
+      }
+    };
+    document.addEventListener("visibilitychange", onVisibilityChange);
+
     rafId = requestAnimationFrame(renderFrame);
 
     return () => {
+      document.removeEventListener("visibilitychange", onVisibilityChange);
       unsubCustom();
-      cancelAnimationFrame(rafId);
+      if (rafId) cancelAnimationFrame(rafId);
       rendererRef.current = null;
+      scene.traverse((obj) => {
+        const mesh = obj as THREE.Mesh;
+        if (mesh.geometry) mesh.geometry.dispose();
+        const mat = mesh.material;
+        if (Array.isArray(mat)) {
+          mat.forEach((m) => m.dispose());
+        } else if (mat) {
+          mat.dispose();
+        }
+      });
       envTex.dispose();
       visorTex.dispose();
       renderer.dispose();
