@@ -218,9 +218,10 @@ def tool_schemas() -> list[dict]:
             "properties": {
                 "id": {"type": "string", "description": "Slug id (latin letters, digits, - or _)"},
                 "name": {"type": "string", "description": "Display name of the custom pet"},
+                "accessory": {"type": "string", "enum": ["none", "halo", "crown", "bow"], "description": "Optional head accessory"},
                 "body": {"type": "object", "description": "{shape, color, trimColor, metalness, roughness, opacity}"},
                 "ears": {"type": "object", "description": "{style, scale}"},
-                "visor": {"type": "object", "description": "{eyeColor, eyeGlow, blush}"},
+                "visor": {"type": "object", "description": "{eyeColor, eyeGlow, eyeStyle, blush}"},
             },
             "required": ["id", "name", "body", "ears", "visor"],
             "additionalProperties": False,
@@ -520,9 +521,13 @@ class MCPDispatcher:
                 pets_dir = self.mailbox.home / "pets"
                 pets_dir.mkdir(parents=True, exist_ok=True)
                 pet_path = pets_dir / f"{clean_id}.json"
+                acc = str(args.get("accessory", "none")).strip().lower()
+                if acc not in ("none", "halo", "crown", "bow"):
+                    acc = "none"
                 pet_doc = {
                     "id": clean_id,
                     "name": str(args.get("name", clean_id)).strip()[:40] or clean_id,
+                    "accessory": acc,
                     "body": args.get("body") if isinstance(args.get("body"), dict) else {},
                     "ears": args.get("ears") if isinstance(args.get("ears"), dict) else {},
                     "visor": args.get("visor") if isinstance(args.get("visor"), dict) else {},

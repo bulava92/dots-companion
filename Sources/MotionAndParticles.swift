@@ -47,21 +47,32 @@ struct OriginalMotionFace: View {
     var ringAlert: Bool = false
     var workingGlow: Double = 0
     var nightDim: Bool = false
+    var gaze: GazeState? = nil
     var body: some View {
         TimelineView(.animation(minimumInterval: 1.0 / 60.0)) { _ in
             let elapsed = max(0, ProcessInfo.processInfo.systemUptime - clip.start)
             let t = min(1.0, elapsed / clip.duration)
-            let fade = min(1.0, t * 7.0, (1.0 - t) * 7.0)
+            let rawFade = min(1.0, t * 6.0, (1.0 - t) * 6.0)
+            let fade = rawFade * rawFade * (3.0 - 2.0 * rawFade)
+            let baseMix = 1.0 - fade
+            let gx = Double(gaze?.look.x ?? 0)
+            let gy = Double(gaze?.look.y ?? 0)
             let pose = Self.sample(clip.kind, t: t, fade: fade)
+            let blendedMood: VisorMood = {
+                if case .neutral(let b, let lx, let ly, let s) = pose.mood {
+                    return .neutral(blink: b, lookX: lx * fade + gx * baseMix, lookY: ly * fade + gy * baseMix, sly: s)
+                }
+                return pose.mood
+            }()
             BotBodyFace(
                 size: size,
-                mood: pose.mood,
+                mood: blendedMood,
                 skin: skin,
                 eyeColor: eyeColor,
                 visorLabel: visorLabel,
                 ringAlert: ringAlert,
-                yaw: pose.yaw,
-                pitch: pose.pitch,
+                yaw: pose.yaw + gx * 18.0 * baseMix,
+                pitch: pose.pitch + gy * 11.0 * baseMix,
                 roll: pose.roll,
                 scaleX: pose.scaleX,
                 scaleY: pose.scaleY,
@@ -415,10 +426,10 @@ struct OverlayView: View {
         VStack(alignment: .trailing, spacing: 8) {
             ZStack(alignment:.bottomTrailing) {
                 Group {
-                    if let run=app.signature { SignatureFace(run:run,size:app.size,skin:app.skin,eyeColor:app.effectiveEyeColor,visorLabel:app.activeVisorLabel,ringAlert:app.ringAlertActive,nightDim:app.nightVisorActive).id(run.id).transition(.identity) }
-                    else if let clip=app.originalClip { OriginalMotionFace(clip:clip,size:app.size,skin:app.skin,eyeColor:app.effectiveEyeColor,visorLabel:app.activeVisorLabel,ringAlert:app.ringAlertActive,workingGlow:app.isWorking ? 1 : 0,nightDim:app.nightVisorActive).id(clip.marker).transition(.identity) }
+                    if let run=app.signature { SignatureFace(run:run,size:app.size,skin:app.skin,eyeColor:app.effectiveEyeColor,visorLabel:app.activeVisorLabel,ringAlert:app.ringAlertActive,nightDim:app.nightVisorActive,gaze:app.gaze).id(run.id).transition(.identity) }
+                    else if let clip=app.originalClip { OriginalMotionFace(clip:clip,size:app.size,skin:app.skin,eyeColor:app.effectiveEyeColor,visorLabel:app.activeVisorLabel,ringAlert:app.ringAlertActive,workingGlow:app.isWorking ? 1 : 0,nightDim:app.nightVisorActive,gaze:app.gaze).id(clip.marker).transition(.identity) }
                     else if let e=app.stillExpression { ExpressionFace(expression:e,size:app.size).transition(.identity) }
-                    else if app.petHearts { BotBodyFace(size:app.size,mood:.happy(1),skin:app.skin,eyeColor:app.effectiveEyeColor,visorLabel:app.activeVisorLabel,ringAlert:app.ringAlertActive,workingGlow:app.isWorking ? 1 : 0,nightDim:app.nightVisorActive).transition(.identity) }
+                    else if app.petHearts { BotBodyFace(size:app.size,mood:.happy(1),skin:app.skin,eyeColor:app.effectiveEyeColor,visorLabel:app.activeVisorLabel,ringAlert:app.ringAlertActive,yaw:Double(app.gaze.look.x)*18.0,pitch:Double(app.gaze.look.y)*11.0,workingGlow:app.isWorking ? 1 : 0,nightDim:app.nightVisorActive).transition(.identity) }
                     else if app.musicVisible && !app.onCallIndicator && !app.lowBattery {
                         MusicGrooveFace(size:app.size,skin:app.skin,eyeColor:app.effectiveEyeColor,visorLabel:app.activeVisorLabel,ringAlert:app.ringAlertActive,workingGlow:app.isWorking ? 1 : 0,playing:app.musicPlaying,entryLook:app.musicEntryLook,nightDim:app.nightVisorActive).transition(.identity)
                     }
@@ -886,6 +897,7 @@ struct SignatureFace:View {
     var visorLabel:String? = nil
     var ringAlert:Bool = false
     var nightDim:Bool = false
+    var gaze:GazeState? = nil
     var elapsedOverride:Double?=nil
     @Environment(\.accessibilityReduceMotion) var reduced
     var body:some View {
@@ -912,13 +924,17 @@ struct SignatureFace:View {
                         }
                     }()
                     ZStack {
+                        let gx = Double(gaze?.look.x ?? 0)
+                        let gy = Double(gaze?.look.y ?? 0)
+                        let sigFade = f.amount * f.amount * (3.0 - 2.0 * f.amount)
+                        let baseMix = 1.0 - sigFade
                         let visorMood: VisorMood = {
                             switch run.motion {
                             case .music: return .music(f.t * run.motion.duration)
-                            case .heart: return w > 0.15 ? .heart(w) : .neutral(blink: 0, lookX: 0, lookY: 0, sly: 0.35)
+                            case .heart: return w > 0.15 ? .heart(w) : .neutral(blink: 0, lookX: gx * baseMix, lookY: gy * baseMix, sly: 0.35)
                             case .doze: return .sleepy(w)
                             case .skillet, .comet, .coffee:
-                                return w > 0.15 ? .happy(w) : .neutral(blink: 0, lookX: 0, lookY: 0, sly: 0.35)
+                                return w > 0.15 ? .happy(w) : .neutral(blink: 0, lookX: gx * baseMix, lookY: gy * baseMix, sly: 0.35)
                             }
                         }()
                         let (sigYaw, sigPitch): (Double, Double) = {
@@ -955,7 +971,7 @@ struct SignatureFace:View {
                                 return (0.18 * beat, -0.18 * beat, 0.25 * f.amount + 0.22 * beat, 0.25 * f.amount - 0.22 * beat)
                             }
                         }()
-                        BotBodyFace(size:size, mood: visorMood, skin: skin, eyeColor: eyeColor, prop: prop3D, visorLabel: visorLabel, ringAlert: ringAlert, yaw: sigYaw, pitch: sigPitch, roll: -f.angle, scaleX: 1+(1-f.scale)*0.4, scaleY: f.scale, dy: f.rise, nightDim: nightDim, earL: sigEarL, earR: sigEarR, armL: sigArmL, armR: sigArmR)
+                        BotBodyFace(size:size, mood: visorMood, skin: skin, eyeColor: eyeColor, prop: prop3D, visorLabel: visorLabel, ringAlert: ringAlert, yaw: sigYaw + gx * 18.0 * baseMix, pitch: sigPitch + gy * 11.0 * baseMix, roll: -f.angle, scaleX: 1+(1-f.scale)*0.4, scaleY: f.scale, dy: f.rise, nightDim: nightDim, earL: sigEarL, earR: sigEarR, armL: sigArmL, armR: sigArmR)
                         if prop3D == .none {
                             Canvas { ctx,extent in drawProps(ctx,extent,f,behind:false) }
                                 .frame(width:canvasW,height:canvasH).allowsHitTesting(false)

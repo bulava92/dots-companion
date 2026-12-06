@@ -1,12 +1,21 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { ActiveCard } from "./NotificationCard";
 import {
-  Bot3DCanvas,
-  ConfettiOverlay,
-  PetHeartsOverlay,
-  Signature2DOverlay,
-} from "./Bot3DCanvas";
-import { NotificationCard, type ActiveCard } from "./NotificationCard";
-import { PomodoroHUD, QuickTimerHUD, QuickTimerInputBubble } from "./TimerHUDs";
+  DEFAULT_SETTINGS,
+  MascotAnchor,
+  OverlayFloatingSlot,
+  OverlayHudStack,
+  PreviewControlCenterButton,
+  WIN_H,
+  WIN_W,
+  computeOverlayLayout,
+  isDndActive,
+  isNightHour,
+  type ActiveOriginalClip,
+  type ActiveSignatureClip,
+  type PomodoroState,
+  type QuickTimerState,
+} from "./OverlayWidgets";
 import {
   ORIGINAL_MOTIONS,
   SIGNATURE_MOTIONS,
@@ -55,91 +64,6 @@ import type {
   PomodoroPhase,
   SignatureMotion,
 } from "../types/companion";
-
-const WIN_W = 380;
-const WIN_H = 620;
-
-const DEFAULT_SETTINGS: AppSettings = {
-  companionName: "Dots",
-  skin: "obsidian",
-  eyeColor: "ice",
-  size: 96,
-  visible: true,
-  chime: "tink",
-  hotKeysEnabled: true,
-  gazeTracking: true,
-  gazeEverywhere: false,
-  nightVisorEnabled: true,
-  batteryReactions: true,
-  dndUntil: 0,
-  quietCalls: true,
-  dotsEnabled: true,
-  chatOpenMode: "browser",
-  chatAppPath: "",
-  chatUrl: "https://chatgpt.com/",
-  petLinkEnabled: false,
-  petLinkServerUrl: "ws://127.0.0.1:8787/ws",
-  petLinkRoomCode: "",
-  petLinkE2ee: true,
-  voiceEnabled: true,
-  autoSpeakCards: false,
-  voiceProvider: "local",
-  voiceName: "",
-  voiceModel: "gpt-4o-mini-tts",
-  apiKeyOpenAI: "",
-  apiKeyGemini: "",
-  mascotX: null,
-  mascotY: null,
-  pomodoro: {
-    workMinutes: 25,
-    breakMinutes: 5,
-    longBreakMinutes: 15,
-    periods: 4,
-    showTimer: true,
-    workSound: "tink",
-    breakSound: "glass",
-  },
-  cardHistory: [],
-  seenCommandIds: [],
-};
-
-interface ActiveOriginalClip {
-  kind: Effect;
-  startMs: number;
-  durationMs: number;
-}
-
-interface ActiveSignatureClip {
-  motion: SignatureMotion;
-  startMs: number;
-  durationMs: number;
-}
-
-interface QuickTimerState {
-  active: boolean;
-  finished: boolean;
-  paused: boolean;
-  remainingSeconds: number;
-  totalSeconds: number;
-  label: string | null;
-}
-
-interface PomodoroState {
-  phase: PomodoroPhase;
-  paused: boolean;
-  remainingSeconds: number;
-  currentPeriod: number;
-  phaseAlertActive: boolean;
-}
-
-function isNightHour(d = new Date()): boolean {
-  const h = d.getHours();
-  return h >= 23 || h < 7;
-}
-
-function isDndActive(settings: AppSettings, nowSec = Date.now() / 1000): boolean {
-  return settings.dndUntil < 0 || settings.dndUntil > nowSec;
-}
 
 export const OverlayApp: React.FC = () => {
   const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
@@ -1175,8 +1099,26 @@ export const OverlayApp: React.FC = () => {
           setActiveSigMotion(null);
         } else {
           const p = sampleSignatureMotion(sig.motion, normT);
+          const rawFade = Math.min(1, normT * 6, (1 - normT) * 6);
+          const fade = rawFade * rawFade * (3 - 2 * rawFade);
+          const baseMix = 1 - fade;
+          const gx = gazeCurrentRef.current.x;
+          const gy = gazeCurrentRef.current.y;
+          const blendedMood =
+            p.mood.type === "neutral"
+              ? {
+                  ...p.mood,
+                  lookX: p.mood.lookX * fade + gx * baseMix,
+                  lookY: p.mood.lookY * fade + gy * baseMix,
+                }
+              : p.mood;
           poseRef.current = {
             ...p,
+            mood: blendedMood,
+            yaw: p.yaw + gx * 18 * baseMix,
+            pitch: p.pitch + gy * 11 * baseMix,
+            roll: p.roll + swayRoll * baseMix,
+            dy: p.dy + floatDy * baseMix,
             skin: cfg.skin,
             eyeColor: effectiveEye,
             visorLabel,
@@ -1197,8 +1139,26 @@ export const OverlayApp: React.FC = () => {
           originalClipRef.current = null;
         } else {
           const p = sampleOriginalMotion(orig.kind, normT);
+          const rawFade = Math.min(1, normT * 6, (1 - normT) * 6);
+          const fade = rawFade * rawFade * (3 - 2 * rawFade);
+          const baseMix = 1 - fade;
+          const gx = gazeCurrentRef.current.x;
+          const gy = gazeCurrentRef.current.y;
+          const blendedMood =
+            p.mood.type === "neutral"
+              ? {
+                  ...p.mood,
+                  lookX: p.mood.lookX * fade + gx * baseMix,
+                  lookY: p.mood.lookY * fade + gy * baseMix,
+                }
+              : p.mood;
           poseRef.current = {
             ...p,
+            mood: blendedMood,
+            yaw: p.yaw + gx * 18 * baseMix,
+            pitch: p.pitch + gy * 11 * baseMix,
+            roll: p.roll + swayRoll * baseMix,
+            dy: p.dy + floatDy * baseMix,
             skin: cfg.skin,
             eyeColor: effectiveEye,
             visorLabel,
@@ -1344,21 +1304,9 @@ export const OverlayApp: React.FC = () => {
 
   // Dynamic placement inside 380x620 window
   const size = settings.size;
-  const cardWidth = Math.min(284, WIN_W - 18);
-  const qtInputWidth = Math.min(264, WIN_W - 18);
-
-  const faceTop = mascotPos.y - size * 0.5;
-  const faceBottom = mascotPos.y + size * 0.5;
-  const showCardAbove = faceTop >= 180 || faceTop >= WIN_H - faceBottom;
-  const bubbleLeft = Math.min(Math.max(8, mascotPos.x - 38), WIN_W - cardWidth - 8);
-  const bubbleTailX = Math.min(Math.max(24, mascotPos.x - bubbleLeft), cardWidth - 24);
-
-  const qtInputLeft = Math.min(Math.max(8, mascotPos.x - 38), WIN_W - qtInputWidth - 8);
-  const qtInputTailX = Math.min(Math.max(24, mascotPos.x - qtInputLeft), qtInputWidth - 24);
-
+  const layout = computeOverlayLayout(mascotPos, size);
   const pomVisible = pomodoro.phase !== "idle" && settings.pomodoro.showTimer;
   const qtVisible = qt.active || qt.finished;
-  const hudBelow = WIN_H - faceBottom >= 96;
 
   // Report hit rects to Rust for transparent click-through
   const syncHitRects = useCallback(() => {
@@ -1399,19 +1347,21 @@ export const OverlayApp: React.FC = () => {
     return null;
   }
 
+  const activeEyeColor: BotEyeColor = nightVisor ? "amber" : settings.eyeColor;
+
   return (
     <div className="overlay-root">
-      {/* Mascot Hitbox + 3D Canvas */}
-      <div
-        ref={faceRef}
-        className="mascot-anchor"
-        style={{
-          left: mascotPos.x - size / 2,
-          top: mascotPos.y - size / 2,
-          width: size,
-          height: size,
-          cursor: dragging ? "grabbing" : "grab",
-        }}
+      <MascotAnchor
+        faceRef={faceRef}
+        mascotPos={mascotPos}
+        size={size}
+        dragging={dragging}
+        poseRef={poseRef}
+        burst={burst}
+        petHearts={petHearts}
+        activeSigMotion={activeSigMotion}
+        showWorkingBadge={settings.dotsEnabled && isWorking}
+        workingStatus={workingStatus}
         onPointerDown={handleFacePointerDown}
         onPointerMove={handleFacePointerMove}
         onPointerUp={finishFaceDrag}
@@ -1420,173 +1370,98 @@ export const OverlayApp: React.FC = () => {
           e.preventDefault();
           void showContextMenu();
         }}
-      >
-        <div className="mascot-canvas-center">
-          <Bot3DCanvas size={size} poseRef={poseRef} />
-        </div>
-        <ConfettiOverlay size={size} active={burst} />
-        <PetHeartsOverlay size={size} active={petHearts} />
-        <Signature2DOverlay motion={activeSigMotion} size={size} />
+      />
 
-        {settings.dotsEnabled && isWorking && (
-          <div className="working-badge">
-            <span className="working-dot" />
-            <span className="working-label">{workingStatus ?? "В работе"}</span>
-          </div>
-        )}
-      </div>
-
-      {/* Speech Bubble Card OR Quick Timer Input */}
-      {qtInputOpen ? (
-        <div
-          className="floating-slot"
-          style={{
-            left: qtInputLeft,
-            ...(showCardAbove
-              ? { bottom: WIN_H - faceTop + 4 }
-              : { top: faceBottom + 6 }),
-          }}
-        >
-          <QuickTimerInputBubble
-            boxRef={qtInputRef}
-            eyeColor={nightVisor ? "amber" : settings.eyeColor}
-            width={qtInputWidth}
-            tailX={qtInputTailX}
-            tailPointsDown={showCardAbove}
-            onStart={(secs, lbl) => {
-              setQtInputOpen(false);
-              void setInputFocusable(false);
-              startQuickTimer(secs, lbl);
-            }}
-            onClose={() => {
-              setQtInputOpen(false);
-              void setInputFocusable(false);
-            }}
-          />
-        </div>
-      ) : (
-        activeCard && (
-          <div
-            className="floating-slot"
-            style={{
-              left: bubbleLeft,
-              ...(showCardAbove
-                ? { bottom: WIN_H - faceTop + 4 }
-                : { top: faceBottom + 6 }),
-            }}
-          >
-            <NotificationCard
-              cardRef={cardRef}
-              card={activeCard}
-              companionName={settings.companionName || "Dots"}
-              eyeColor={nightVisor ? "amber" : settings.eyeColor}
-              width={cardWidth}
-              tailX={bubbleTailX}
-              tailPointsDown={showCardAbove}
-              isSpeakingThis={activeSpeechTarget}
-              canSpeak={settings.voiceEnabled}
-              allowChatAction={settings.dotsEnabled}
-              onSpeak={() => {
-                void voiceTTS.speak(activeCard.text, settings, { automatic: false });
-              }}
-              onCopy={() => {
-                void navigator.clipboard?.writeText(activeCard.text);
-              }}
-              onDismiss={() => setActiveCard(null)}
-              onReplyPeer={() => {
-                setActiveCard(null);
-                void openPetChat();
-              }}
-              onQuickReplyPeer={(replyText) => {
-                void petLinkHostRef.current?.sendChat(replyText);
-                void setInputFocusable(false);
-                setActiveCard(null);
-              }}
-              onQuickReplyFocus={(focused) => {
-                void setInputFocusable(focused);
-              }}
-              onResultAction={() => {
-                const fn = activeCard.filename;
-                setActiveCard(null);
-                if (fn) {
-                  void revealResultFile(fn).then((found) => {
-                    if (!found) {
-                      showCard({
-                        id: crypto.randomUUID(),
-                        text: `Файл не найден в Загрузках: ${fn}`,
-                        style: "reminder",
-                        filename: null,
-                        recordHistory: false,
-                      });
-                    }
-                  });
-                } else {
-                  void openChat();
-                }
-              }}
-            />
-          </div>
-        )
-      )}
-
-      {/* Pomodoro + QuickTimer HUD Capsules */}
-      {(pomVisible || qtVisible) && (
-        <div
-          className="hud-stack"
-          style={{
-            left: Math.min(Math.max(8, mascotPos.x - 110), WIN_W - 220),
-            ...(hudBelow
-              ? { top: faceBottom + (isWorking ? 26 : 6) }
-              : { bottom: WIN_H - faceTop + (activeCard || qtInputOpen ? 148 : 8) }),
-          }}
-        >
-          {pomVisible && (
-            <PomodoroHUD
-              hudRef={pomHudRef}
-              phase={pomodoro.phase}
-              paused={pomodoro.paused}
-              remainingSeconds={pomodoro.remainingSeconds}
-              currentPeriod={pomodoro.currentPeriod}
-              config={settings.pomodoro}
-              phaseAlertActive={pomodoro.phaseAlertActive}
-              eyeColor={nightVisor ? "amber" : settings.eyeColor}
-              onTogglePause={() =>
-                setPomodoro((p) => (p.phase !== "idle" ? { ...p, paused: !p.paused } : p))
+      <OverlayFloatingSlot
+        qtInputOpen={qtInputOpen}
+        activeCard={activeCard}
+        layout={layout}
+        eyeColor={activeEyeColor}
+        companionName={settings.companionName || "Dots"}
+        activeSpeechTarget={activeSpeechTarget}
+        canSpeak={settings.voiceEnabled}
+        allowChatAction={settings.dotsEnabled}
+        qtInputRef={qtInputRef}
+        cardRef={cardRef}
+        onStartQuickTimer={(secs, lbl) => {
+          setQtInputOpen(false);
+          void setInputFocusable(false);
+          startQuickTimer(secs, lbl);
+        }}
+        onCloseQuickTimer={() => {
+          setQtInputOpen(false);
+          void setInputFocusable(false);
+        }}
+        onSpeak={() => {
+          if (activeCard) {
+            void voiceTTS.speak(activeCard.text, settings, { automatic: false });
+          }
+        }}
+        onCopy={() => {
+          if (activeCard) {
+            void navigator.clipboard?.writeText(activeCard.text);
+          }
+        }}
+        onDismissCard={() => setActiveCard(null)}
+        onReplyPeer={() => {
+          setActiveCard(null);
+          void openPetChat();
+        }}
+        onQuickReplyPeer={(replyText) => {
+          void petLinkHostRef.current?.sendChat(replyText);
+          void setInputFocusable(false);
+          setActiveCard(null);
+        }}
+        onQuickReplyFocus={(focused) => {
+          void setInputFocusable(focused);
+        }}
+        onResultAction={() => {
+          if (!activeCard) return;
+          const fn = activeCard.filename;
+          setActiveCard(null);
+          if (fn) {
+            void revealResultFile(fn).then((found) => {
+              if (!found) {
+                showCard({
+                  id: crypto.randomUUID(),
+                  text: `Файл не найден в Загрузках: ${fn}`,
+                  style: "reminder",
+                  filename: null,
+                  recordHistory: false,
+                });
               }
-              onStop={stopPomodoro}
-              onDismissAlert={() => {
-                setPomodoro((p) => ({ ...p, phaseAlertActive: false }));
-                clearTimerAlert();
-              }}
-            />
-          )}
-          {qtVisible && (
-            <QuickTimerHUD
-              hudRef={qtHudRef}
-              active={qt.active}
-              finished={qt.finished}
-              paused={qt.paused}
-              remainingSeconds={qt.remainingSeconds}
-              totalSeconds={qt.totalSeconds}
-              label={qt.label}
-              eyeColor={nightVisor ? "amber" : settings.eyeColor}
-              onTogglePause={toggleQuickTimerPause}
-              onStop={stopQuickTimer}
-            />
-          )}
-        </div>
-      )}
+            });
+          } else {
+            void openChat();
+          }
+        }}
+      />
 
-      {/* Subtle quick-open helper button only in non-Tauri browser preview */}
-      {!("__TAURI_INTERNALS__" in window) && (
-        <button
-          type="button"
-          className="preview-cc-btn"
-          onClick={() => void openControlCenter()}
-        >
-          Панель управления
-        </button>
-      )}
+      <OverlayHudStack
+        pomVisible={pomVisible}
+        qtVisible={qtVisible}
+        pomodoro={pomodoro}
+        qt={qt}
+        pomodoroConfig={settings.pomodoro}
+        eyeColor={activeEyeColor}
+        layout={layout}
+        isWorking={isWorking}
+        hasFloatingBubble={Boolean(activeCard || qtInputOpen)}
+        pomHudRef={pomHudRef}
+        qtHudRef={qtHudRef}
+        onTogglePomodoroPause={() =>
+          setPomodoro((p) => (p.phase !== "idle" ? { ...p, paused: !p.paused } : p))
+        }
+        onStopPomodoro={stopPomodoro}
+        onDismissPomodoroAlert={() => {
+          setPomodoro((p) => ({ ...p, phaseAlertActive: false }));
+          clearTimerAlert();
+        }}
+        onToggleQuickTimerPause={toggleQuickTimerPause}
+        onStopQuickTimer={stopQuickTimer}
+      />
+
+      <PreviewControlCenterButton onOpen={() => void openControlCenter()} />
     </div>
   );
 };
