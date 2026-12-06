@@ -1430,27 +1430,41 @@ final class Bot3DScene {
     }()
     private static var cache: [CacheKey: CGImage] = [:]
     private static var cacheOrder: [CacheKey] = []
-    private static let maxCacheEntries = 24
+    private static let maxCacheEntries = 32
+    private static var uiCache: [CacheKey: CGImage] = [:]
+    private static var uiCacheOrder: [CacheKey] = []
+    private static let maxUICacheEntries = 16
     static var cacheHitCount: Int = 0
     static var cacheMissCount: Int = 0
 
     static func render(pose: Bot3DPose = Bot3DPose(mood: .neutral(blink: 0, lookX: 0, lookY: 0, sly: 0.35)), side: Int = 256, customPet: CustomPetSpec? = nil) -> CGImage? {
         let effectiveCustom = customPet ?? CustomPetStore.currentOverride
         let key = CacheKey(pose: pose, side: side, customSig: effectiveCustom?.signature ?? "")
-        if let hit = cache[key] {
+        let isUIThumb = side <= 192
+        if let hit = (isUIThumb ? uiCache[key] : cache[key]) {
             cacheHitCount += 1
             return hit
         }
         guard let r = sharedRenderer else { return nil }
         cacheMissCount += 1
-        sharedBot.apply(pose, customPet: effectiveCustom)
-        let img = r.snapshot(atTime: 0, with: CGSize(width: side, height: side), antialiasingMode: .multisampling4X)
-        guard let cg = img.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return nil }
-        cache[key] = cg
-        cacheOrder.append(key)
-        if cacheOrder.count > maxCacheEntries {
-            let evicted = cacheOrder.removeFirst()
-            cache.removeValue(forKey: evicted)
+        let cg: CGImage? = autoreleasepool {
+            sharedBot.apply(pose, customPet: effectiveCustom)
+            let img = r.snapshot(atTime: 0, with: CGSize(width: side, height: side), antialiasingMode: .multisampling4X)
+            return img.cgImage(forProposedRect: nil, context: nil, hints: nil)
+        }
+        guard let cg else { return nil }
+        if isUIThumb {
+            uiCache[key] = cg
+            uiCacheOrder.append(key)
+            if uiCacheOrder.count > maxUICacheEntries {
+                uiCache.removeValue(forKey: uiCacheOrder.removeFirst())
+            }
+        } else {
+            cache[key] = cg
+            cacheOrder.append(key)
+            if cacheOrder.count > maxCacheEntries {
+                cache.removeValue(forKey: cacheOrder.removeFirst())
+            }
         }
         return cg
     }

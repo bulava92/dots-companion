@@ -115,6 +115,7 @@ final class PetLinkManager: ObservableObject {
     static let peerIdKey = "pet-link-peer-id"
     static let historyKey = "pet-link-history-v1"
     static let statusKey = "pet-link-presence-status"
+    static let displayNameKey = "pet-link-display-name"
     static let defaultServerURL = "ws://127.0.0.1:8787/ws"
 
     @Published var enabled: Bool {
@@ -132,6 +133,12 @@ final class PetLinkManager: ObservableObject {
     @Published var e2eeEnabled: Bool {
         didSet { UserDefaults.standard.set(e2eeEnabled, forKey: Self.e2eeKey) }
     }
+    @Published var displayName: String {
+        didSet {
+            UserDefaults.standard.set(displayName, forKey: Self.displayNameKey)
+            scheduleProfileSync()
+        }
+    }
 
     @Published var status: PetLinkStatus = .disabled
     @Published var peers: [PetLinkPeer] = []
@@ -145,11 +152,16 @@ final class PetLinkManager: ObservableObject {
     @Published var peerStatuses: [String: PetLinkPresenceStatus] = [:]
     @Published var typingPeers: [String: String] = [:]
     @Published var unreadCount: Int = 0
-
-    var isChatWindowVisible: Bool = false {
+    @Published var isChatWindowVisible: Bool = false {
         didSet {
             if isChatWindowVisible { unreadCount = 0 }
         }
+    }
+
+    var effectiveDisplayName: String {
+        let clean = displayName.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !clean.isEmpty { return String(clean.prefix(32)) }
+        return profileProvider?().name ?? CompanionBranding.name()
     }
 
     let peerId: String
@@ -169,6 +181,7 @@ final class PetLinkManager: ObservableObject {
     private var lastTypingSentAt: Date = .distantPast
     private var typingStopTask: Task<Void, Never>?
     private var peerTypingTimers: [String: Task<Void, Never>] = [:]
+    private var profileSyncTask: Task<Void, Never>?
 
     static let reactions: [(title: String, symbol: String, effect: String)] = [
         ("Подмигнуть", "eye", "wink"),
@@ -196,6 +209,7 @@ final class PetLinkManager: ObservableObject {
         self.serverURL = savedURL.isEmpty ? Self.defaultServerURL : savedURL
         self.roomCode = d.string(forKey: Self.roomCodeKey) ?? ""
         self.e2eeEnabled = d.object(forKey: Self.e2eeKey) == nil ? true : d.bool(forKey: Self.e2eeKey)
+        self.displayName = d.string(forKey: Self.displayNameKey) ?? ""
         if let rawSt = d.string(forKey: Self.statusKey), let st = PetLinkPresenceStatus(rawValue: rawSt) {
             self.myStatus = st
         }
@@ -296,8 +310,20 @@ final class PetLinkManager: ObservableObject {
     }
 
     func refreshProfileOnServer() {
+        profileSyncTask?.cancel()
+        profileSyncTask = nil
         guard isConnected else { return }
         sendJoin()
+    }
+
+    private func scheduleProfileSync() {
+        profileSyncTask?.cancel()
+        guard isConnected else { return }
+        profileSyncTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(550))
+            guard !Task.isCancelled, let self, self.isConnected else { return }
+            self.sendJoin()
+        }
     }
 
     private func teardownSocket() {
@@ -332,7 +358,7 @@ final class PetLinkManager: ObservableObject {
             "type": "join",
             "room": roomId,
             "peerId": peerId,
-            "name": profile.name,
+            "name": effectiveDisplayName,
             "skin": profile.skin,
             "eyeColor": profile.eyeColor,
             "platform": "macos"
@@ -584,7 +610,7 @@ final class PetLinkManager: ObservableObject {
         if let cleanCaption, !cleanCaption.isEmpty {
             body["caption"] = String(cleanCaption.prefix(120))
         }
-        let myName = profileProvider?().name ?? CompanionBranding.name()
+        let myName = effectiveDisplayName
         let msg = PetLinkMessage(
             id: UUID().uuidString.lowercased(),
             direction: "out",
@@ -613,7 +639,7 @@ final class PetLinkManager: ObservableObject {
         if let cleanTitle, !cleanTitle.isEmpty {
             body["title"] = String(cleanTitle.prefix(48))
         }
-        let myName = profileProvider?().name ?? CompanionBranding.name()
+        let myName = effectiveDisplayName
         let msg = PetLinkMessage(
             id: UUID().uuidString.lowercased(),
             direction: "out",
@@ -634,7 +660,7 @@ final class PetLinkManager: ObservableObject {
         guard !cleanText.isEmpty else { return }
         let clipped = String(cleanText.prefix(240))
         let body: [String: Any] = ["kind": "chat", "text": clipped]
-        let myName = profileProvider?().name ?? CompanionBranding.name()
+        let myName = effectiveDisplayName
         let msg = PetLinkMessage(
             id: UUID().uuidString.lowercased(),
             direction: "out",
@@ -650,6 +676,11 @@ final class PetLinkManager: ObservableObject {
         sendRelayBody(body, message: msg)
     }
 
+    func deleteMessage(id: String) {
+        messages.removeAll { $0.id == id }
+        saveHistory()
+    }
+
     func clearHistory() {
         messages.removeAll()
         UserDefaults.standard.removeObject(forKey: Self.historyKey)
@@ -660,7 +691,13 @@ final class PetLinkManager: ObservableObject {
         if messages.count > 40 {
             messages = Array(messages.suffix(40))
         }
-        if let data = try? JSONEncoder().encode(messages) {
+        saveHistory()
+    }
+
+    private func saveHistory() {
+        if messages.isEmpty {
+            UserDefaults.standard.removeObject(forKey: Self.historyKey)
+        } else if let data = try? JSONEncoder().encode(messages) {
             UserDefaults.standard.set(data, forKey: Self.historyKey)
         }
     }
@@ -681,6 +718,7 @@ final class PetLinkManager: ObservableObject {
 struct PetLinkTabView: View {
     @ObservedObject var model: ControlCenterModel
     @ObservedObject private var link = PetLinkManager.shared
+    @State private var confirmClearHistory = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -708,10 +746,21 @@ struct PetLinkTabView: View {
                         Divider().opacity(0.35)
 
                         HStack(spacing: 8) {
+                            Text("Имя в чате")
+                                .font(.system(size: 12, weight: .medium))
+                                .foregroundStyle(.secondary)
+                                .frame(width: 92, alignment: .leading)
+                            TextField("\(CompanionBranding.name()) (имя питомца)", text: $link.displayName)
+                                .textFieldStyle(.roundedBorder)
+                                .font(.system(size: 12))
+                                .onSubmit { link.refreshProfileOnServer() }
+                        }
+
+                        HStack(spacing: 8) {
                             Text("URL сервера")
                                 .font(.system(size: 12, weight: .medium))
                                 .foregroundStyle(.secondary)
-                                .frame(width: 84, alignment: .leading)
+                                .frame(width: 92, alignment: .leading)
                             TextField("wss://... или ws://127.0.0.1:8787/ws", text: $link.serverURL)
                                 .textFieldStyle(.roundedBorder)
                                 .font(.system(size: 12, design: .monospaced))
@@ -721,7 +770,7 @@ struct PetLinkTabView: View {
                             Text("Код комнаты")
                                 .font(.system(size: 12, weight: .medium))
                                 .foregroundStyle(.secondary)
-                                .frame(width: 84, alignment: .leading)
+                                .frame(width: 92, alignment: .leading)
                             TextField("XXXX-XXXX-XXXX", text: $link.roomCode)
                                 .textFieldStyle(.roundedBorder)
                                 .font(.system(size: 12, design: .monospaced))
@@ -808,9 +857,27 @@ struct PetLinkTabView: View {
 
                         Spacer()
 
-                        Text("Также доступно по ПКМ на питомце")
-                            .font(.system(size: 11))
-                            .foregroundStyle(.secondary)
+                        if !link.messages.isEmpty {
+                            PillButton(title: "Очистить историю", symbol: "trash", compact: true) {
+                                confirmClearHistory = true
+                            }
+                        } else {
+                            Text("Также доступно по ПКМ на питомце")
+                                .font(.system(size: 11))
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    .confirmationDialog(
+                        "Очистить историю мини-чата?",
+                        isPresented: $confirmClearHistory,
+                        titleVisibility: .visible
+                    ) {
+                        Button("Очистить", role: .destructive) {
+                            link.clearHistory()
+                        }
+                        Button("Отмена", role: .cancel) {}
+                    } message: {
+                        Text("Все локально сохранённые сообщения будут удалены.")
                     }
                 }
             }

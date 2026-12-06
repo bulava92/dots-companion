@@ -669,7 +669,7 @@ final class SystemUtilitiesStore: ObservableObject {
 
     private func desiredEngineInterval() -> TimeInterval {
         let needsFast = panelWindowOpen
-            || (lidAwakeModuleEnabled && (lidAwake.isEnabled || lidAwake.isTemporary))
+            || (lidAwakeModuleEnabled && lidAwake.isTemporary)
             || (magSafeModuleEnabled && (magSafe.hasActiveTimer || magSafe.automationExpiresAt != nil))
         return needsFast ? 2.0 : 15.0
     }

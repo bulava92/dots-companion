@@ -93,31 +93,38 @@ final class ControlCenterModel: ObservableObject {
         self.pomodoroIntegration = delegate.pomodoroIntegration
         self.healthMonitor = delegate.healthMonitor
         syncFromDelegate()
+    }
 
-        companion.objectWillChange
-            .receive(on: DispatchQueue.main)
-            .sink { [weak self] _ in self?.objectWillChange.send() }
-            .store(in: &cancellables)
-        pomodoro.objectWillChange
-            .receive(on: DispatchQueue.main)
-            .sink { [weak self] _ in self?.objectWillChange.send() }
-            .store(in: &cancellables)
-        utilities.objectWillChange
-            .receive(on: DispatchQueue.main)
-            .sink { [weak self] _ in self?.objectWillChange.send() }
-            .store(in: &cancellables)
-        pomodoroIntegration.objectWillChange
-            .receive(on: DispatchQueue.main)
-            .sink { [weak self] _ in self?.objectWillChange.send() }
-            .store(in: &cancellables)
-        healthMonitor.objectWillChange
-            .receive(on: DispatchQueue.main)
-            .sink { [weak self] _ in self?.objectWillChange.send() }
-            .store(in: &cancellables)
-        petLink.objectWillChange
-            .receive(on: DispatchQueue.main)
-            .sink { [weak self] _ in self?.objectWillChange.send() }
-            .store(in: &cancellables)
+    func setObserving(_ active: Bool) {
+        if active {
+            guard cancellables.isEmpty else { return }
+            companion.objectWillChange
+                .receive(on: DispatchQueue.main)
+                .sink { [weak self] _ in self?.objectWillChange.send() }
+                .store(in: &cancellables)
+            pomodoro.objectWillChange
+                .receive(on: DispatchQueue.main)
+                .sink { [weak self] _ in self?.objectWillChange.send() }
+                .store(in: &cancellables)
+            utilities.objectWillChange
+                .receive(on: DispatchQueue.main)
+                .sink { [weak self] _ in self?.objectWillChange.send() }
+                .store(in: &cancellables)
+            pomodoroIntegration.objectWillChange
+                .receive(on: DispatchQueue.main)
+                .sink { [weak self] _ in self?.objectWillChange.send() }
+                .store(in: &cancellables)
+            healthMonitor.objectWillChange
+                .receive(on: DispatchQueue.main)
+                .sink { [weak self] _ in self?.objectWillChange.send() }
+                .store(in: &cancellables)
+            petLink.objectWillChange
+                .receive(on: DispatchQueue.main)
+                .sink { [weak self] _ in self?.objectWillChange.send() }
+                .store(in: &cancellables)
+        } else {
+            cancellables.removeAll()
+        }
     }
 
     var visibleTabs: [ControlCenterTab] {
@@ -246,6 +253,7 @@ final class ControlCenterWindowController: NSObject, NSWindowDelegate {
     }
 
     func show(tab: ControlCenterTab? = nil) {
+        model.setObserving(true)
         if let tab { model.selectedTab = tab }
         model.syncFromDelegate()
 
@@ -281,10 +289,12 @@ final class ControlCenterWindowController: NSObject, NSWindowDelegate {
 
     func hide() {
         window?.orderOut(nil)
+        model.setObserving(false)
         model.utilities.stopPolling()
     }
 
     func windowWillClose(_ notification: Notification) {
+        model.setObserving(false)
         model.utilities.stopPolling()
     }
 

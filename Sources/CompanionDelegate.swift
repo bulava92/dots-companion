@@ -578,8 +578,8 @@ import IOKit.ps
             gazeActivity = nil
         }
         let timer = DispatchSource.makeTimerSource(flags: fast ? .strict : [], queue: .main)
-        let intervalMs = fast ? 20 : 66
-        let leewayMs = fast ? 2 : 20
+        let intervalMs = fast ? 20 : 140
+        let leewayMs = fast ? 2 : 35
         timer.schedule(deadline: .now() + .milliseconds(intervalMs), repeating: .milliseconds(intervalMs), leeway: .milliseconds(leewayMs))
         timer.setEventHandler { [weak self] in
             MainActor.assumeIsolated { self?.updateTracking() }
