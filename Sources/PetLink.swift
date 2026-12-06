@@ -17,7 +17,7 @@ struct PetLinkPeer: Codable, Equatable, Identifiable {
 struct PetLinkMessage: Codable, Equatable, Identifiable {
     let id: String
     let direction: String // "in" | "out"
-    let kind: String      // "chat" | "reaction" | "card" | "image"
+    let kind: String      // "chat" | "reaction" | "card" | "image" | "file"
     let senderName: String
     let senderPlatform: String
     let text: String
@@ -29,6 +29,9 @@ struct PetLinkMessage: Codable, Equatable, Identifiable {
     var toName: String? = nil
     var imageBase64: String? = nil
     var transport: String? = nil // "lan" | "relay"
+    var fileName: String? = nil
+    var fileSize: Int? = nil
+    var savedFilePath: String? = nil
 }
 
 enum PetLinkStatus: Equatable {
@@ -180,6 +183,7 @@ final class PetLinkManager: ObservableObject {
     var onIncomingCard: ((_ fromName: String, _ title: String?, _ text: String, _ style: CardStyle, _ speak: Bool?) -> Void)?
     var onIncomingChat: ((_ fromName: String, _ text: String) -> Void)?
     var onIncomingImage: ((_ fromName: String, _ imageData: Data, _ caption: String?, _ isDirect: Bool) -> Void)?
+    var onIncomingFile: ((_ fromName: String, _ fileName: String, _ savedURL: URL, _ fileSize: Int, _ isDirect: Bool) -> Void)?
     var onPeerTyping: ((_ fromName: String, _ active: Bool) -> Void)?
     var profileProvider: (() -> (name: String, skin: String, eyeColor: String))?
 
@@ -653,6 +657,35 @@ final class PetLinkManager: ObservableObject {
             ))
             onIncomingImage?(senderLabel, imgData, caption?.isEmpty == false ? caption : nil, isDirect)
 
+        case "file":
+            guard let b64 = body["fileBase64"] as? String,
+                  let fileData = Data(base64Encoded: b64), !fileData.isEmpty else { return }
+            let rawName = (body["fileName"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "file.bin"
+            let safeName = Self.sanitizedFileName(rawName)
+            guard let savedURL = Self.saveReceivedFile(data: fileData, fileName: safeName) else { return }
+            if !isChatWindowVisible { unreadCount += 1 }
+            if !fromPeerId.isEmpty { typingPeers.removeValue(forKey: fromPeerId) }
+            recordMessage(PetLinkMessage(
+                id: msgId,
+                direction: "in",
+                kind: "file",
+                senderName: fromName,
+                senderPlatform: fromPlatform,
+                text: safeName,
+                title: nil,
+                effect: nil,
+                style: nil,
+                at: at,
+                toPeerId: isDirect ? peerId : nil,
+                toName: isDirect ? effectiveDisplayName : nil,
+                imageBase64: nil,
+                transport: transportTag,
+                fileName: safeName,
+                fileSize: fileData.count,
+                savedFilePath: savedURL.path
+            ))
+            onIncomingFile?(senderLabel, safeName, savedURL, fileData.count, isDirect)
+
         case "typing":
             let active = (body["active"] as? Bool) ?? false
             let key = fromPeerId.isEmpty ? fromName : fromPeerId
@@ -957,6 +990,153 @@ final class PetLinkManager: ObservableObject {
             }
         }
         return resizedRep.representation(using: .jpeg, properties: [.compressionFactor: 0.30])
+    }
+
+    static func sanitizedFileName(_ raw: String) -> String {
+        let base = URL(fileURLWithPath: raw).lastPathComponent
+        let cleaned = base.replacingOccurrences(of: "/", with: "_")
+            .replacingOccurrences(of: ":", with: "_")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        if cleaned.isEmpty || cleaned == "." || cleaned == ".." { return "file.bin" }
+        return String(cleaned.prefix(120))
+    }
+
+    static func saveReceivedFile(data: Data, fileName: String) -> URL? {
+        let appSup = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Library/Application Support", isDirectory: true)
+        let dir = appSup.appendingPathComponent("DotsCompanion/received", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        var target = dir.appendingPathComponent(fileName)
+        if FileManager.default.fileExists(atPath: target.path) {
+            let ext = target.pathExtension
+            let stem = target.deletingPathExtension().lastPathComponent
+            let suffix = String(Int(Date().timeIntervalSince1970) % 100000)
+            let alt = ext.isEmpty ? "\(stem)-\(suffix)" : "\(stem)-\(suffix).\(ext)"
+            target = dir.appendingPathComponent(alt)
+        }
+        do {
+            try data.write(to: target, options: .atomic)
+            return target
+        } catch {
+            return nil
+        }
+    }
+
+    static func formatByteCount(_ bytes: Int) -> String {
+        if bytes < 1024 { return "\(bytes) Б" }
+        if bytes < 1024 * 1024 { return String(format: "%.1f КБ", Double(bytes) / 1024.0) }
+        return String(format: "%.1f МБ", Double(bytes) / (1024.0 * 1024.0))
+    }
+
+    func sendFile(url: URL, toPeerId: String? = nil, completion: @escaping @MainActor (Result<String, Error>) -> Void) {
+        guard canSendNow else {
+            completion(.failure(NSError(domain: "PetLink", code: 1, userInfo: [NSLocalizedDescriptionKey: "Нет подключения к Pet Link"])))
+            return
+        }
+        let target = resolvedTarget(overridePeerId: toPeerId)
+        let isPureLAN: Bool = {
+            if let tid = target.peerId { return lanTransport.hasPeer(tid) }
+            return !lanPeerIds.isEmpty && peers.filter({ $0.peerId != peerId && !lanPeerIds.contains($0.peerId) }).isEmpty
+        }()
+        let maxBytes = isPureLAN ? (15 * 1024 * 1024) : (350 * 1024)
+        let myName = effectiveDisplayName
+        let sourceURL = url
+
+        DispatchQueue.global(qos: .userInitiated).async {
+            var isDir: ObjCBool = false
+            guard FileManager.default.fileExists(atPath: sourceURL.path, isDirectory: &isDir) else {
+                Task { @MainActor in
+                    completion(.failure(NSError(domain: "PetLink", code: 2, userInfo: [NSLocalizedDescriptionKey: "Файл не найден"])))
+                }
+                return
+            }
+
+            var sendURL = sourceURL
+            var tempZipURL: URL? = nil
+            var finalName = sourceURL.lastPathComponent
+
+            if isDir.boolValue {
+                let zipName = "\(sourceURL.lastPathComponent).zip"
+                let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("dots-\(UUID().uuidString)-\(zipName)")
+                let proc = Process()
+                proc.executableURL = URL(fileURLWithPath: "/usr/bin/ditto")
+                proc.arguments = ["-c", "-k", "--sequesterRsrc", "--keepParent", sourceURL.path, tmp.path]
+                do {
+                    try proc.run()
+                    proc.waitUntilExit()
+                    guard proc.terminationStatus == 0 else {
+                        try? FileManager.default.removeItem(at: tmp)
+                        Task { @MainActor in
+                            completion(.failure(NSError(domain: "PetLink", code: 3, userInfo: [NSLocalizedDescriptionKey: "Не удалось сжать папку в ZIP"])))
+                        }
+                        return
+                    }
+                    sendURL = tmp
+                    tempZipURL = tmp
+                    finalName = zipName
+                } catch {
+                    try? FileManager.default.removeItem(at: tmp)
+                    Task { @MainActor in completion(.failure(error)) }
+                    return
+                }
+            }
+
+            defer {
+                if let tempZipURL { try? FileManager.default.removeItem(at: tempZipURL) }
+            }
+
+            guard let data = try? Data(contentsOf: sendURL), !data.isEmpty else {
+                Task { @MainActor in
+                    completion(.failure(NSError(domain: "PetLink", code: 4, userInfo: [NSLocalizedDescriptionKey: "Не удалось прочитать файл"])))
+                }
+                return
+            }
+
+            if data.count > maxBytes {
+                let actual = Self.formatByteCount(data.count)
+                let limit = Self.formatByteCount(maxBytes)
+                let hint = isPureLAN ? "лимит LAN P2P — \(limit)" : "лимит релея — \(limit) (в одной сети по LAN до 15 МБ)"
+                Task { @MainActor in
+                    completion(.failure(NSError(domain: "PetLink", code: 5, userInfo: [NSLocalizedDescriptionKey: "«\(finalName)» весит \(actual), \(hint)"])))
+                }
+                return
+            }
+
+            let b64 = data.base64EncodedString()
+            let cleanName = Self.sanitizedFileName(finalName)
+            let size = data.count
+            let origPath = sourceURL.path
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                let body: [String: Any] = [
+                    "kind": "file",
+                    "fileName": cleanName,
+                    "fileSize": size,
+                    "fileBase64": b64
+                ]
+                let msg = PetLinkMessage(
+                    id: UUID().uuidString.lowercased(),
+                    direction: "out",
+                    kind: "file",
+                    senderName: myName,
+                    senderPlatform: "macos",
+                    text: cleanName,
+                    title: nil,
+                    effect: nil,
+                    style: nil,
+                    at: Date().timeIntervalSince1970,
+                    toPeerId: target.peerId,
+                    toName: target.name,
+                    imageBase64: nil,
+                    transport: nil,
+                    fileName: cleanName,
+                    fileSize: size,
+                    savedFilePath: origPath
+                )
+                self.sendRelayBody(body, message: msg, toPeerId: target.peerId)
+                completion(.success(cleanName))
+            }
+        }
     }
 
     func deleteMessage(id: String) {

@@ -18,7 +18,7 @@ struct PetLinkLANPeer: Equatable {
 @MainActor
 final class PetLinkLANTransport {
     nonisolated static let serviceType = "_dots-petlink._tcp"
-    nonisolated static let maxPayloadBytes = 4 * 1024 * 1024 // 4 MB direct LAN limit
+    nonisolated static let maxPayloadBytes = 22 * 1024 * 1024 // 22 MB direct LAN limit (~15 MB file after base64)
 
     private let queue = DispatchQueue(label: "guru.shd.alya.petlink.lan", qos: .utility)
     private var listener: NWListener?
@@ -142,6 +142,18 @@ final class PetLinkLANTransport {
         }
     }
 
+    private final class OnceFlag: @unchecked Sendable {
+        private let lock = NSLock()
+        private var done = false
+        func claim() -> Bool {
+            lock.lock()
+            defer { lock.unlock() }
+            if done { return false }
+            done = true
+            return true
+        }
+    }
+
     nonisolated private static func sendFramed(
         _ framedData: Data,
         to endpoint: NWEndpoint,
@@ -151,20 +163,16 @@ final class PetLinkLANTransport {
         let params = NWParameters.tcp
         params.includePeerToPeer = true
         let conn = NWConnection(to: endpoint, using: params)
-        let lock = NSLock()
-        var finished = false
+        let once = OnceFlag()
 
         let finish: @Sendable (Bool) -> Void = { ok in
-            lock.lock()
-            let shouldFinish = !finished
-            finished = true
-            lock.unlock()
-            guard shouldFinish else { return }
+            guard once.claim() else { return }
             conn.cancel()
             completion(ok)
         }
 
-        queue.asyncAfter(deadline: .now() + 2.0) {
+        let timeoutSec: Double = framedData.count > 512_000 ? 8.0 : 2.5
+        queue.asyncAfter(deadline: .now() + timeoutSec) {
             finish(false)
         }
 

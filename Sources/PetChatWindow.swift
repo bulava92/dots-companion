@@ -530,6 +530,10 @@ struct PetChatWindowView: View {
                                                 Image(systemName: "photo.fill")
                                                     .font(.system(size: 9.5, weight: .semibold))
                                                     .foregroundStyle(accent)
+                                            } else if msg.kind == "file" {
+                                                Image(systemName: (msg.fileName?.hasSuffix(".zip") == true) ? "doc.zipper" : "doc.fill")
+                                                    .font(.system(size: 9.5, weight: .semibold))
+                                                    .foregroundStyle(accent)
                                             }
                                             Text(isOut ? "Ты" : msg.senderName)
                                                 .font(.system(size: 10.5, weight: .semibold))
@@ -542,7 +546,7 @@ struct PetChatWindowView: View {
                                                     .background(Capsule().fill(accent.opacity(0.20)))
                                                     .foregroundStyle(accent)
                                             }
-                                            if msg.kind != "chat" && msg.kind != "image" {
+                                            if msg.kind != "chat" && msg.kind != "image" && msg.kind != "file" {
                                                 Text(msg.kind == "reaction" ? "реакция" : "карточка")
                                                     .font(.system(size: 9, weight: .semibold))
                                                     .padding(.horizontal, 5)
@@ -581,7 +585,38 @@ struct PetChatWindowView: View {
                                                         .strokeBorder(Color.white.opacity(0.14), lineWidth: 1)
                                                 )
                                         }
-                                        if msg.kind != "image" || (msg.text != "Картинка" && !msg.text.isEmpty) {
+                                        if msg.kind == "file" {
+                                            HStack(spacing: 8) {
+                                                Image(systemName: (msg.fileName?.hasSuffix(".zip") == true) ? "doc.zipper" : "doc.fill")
+                                                    .font(.system(size: 18, weight: .semibold))
+                                                    .foregroundStyle(accent)
+                                                VStack(alignment: .leading, spacing: 2) {
+                                                    Text(msg.fileName ?? msg.text)
+                                                        .font(.system(size: 12, weight: .semibold))
+                                                        .foregroundStyle(.white)
+                                                        .lineLimit(1)
+                                                    if let sz = msg.fileSize {
+                                                        Text(PetLinkManager.formatByteCount(sz))
+                                                            .font(.system(size: 10, design: .monospaced))
+                                                            .foregroundStyle(.white.opacity(0.55))
+                                                    }
+                                                }
+                                                if let path = msg.savedFilePath, FileManager.default.fileExists(atPath: path) {
+                                                    Button {
+                                                        NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)])
+                                                    } label: {
+                                                        Image(systemName: "folder.fill")
+                                                            .font(.system(size: 11, weight: .semibold))
+                                                            .foregroundStyle(accent)
+                                                            .padding(5)
+                                                            .background(Circle().fill(accent.opacity(0.16)))
+                                                    }
+                                                    .buttonStyle(.plain)
+                                                    .focusEffectDisabled()
+                                                    .help("Показать в Finder")
+                                                }
+                                            }
+                                        } else if msg.kind != "image" || (msg.text != "Картинка" && !msg.text.isEmpty) {
                                             Text(msg.text)
                                                 .font(.system(size: 12.5))
                                                 .foregroundStyle(.white.opacity(0.94))

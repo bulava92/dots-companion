@@ -246,7 +246,7 @@ final class PetShelfStore: ObservableObject {
     }
 
     @discardableResult
-    func sendToPetLink(_ item: PetShelfItem) -> Bool {
+    func sendToPetLink(_ item: PetShelfItem, onFileError: ((String) -> Void)? = nil) -> Bool {
         let link = PetLinkManager.shared
         guard link.enabled, link.canSendNow else { return false }
         switch item.kind {
@@ -259,8 +259,12 @@ final class PetShelfStore: ObservableObject {
             link.sendChat(text: text)
             return true
         case .file:
-            let label = item.filePath ?? item.title
-            link.sendChat(text: "Файл: \(label)")
+            guard let path = item.filePath else { return false }
+            link.sendFile(url: URL(fileURLWithPath: path)) { result in
+                if case .failure(let err) = result {
+                    onFileError?(err.localizedDescription)
+                }
+            }
             return true
         }
     }
@@ -591,7 +595,15 @@ struct PetShelfWindowView: View {
                         switch item.kind {
                         case .image: return "photo.fill"
                         case .url: return "link"
-                        case .file: return "doc.fill"
+                        case .file:
+                            if let path = item.filePath {
+                                var isDir: ObjCBool = false
+                                if FileManager.default.fileExists(atPath: path, isDirectory: &isDir), isDir.boolValue {
+                                    return "folder.fill"
+                                }
+                                if path.lowercased().hasSuffix(".zip") { return "doc.zipper" }
+                            }
+                            return "doc.fill"
                         case .text: return "text.alignleft"
                         }
                     }()

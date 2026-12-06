@@ -457,11 +457,30 @@ struct OverlayView: View {
                 .overlay {
                     ZStack {
                         if app.dropTargeted {
+                            let ringColor = app.dropSendMode ? Color.green : app.effectiveEyeColor.swiftUIColor
                             Circle()
-                                .strokeBorder(app.effectiveEyeColor.swiftUIColor.opacity(0.82), style: StrokeStyle(lineWidth: 2.2, dash: [6, 4]))
-                                .frame(width: app.size * 1.12, height: app.size * 1.12)
-                                .shadow(color: app.effectiveEyeColor.swiftUIColor.opacity(0.65), radius: 10)
+                                .strokeBorder(ringColor.opacity(0.88), style: StrokeStyle(lineWidth: app.dropSendMode ? 2.8 : 2.2, dash: app.dropSendMode ? [] : [6, 4]))
+                                .frame(width: app.size * 1.14, height: app.size * 1.14)
+                                .shadow(color: ringColor.opacity(0.70), radius: app.dropSendMode ? 14 : 10)
                                 .transition(.scale(scale: 0.82).combined(with: .opacity))
+                            if !app.dropBadgeText.isEmpty {
+                                HStack(spacing: 4) {
+                                    Image(systemName: app.dropSendMode ? "paperplane.fill" : "tray.and.arrow.down.fill")
+                                        .font(.system(size: 9, weight: .bold))
+                                    Text(app.dropBadgeText)
+                                        .font(.system(size: 10, weight: .semibold))
+                                        .lineLimit(1)
+                                }
+                                .fixedSize()
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 3.5)
+                                .background(Capsule().fill(Color.black.opacity(0.78)))
+                                .overlay(Capsule().strokeBorder(ringColor.opacity(0.85), lineWidth: 1))
+                                .shadow(color: ringColor.opacity(0.45), radius: 6)
+                                .offset(y: -(app.size * 0.62 + 12))
+                                .transition(.opacity.combined(with: .scale(scale: 0.88)))
+                            }
                         }
                         if app.burst { Confetti(size: app.size).offset(y: -app.size * 0.12) }
                         if app.petHearts { PetHearts(size: app.size).offset(y: -app.size * 0.22) }
@@ -469,6 +488,7 @@ struct OverlayView: View {
                     .allowsHitTesting(false)
                 }
                 .animation(.spring(response: 0.24, dampingFraction: 0.72), value: app.dropTargeted)
+                .animation(.spring(response: 0.22, dampingFraction: 0.74), value: app.dropSendMode)
                 if app.micMuted {
                     let badgeSize: CGFloat = app.size <= 48 ? 16 : (app.size <= 76 ? 19 : 22)
                     ZStack {
@@ -543,8 +563,9 @@ final class DragHost: NSHostingView<OverlayView> {
     }
 
     override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        let handled = onDropPasteboard?(sender.draggingPasteboard) ?? false
         onDropHoverChanged?(false)
-        return onDropPasteboard?(sender.draggingPasteboard) ?? false
+        return handled
     }
 }
 final class FloatingFigure: NSPanel {
