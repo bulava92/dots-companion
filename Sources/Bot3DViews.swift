@@ -168,16 +168,16 @@ struct LiveGazeFace: NSViewRepresentable {
                 .sink { [weak self] _ in
                     guard let self else { return }
                     self.lastCustomSig = CustomPetStore.currentOverride?.signature ?? ""
-                    self.draw(look: self.config.gaze.look)
+                    self.draw(head: self.config.gaze.look, eye: self.config.gaze.eyeLook)
                 }
         }
 
         func bind(layer: CALayer, gaze: GazeState) {
             self.targetLayer = layer
-            cancellable = gaze.$look.sink { [weak self] look in
-                self?.draw(look: look)
+            cancellable = gaze.$look.sink { [weak self, weak gaze] look in
+                self?.draw(head: look, eye: gaze?.eyeLook ?? look)
             }
-            draw(look: gaze.look)
+            draw(head: gaze.look, eye: gaze.eyeLook)
         }
 
         func update(_ newConfig: LiveGazeFace) {
@@ -201,17 +201,19 @@ struct LiveGazeFace: NSViewRepresentable {
             if gazeChanged, let layer = targetLayer {
                 bind(layer: layer, gaze: newConfig.gaze)
             } else if visualChanged {
-                draw(look: config.gaze.look)
+                draw(head: config.gaze.look, eye: config.gaze.eyeLook)
             }
         }
 
-        func draw(look: CGPoint) {
+        func draw(head: CGPoint, eye: CGPoint) {
             guard let layer = targetLayer else { return }
-            let lx = Double(look.x)
-            let ly = Double(look.y)
-            let angles = botGazeAngles(lookX: lx, lookY: ly)
+            let hx = Double(head.x)
+            let hy = Double(head.y)
+            let ex = Double(eye.x)
+            let ey = Double(eye.y)
+            let angles = botGazeAngles(lookX: hx, lookY: hy)
             let pose = Bot3DPose(
-                mood: config.sleepy ? .sleepy(0.72) : .neutral(blink: config.blink ? 1.0 : 0.0, lookX: lx, lookY: ly, sly: config.sly),
+                mood: config.sleepy ? .sleepy(0.72) : .neutral(blink: config.blink ? 1.0 : 0.0, lookX: ex, lookY: ey, sly: config.sly),
                 skin: config.skin,
                 eyeColor: config.eyeColor,
                 visorLabel: config.visorLabel,

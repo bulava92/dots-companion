@@ -460,6 +460,22 @@ struct OverlayView: View {
                     }
                     .allowsHitTesting(false)
                 }
+                if app.micMuted {
+                    let badgeSize: CGFloat = app.size <= 48 ? 16 : (app.size <= 76 ? 19 : 22)
+                    ZStack {
+                        Circle()
+                            .fill(Color(red: 0.92, green: 0.22, blue: 0.24))
+                            .overlay(Circle().stroke(Color.white.opacity(0.85), lineWidth: 1.5))
+                            .shadow(color: Color.red.opacity(0.55), radius: 5, y: 1)
+                        Image(systemName: "mic.slash.fill")
+                            .font(.system(size: badgeSize * 0.52, weight: .bold))
+                            .foregroundStyle(.white)
+                    }
+                    .frame(width: badgeSize, height: badgeSize)
+                    .offset(x: 2, y: 2)
+                    .allowsHitTesting(false)
+                    .transition(.scale(scale: 0.6).combined(with: .opacity))
+                }
                 if app.isWorking {
                     WorkingBadge(label: app.workingStatus)
                         .offset(x: 4, y: 18)
@@ -467,6 +483,7 @@ struct OverlayView: View {
                 }
             }.frame(width:max(150,app.size+24),height:max(138,app.size+12),alignment:.bottomTrailing)
             .animation(.easeOut(duration: 0.22), value: app.isWorking)
+            .animation(.spring(response: 0.24, dampingFraction: 0.72), value: app.micMuted)
         }.padding(.trailing,83).padding(.bottom,35)
         .frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.bottomTrailing)
         .coordinateSpace(name:"overlay")

@@ -1244,9 +1244,14 @@ final class Bot3DScene {
         let eyeBaseY = Double(currentMetrics.visorY)
         let eyeBaseZ = 0.778 + Double(currentMetrics.visorZOffset)
         if case .neutral(_, let lx, let ly, _) = pose.mood, pose.visorLabel == nil {
-            eyeNode.position = SCNVector3(lx * 0.082, eyeBaseY - ly * 0.055, eyeBaseZ)
+            let vs = Double(currentMetrics.visorScale)
+            let cx = max(-1.0, min(1.0, lx))
+            let cy = max(-1.0, min(1.0, ly))
+            eyeNode.position = SCNVector3(cx * 0.118 * vs, eyeBaseY - cy * 0.078 * vs, eyeBaseZ + 0.004)
+            eyeNode.eulerAngles = SCNVector3(cy * 0.05, cx * 0.08, 0)
         } else {
             eyeNode.position = SCNVector3(0, eyeBaseY, eyeBaseZ)
+            eyeNode.eulerAngles = SCNVector3(0, 0, 0)
         }
 
         // Expressive animated ears & floating pod-arms

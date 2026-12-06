@@ -195,6 +195,12 @@ enum CompanionRuntime {
 @MainActor final class GazeState: ObservableObject {
     static let zero = GazeState()
     @Published var look: CGPoint = .zero
+    var eyeLook: CGPoint = .zero
+
+    func set(head: CGPoint, eye: CGPoint) {
+        eyeLook = eye
+        look = head
+    }
 }
 @MainActor final class Companion: ObservableObject {
     @Published var wink = false
@@ -370,11 +376,9 @@ enum CompanionRuntime {
     var activeVisorLabel: String? {
         if let timerAlertLabel { return timerAlertLabel }
         if lowBattery { return "LOW" }
-        if micMuted { return "MUTE" }
-        if onCallIndicator { return "MIC" }
         return nil
     }
-    var ringAlertActive: Bool { timerAlertActive || lowBattery || onCallIndicator || micMuted }
+    var ringAlertActive: Bool { timerAlertActive || lowBattery || micMuted }
     func setMusicPlaying(_ playing: Bool) {
         musicFadeTask?.cancel()
         musicFadeTask = nil
@@ -384,7 +388,7 @@ enum CompanionRuntime {
                 musicEntryLook = gaze.look
                 musicVisible = true
             }
-            gaze.look = .zero
+            gaze.set(head: .zero, eye: .zero)
         } else {
             if musicPlaying { musicPlaying = false }
             guard musicVisible else { return }

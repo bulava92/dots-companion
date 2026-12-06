@@ -615,7 +615,7 @@ import IOKit.ps
             precondition(ccModel.selectedTab == .overview)
             precondition(GlobalHotKeyManager.Action.allCases.contains(.toggleMicMute))
             histDelegate.figure.micMuted = true
-            precondition(histDelegate.figure.activeVisorLabel == "MUTE" && histDelegate.figure.ringAlertActive)
+            precondition(histDelegate.figure.activeVisorLabel == nil && histDelegate.figure.ringAlertActive)
             histDelegate.figure.micMuted = false
             _ = SystemHealthMonitor.detectActiveVPNInterfaces()
             let pomInt = PomodoroIntegrationController(defaults: defaults)

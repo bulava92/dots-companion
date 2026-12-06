@@ -65,6 +65,9 @@ import IOKit.ps
     private var lastPointerLocation: CGPoint = .zero
     private var lastPointerMovedAt: TimeInterval = 0
     private var lastTrackingTick: TimeInterval = 0
+    private var idleEyeTarget: CGPoint = .zero
+    private var idleEyeNextAt: TimeInterval = 0
+    private var idleEyeGlancing = false
     private var lastDragSample: (point: CGPoint, time: TimeInterval)?
     private var dragTiltDecay: Task<Void, Never>?
     var dragOrigin: (pointer:CGPoint,window:CGPoint)?
@@ -275,41 +278,102 @@ import IOKit.ps
             let inner = radius * 0.5
             let fastRadius = radius + 20.0
             let petRadius = max(Double(face.width) * 0.9, 68.0)
-            let targetX: Double
-            let targetY: Double
+            let headTargetX: Double
+            let headTargetY: Double
+            let eyeTargetX: Double
+            let eyeTargetY: Double
             let gazeOn = SmartBehaviorPrefs.gazeTracking
             let gazeEverywhere = SmartBehaviorPrefs.gazeFollowEverywhere
-            if gazeOn && gazeEverywhere {
-                // Real 3D spherical projection onto a virtual screen at depth D so far corners
-                // keep true angular tracking without saturating into (+/-1, +/-1).
-                let depth = max(220.0, Double(face.width) * 2.6)
-                let denom = hypot(dist, depth)
-                targetX = dx / denom
-                targetY = dy / denom
-            } else if gazeOn && dist <= radius {
-                let u = max(0.0, min(1.0, (dist - inner) / (radius - inner)))
-                let falloff = 1.0 - u * u * (3.0 - 2.0 * u)
-                let depth = max(65.0, Double(face.width) * 0.85)
-                let denom = hypot(dist, depth)
-                targetX = (dx / denom) * falloff
-                targetY = (dy / denom) * falloff
+            let pointerStillFor = now - lastPointerMovedAt
+            let pointerDrivingGaze = gazeOn && (gazeEverywhere || dist <= radius) && (pointerStillFor < 2.6 || pointerRecentlyMoved)
+            if pointerDrivingGaze {
+                idleEyeTarget = .zero
+                idleEyeGlancing = false
+                idleEyeNextAt = now + Double.random(in: 3.2...6.2)
+                let rawX: Double
+                let rawY: Double
+                if gazeEverywhere {
+                    // Real 3D spherical projection onto a virtual screen at depth D so far corners
+                    // keep true angular tracking without saturating into (+/-1, +/-1).
+                    let depth = max(220.0, Double(face.width) * 2.6)
+                    let denom = hypot(dist, depth)
+                    rawX = dx / denom
+                    rawY = dy / denom
+                } else {
+                    let u = max(0.0, min(1.0, (dist - inner) / (radius - inner)))
+                    let falloff = 1.0 - u * u * (3.0 - 2.0 * u)
+                    let depth = max(65.0, Double(face.width) * 0.85)
+                    let denom = hypot(dist, depth)
+                    rawX = (dx / denom) * falloff
+                    rawY = (dy / denom) * falloff
+                }
+                headTargetX = rawX
+                headTargetY = rawY
+                // Eyes lead gently ahead of head rotation for lively glance feel
+                eyeTargetX = max(-1.0, min(1.0, rawX * 1.12))
+                eyeTargetY = max(-1.0, min(1.0, rawY * 1.12))
             } else {
-                targetX = 0
-                targetY = 0
+                // Idle eye saccades when pointer isn't actively driving gaze
+                if !isAnimating && !figure.lowBattery {
+                    if idleEyeNextAt == 0 {
+                        idleEyeNextAt = now + Double.random(in: 2.0...4.5)
+                    } else if now >= idleEyeNextAt {
+                        if idleEyeGlancing && Double.random(in: 0...1) < 0.72 {
+                            idleEyeTarget = .zero
+                            idleEyeGlancing = false
+                            idleEyeNextAt = now + Double.random(in: 3.2...7.0)
+                        } else {
+                            let spots: [CGPoint] = [
+                                CGPoint(x: -0.62, y: 0.05),
+                                CGPoint(x: 0.62, y: 0.05),
+                                CGPoint(x: -0.46, y: -0.40),
+                                CGPoint(x: 0.46, y: -0.40),
+                                CGPoint(x: -0.42, y: 0.34),
+                                CGPoint(x: 0.42, y: 0.34),
+                                CGPoint(x: 0.10, y: -0.46)
+                            ]
+                            idleEyeTarget = spots.randomElement() ?? .zero
+                            idleEyeGlancing = true
+                            idleEyeNextAt = now + Double.random(in: 1.2...2.5)
+                        }
+                    }
+                } else {
+                    idleEyeTarget = .zero
+                    idleEyeGlancing = false
+                }
+                eyeTargetX = Double(idleEyeTarget.x)
+                eyeTargetY = Double(idleEyeTarget.y)
+                headTargetX = eyeTargetX * 0.24
+                headTargetY = eyeTargetY * 0.24
             }
-            let alpha = 1.0 - exp(-dt * 14.0)
-            let cur = figure.gaze.look
-            let nextX = Double(cur.x) + (targetX - Double(cur.x)) * alpha
-            let nextY = Double(cur.y) + (targetY - Double(cur.y)) * alpha
-            let finalX = abs(targetX - nextX) < 0.003 ? targetX : nextX
-            let finalY = abs(targetY - nextY) < 0.003 ? targetY : nextY
-            let next = CGPoint(x: finalX, y: finalY)
-            let snapped = (finalX == targetX && Double(cur.x) != targetX) || (finalY == targetY && Double(cur.y) != targetY)
-            if abs(Double(cur.x) - finalX) > 0.002 || abs(Double(cur.y) - finalY) > 0.002 || snapped {
-                figure.gaze.look = next
+            let headAlpha = 1.0 - exp(-dt * 11.5)
+            let eyeAlpha = 1.0 - exp(-dt * 24.0)
+            let curHead = figure.gaze.look
+            let curEye = figure.gaze.eyeLook
+            let nextHX = Double(curHead.x) + (headTargetX - Double(curHead.x)) * headAlpha
+            let nextHY = Double(curHead.y) + (headTargetY - Double(curHead.y)) * headAlpha
+            let finalHX = abs(headTargetX - nextHX) < 0.003 ? headTargetX : nextHX
+            let finalHY = abs(headTargetY - nextHY) < 0.003 ? headTargetY : nextHY
+            let nextEX = Double(curEye.x) + (eyeTargetX - Double(curEye.x)) * eyeAlpha
+            let nextEY = Double(curEye.y) + (eyeTargetY - Double(curEye.y)) * eyeAlpha
+            let finalEX = abs(eyeTargetX - nextEX) < 0.003 ? eyeTargetX : nextEX
+            let finalEY = abs(eyeTargetY - nextEY) < 0.003 ? eyeTargetY : nextEY
+            let nextHead = CGPoint(x: finalHX, y: finalHY)
+            let nextEye = CGPoint(x: finalEX, y: finalEY)
+            let snapped = (finalHX == headTargetX && Double(curHead.x) != headTargetX) ||
+                (finalHY == headTargetY && Double(curHead.y) != headTargetY) ||
+                (finalEX == eyeTargetX && Double(curEye.x) != eyeTargetX) ||
+                (finalEY == eyeTargetY && Double(curEye.y) != eyeTargetY)
+            if abs(Double(curHead.x) - finalHX) > 0.002 || abs(Double(curHead.y) - finalHY) > 0.002 ||
+                abs(Double(curEye.x) - finalEX) > 0.002 || abs(Double(curEye.y) - finalEY) > 0.002 || snapped {
+                figure.gaze.set(head: nextHead, eye: nextEye)
             }
-            let applied = figure.gaze.look
-            let gazeSettled = abs(targetX - Double(applied.x)) < 0.004 && abs(targetY - Double(applied.y)) < 0.004
+            let appliedHead = figure.gaze.look
+            let appliedEye = figure.gaze.eyeLook
+            let gazeSettled = abs(headTargetX - Double(appliedHead.x)) < 0.004 &&
+                abs(headTargetY - Double(appliedHead.y)) < 0.004 &&
+                abs(eyeTargetX - Double(appliedEye.x)) < 0.004 &&
+                abs(eyeTargetY - Double(appliedEye.y)) < 0.004
             let needFast: Bool
             if isAnimating {
                 needFast = false
@@ -322,7 +386,9 @@ import IOKit.ps
             }
             setMouseTrackingFast(needFast)
         } else {
-            if !figure.musicVisible && figure.gaze.look != .zero { figure.gaze.look = .zero }
+            if !figure.musicVisible && (figure.gaze.look != .zero || figure.gaze.eyeLook != .zero) {
+                figure.gaze.set(head: .zero, eye: .zero)
+            }
             setMouseTrackingFast(false)
         }
         let petCenter: CGPoint?
