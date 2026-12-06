@@ -1,13 +1,13 @@
-# Dots Companion — macOS 3D Desktop Companion for OpenAI Dots
+# Dots Companion — кроссплатформенный 3D-компаньон для рабочего стола (macOS и Windows)
 
 [English](README.md) | [Русский](README.ru.md)
 
-[![Dots Companion — macOS 3D Desktop Companion](docs/preview.webp)](docs/Dots_Companion_Flyby_16x9.mp4)
+[![Dots Companion — 3D Desktop Companion](docs/preview.webp)](docs/Dots_Companion_Flyby_16x9.mp4)
 
-Плавающий 3D-компаньон для **macOS** (`NSPanel`, Apple Silicon `arm64`, macOS 14+, SceneKit + Metal PBR) и **Windows 10/11** (Tauri v2 + Three.js PBR), с нативной **Панелью управления**, отключаемой интеграцией **Dots / MCP**, кроссплатформенной связью питомцев (**Pet Link / Мини-чат** с E2EE) и опциональными автономными модулями **Lid Awake** и **MagSafe 3 LED** на macOS.
+Плавающий 3D-компаньон для **macOS** (`NSPanel`, Apple Silicon `arm64`, macOS 14+, SceneKit + Metal PBR) и **Windows 10/11** (Tauri v2 + Three.js PBR), с нативной **Панелью управления**, встроенной **3D-студией питомца** (кастомные скины `pet.json`), отключаемой интеграцией **Dots / MCP**, кроссплатформенной связью питомцев (**Pet Link / Мини-чат** с E2EE) и опциональными автономными модулями **Lid Awake** и **MagSafe 3 LED** на macOS.
 
 - Бандл macOS: `Аля.app` (`guru.shd.alya.companion`, имя по умолчанию — **Dots**, меняется в настройках)
-- Исходники: `Sources/` (18 модулей Swift), `Daemon/` (системный помощник macOS), `windows/` (порт под Windows на Tauri v2 + React + Three.js), `relay/` (лёгкий WebSocket-релей на Node.js)
+- Исходники: `Sources/` (24 модуля Swift), `Daemon/` (системный помощник macOS), `windows/` (порт под Windows на Tauri v2 + React + Three.js), `relay/` (лёгкий WebSocket-релей на Node.js), `mcp/` (автономный MCP-сервер на Python 3)
 - Ресурсы маскота: `Аля.app/Contents/Resources/BotAssets/` (~60 KB, 100% оригинальный 3D-маскот, ноль сторонних ассетов)
 
 ---
@@ -17,7 +17,8 @@
 | Путь | Зачем нужен |
 |---|---|
 | `Sources/CompanionState.swift` | Модель состояния `Companion`, `CompanionBranding` (настраиваемое имя и иконка в Dock), `GazeState`, протокол команд (включая `speak`, `timer`, `dnd`, `magsafe` и флаг `speak` у `card`), таймеры, история карточек. |
-| `Sources/Bot3DEngine.swift` | Metal PBR 3D-сцена `Bot3DScene`, 4 скина и 4 цвета LED-глаз, тёплый ночной визор, 3D-пропы (`comet`, `coffee`, `skillet`), 24-кадровый кэш `Bot3DSnapshot` и `LiveGazeFace` (прямой вывод в `CALayer` мимо SwiftUI). |
+| `Sources/Bot3DEngine.swift`, `Sources/Bot3DCustomGeometry.swift`, `Sources/Bot3DViews.swift` | Metal PBR 3D-сцена `Bot3DScene`, 4 базовых скина + кастомная 3D-геометрия (`BotBodyMetrics`, накладные наушники, скульптурные ушки, аксессуары, стили глаз и градиентный румянец), тёплый ночной визор, 3D-пропы (`comet`, `coffee`, `skillet`), 24-кадровый кэш `Bot3DSnapshot`, `BotBodyFace` и `LiveGazeFace` (прямой вывод в `CALayer` мимо SwiftUI). |
+| `Sources/CustomPets.swift` | `CustomPetSpec` / `CustomPetStore` (хранение `pet.json`, 8 готовых образов, промпт для ИИ и импорт JSON из буфера) и двухколоночная интерактивная 360° **3D-студия питомца** (`PetStudioSheetView`). |
 | `Sources/MotionAndParticles.swift` | 14 базовых 60 fps 3D-анимаций, 6 фирменных трюков (`SignatureFace`), GPU-дыхание (`AmbientKeyframes`), частицы (`Confetti`, `PetHearts`), круговой жест поглаживания (`PetGestureDetector`), `OverlayView` и карточки (`Bubble`/`CardHost`). |
 | `Sources/CardAndTimerStyle.swift` | Общий стиль дымчатого стекла визора (`VisorGlass`), шапка карточек и кнопки действий (🔊/⏹ озвучка, копирование, закрытие), пружинные появления и пульс-кольцо Помодоро. |
 | `Sources/EdgeAndSystem.swift` | DND, детектор созвонов (`CoreAudio`), заряд батареи (`IOKit.ps`), системные звуки (`CardChime`), глобальные хоткеи (`GlobalHotKeyManager`), докинг к 4 краям экрана по касанию (`PetDock`, `PetPeekView`). |
@@ -27,16 +28,17 @@
 | `Sources/VoiceTTS.swift` | Опциональная озвучка TTS (`VoiceTTSManager`: OpenAI `gpt-4o-mini-tts` / `tts-1` / `tts-1-hd`, Google Gemini TTS, встроенный офлайн macOS `AVSpeechSynthesizer`), кэш на 24 реплики, глушение на звонках/DND и вкладка **Звук и голос** (`VoiceAndSoundTabView`). |
 | `Sources/SystemUtilitiesBridge.swift` | Автономные движки **Lid Awake** и **MagSafe 3 LED** (`IOKit`-датчики крышки/питания/нагрева, проверка внешнего монитора, нативная блокировка экрана, движок недельных расписаний, клиент Unix-сокета демона, установка помощника и CLI в 1 клик). |
 | `Sources/SystemMonitorsAndIntegrations.swift` | Глобальный Mute микрофона через `CoreAudio` (`⌃⌥M`), связка Помодоро с авто-DND и MagSafe LED, событийный монитор перегрева, отключения VPN и потери сети (`NWPathMonitor`). |
-| `Sources/ControlCenterWindow.swift` | Нативное окно **Панели управления** (`NSVisualEffectView` сайдбар, живой 3D-превью маскота, вкладки Обзор, Внешность, Поведение, Звук и голос, Помодоро, Lid Awake, MagSafe LED) и компактное меню в строке меню / ПКМ. |
+| `Sources/ControlCenterWindow.swift`, `Sources/ControlCenterTabs.swift`, `Sources/CompanionMenus.swift` | Нативное окно **Панели управления** (`NSVisualEffectView` сайдбар, живой 3D-превью маскота, вкладки Обзор, Внешность и свои питомцы, Поведение, Звук и голос, Питомцы, Помодоро, Lid Awake, MagSafe LED) и компактные меню в строке меню / ПКМ. |
 | `Sources/ControlCenterUtilitiesViews.swift` | Вкладки Панели управления для **Lid Awake** и **MagSafe LED** (визуальный разъём MagSafe 3 с LED, таймеры, профили Codex CLI, окно диагностики). |
 | `Sources/ScheduleEditorSheet.swift` | Встроенный SwiftUI-редактор недельных расписаний (выбор дней недели, интервалы с переходом через полночь, действие вне интервалов) для Lid Awake и MagSafe LED. |
 | `Sources/CompanionDelegate.swift` | Жизненный цикл, `FloatingFigure`, иконка в menu bar (`NSStatusItem`), компактное меню, `InboxWatcher`, слежение за курсором с энергосбережением `latencyCritical`, подписки на Apple Music / Spotify. |
 | `Sources/MainAndSelfTest.swift` | Точка входа `@main struct AlyaApp` (с учётом настройки иконки в Dock) и автотесты `--self-test` (300-кадровый бенчмарк 3D-рендера, политики Lid Awake/MagSafe, расписания, Помодоро, DND, хоткеи). |
 | `Daemon/` | Единый привилегированный помощник (`dots-system-daemon.swift` + `SMCHelper.c/h`) на `/var/run/dots-companion.sock` для `pmset disablesleep` и управления диодом MagSafe 3 через AppleSMC `ACLC`. |
 | `scripts/` | `install-daemon.sh`, `uninstall-daemon.sh` и CLI-обёртки `dots-led` / `codex-led` (также вшиваются в `Аля.app/Contents/Helpers/`). |
-| `Sources/PetLink.swift`, `Sources/PetQuickReply.swift` | Кроссплатформенный клиент **Связи питомцев** (`URLSessionWebSocketTask`, `CryptoKit` AES-256-GCM E2EE), отдельное окно **«Мини-чат питомцев»** (чат, 9 реакций, карточки, статусы, индикатор «печатает…», счётчик непрочитанных) и всплывающая капсула быстрого ответа. |
+| `Sources/PetLink.swift`, `Sources/PetChatWindow.swift`, `Sources/PetQuickReply.swift` | Кроссплатформенный клиент **Связи питомцев** (`URLSessionWebSocketTask`, `CryptoKit` AES-256-GCM E2EE), отдельное окно **«Мини-чат питомцев»** (чат, 9 реакций, карточки, статусы, индикатор «печатает…», счётчик непрочитанных) и всплывающая капсула быстрого ответа. |
 | `relay/` | Лёгкий WebSocket-релей на Node.js без зависимостей (`server.mjs`, `test.mjs`, `README.md`) для связи питомцев между macOS и Windows. |
-| `windows/` | Порт под Windows 10/11 (Tauri v2 + Rust + React + Three.js PBR-маскот, безрамочная Панель управления в стиле macOS, отдельное окно мини-чата, инлайн-быстрый ответ в карточках). |
+| `windows/` | Порт под Windows 10/11 (Tauri v2 + Rust + React + Three.js PBR-маскот и 3D-студия, безрамочная Панель управления в стиле macOS, отдельное окно мини-чата, инлайн-быстрый ответ в карточках). |
+| `docs/CUSTOM_PETS.md` | Документация и формат `pet.json` для 3D-студии, генерации скинов через ИИ по подписке и MCP `companion_save_pet`. |
 | `relay.mjs`, `relay-test.mjs` | Локальный Node.js HTTP-прототип релея (`/enqueue` + `/api/companion/v1/poll` с Bearer-токеном и rate-limit) и его 17 автотестов (`node relay-test.mjs`). |
 
 > Бинарник `Аля.app/Contents/MacOS/AlyaCompanion`, `_CodeSignature/` и локальные бэкапы исключены через `.gitignore`.
@@ -52,8 +54,9 @@
 - Кнопки запуска всех анимаций и 6 фирменных 3D-трюков.
 - История последних 10 карточек с повторным открытием в один клик.
 
-### 2. Внешность, Поведение, Модули и Звук/голос
-- **Внешность**: живой 3D-превью `BotBodyFace`, 4 PBR-скина корпуса (`Обсидиан + Титан`, `Матовая керамика`, `Тёмная медь`, `Дымчатый прозрачный`), 4 цвета LED-глаз (`Ледяной белый`, `Янтарный`, `Мятный`, `Лавандовый`), тёплый **ночной визор**, 5 размеров (`36`–`156`), своё имя компаньона (по умолчанию **Dots**) и независимые переключатели иконки в Dock и строке меню.
+### 2. Внешность, 3D-студия, Поведение, Модули и Звук/голос
+- **Внешность**: живой 3D-превью `BotBodyFace`, 4 базовых PBR-скина корпуса (`Обсидиан + Титан`, `Матовая керамика`, `Тёмная медь`, `Дымчатый прозрачный`), 4 цвета LED-глаз (`Ледяной белый`, `Янтарный`, `Мятный`, `Лавандовый`), тёплый **ночной визор**, 5 размеров (`36`–`156`), своё имя компаньона (по умолчанию **Dots**) и независимые переключатели иконки в Dock и строке меню.
+- **3D-студия и свои питомцы (`pet.json`)** (macOS и Windows): интерактивный 360°-подиум с кнопками ракурсов, 4 формы корпуса (`classic`, `round`, `tall`, `chibi`), 9 стилей ушек и наушников (`classic`, `cat`, `bunny`, `fox`, `bear`, `antenna`, `headphones`, `horns`, `none`), 6 аксессуаров (`none`, `halo`, `crown`, `bow`, `glasses`, `sprout`), 4 стиля глаз (`led`, `cat`, `dots`, `star`) + градиентный румянец, полные PBR-настройки фактуры (`metalness`, `roughness`, `opacity`, пресеты материалов), 8 готовых образов, рандомайзер и кнопка **«Промпт для ИИ» + «Вставить из буфера»** (работает через любую ИИ-подписку без API-ключей). Подробнее — в [docs/CUSTOM_PETS.md](docs/CUSTOM_PETS.md).
 - **Поведение и модули**:
   - **Слежение за курсором**: стандартный радиус вокруг питомца + дочерняя настройка **«Следить по всему экрану»** с плавным нелинейным ограничением углов и щадящей частотой опроса.
   - **Опциональный Dots / MCP**: при отключении останавливает чтение `companion-inbox.json` и скрывает чат/статус Dots, превращая питомца в полностью автономного компаньона. Настраиваемый способ открытия чата (**Приложение** или **Сайт (браузер)**) на macOS и Windows.
@@ -69,20 +72,20 @@
   - **Реакции**: 9 3D-анимаций (`Подмигнуть`, `Сердечки`, `Помахать`, `Попрыгать`, `Погладить`, `Сон`, `Кофе`, `Комета`, `Конфетти`) с опциональной подписью.
   - **Карточки**: отправка карточек (`Заметка`, `Похвала`, `Напоминание`, `Важно`) с живым превью и опциональной озвучкой; при входящем сообщении питомец заметно подпрыгивает (или запускает конфетти), играет звук и показывает карточку с **быстрым ответом прямо на рабочем столе**.
 
-### 3. Помодоро
+### 4. Помодоро
 - Живой неоновый прогресс-ринг, `Старт / Стоп`, `Пауза / Продолжить`, `Дальше` и переключатель мини-визора у фигурки.
 - Настройка длительности работы (`15/20/25/30 мин`), перерыва (`5/10/15 мин`), периодов (`2/3/4/6`), большого перерыва (`15/20/25/30 мин`) и раздельных звуков работы и перерыва.
 - **Автоматизация фокуса**: опциональный **Авто-DND** во время работы (снимается на перерыве/стопе, не трогая ручной DND) и **подсветка MagSafe LED** по фазе (отдельные режимы на фокус и перерыв).
-- Синхронизация состояния в `~/Developer/AlyaGateway/.runtime/companion-pomodoro.json` (`0600`) и управление через inbox `kind: "pomodoro"`.
+- Синхронизация состояния в `~/.config/dots-companion/companion-pomodoro.json` (`0600`, на Windows — `%APPDATA%\dots-companion\companion-pomodoro.json`) и управление через inbox `kind: "pomodoro"`.
 
-### 4. Lid Awake (автономный)
+### 5. Lid Awake (автономный, macOS)
 Работа MacBook с закрытой крышкой без сторонних приложений:
 - Постоянный режим, быстрые таймеры (`15м / 30м / 1ч / 2ч / 4ч`) и ввод произвольной длительности в минутах.
 - Встроенный **редактор недельного расписания** (интервалы с переходом через полночь, режимы: штатный сон, удерживать активным, 15 мин / 1 час при закрытии крышки).
 - Живые `IOKit`-датчики: питание (AC / батарея), заряд, тепловой уровень (`nominal`–`critical`), состояние крышки (`AppleClamshellState`) и внешний монитор (`CoreGraphics`).
 - Защита: только при питании (AC), порог заряда батареи, защита от перегрева (`serious`/`critical`), лимит таймера и действия при закрытии крышки (пропуск при внешнем мониторе, выключение экрана, нативная блокировка, звук + громкость).
 
-### 5. MagSafe 3 LED и Codex CLI (автономный)
+### 6. MagSafe 3 LED и Codex CLI (автономный, macOS)
 Прямое управление индикатором MagSafe 3 через AppleSMC (`ACLC`) на Apple Silicon:
 - Все **8 режимов LED**: `Штатный`, `Выключен`, `Зелёный`, `Оранжевый`, `Вспышка`, `Медл. мигание`, `Быстр. мигание`, `Мигнуть и выкл`.
 - Временные таймеры, встроенный **редактор недельного расписания** и автоматическое восстановление режима при подключении питания.
@@ -111,7 +114,7 @@
 
 ## Встроенный MCP-сервер и протокол Inbox
 
-В комплекте с Dots Companion идёт автономный MCP-сервер на Python 3 без внешних зависимостей — [mcp/server.py](mcp/server.py) (12 инструментов: карточки, озвучка TTS, анимации, Помодоро, быстрый таймер, DND, MagSafe LED, видимость и статус). Поддерживаются **stdio** (по умолчанию — Claude Desktop, Cursor, Windsurf, Claude Code, Codex CLI, Antigravity) и **Streamable HTTP** (`--http 127.0.0.1:8765`, опционально `--token`).
+В комплекте с Dots Companion идёт автономный MCP-сервер на Python 3 без внешних зависимостей — [mcp/server.py](mcp/server.py) (13 инструментов на macOS и 12 на Windows: карточки, озвучка TTS, анимации, Помодоро, быстрый таймер, DND, сохранение кастомного скина `pet.json`, MagSafe LED только для macOS, видимость и статус). Поддерживаются **stdio** (по умолчанию — Claude Desktop, Cursor, Windsurf, Claude Code, Codex CLI, Antigravity) и **Streamable HTTP** (`--http 127.0.0.1:8765`, опционально `--token`).
 
 Минимальный конфиг для `mcp.json` / `claude_desktop_config.json`:
 ```json
@@ -173,6 +176,16 @@ zsh ./scripts/install-daemon.sh
 # Удаление помощника и возврат штатного сна:
 zsh ./scripts/uninstall-daemon.sh
 ```
+
+### Локальная сборка под Windows (10/11, Tauri v2)
+
+Требуются **Node.js 20+**, **Rust** (`rustup`) и **Microsoft Edge WebView2**:
+```powershell
+cd windows
+npm install
+npm run tauri -- build --bundles nsis
+```
+Готовый NSIS-установщик собирается в `windows/src-tauri/target/release/bundle/nsis/`.
 
 ---
 

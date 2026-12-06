@@ -1,13 +1,13 @@
-# Dots Companion — macOS 3D Desktop Companion for OpenAI Dots
+# Dots Companion — Cross-Platform 3D Desktop Companion (macOS & Windows)
 
 [English](README.md) | [Русский](README.ru.md)
 
-[![Dots Companion — macOS 3D Desktop Companion](docs/preview.webp)](docs/Dots_Companion_Flyby_16x9.mp4)
+[![Dots Companion — 3D Desktop Companion](docs/preview.webp)](docs/Dots_Companion_Flyby_16x9.mp4)
 
-A lightweight floating 3D desktop companion for **macOS** (`NSPanel`, Apple Silicon `arm64`, macOS 14+, SceneKit + Metal PBR) and **Windows 10/11** (Tauri v2 + Three.js PBR), with a native-style **Control Center**, optional **Dots / MCP** integration, cross-platform **Pet-to-Pet Link & Mini-Chat** (E2EE WebSocket relay), and optional autonomous macOS **Lid Awake** and **MagSafe 3 LED** utilities.
+A lightweight floating 3D desktop companion for **macOS** (`NSPanel`, Apple Silicon `arm64`, macOS 14+, SceneKit + Metal PBR) and **Windows 10/11** (Tauri v2 + Three.js PBR), with a native-style **Control Center**, built-in **3D Pet Studio** (`pet.json` custom skins), optional **Dots / MCP** integration, cross-platform **Pet-to-Pet Link & Mini-Chat** (E2EE WebSocket relay), and optional autonomous macOS **Lid Awake** and **MagSafe 3 LED** utilities.
 
 - macOS app bundle: `Аля.app` (`guru.shd.alya.companion`, default display name: **Dots**, customizable in settings)
-- Source code: `Sources/` (18 modular Swift files), `Daemon/` (macOS root helper), `windows/` (Tauri v2 + React + Three.js port), `relay/` (zero-dependency Node.js WebSocket relay)
+- Source code: `Sources/` (24 modular Swift files), `Daemon/` (macOS root helper), `windows/` (Tauri v2 + React + Three.js port), `relay/` (zero-dependency Node.js WebSocket relay), `mcp/` (zero-dependency Python 3 MCP server)
 - Mascot assets: `Аля.app/Contents/Resources/BotAssets/` (~60 KB, 100% original procedural 3D mascot, zero third-party assets)
 
 ---
@@ -17,7 +17,8 @@ A lightweight floating 3D desktop companion for **macOS** (`NSPanel`, Apple Sili
 | Path | Purpose |
 |---|---|
 | `Sources/CompanionState.swift` | `Companion` state model, `CompanionBranding` (customizable name & Dock icon setting), `GazeState`, inbox command protocol (including `speak`, `timer`, `dnd`, `magsafe`, and per-card `speak` override), timers, card history. |
-| `Sources/Bot3DEngine.swift` | Metal PBR 3D scene (`Bot3DScene`), 4 chassis skins, 4 LED eye colors, warm night visor mode, 3D props (`comet`, `coffee`, `skillet`), 24-entry LRU `Bot3DSnapshot` cache, and `LiveGazeFace` (direct `CALayer` rendering bypassing SwiftUI). |
+| `Sources/Bot3DEngine.swift`, `Sources/Bot3DCustomGeometry.swift`, `Sources/Bot3DViews.swift` | Metal PBR 3D scene (`Bot3DScene`), 4 stock skins + dynamic custom geometry (`BotBodyMetrics`, over-ear headphones, sculpted ears, accessories, visor eye styles & radial blush), warm night visor mode, 3D props (`comet`, `coffee`, `skillet`), 24-entry LRU `Bot3DSnapshot` cache, `BotBodyFace`, and `LiveGazeFace` (direct `CALayer` rendering bypassing SwiftUI). |
+| `Sources/CustomPets.swift` | `CustomPetSpec` / `CustomPetStore` (`pet.json` persistence, 8 curated presets, AI prompt template & clipboard JSON import) and 2-column interactive 360° **3D Pet Studio** (`PetStudioSheetView`). |
 | `Sources/MotionAndParticles.swift` | 14 built-in 60 fps 3D motions, 6 signature tricks (`SignatureFace`), GPU ambient breathing (`AmbientKeyframes`), particles (`Confetti`, `PetHearts`), circular petting detector (`PetGestureDetector`), `OverlayView`, and smoked-glass notification cards (`Bubble`/`CardHost`). |
 | `Sources/CardAndTimerStyle.swift` | Shared smoked-glass visor styling (`VisorGlass`), card header & hover action buttons (🔊/⏹ TTS, copy, close), entrance springs, and Pomodoro pulse ring. |
 | `Sources/EdgeAndSystem.swift` | Do Not Disturb, active call/mic detection (`CoreAudio`), battery monitoring (`IOKit.ps`), system chimes (`CardChime`), global hotkeys (`GlobalHotKeyManager`), and 4-edge touch-only screen docking (`PetDock`, `PetPeekView`). |
@@ -27,16 +28,17 @@ A lightweight floating 3D desktop companion for **macOS** (`NSPanel`, Apple Sili
 | `Sources/VoiceTTS.swift` | Optional Voice TTS engine (`VoiceTTSManager`) supporting OpenAI (`gpt-4o-mini-tts` / `tts-1` / `tts-1-hd`), Google Gemini TTS, and offline macOS `AVSpeechSynthesizer`, 24-entry audio cache, call/DND suppression, and **Voice & Sound** tab (`VoiceAndSoundTabView`). |
 | `Sources/SystemUtilitiesBridge.swift` | Autonomous **Lid Awake** & **MagSafe 3 LED** engines (`IOKit` lid/power/thermal sensors, `CoreGraphics` external display check, native screen lock, weekly schedule engine, Unix socket daemon client, one-click helper/CLI installer). |
 | `Sources/SystemMonitorsAndIntegrations.swift` | Global `CoreAudio` mic mute (`⌃⌥M`), Pomodoro ↔ Auto-DND & MagSafe LED sync, and event-driven system health monitor (`NWPathMonitor` network, VPN tunnel drop, macOS thermal state alerts). |
-| `Sources/ControlCenterWindow.swift` | Native macOS Control Center window (`NSVisualEffectView` sidebar, live 3D mascot preview, Overview, Appearance, Behavior, Voice & Sound, Pomodoro, Lid Awake, MagSafe LED tabs) and compact menu bar / context menu. |
+| `Sources/ControlCenterWindow.swift`, `Sources/ControlCenterTabs.swift`, `Sources/CompanionMenus.swift` | Native macOS Control Center window (`NSVisualEffectView` sidebar, live 3D mascot preview, Overview, Appearance & Custom Pets, Behavior, Voice & Sound, Pets, Pomodoro, Lid Awake, MagSafe LED tabs) and compact menu bar / context menus. |
 | `Sources/ControlCenterUtilitiesViews.swift` | Control Center tabs for **Lid Awake** and **MagSafe LED** (stylized MagSafe 3 LED preview, timers, Codex CLI profiles, diagnostics sheet). |
 | `Sources/ScheduleEditorSheet.swift` | Built-in SwiftUI weekly schedule editor sheet (day chips, midnight-crossing intervals, fallback actions) shared by Lid Awake and MagSafe LED. |
 | `Sources/CompanionDelegate.swift` | App lifecycle, `FloatingFigure`, menu bar `NSStatusItem`, compact menu, `InboxWatcher`, cursor gaze tracking with `latencyCritical` battery saving, and Apple Music / Spotify listeners. |
 | `Sources/MainAndSelfTest.swift` | `@main struct AlyaApp` entry point (respecting Dock icon policy) and built-in `--self-test` suite (300-frame 3D benchmark, Lid Awake/MagSafe policies, schedules, Pomodoro, DND, hotkeys). |
 | `Daemon/` | Unified privileged helper (`dots-system-daemon.swift` + `SMCHelper.c/h`) serving `/var/run/dots-companion.sock` for `pmset disablesleep` and AppleSMC `ACLC` MagSafe LED control. |
 | `scripts/` | `install-daemon.sh`, `uninstall-daemon.sh`, and CLI wrappers `dots-led` & `codex-led` (also bundled in `Аля.app/Contents/Helpers/`). |
-| `Sources/PetLink.swift`, `Sources/PetQuickReply.swift` | Cross-platform **Pet Link** client (`URLSessionWebSocketTask`, `CryptoKit` AES-256-GCM E2EE), standalone **Pet Mini-Chat** window (chat, 9 reactions, visor cards, presence statuses, typing indicator, unread counter), and floating quick-reply popup. |
+| `Sources/PetLink.swift`, `Sources/PetChatWindow.swift`, `Sources/PetQuickReply.swift` | Cross-platform **Pet Link** client (`URLSessionWebSocketTask`, `CryptoKit` AES-256-GCM E2EE), standalone **Pet Mini-Chat** window (chat, 9 reactions, visor cards, presence statuses, typing indicator, unread counter), and floating quick-reply popup. |
 | `relay/` | Zero-dependency Node.js WebSocket relay (`server.mjs`, `test.mjs`, `README.md`) for connecting pets across macOS and Windows. |
-| `windows/` | Native Windows 10/11 port (Tauri v2 + Rust + React + Three.js PBR mascot, frameless macOS-style Control Center, standalone Pet Mini-Chat window, inline quick-reply cards). |
+| `windows/` | Native Windows 10/11 port (Tauri v2 + Rust + React + Three.js PBR mascot & 3D Pet Studio, frameless macOS-style Control Center, standalone Pet Mini-Chat window, inline quick-reply cards). |
+| `docs/CUSTOM_PETS.md` | Guide and `pet.json` schema for the 3D Pet Studio, AI subscription import, and MCP `companion_save_pet`. |
 | `relay.mjs`, `relay-test.mjs` | Local Node.js HTTP relay prototype (`/enqueue` + `/api/companion/v1/poll` with Bearer auth and rate limiting) and its 17 tests (`node relay-test.mjs`). |
 
 > Compiled binaries (`Аля.app/Contents/MacOS/AlyaCompanion`, `_CodeSignature/`, local backups) are excluded via `.gitignore`.
@@ -52,8 +54,9 @@ All settings live in a native macOS **Control Center** window (`⌘,` from the m
 - One-click buttons for all built-in animations and 6 signature 3D tricks.
 - Recent card history with one-click reopen and clear.
 
-### 2. Appearance, Behavior, Modules & Voice/Sound
-- **Appearance**: live 3D `BotBodyFace` preview, 4 PBR chassis skins (`Obsidian`, `Ceramic`, `Copper`, `Smoked`), 4 LED eye colors (`Ice`, `Amber`, `Mint`, `Lavender`), warm **Night Visor** mode, 5 sizes (`36`–`156`), custom companion name (defaults to **Dots**), and independent **Dock Icon** / **Menu Bar Icon** toggles.
+### 2. Appearance, 3D Pet Studio, Behavior, Modules & Voice/Sound
+- **Appearance**: live 3D `BotBodyFace` preview, 4 stock PBR chassis skins (`Obsidian`, `Ceramic`, `Copper`, `Smoked`), 4 LED eye colors (`Ice`, `Amber`, `Mint`, `Lavender`), warm **Night Visor** mode, 5 sizes (`36`–`156`), custom companion name (defaults to **Dots**), and independent **Dock Icon** / **Menu Bar Icon** toggles.
+- **3D Pet Studio & Custom Skins (`pet.json`)** (macOS & Windows): interactive 360° turntable preview with camera angle presets, 4 body shapes (`classic`, `round`, `tall`, `chibi`), 9 ear/headgear styles (`classic`, `cat`, `bunny`, `fox`, `bear`, `antenna`, `headphones`, `horns`, `none`), 6 accessories (`none`, `halo`, `crown`, `bow`, `glasses`, `sprout`), 4 visor eye styles (`led`, `cat`, `dots`, `star`) + soft gradient blush, full PBR controls (`metalness`, `roughness`, `opacity`, finish presets), 8 curated presets, randomizer, and one-click **AI Prompt + Paste JSON** import (works with any AI subscription, no API keys needed). See [docs/CUSTOM_PETS.md](docs/CUSTOM_PETS.md).
 - **Behavior & Modules**:
   - **Cursor Gaze**: radius mode (default) + optional **Follow Across Entire Screen** child toggle with smooth nonlinear clamp and CPU-friendly polling.
   - **Optional Dots / MCP**: disable to run as a fully standalone desktop companion (stops `companion-inbox.json` watcher, hides Dots chat & working indicators). Configurable chat launch mode (**App** vs **Website (Browser)**) on both macOS and Windows.
@@ -69,20 +72,20 @@ Connect two or more pets across macOS and Windows with no registration:
   - **Reactions**: 9 instant 3D animations (`Wink`, `Hearts`, `Wave`, `Hop`, `Pet`, `Sleep`, `Coffee`, `Comet`, `Confetti`) with optional caption.
   - **Cards**: send styled visor cards (`Note`, `Praise`, `Reminder`, `Important`) with live preview and optional TTS; incoming messages wake the pet with a hop/confetti + chime and support **inline Quick Reply** right on the desktop card.
 
-### 3. Pomodoro
+### 4. Pomodoro
 - Live glowing progress ring, `Start / Stop`, `Pause / Resume`, `Next Phase`, and **Mini-Visor HUD** toggle.
 - Configurable work (`15/20/25/30 min`), short break (`5/10/15 min`), periods (`2/3/4/6`), long break (`15/20/25/30 min`), and separate work/break chimes.
 - **Focus Automation**: optional **Auto-DND** during focus work sessions (auto-clears on break/stop without overriding manual DND) and **MagSafe LED phase sync** (customizable LED modes for focus & break).
-- Live state sync via `~/Developer/AlyaGateway/.runtime/companion-pomodoro.json` (`0600`) and `kind: "pomodoro"` inbox commands.
+- Live state sync via `~/.config/dots-companion/companion-pomodoro.json` (`0600`, `%APPDATA%\dots-companion\companion-pomodoro.json` on Windows) and `kind: "pomodoro"` inbox commands.
 
-### 4. Lid Awake (Autonomous)
+### 5. Lid Awake (Autonomous, macOS)
 Keep your MacBook running with the lid closed — no external app required:
 - Permanent mode, quick temporary timers (`15m / 30m / 1h / 2h / 4h`), and custom duration input.
 - Built-in **Weekly Schedule Editor** (midnight-crossing intervals, normal sleep / keep awake / 15 min on lid close / 1 h on lid close).
 - Real-time `IOKit` sensors: AC vs battery, charge level, thermal state (`nominal`–`critical`), lid state (`AppleClamshellState`), and external display detection (`CoreGraphics`).
 - Safety guards: AC-only mode, battery limit cutoff, thermal protection (`serious`/`critical` auto-pause), max timer cap, and lid-close actions (skip with external display, display sleep, native screen lock, sound + volume).
 
-### 5. MagSafe 3 LED & Codex CLI (Autonomous)
+### 6. MagSafe 3 LED & Codex CLI (Autonomous, macOS)
 Direct AppleSMC (`ACLC`) control for Apple Silicon MacBooks with MagSafe 3:
 - All **8 LED modes**: `System`, `Off`, `Green`, `Orange`, `Flash`, `Slow Blink`, `Fast Blink`, `Blink & Off`.
 - Temporary timers, built-in **Weekly Schedule Editor**, and automatic restoration on power connect/disconnect.
@@ -111,7 +114,7 @@ Direct AppleSMC (`ACLC`) control for Apple Silicon MacBooks with MagSafe 3:
 
 ## Built-in MCP Server & Inbox Protocol
 
-Dots Companion ships with a zero-dependency Python 3 MCP server in [mcp/server.py](mcp/server.py) (12 tools: cards, TTS speech, animations, Pomodoro, quick timer, DND, MagSafe LED, visibility, and status). It supports **stdio** (default — Claude Desktop, Cursor, Windsurf, Claude Code, Codex CLI, Antigravity) and **Streamable HTTP** (`--http 127.0.0.1:8765`, optional `--token`).
+Dots Companion ships with a zero-dependency Python 3 MCP server in [mcp/server.py](mcp/server.py) (13 tools on macOS, 12 on Windows: cards, TTS speech, animations, Pomodoro, quick timer, DND, custom pet `pet.json` saving, macOS-only MagSafe LED, visibility, and status). It supports **stdio** (default — Claude Desktop, Cursor, Windsurf, Claude Code, Codex CLI, Antigravity) and **Streamable HTTP** (`--http 127.0.0.1:8765`, optional `--token`).
 
 Quick `mcp.json` / `claude_desktop_config.json` snippet:
 ```json
@@ -173,6 +176,16 @@ zsh ./scripts/install-daemon.sh
 # To uninstall the helper and restore normal sleep:
 zsh ./scripts/uninstall-daemon.sh
 ```
+
+### Building on Windows (10/11, Local Tauri v2 Build)
+
+Requires **Node.js 20+**, **Rust** (`rustup`), and **Microsoft Edge WebView2**:
+```powershell
+cd windows
+npm install
+npm run tauri -- build --bundles nsis
+```
+The NSIS installer is written to `windows/src-tauri/target/release/bundle/nsis/`.
 
 ---
 
