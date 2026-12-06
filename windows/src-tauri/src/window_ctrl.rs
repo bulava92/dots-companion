@@ -300,6 +300,8 @@ pub fn open_pet_chat_window(app: &AppHandle) {
 pub fn start_cursor_tracker(app: AppHandle, inner: Arc<Mutex<InnerState>>) {
     std::thread::spawn(move || {
         let mut was_near_gaze = false;
+        let mut was_inside_face = false;
+        let mut was_everywhere = false;
         let mut last_emit = Instant::now();
         let mut last_cursor_phys: Option<(f64, f64)> = None;
         let mut last_moved_at = Instant::now();
@@ -316,20 +318,34 @@ pub fn start_cursor_tracker(app: AppHandle, inner: Arc<Mutex<InnerState>>) {
                         &handle,
                         &state,
                         &mut was_near_gaze,
+                        &mut was_inside_face,
+                        &mut was_everywhere,
                         &mut last_emit,
                         &mut last_cursor_phys,
                         &mut last_moved_at,
                     );
-                    let _ = finished.send((delay, was_near_gaze, last_emit, last_cursor_phys, last_moved_at));
+                    let _ = finished.send((
+                        delay,
+                        was_near_gaze,
+                        was_inside_face,
+                        was_everywhere,
+                        last_emit,
+                        last_cursor_phys,
+                        last_moved_at,
+                    ));
                 })
                 .is_err()
             {
                 break;
             }
-            let Ok((delay, near, emitted, prev_cursor, prev_moved)) = wait.recv() else {
+            let Ok((delay, near, inside, everywhere, emitted, prev_cursor, prev_moved)) =
+                wait.recv()
+            else {
                 break;
             };
             was_near_gaze = near;
+            was_inside_face = inside;
+            was_everywhere = everywhere;
             last_emit = emitted;
             last_cursor_phys = prev_cursor;
             last_moved_at = prev_moved;
@@ -338,10 +354,13 @@ pub fn start_cursor_tracker(app: AppHandle, inner: Arc<Mutex<InnerState>>) {
     });
 }
 
+#[allow(clippy::too_many_arguments)]
 fn track_cursor(
     app: &AppHandle,
     inner: &Arc<Mutex<InnerState>>,
     was_near_gaze: &mut bool,
+    was_inside_face: &mut bool,
+    was_everywhere: &mut bool,
     last_emit: &mut Instant,
     last_cursor_phys: &mut Option<(f64, f64)>,
     last_moved_at: &mut Instant,
@@ -361,6 +380,8 @@ fn track_cursor(
     };
 
     if !is_visible {
+        *was_near_gaze = false;
+        *was_inside_face = false;
         return 120;
     }
 
@@ -439,20 +460,23 @@ fn track_cursor(
             let dist = dx.hypot(dy);
             let gaze_radius = 170.0 + mascot_size * 2.5;
             let active = gaze_on && (gaze_everywhere || dist <= gaze_radius);
+            let state_changed = active != *was_near_gaze
+                || inside_face != *was_inside_face
+                || (gaze_on && gaze_everywhere != *was_everywhere);
 
             let should_emit = if gaze_on && gaze_everywhere {
-                recently_moved || active != *was_near_gaze || hit_any
+                recently_moved || state_changed || hit_any
             } else {
-                active || *was_near_gaze || hit_any
+                active || state_changed || hit_any
             };
 
             if should_emit {
                 let min_interval = if gaze_everywhere && dist > gaze_radius {
-                    Duration::from_millis(33)
-                } else {
                     Duration::from_millis(24)
+                } else {
+                    Duration::from_millis(20)
                 };
-                if last_emit.elapsed() >= min_interval || active != *was_near_gaze {
+                if last_emit.elapsed() >= min_interval || state_changed {
                     emit_cursor = Some(CursorTelemetry {
                         local_x: lx,
                         local_y: ly,
@@ -465,11 +489,17 @@ fn track_cursor(
                     });
                     *last_emit = Instant::now();
                 }
-                sleep_ms = if recently_moved || hit_any { 24 } else { 64 };
+                sleep_ms = if recently_moved || hit_any || state_changed {
+                    20
+                } else {
+                    64
+                };
             } else if gaze_on && gaze_everywhere {
                 sleep_ms = 64;
             }
             *was_near_gaze = active;
+            *was_inside_face = inside_face;
+            *was_everywhere = gaze_everywhere;
         }
     }
 

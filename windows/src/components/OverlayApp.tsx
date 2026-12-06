@@ -907,20 +907,22 @@ export const OverlayApp: React.FC = () => {
           const dx = c.localX - c.mascotX;
           const dy = c.localY - c.mascotY;
           if (c.everywhere || settingsRef.current.gazeEverywhere) {
-            const scale = Math.max(140, settingsRef.current.size * 2.2);
+            const depth = Math.max(220, settingsRef.current.size * 2.6);
+            const denom = Math.hypot(c.dist, depth);
             gazeTargetRef.current = {
-              x: Math.tanh(dx / scale),
-              y: Math.tanh(dy / scale),
+              x: dx / denom,
+              y: dy / denom,
             };
           } else {
-            const norm = Math.max(48, settingsRef.current.size * 0.75);
             const radius = 170 + settingsRef.current.size * 2.5;
             const inner = radius * 0.5;
-            const falloff =
-              c.dist <= inner ? 1 : Math.max(0, 1 - (c.dist - inner) / (radius - inner));
+            const u = Math.max(0, Math.min(1, (c.dist - inner) / (radius - inner)));
+            const falloff = 1 - u * u * (3 - 2 * u);
+            const depth = Math.max(65, settingsRef.current.size * 0.85);
+            const denom = Math.hypot(c.dist, depth);
             gazeTargetRef.current = {
-              x: Math.max(-1, Math.min(1, dx / norm)) * falloff,
-              y: Math.max(-1, Math.min(1, dy / norm)) * falloff,
+              x: (dx / denom) * falloff,
+              y: (dy / denom) * falloff,
             };
           }
         } else {
@@ -1069,18 +1071,28 @@ export const OverlayApp: React.FC = () => {
   // 60fps Pose Animator updating poseRef
   useEffect(() => {
     let raf = 0;
+    let lastFrameMs = 0;
     const tick = (nowMs: number) => {
+      const dt = lastFrameMs > 0 ? Math.min(0.1, Math.max(0.002, (nowMs - lastFrameMs) / 1000)) : 1 / 60;
+      lastFrameMs = nowMs;
       const cfg = settingsRef.current;
       const effectiveEye: BotEyeColor = nightVisor ? "amber" : cfg.eyeColor;
       const visorLabel =
         timerAlertLabel ?? (lowBattery ? "LOW" : null);
       const ringAlert = Boolean(timerAlertLabel || lowBattery);
 
-      // Smooth gaze interpolation
-      gazeCurrentRef.current.x +=
-        (gazeTargetRef.current.x - gazeCurrentRef.current.x) * 0.25;
-      gazeCurrentRef.current.y +=
-        (gazeTargetRef.current.y - gazeCurrentRef.current.y) * 0.25;
+      // Frame-rate independent smooth gaze interpolation
+      const gazeAlpha = 1 - Math.exp(-dt * 14);
+      const nextGx =
+        gazeCurrentRef.current.x +
+        (gazeTargetRef.current.x - gazeCurrentRef.current.x) * gazeAlpha;
+      const nextGy =
+        gazeCurrentRef.current.y +
+        (gazeTargetRef.current.y - gazeCurrentRef.current.y) * gazeAlpha;
+      gazeCurrentRef.current.x =
+        Math.abs(gazeTargetRef.current.x - nextGx) < 0.003 ? gazeTargetRef.current.x : nextGx;
+      gazeCurrentRef.current.y =
+        Math.abs(gazeTargetRef.current.y - nextGy) < 0.003 ? gazeTargetRef.current.y : nextGy;
 
       // Ambient breath/float/sway
       const tSec = nowMs / 1000;

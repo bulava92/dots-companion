@@ -64,6 +64,7 @@ import IOKit.ps
     private var hoverCandidate: (onFace: Bool, since: TimeInterval)?
     private var lastPointerLocation: CGPoint = .zero
     private var lastPointerMovedAt: TimeInterval = 0
+    private var lastTrackingTick: TimeInterval = 0
     private var lastDragSample: (point: CGPoint, time: TimeInterval)?
     private var dragTiltDecay: Task<Void, Never>?
     var dragOrigin: (pointer:CGPoint,window:CGPoint)?
@@ -228,14 +229,22 @@ import IOKit.ps
     @objc private func screenLockChanged(_ note:Notification) {
         screenLocked = note.name.rawValue == "com.apple.screenIsLocked" || note.name == NSWorkspace.screensDidSleepNotification
         restartAmbient()
+        if screenLocked {
+            stopMouseTracking()
+        } else if panel?.isVisible == true {
+            startMouseTracking()
+            updateTracking()
+        }
     }
     @objc private func motionPreferenceChanged(_ note:Notification) { restartAmbient() }
     func updateTracking() {
-        guard let p=panel,p.isVisible,!interacting else {return}
+        guard let p=panel,p.isVisible,!interacting,!screenLocked else {return}
         let pointer=NSEvent.mouseLocation
         (bubble?.contentView as? CardHost)?.trackPointer(pointer)
         trackEdge(pointer)
         let now = ProcessInfo.processInfo.systemUptime
+        let dt = lastTrackingTick > 0 ? min(0.1, max(0.005, now - lastTrackingTick)) : 0.033
+        lastTrackingTick = now
         if hypot(pointer.x - lastPointerLocation.x, pointer.y - lastPointerLocation.y) > 0.5 {
             lastPointerLocation = pointer
             lastPointerMovedAt = now
@@ -254,9 +263,10 @@ import IOKit.ps
         } else {
             hoverCandidate = nil
         }
-        let busyAnimating = figure.originalMotionBusy || figure.signature != nil || figure.petHearts || figure.musicVisible
+        let gazeFrozen = edgeMotion != nil || isTucked || figure.musicVisible
+        let isAnimating = figure.originalMotionBusy || figure.signature != nil || figure.petHearts || figure.stillExpression != nil
         let faceRect = avatarFrame()
-        if edgeMotion == nil && !isTucked && !busyAnimating, let face = faceRect {
+        if !gazeFrozen, let face = faceRect {
             let dx = Double(pointer.x - face.midX)
             let dy = Double(face.midY - pointer.y)
             let dist = hypot(dx, dy)
@@ -264,42 +274,55 @@ import IOKit.ps
             let radius = 170.0 + figure.size * 2.5
             let inner = radius * 0.5
             let fastRadius = radius + 20.0
+            let petRadius = max(Double(face.width) * 0.9, 68.0)
             let targetX: Double
             let targetY: Double
             let gazeOn = SmartBehaviorPrefs.gazeTracking
             let gazeEverywhere = SmartBehaviorPrefs.gazeFollowEverywhere
             if gazeOn && gazeEverywhere {
-                let scale = max(140.0, Double(face.width) * 2.2)
-                targetX = tanh(dx / scale)
-                targetY = tanh(dy / scale)
+                // Real 3D spherical projection onto a virtual screen at depth D so far corners
+                // keep true angular tracking without saturating into (+/-1, +/-1).
+                let depth = max(220.0, Double(face.width) * 2.6)
+                let denom = hypot(dist, depth)
+                targetX = dx / denom
+                targetY = dy / denom
             } else if gazeOn && dist <= radius {
-                let falloff = dist <= inner ? 1.0 : max(0, 1.0 - (dist - inner) / (radius - inner))
-                let norm = max(48.0, Double(face.width) * 0.75)
-                targetX = max(-1.0, min(1.0, dx / norm)) * falloff
-                targetY = max(-1.0, min(1.0, dy / norm)) * falloff
+                let u = max(0.0, min(1.0, (dist - inner) / (radius - inner)))
+                let falloff = 1.0 - u * u * (3.0 - 2.0 * u)
+                let depth = max(65.0, Double(face.width) * 0.85)
+                let denom = hypot(dist, depth)
+                targetX = (dx / denom) * falloff
+                targetY = (dy / denom) * falloff
             } else {
                 targetX = 0
                 targetY = 0
             }
+            let alpha = 1.0 - exp(-dt * 14.0)
             let cur = figure.gaze.look
-            let nextX = Double(cur.x) + (targetX - Double(cur.x)) * 0.35
-            let nextY = Double(cur.y) + (targetY - Double(cur.y)) * 0.35
-            let finalX = abs(nextX) < 0.008 && targetX == 0 ? 0 : nextX
-            let finalY = abs(nextY) < 0.008 && targetY == 0 ? 0 : nextY
+            let nextX = Double(cur.x) + (targetX - Double(cur.x)) * alpha
+            let nextY = Double(cur.y) + (targetY - Double(cur.y)) * alpha
+            let finalX = abs(targetX - nextX) < 0.003 ? targetX : nextX
+            let finalY = abs(targetY - nextY) < 0.003 ? targetY : nextY
             let next = CGPoint(x: finalX, y: finalY)
-            if abs(cur.x - next.x) > 0.006 || abs(cur.y - next.y) > 0.006 || (next == .zero && cur != .zero) {
+            let snapped = (finalX == targetX && Double(cur.x) != targetX) || (finalY == targetY && Double(cur.y) != targetY)
+            if abs(Double(cur.x) - finalX) > 0.002 || abs(Double(cur.y) - finalY) > 0.002 || snapped {
                 figure.gaze.look = next
             }
-            let gazeSettled = abs(targetX - finalX) < 0.012 && abs(targetY - finalY) < 0.012
+            let applied = figure.gaze.look
+            let gazeSettled = abs(targetX - Double(applied.x)) < 0.004 && abs(targetY - Double(applied.y)) < 0.004
             let needFast: Bool
-            if gazeOn && gazeEverywhere {
+            if isAnimating {
+                needFast = false
+            } else if gazeOn && gazeEverywhere {
                 needFast = pointerRecentlyMoved || !gazeSettled
+            } else if gazeOn {
+                needFast = (dist <= fastRadius && pointerRecentlyMoved) || !gazeSettled
             } else {
-                needFast = (dist <= fastRadius && (pointerRecentlyMoved || !gazeSettled)) || (dist > fastRadius && next != .zero)
+                needFast = !gazeSettled || (dist <= petRadius && pointerRecentlyMoved)
             }
             setMouseTrackingFast(needFast)
         } else {
-            if !busyAnimating && figure.gaze.look != .zero { figure.gaze.look = .zero }
+            if !figure.musicVisible && figure.gaze.look != .zero { figure.gaze.look = .zero }
             setMouseTrackingFast(false)
         }
         let petCenter: CGPoint?
@@ -530,6 +553,7 @@ import IOKit.ps
         mouseTimer?.cancel()
         mouseTimer = nil
         mouseTrackingFast = false
+        lastTrackingTick = 0
         if let act = gazeActivity {
             ProcessInfo.processInfo.endActivity(act)
             gazeActivity = nil
@@ -546,7 +570,7 @@ import IOKit.ps
             if gazeActivity == nil {
                 gazeActivity = ProcessInfo.processInfo.beginActivity(
                     options: [.userInitiatedAllowingIdleSystemSleep, .latencyCritical],
-                    reason: "Smooth 60Hz 3D gaze tracking"
+                    reason: "Smooth 50Hz 3D gaze tracking"
                 )
             }
         } else if let act = gazeActivity {
@@ -554,7 +578,7 @@ import IOKit.ps
             gazeActivity = nil
         }
         let timer = DispatchSource.makeTimerSource(flags: fast ? .strict : [], queue: .main)
-        let intervalMs = fast ? 33 : 66
+        let intervalMs = fast ? 20 : 66
         let leewayMs = fast ? 2 : 20
         timer.schedule(deadline: .now() + .milliseconds(intervalMs), repeating: .milliseconds(intervalMs), leeway: .milliseconds(leewayMs))
         timer.setEventHandler { [weak self] in
