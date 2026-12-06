@@ -70,6 +70,7 @@ final class ControlCenterModel: ObservableObject {
     @Published var loginItemEnabled: Bool = false
     @Published var dndUntil: Double = 0
     @Published var quietCalls: Bool = true
+    @Published var clickToMuteMic: Bool = true
     @Published var quietChatGPT: Bool = false
     @Published var cardHistory: [CompanionDelegate.CardSnapshot] = []
 
@@ -159,6 +160,7 @@ final class ControlCenterModel: ObservableObject {
         loginItemEnabled = SMAppService.mainApp.status == .enabled
         dndUntil = d.double(forKey: dndUntilKey)
         quietCalls = d.object(forKey: quietCallsKey) == nil ? true : d.bool(forKey: quietCallsKey)
+        clickToMuteMic = d.object(forKey: clickToMuteMicKey) == nil ? true : d.bool(forKey: clickToMuteMicKey)
         quietChatGPT = d.bool(forKey: quietCardsKey)
         cardHistory = delegate.cardHistory
     }
@@ -228,6 +230,11 @@ final class ControlCenterModel: ObservableObject {
     func setLoginItem(_ enabled: Bool) { guard enabled != loginItemEnabled else { return }; delegate.toggleLoginItem(); syncFromDelegate() }
     func setDND(until: Double) { delegate.applyDNDFromUI(until: until); syncFromDelegate() }
     func setQuietCalls(_ enabled: Bool) { guard enabled != quietCalls else { return }; delegate.toggleQuietCallsFromUI(); syncFromDelegate() }
+    func setClickToMuteMic(_ enabled: Bool) {
+        guard enabled != clickToMuteMic else { return }
+        UserDefaults.standard.set(enabled, forKey: clickToMuteMicKey)
+        clickToMuteMic = enabled
+    }
     func setQuietChatGPT(_ enabled: Bool) { guard enabled != quietChatGPT else { return }; delegate.toggleQuietCards(); syncFromDelegate() }
     func playEffect(_ effect: Effect) { delegate.playEffectFromUI(effect) }
     func toggleVisibility() { delegate.toggleVisibilityFromUI(); syncFromDelegate() }
@@ -1312,6 +1319,9 @@ extension CompanionDelegate {
     @objc func toggleMicMuteAction() {
         let muted = SystemMicController.toggleMute()
         figure.micMuted = muted
+        if !muted {
+            figure.onCallIndicator = isCallActive()
+        }
         let chime: CardChime = muted ? .pop : .tink
         playCardChime(chime, volume: 0.32)
         updateStatusItemAppearance()

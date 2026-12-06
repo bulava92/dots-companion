@@ -931,6 +931,11 @@ struct VoiceAndSoundTabView: View {
                     }
 
                     SwitchRow(title: "Тихо на созвонах", isOn: Binding(get: { model.quietCalls }, set: { model.setQuietCalls($0) }))
+                    SwitchRow(
+                        title: "Клик по питомцу мьютит микрофон",
+                        subtitle: "Когда микрофон активен или замьючен, одиночный клик переключает MUTE",
+                        isOn: Binding(get: { model.clickToMuteMic }, set: { model.setClickToMuteMic($0) })
+                    )
                     if model.dotsEnabled {
                         SwitchRow(title: "Тихо в ChatGPT", isOn: Binding(get: { model.quietChatGPT }, set: { model.setQuietChatGPT($0) }))
                     }

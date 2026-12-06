@@ -378,6 +378,7 @@ import IOKit.ps
             "figure-size":96.0,
             quietCardsKey:true,
             quietCallsKey:true,
+            clickToMuteMicKey:true,
             statusItemEnabledKey:true,
             globalHotKeysEnabledKey:true,
             musicReactionEnabledKey:true,
@@ -532,6 +533,11 @@ import IOKit.ps
                 guard let self else { return }
                 let call = self.isCallActive()
                 if self.figure.onCallIndicator != call { self.figure.onCallIndicator = call }
+                let muted = SystemMicController.isMuted()
+                if self.figure.micMuted != muted {
+                    self.figure.micMuted = muted
+                    self.updateStatusItemAppearance()
+                }
                 self.evaluateSmartBehaviors(callActive: call)
                 try? await Task.sleep(nanoseconds: 10_000_000_000)
             }
@@ -855,7 +861,13 @@ import IOKit.ps
             pendingSingleClick = Task { @MainActor [weak self] in
                 try? await Task.sleep(nanoseconds: delay)
                 guard !Task.isCancelled, let self, !self.interacting else { return }
-                self.figure.triggerClickReaction()
+                let clickToMute = UserDefaults.standard.object(forKey: clickToMuteMicKey) == nil
+                    ? true : UserDefaults.standard.bool(forKey: clickToMuteMicKey)
+                if clickToMute && (self.figure.micMuted || isMicrophoneInUse()) {
+                    self.toggleMicMuteAction()
+                } else {
+                    self.figure.triggerClickReaction()
+                }
             }
         }
     }
