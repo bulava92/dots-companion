@@ -134,7 +134,6 @@ private struct PetQuickReplyView: View {
             RoundedRectangle(cornerRadius: 15, style: .continuous)
                 .strokeBorder(accent.opacity(0.42), lineWidth: 1)
         )
-        .shadow(color: .black.opacity(0.45), radius: 14, y: 6)
         .preferredColorScheme(.dark)
         .onAppear {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
@@ -184,7 +183,7 @@ final class PetQuickReplyPopupController {
         )
         p.isOpaque = false
         p.backgroundColor = .clear
-        p.hasShadow = false
+        p.hasShadow = true
         p.level = .floating
         p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         p.contentView = hosting

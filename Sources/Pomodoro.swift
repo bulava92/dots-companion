@@ -521,8 +521,8 @@ struct PomodoroHUDView: View {
                         )
                         .allowsHitTesting(false)
                     )
-                    .shadow(color: alerting ? ledColor.opacity(alertPulse ? 0.65 : 0.15) : .black.opacity(0.45),
-                            radius: alerting ? (alertPulse ? 10 : 4) : 5,
+                    .shadow(color: alerting ? ledColor.opacity(alertPulse ? 0.62 : 0.15) : .black.opacity(0.45),
+                            radius: alerting ? (alertPulse ? 9 : 4) : 5,
                             y: alerting ? 0 : 2)
                 }
                 .scaleEffect(pulsing && alertPulse ? 1.03 : 1.0)
@@ -560,14 +560,21 @@ struct PomodoroHUDView: View {
                 }
         }
         .fixedSize()
-        .padding(.horizontal, 14)
-        .padding(.top, 12)
-        .padding(.bottom, 16)
+        .padding(.horizontal, hudShadowPadX)
+        .padding(.top, hudShadowPadTop)
+        .padding(.bottom, hudShadowPadBottom)
     }
 }
 
+let hudShadowPadX: CGFloat = 36
+let hudShadowPadTop: CGFloat = 34
+let hudShadowPadBottom: CGFloat = 36
+
 func pomodoroHUDFrame(avatar: CGRect?, peek: CGRect?, isTucked: Bool, bounds: CGRect, size: CGSize) -> CGRect {
-    let gap: CGFloat = -6
+    let visualGap: CGFloat = 6
+    let padX = min(hudShadowPadX, max(0, (size.width - 48) / 2))
+    let padTop = min(hudShadowPadTop, max(0, (size.height - 24) / 2))
+    let padBottom = min(hudShadowPadBottom, max(0, (size.height - 24) / 2))
     let anchor: CGRect
     if isTucked, let peek {
         anchor = peek
@@ -581,24 +588,24 @@ func pomodoroHUDFrame(avatar: CGRect?, peek: CGRect?, isTucked: Bool, bounds: CG
     if isTucked {
         // Place neatly next to the edge peek tab, staying fully inside visibleFrame
         if anchor.minX <= bounds.minX + 12 {
-            x = anchor.maxX + gap
+            x = anchor.maxX - padX + visualGap
             y = anchor.midY - size.height / 2
         } else if anchor.maxX >= bounds.maxX - 12 {
-            x = anchor.minX - size.width - gap
+            x = anchor.minX - size.width + padX - visualGap
             y = anchor.midY - size.height / 2
         } else if anchor.minY <= bounds.minY + 12 {
-            y = anchor.maxY + gap
+            y = anchor.maxY - padBottom + visualGap
         } else {
-            y = anchor.minY - size.height - gap
+            y = anchor.minY - size.height + padTop - visualGap
         }
     } else {
         // Prefer directly below the mascot; flip above if near bottom edge
-        y = anchor.minY - size.height - gap
-        if y < bounds.minY + 6 {
-            y = anchor.maxY + gap
+        y = anchor.minY - size.height + padTop - visualGap
+        if y < bounds.minY + 2 {
+            y = anchor.maxY - padBottom + visualGap
         }
     }
-    x = min(max(bounds.minX + 6, x), bounds.maxX - size.width - 6)
-    y = min(max(bounds.minY + 6, y), bounds.maxY - size.height - 6)
+    x = min(max(bounds.minX + 2, x), bounds.maxX - size.width - 2)
+    y = min(max(bounds.minY + 2, y), bounds.maxY - size.height - 2)
     return CGRect(x: x.rounded(), y: y.rounded(), width: size.width, height: size.height)
 }

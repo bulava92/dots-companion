@@ -455,8 +455,8 @@ struct QuickTimerHUDView: View {
                         )
                         .allowsHitTesting(false)
                     )
-                    .shadow(color: timer.isFinished ? alertRed.opacity(alertPulse ? 0.65 : 0.15) : .black.opacity(0.45),
-                            radius: timer.isFinished ? (alertPulse ? 10 : 4) : 5,
+                    .shadow(color: timer.isFinished ? alertRed.opacity(alertPulse ? 0.62 : 0.15) : .black.opacity(0.45),
+                            radius: timer.isFinished ? (alertPulse ? 9 : 4) : 5,
                             y: timer.isFinished ? 0 : 2)
                 }
                 .scaleEffect(pulsing && alertPulse ? 1.03 : 1.0)
@@ -489,9 +489,9 @@ struct QuickTimerHUDView: View {
                 }
         }
         .fixedSize()
-        .padding(.horizontal, 14)
-        .padding(.top, 12)
-        .padding(.bottom, 16)
+        .padding(.horizontal, hudShadowPadX)
+        .padding(.top, hudShadowPadTop)
+        .padding(.bottom, hudShadowPadBottom)
     }
 }
 
@@ -629,7 +629,11 @@ final class QuickTimerManager {
             hudHost = host
         }
         alignHUD(for: delegate, fastMove: false)
-        hudWindow?.orderFrontRegardless()
+        if let p = delegate.panel, p.isVisible, !delegate.isTucked {
+            hudWindow?.order(.below, relativeTo: p.windowNumber)
+        } else {
+            hudWindow?.orderFrontRegardless()
+        }
         DispatchQueue.main.async { [weak self, weak delegate] in
             guard let self, let delegate, self.controller.isVisibleInHUD else { return }
             self.alignHUD(for: delegate, fastMove: false)
@@ -654,12 +658,12 @@ final class QuickTimerManager {
         // If Pomodoro HUD is also visible, stack cleanly below (or above) it
         if delegate.figure.pomodoro.isActive && delegate.figure.pomodoro.config.showTimer,
            let pomFrame = delegate.pomodoroWindow?.frame, delegate.pomodoroWindow?.isVisible == true {
-            let step: CGFloat = 38
+            let step: CGFloat = 40
             let below = pomFrame.minY - step
-            if below >= screen.visibleFrame.minY + 4 {
+            if below >= screen.visibleFrame.minY + 2 {
                 frame.origin.y = below.rounded()
             } else {
-                frame.origin.y = min(screen.visibleFrame.maxY - frame.height - 4, pomFrame.maxY + 2).rounded()
+                frame.origin.y = min(screen.visibleFrame.maxY - frame.height - 2, pomFrame.minY + step).rounded()
             }
         }
         if fastMove || w.frame.size == frame.size {

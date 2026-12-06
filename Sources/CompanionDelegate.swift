@@ -734,7 +734,11 @@ import IOKit.ps
             pomodoroHost = host
         }
         alignPomodoroHUD()
-        pomodoroWindow?.orderFrontRegardless()
+        if let p = panel, p.isVisible, !isTucked {
+            pomodoroWindow?.order(.below, relativeTo: p.windowNumber)
+        } else {
+            pomodoroWindow?.orderFrontRegardless()
+        }
     }
     func alignPomodoroHUD(animated: Bool = false, fastMove: Bool = false) {
         guard let w = pomodoroWindow, let host = pomodoroHost else { return }
