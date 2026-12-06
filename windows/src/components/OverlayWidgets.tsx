@@ -259,6 +259,8 @@ export const MascotAnchor: React.FC<MascotAnchorProps> = ({
       sendMode={dropSendMode}
       badgeText={dropBadgeText}
       accent={accent}
+      mascotX={mascotPos.x}
+      mascotY={mascotPos.y}
     />
     <ConfettiOverlay size={size} active={burst} />
     <PetHeartsOverlay size={size} active={petHearts} />

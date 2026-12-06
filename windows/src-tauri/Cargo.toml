@@ -22,3 +22,16 @@ serde_json = "1"
 notify = "7"
 uuid = { version = "1", features = ["v4", "serde"] }
 dirs = "6"
+
+[target.'cfg(windows)'.dependencies]
+windows-registry = "0.6"
+windows = { version = "0.62", features = [
+  "Foundation",
+  "Media_Control",
+  "Win32_Media_Audio",
+  "Win32_Media_Audio_Endpoints",
+  "Win32_NetworkManagement_IpHelper",
+  "Win32_NetworkManagement_Ndis",
+  "Win32_Networking_WinSock",
+  "Win32_System_Com",
+] }

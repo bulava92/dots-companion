@@ -2,6 +2,7 @@ mod pet_extras;
 mod protocol;
 mod settings;
 mod tray;
+mod win_monitors;
 mod window_ctrl;
 
 use crate::protocol::{
@@ -351,6 +352,7 @@ fn write_displayed_receipt(
 }
 
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 fn sync_runtime_status(
     app: AppHandle,
     state: State<'_, AppState>,

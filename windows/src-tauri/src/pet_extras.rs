@@ -21,7 +21,7 @@ fn hidden_command(program: &str) -> Command {
     cmd
 }
 
-static LAST_MIC_MUTED: AtomicBool = AtomicBool::new(false);
+use crate::win_monitors;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter};
@@ -269,7 +269,7 @@ pub fn lan_send(to_peer_id: String, envelope_json: String) -> bool {
 
 fn encode_base64(input: &[u8]) -> String {
     const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut out = String::with_capacity(((input.len() + 2) / 3) * 4);
+    let mut out = String::with_capacity(input.len().div_ceil(3) * 4);
     for chunk in input.chunks(3) {
         let b0 = chunk[0] as u32;
         let b1 = if chunk.len() > 1 { chunk[1] as u32 } else { 0 };
@@ -295,7 +295,7 @@ fn decode_base64(input: &str) -> Option<Vec<u8>> {
         }
     }
     let clean: Vec<u8> = input.bytes().filter(|b| !b.is_ascii_whitespace()).collect();
-    if clean.len() % 4 != 0 {
+    if !clean.len().is_multiple_of(4) {
         return None;
     }
     let mut out = Vec::with_capacity((clean.len() / 4) * 3);
@@ -411,14 +411,14 @@ if ($d.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {{
 }}"#,
             start.to_string_lossy().replace('\'', "''")
         );
-        return hidden_command("powershell")
+        hidden_command("powershell")
             .args(["-NoProfile", "-STA", "-WindowStyle", "Hidden", "-Command", &script])
             .output()
             .ok()
             .filter(|o| o.status.success())
             .and_then(|o| String::from_utf8(o.stdout).ok())
             .map(|s| s.trim().to_string())
-            .filter(|s| !s.is_empty());
+            .filter(|s| !s.is_empty())
     }
     #[cfg(not(target_os = "windows"))]
     {
@@ -430,6 +430,7 @@ if ($d.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {{
 struct OpenReadStream {
     file: fs::File,
     temp_zip: Option<PathBuf>,
+    last_activity: Instant,
 }
 
 struct OpenWriteStream {
@@ -437,6 +438,38 @@ struct OpenWriteStream {
     part_path: PathBuf,
     dir: PathBuf,
     file_name: String,
+    last_activity: Instant,
+}
+
+const STREAM_STALE_TIMEOUT: Duration = Duration::from_secs(600);
+
+fn prune_stale_read_streams(map: &mut HashMap<String, OpenReadStream>) {
+    let stale: Vec<String> = map
+        .iter()
+        .filter(|(_, v)| v.last_activity.elapsed() > STREAM_STALE_TIMEOUT)
+        .map(|(k, _)| k.clone())
+        .collect();
+    for k in stale {
+        if let Some(entry) = map.remove(&k) {
+            if let Some(tmp) = entry.temp_zip {
+                let _ = fs::remove_file(tmp);
+            }
+        }
+    }
+}
+
+fn prune_stale_write_streams(map: &mut HashMap<String, OpenWriteStream>) {
+    let stale: Vec<String> = map
+        .iter()
+        .filter(|(_, v)| v.last_activity.elapsed() > STREAM_STALE_TIMEOUT)
+        .map(|(k, _)| k.clone())
+        .collect();
+    for k in stale {
+        if let Some(entry) = map.remove(&k) {
+            drop(entry.file);
+            let _ = fs::remove_file(entry.part_path);
+        }
+    }
 }
 
 static READ_STREAMS: OnceLock<Mutex<HashMap<String, OpenReadStream>>> = OnceLock::new();
@@ -499,7 +532,15 @@ pub fn stream_open_read(path: String) -> Result<StreamOpenInfo, String> {
     let file_size = file.metadata().map(|m| m.len()).unwrap_or(0);
     let stream_id = Uuid::new_v4().to_string();
     if let Ok(mut map) = read_streams().lock() {
-        map.insert(stream_id.clone(), OpenReadStream { file, temp_zip });
+        prune_stale_read_streams(&mut map);
+        map.insert(
+            stream_id.clone(),
+            OpenReadStream {
+                file,
+                temp_zip,
+                last_activity: Instant::now(),
+            },
+        );
     }
     Ok(StreamOpenInfo {
         stream_id,
@@ -520,6 +561,7 @@ pub fn stream_read_chunk(stream_id: String, chunk_size: usize) -> Result<Option<
             return Ok(None);
         };
         let read_n = entry.file.read(&mut buf).map_err(|e| e.to_string())?;
+        entry.last_activity = Instant::now();
         if read_n == 0 {
             eof = true;
         }
@@ -568,7 +610,9 @@ pub fn stream_open_write(
     let part_path = dir.join(format!(".{transfer_id}.part"));
     let file = fs::File::create(&part_path).map_err(|e| e.to_string())?;
     if let Ok(mut map) = write_streams().lock() {
+        prune_stale_write_streams(&mut map);
         if let Some(old) = map.remove(&transfer_id) {
+            drop(old.file);
             let _ = fs::remove_file(old.part_path);
         }
         map.insert(
@@ -578,6 +622,7 @@ pub fn stream_open_write(
                 part_path,
                 dir,
                 file_name: safe,
+                last_activity: Instant::now(),
             },
         );
     }
@@ -592,6 +637,7 @@ pub fn stream_write_chunk(transfer_id: String, base64: String) -> Result<usize, 
         return Err("stream not open".to_string());
     };
     entry.file.write_all(&bytes).map_err(|e| e.to_string())?;
+    entry.last_activity = Instant::now();
     Ok(bytes.len())
 }
 
@@ -658,10 +704,10 @@ pub fn open_path_in_explorer(path: String, reveal: bool) -> bool {
                 .spawn()
                 .is_ok();
         }
-        return hidden_command("cmd")
+        hidden_command("cmd")
             .args(["/C", "start", "", &path])
             .spawn()
-            .is_ok();
+            .is_ok()
     }
     #[cfg(not(target_os = "windows"))]
     {
@@ -703,12 +749,11 @@ Write-Output $r.Text"#,
             .output()
             .ok();
         let _ = fs::remove_file(&tmp);
-        let text = out
+        out
             .filter(|o| o.status.success())
             .and_then(|o| String::from_utf8(o.stdout).ok())
             .map(|s| s.trim().to_string())
-            .filter(|s| !s.is_empty());
-        return text;
+            .filter(|s| !s.is_empty())
     }
     #[cfg(not(target_os = "windows"))]
     {
@@ -728,119 +773,22 @@ pub struct SystemMicState {
 
 #[tauri::command]
 pub fn get_system_mic_state() -> SystemMicState {
-    #[cfg(target_os = "windows")]
-    {
-        let script = r#"
-$inUse = $false
-$paths = @('HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\microphone',
-           'HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\microphone\NonPackaged')
-foreach ($p in $paths) {
-  if (Test-Path $p) {
-    Get-ChildItem $p -ErrorAction SilentlyContinue | ForEach-Object {
-      $v = (Get-ItemProperty $_.PSPath -ErrorAction SilentlyContinue).LastUsedTimeStop
-      if ($v -eq 0) { $inUse = $true }
-    }
-  }
-}
-Write-Output ($inUse.ToString().ToLower())
-"#;
-        let in_use = hidden_command("powershell")
-            .args(["-NoProfile", "-WindowStyle", "Hidden", "-Command", script])
-            .output()
-            .ok()
-            .and_then(|o| String::from_utf8(o.stdout).ok())
-            .map(|s| s.trim() == "true")
-            .unwrap_or(false);
-        return SystemMicState {
-            in_use,
-            muted: LAST_MIC_MUTED.load(Ordering::Relaxed),
-        };
-    }
-    #[cfg(not(target_os = "windows"))]
-    {
-        SystemMicState { in_use: false, muted: false }
+    SystemMicState {
+        in_use: win_monitors::is_mic_in_use(),
+        muted: win_monitors::get_mic_muted(),
     }
 }
 
 #[tauri::command]
 pub fn toggle_system_mic_mute() -> bool {
-    #[cfg(target_os = "windows")]
-    {
-        let script = r#"
-$code = @'
-using System;
-using System.Runtime.InteropServices;
-[Guid("5CDF2C82-841E-4546-9722-0CF74078229A"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-interface IAudioEndpointVolume {
-    int RegisterControlChangeNotify(IntPtr p); int UnregisterControlChangeNotify(IntPtr p);
-    int GetChannelCount(out uint c); int SetMasterVolumeLevel(float l, Guid g);
-    int SetMasterVolumeLevelScalar(float l, Guid g); int GetMasterVolumeLevel(out float l);
-    int GetMasterVolumeLevelScalar(out float l); int SetChannelVolumeLevel(uint n, float l, Guid g);
-    int SetChannelVolumeLevelScalar(uint n, float l, Guid g); int GetChannelVolumeLevel(uint n, out float l);
-    int GetChannelVolumeLevelScalar(uint n, out float l);
-    int SetMute([MarshalAs(UnmanagedType.Bool)] bool m, Guid g);
-    int GetMute([MarshalAs(UnmanagedType.Bool)] out bool m);
-}
-[Guid("D666063F-1587-4E43-81F1-B948E807363F"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-interface IMMDevice { int Activate(ref Guid iid, uint ctx, IntPtr p, [MarshalAs(UnmanagedType.IUnknown)] out object o); }
-[Guid("A95664D2-9614-4F35-A746-DE8DB63617E6"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-interface IMMDeviceEnumerator { int EnumAudioEndpoints(int df, int st, out IntPtr p); int GetDefaultAudioEndpoint(int df, int role, out IMMDevice d); }
-[ComImport, Guid("BCDE0395-E52F-467C-8E3D-C4579291692E")] class MMDeviceEnumerator {}
-public class MicCtrl {
-    public static bool Toggle() {
-        var e = (IMMDeviceEnumerator)(new MMDeviceEnumerator());
-        IMMDevice d; e.GetDefaultAudioEndpoint(1, 0, out d);
-        var iid = typeof(IAudioEndpointVolume).GUID; object o; d.Activate(ref iid, 23, IntPtr.Zero, out o);
-        var v = (IAudioEndpointVolume)o; bool m; v.GetMute(out m); v.SetMute(!m, Guid.Empty); return !m;
-    }
-}
-'@
-Add-Type -TypeDefinition $code
-Write-Output ([MicCtrl]::Toggle().ToString().ToLower())
-"#;
-        let next = hidden_command("powershell")
-            .args(["-NoProfile", "-WindowStyle", "Hidden", "-Command", script])
-            .output()
-            .ok()
-            .and_then(|o| String::from_utf8(o.stdout).ok())
-            .map(|s| s.trim() == "true")
-            .unwrap_or(false);
-        LAST_MIC_MUTED.store(next, Ordering::Relaxed);
-        return next;
-    }
-    #[cfg(not(target_os = "windows"))]
-    {
-        false
-    }
+    win_monitors::toggle_mic_mute()
 }
 
 // MARK: - Windows Media Playing (SMTC) & Network/VPN Health Monitor
 
 #[tauri::command]
 pub fn get_system_media_playing() -> bool {
-    #[cfg(target_os = "windows")]
-    {
-        let script = r#"Add-Type -AssemblyName System.Runtime.WindowsRuntime;
-$null = [Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager, Windows.Media.Control, ContentType=WindowsRuntime];
-function Await($Op, $Type) {
-  $m = ([System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object { $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation`1' })[0].MakeGenericMethod($Type);
-  $t = $m.Invoke($null, @($Op)); $t.Wait(); return $t.Result;
-}
-$mgr = Await ([Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager]::RequestAsync()) ([Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager]);
-$s = $mgr.GetCurrentSession();
-if ($s -and $s.GetPlaybackInfo().PlaybackStatus -eq 'Playing') { Write-Output 'true' } else { Write-Output 'false' }"#;
-        return hidden_command("powershell")
-            .args(["-NoProfile", "-WindowStyle", "Hidden", "-Command", script])
-            .output()
-            .ok()
-            .and_then(|o| String::from_utf8(o.stdout).ok())
-            .map(|s| s.trim() == "true")
-            .unwrap_or(false);
-    }
-    #[cfg(not(target_os = "windows"))]
-    {
-        false
-    }
+    win_monitors::is_media_playing()
 }
 
 #[derive(Debug, Serialize)]
@@ -863,27 +811,74 @@ pub fn get_system_health() -> SystemHealthState {
             .and_then(|a| TcpStream::connect_timeout(&a, Duration::from_millis(1200)).ok())
             .is_some();
 
-    #[cfg(target_os = "windows")]
-    let vpn_active = {
-        let script = r#"
-$v = Get-NetAdapter -ErrorAction SilentlyContinue | Where-Object {
-  $_.Status -eq 'Up' -and ($_.InterfaceDescription -match 'WireGuard|TAP|TUN|VPN|Wintun|OpenVPN|Cisco|Fortinet|Amnezia|sing-box|Nekoray|Tailscale|ZeroTier')
-}
-if ($v) { Write-Output 'true' } else { Write-Output 'false' }
-"#;
-        hidden_command("powershell")
-            .args(["-NoProfile", "-WindowStyle", "Hidden", "-Command", script])
-            .output()
-            .ok()
-            .and_then(|o| String::from_utf8(o.stdout).ok())
-            .map(|s| s.trim() == "true")
-            .unwrap_or(false)
-    };
-    #[cfg(not(target_os = "windows"))]
-    let vpn_active = false;
+    let vpn_active = win_monitors::is_vpn_active();
 
     SystemHealthState {
         network_online,
         vpn_active,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn native_monitors_fast_and_safe() {
+        let t0 = Instant::now();
+        let mic = get_system_mic_state();
+        let media = get_system_media_playing();
+        let vpn = win_monitors::is_vpn_active();
+        let elapsed = t0.elapsed();
+        eprintln!(
+            "[audit] native monitors: mic_in_use={}, mic_muted={}, media_playing={}, vpn_active={} in {:?}",
+            mic.in_use, mic.muted, media, vpn, elapsed
+        );
+        assert!(elapsed < Duration::from_secs(2), "native monitors took too long: {elapsed:?}");
+    }
+
+    #[test]
+    fn stream_105mb_roundtrip_no_leak() {
+        let tmp_dir = std::env::temp_dir().join(format!("dots-stream-test-{}", Uuid::new_v4()));
+        fs::create_dir_all(&tmp_dir).unwrap();
+        let src_path = tmp_dir.join("payload-105mb.bin");
+        let dst_dir = tmp_dir.join("recv");
+        fs::create_dir_all(&dst_dir).unwrap();
+
+        // Create 105 MB file in 1 MB chunks
+        let total_mb = 105usize;
+        {
+            let mut f = fs::File::create(&src_path).unwrap();
+            let block = vec![0x5Au8; 1024 * 1024];
+            for _ in 0..total_mb {
+                f.write_all(&block).unwrap();
+            }
+        }
+
+        let info = stream_open_read(src_path.to_string_lossy().into_owned()).unwrap();
+        assert_eq!(info.file_size, (total_mb * 1024 * 1024) as u64);
+
+        let tid = Uuid::new_v4().to_string();
+        stream_open_write(
+            tid.clone(),
+            info.file_name.clone(),
+            Some(dst_dir.to_string_lossy().into_owned()),
+        )
+        .unwrap();
+
+        let mut chunks = 0usize;
+        let mut written = 0usize;
+        while let Some(b64) = stream_read_chunk(info.stream_id.clone(), 512 * 1024).unwrap() {
+            written += stream_write_chunk(tid.clone(), b64).unwrap();
+            chunks += 1;
+        }
+        let saved = stream_finish_write(tid).unwrap();
+        assert_eq!(written, total_mb * 1024 * 1024);
+        assert_eq!(chunks, total_mb * 2);
+        assert_eq!(fs::metadata(&saved).unwrap().len(), info.file_size);
+        assert!(read_streams().lock().unwrap().is_empty());
+        assert!(write_streams().lock().unwrap().is_empty());
+
+        let _ = fs::remove_dir_all(&tmp_dir);
     }
 }

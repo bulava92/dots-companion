@@ -179,10 +179,14 @@ export const DropRingOverlay: React.FC<{
   sendMode: boolean;
   badgeText: string;
   accent: string;
-}> = ({ size, active, sendMode, badgeText, accent }) => {
+  mascotX?: number;
+  mascotY?: number;
+}> = ({ size, active, sendMode, badgeText, accent, mascotX = 190, mascotY = 310 }) => {
   if (!active) return null;
   const ringColor = sendMode ? "#4ade80" : accent;
-  const ringSize = Math.round(size * 1.14);
+  const ringSize = Math.round(size * 1.12);
+  const placeBelow = mascotY - size / 2 < 46;
+  const shiftX = mascotX < 76 ? 76 - mascotX : mascotX > 304 ? 304 - mascotX : 0;
   return (
     <div
       style={{
@@ -192,6 +196,7 @@ export const DropRingOverlay: React.FC<{
         display: "flex",
         alignItems: "center",
         justifyContent: "center",
+        zIndex: 10,
       }}
     >
       <div
@@ -208,16 +213,20 @@ export const DropRingOverlay: React.FC<{
         <div
           style={{
             position: "absolute",
-            top: -(size * 0.14 + 22),
-            padding: "3px 8px",
+            ...(placeBelow
+              ? { bottom: -(Math.round(size * 0.1) + 24) }
+              : { top: -(Math.round(size * 0.1) + 24) }),
+            transform: shiftX !== 0 ? `translateX(${Math.round(shiftX)}px)` : undefined,
+            padding: "3px 9px",
             borderRadius: 999,
-            background: "rgba(10,12,18,0.84)",
+            background: "rgba(10,12,18,0.88)",
             border: `1px solid ${ringColor}`,
-            boxShadow: `0 2px 8px ${ringColor}66`,
+            boxShadow: `0 2px 10px ${ringColor}66`,
             color: "#fff",
-            fontSize: 10,
+            fontSize: 10.5,
             fontWeight: 600,
             whiteSpace: "nowrap",
+            zIndex: 11,
           }}
         >
           {sendMode ? "✈ " : "📥 "}
@@ -230,23 +239,25 @@ export const DropRingOverlay: React.FC<{
 
 export const MicMutedBadge: React.FC<{ size: number; muted: boolean }> = ({ size, muted }) => {
   if (!muted) return null;
-  const badgeSize = size <= 48 ? 16 : size <= 76 ? 19 : 22;
+  const badgeSize = size <= 44 ? 16 : size <= 76 ? 19 : 22;
+  const offset = size <= 48 ? -2 : 2;
   return (
     <div
       style={{
         position: "absolute",
-        right: 2,
-        bottom: 2,
+        right: offset,
+        bottom: offset,
         width: badgeSize,
         height: badgeSize,
         borderRadius: "50%",
         background: "#eb383d",
-        border: "1.5px solid rgba(255,255,255,0.88)",
-        boxShadow: "0 1px 6px rgba(235,56,61,0.65)",
+        border: "1.5px solid rgba(255,255,255,0.92)",
+        boxShadow: "0 2px 8px rgba(235,56,61,0.72)",
         display: "flex",
         alignItems: "center",
         justifyContent: "center",
         pointerEvents: "none",
+        zIndex: 12,
       }}
     >
       <svg

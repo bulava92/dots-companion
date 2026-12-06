@@ -561,10 +561,11 @@ pub fn start_inbox_watcher(
             let Some(w) = watcher.as_mut() else { return };
             for p in &paths {
                 if let Some(parent) = p.parent() {
-                    if parent.is_dir() && !watched.iter().any(|d| d == parent) {
-                        if w.watch(parent, RecursiveMode::NonRecursive).is_ok() {
-                            watched.push(parent.to_path_buf());
-                        }
+                    if parent.is_dir()
+                        && !watched.iter().any(|d| d == parent)
+                        && w.watch(parent, RecursiveMode::NonRecursive).is_ok()
+                    {
+                        watched.push(parent.to_path_buf());
                     }
                 }
             }

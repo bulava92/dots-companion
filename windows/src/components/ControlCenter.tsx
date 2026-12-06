@@ -3,6 +3,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { Bot3DCanvas } from "./Bot3DCanvas";
 import { CustomPetSection } from "./CustomPetSection";
 import { SmartFeaturesCard } from "./SmartFeaturesCard";
+import { SwitchRow } from "./SwitchRow";
 import {
   IconChat,
   IconCheck,
@@ -93,39 +94,6 @@ const SKIN_GRADIENTS: Record<BotSkin, string> = {
   copper: "linear-gradient(135deg, #cc7347, #572e1f)",
   smoked: "linear-gradient(135deg, rgba(128,148,184,0.85), #2e323d)",
 };
-
-function SwitchRow({
-  title,
-  checked,
-  onChange,
-  indent = false,
-}: {
-  title: string;
-  checked: boolean;
-  onChange: (next: boolean) => void;
-  indent?: boolean;
-}) {
-  return (
-    <div
-      className={`cc-switch-row ${indent ? "is-indented" : ""}`}
-      role="switch"
-      aria-checked={checked}
-      tabIndex={0}
-      onClick={() => onChange(!checked)}
-      onKeyDown={(e) => {
-        if (e.key === " " || e.key === "Enter") {
-          e.preventDefault();
-          onChange(!checked);
-        }
-      }}
-    >
-      <span className="cc-switch-label">{title}</span>
-      <span className={`cc-switch ${checked ? "is-on" : ""}`}>
-        <span className="cc-switch-thumb" />
-      </span>
-    </div>
-  );
-}
 
 function initialTabFromUrl(): TabId {
   const raw = new URLSearchParams(window.location.search).get("tab");

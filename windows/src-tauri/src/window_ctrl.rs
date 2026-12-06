@@ -183,12 +183,10 @@ pub fn sync_main_window_position(app: &AppHandle, state: &mut InnerState) -> Mas
     let ww = work.size.width as f64;
     let wh = work.size.height as f64;
 
-    let (raw_cx, raw_cy) = state.mascot_phys.unwrap_or_else(|| {
-        (
-            wx + ww - 108.0 * scale,
-            wy + wh - 106.0 * scale,
-        )
-    });
+    let (raw_cx, raw_cy) = state.mascot_phys.unwrap_or((
+        wx + ww - 108.0 * scale,
+        wy + wh - 106.0 * scale,
+    ));
 
     let margin = (state.settings.size * 0.5 + 14.0) * scale;
     let max_cx = (wx + ww - margin).max(wx + margin);

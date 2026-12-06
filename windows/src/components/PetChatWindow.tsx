@@ -373,19 +373,11 @@ export const PetChatWindow: React.FC = () => {
                       {m.savedFilePath && (
                         <button
                           type="button"
-                          className="pc-icon-btn"
+                          className="pc-img-reveal-btn"
                           title="Показать в Проводнике"
                           onClick={() => void openPathInExplorer(m.savedFilePath!, true)}
-                          style={{
-                            position: "absolute",
-                            right: 6,
-                            bottom: 6,
-                            background: "rgba(0,0,0,0.72)",
-                            borderColor: `${accent}aa`,
-                            color: "#fff",
-                          }}
                         >
-                          📁
+                          📁 Показать
                         </button>
                       )}
                     </div>
@@ -452,7 +444,14 @@ export const PetChatWindow: React.FC = () => {
                       </span>
                     </div>
                     <div style={{ height: 4, borderRadius: 99, background: "rgba(255,255,255,0.10)", overflow: "hidden" }}>
-                      <div style={{ width: `${Math.max(2, pct)}%`, height: "100%", background: accent }} />
+                      <div
+                        style={{
+                          width: `${Math.max(2, pct)}%`,
+                          height: "100%",
+                          background: accent,
+                          transition: "width 0.2s ease",
+                        }}
+                      />
                     </div>
                   </div>
                 );

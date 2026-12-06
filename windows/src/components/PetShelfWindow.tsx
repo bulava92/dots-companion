@@ -100,11 +100,20 @@ export const PetShelfWindow: React.FC = () => {
     }
   };
 
+  const handleMinimize = () => {
+    try {
+      void getCurrentWindow().minimize();
+    } catch {
+      // ignore
+    }
+  };
+
   return (
     <div className="pc-shell" style={{ ["--cc-accent" as string]: accent }}>
       <div className="cc-titlebar" data-tauri-drag-region>
         <div className="cc-traffic-lights">
           <button type="button" className="cc-tl cc-tl-close" onClick={handleClose} aria-label="Закрыть" />
+          <button type="button" className="cc-tl cc-tl-min" onClick={handleMinimize} aria-label="Свернуть" />
         </div>
         <div className="pc-title-center" data-tauri-drag-region>
           <span>Кармашек</span>
@@ -248,11 +257,11 @@ export const PetShelfWindow: React.FC = () => {
                   </div>
                 </div>
 
-                <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "nowrap" }}>
+                <div className="pc-shelf-actions">
                   <button
                     type="button"
                     className="pc-quick-chip"
-                    style={{ whiteSpace: "nowrap", color: accent }}
+                    style={{ color: accent }}
                     onClick={() => {
                       void copyShelfItem(item);
                       flashCopied(item.id);
@@ -265,7 +274,7 @@ export const PetShelfWindow: React.FC = () => {
                     <button
                       type="button"
                       className="pc-quick-chip"
-                      style={{ whiteSpace: "nowrap", color: "#66f2cc" }}
+                      style={{ color: "#66f2cc" }}
                       onClick={async () => {
                         if (item.ocrText) {
                           await navigator.clipboard.writeText(item.ocrText).catch(() => {});
@@ -286,14 +295,14 @@ export const PetShelfWindow: React.FC = () => {
                     <button
                       type="button"
                       className="pc-quick-chip"
-                      style={{ whiteSpace: "nowrap", color: "#4ade80" }}
+                      style={{ color: "#4ade80" }}
                       onClick={() => handleSendToPetLink(item)}
                     >
                       {sentId === item.id ? "✓ Ушло!" : targetPeer ? `→ ${targetPeer.name}` : "В чат"}
                     </button>
                   )}
 
-                  <div style={{ flex: 1 }} />
+                  <div style={{ flex: 1, minWidth: 4 }} />
 
                   {(item.kind === "url" || item.kind === "file") && (
                     <button
@@ -308,9 +317,8 @@ export const PetShelfWindow: React.FC = () => {
 
                   <button
                     type="button"
-                    className="pc-icon-btn"
+                    className="pc-icon-btn pc-icon-danger"
                     title="Удалить"
-                    style={{ color: "#f87171" }}
                     onClick={() => removeShelfItem(item.id)}
                   >
                     ×

@@ -46,6 +46,8 @@ class WsClient {
     this.onMessage = onMessage;
     this.onClose = onClose;
     this.buffer = Buffer.alloc(0);
+    this.fragments = null;
+    this.fragmentsLen = 0;
     this.closed = false;
     this.alive = true;
     this.room = null;
@@ -105,6 +107,7 @@ class WsClient {
     while (this.buffer.length >= 2) {
       const b0 = this.buffer[0];
       const b1 = this.buffer[1];
+      const fin = (b0 & 0x80) !== 0;
       const opcode = b0 & 0x0f;
       const masked = (b1 & 0x80) !== 0;
       let payloadLen = b1 & 0x7f;
@@ -165,7 +168,30 @@ class WsClient {
       }
       if (opcode === 0x1) {
         this.alive = true;
-        this.onMessage(this, payload.toString("utf8"));
+        if (fin) {
+          this.fragments = null;
+          this.fragmentsLen = 0;
+          this.onMessage(this, payload.toString("utf8"));
+        } else {
+          this.fragments = [payload];
+          this.fragmentsLen = payload.length;
+        }
+      } else if (opcode === 0x0 && this.fragments) {
+        this.alive = true;
+        this.fragmentsLen += payload.length;
+        if (this.fragmentsLen > MAX_FRAME_BYTES) {
+          this.fragments = null;
+          this.fragmentsLen = 0;
+          this.close(1009);
+          return;
+        }
+        this.fragments.push(payload);
+        if (fin) {
+          const full = Buffer.concat(this.fragments, this.fragmentsLen);
+          this.fragments = null;
+          this.fragmentsLen = 0;
+          this.onMessage(this, full.toString("utf8"));
+        }
       }
     }
   }
