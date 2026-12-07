@@ -6,6 +6,7 @@ enum CustomBodyShape: String, Codable, CaseIterable, Identifiable {
     case round
     case tall
     case chibi
+    case pearl
 
     var id: String { rawValue }
     var title: String {
@@ -14,6 +15,7 @@ enum CustomBodyShape: String, Codable, CaseIterable, Identifiable {
         case .round: return LT("Шар")
         case .tall: return LT("Вытянутый")
         case .chibi: return LT("Чиби")
+        case .pearl: return LT("Перламутр")
         }
     }
 }
@@ -49,9 +51,11 @@ enum CustomAccessoryStyle: String, Codable, CaseIterable, Identifiable {
     case none
     case halo
     case crown
+    case tiara
     case bow
     case glasses
     case sprout
+    case wings
 
     var id: String { rawValue }
     var title: String {
@@ -59,9 +63,11 @@ enum CustomAccessoryStyle: String, Codable, CaseIterable, Identifiable {
         case .none: return LT("Нет")
         case .halo: return LT("Нимб")
         case .crown: return LT("Корона")
+        case .tiara: return LT("Тиара")
         case .bow: return LT("Бантик")
         case .glasses: return LT("Очки")
         case .sprout: return LT("Росток")
+        case .wings: return LT("Крылья")
         }
     }
 }
@@ -83,6 +89,264 @@ enum CustomEyeStyle: String, Codable, CaseIterable, Identifiable {
     }
 }
 
+enum CustomForeheadStyle: String, Codable, CaseIterable, Identifiable {
+    case none
+    case crescent
+    case star
+    case gem
+    case heart
+
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .none: return LT("Нет")
+        case .crescent: return LT("Полумесяц")
+        case .star: return LT("Звезда")
+        case .gem: return LT("Кристалл")
+        case .heart: return LT("Сердце")
+        }
+    }
+
+    init(from decoder: Decoder) throws {
+        let raw = (try? decoder.singleValueContainer().decode(String.self)) ?? "none"
+        self = CustomForeheadStyle(rawValue: raw) ?? .none
+    }
+}
+
+struct CustomPetForehead: Codable, Equatable {
+    var style: CustomForeheadStyle = .none
+    var color: String = "#f0f3fa"
+    var glow: Bool = false
+
+    init(style: CustomForeheadStyle = .none, color: String = "#f0f3fa", glow: Bool = false) {
+        self.style = style
+        self.color = color
+        self.glow = glow
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        style = (try? c.decode(CustomForeheadStyle.self, forKey: .style)) ?? .none
+        color = (try? c.decode(String.self, forKey: .color)) ?? "#f0f3fa"
+        glow = (try? c.decode(Bool.self, forKey: .glow)) ?? false
+    }
+}
+
+enum CustomOutfitStyle: String, Codable, CaseIterable, Identifiable {
+    case none
+    case chiffon_scarf
+    case bow_tie
+    case collar
+    case brooch
+
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .none: return LT("Нет")
+        case .chiffon_scarf: return LT("Шифоновый шарф")
+        case .bow_tie: return LT("Бабочка")
+        case .collar: return LT("Воротничок")
+        case .brooch: return LT("Брошь")
+        }
+    }
+
+    init(from decoder: Decoder) throws {
+        let raw = (try? decoder.singleValueContainer().decode(String.self)) ?? "none"
+        self = CustomOutfitStyle(rawValue: raw) ?? .none
+    }
+}
+
+enum CustomPinStyle: String, Codable, CaseIterable, Identifiable {
+    case none
+    case star
+    case heart
+    case moon
+
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .none: return LT("Нет")
+        case .star: return LT("Звезда")
+        case .heart: return LT("Сердце")
+        case .moon: return LT("Луна")
+        }
+    }
+
+    init(from decoder: Decoder) throws {
+        let raw = (try? decoder.singleValueContainer().decode(String.self)) ?? "none"
+        self = CustomPinStyle(rawValue: raw) ?? .none
+    }
+}
+
+struct CustomPetOutfit: Codable, Equatable {
+    var style: CustomOutfitStyle = .none
+    var color: String = "#c299e6"
+    var accentColor: String = "#f0f3fa"
+    var opacity: Double = 0.85
+    var pin: CustomPinStyle = .none
+
+    init(
+        style: CustomOutfitStyle = .none,
+        color: String = "#c299e6",
+        accentColor: String = "#f0f3fa",
+        opacity: Double = 0.85,
+        pin: CustomPinStyle = .none
+    ) {
+        self.style = style
+        self.color = color
+        self.accentColor = accentColor
+        self.opacity = opacity
+        self.pin = pin
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        style = (try? c.decode(CustomOutfitStyle.self, forKey: .style)) ?? .none
+        color = (try? c.decode(String.self, forKey: .color)) ?? "#c299e6"
+        accentColor = (try? c.decode(String.self, forKey: .accentColor)) ?? "#f0f3fa"
+        opacity = (try? c.decode(Double.self, forKey: .opacity)) ?? 0.85
+        pin = (try? c.decode(CustomPinStyle.self, forKey: .pin)) ?? .none
+    }
+}
+
+enum CustomArmStyle: String, Codable, CaseIterable, Identifiable {
+    case classic
+    case glow_pods
+    case paws
+
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .classic: return LT("Классика")
+        case .glow_pods: return LT("Светящиеся поды")
+        case .paws: return LT("Лапки")
+        }
+    }
+
+    init(from decoder: Decoder) throws {
+        let raw = (try? decoder.singleValueContainer().decode(String.self)) ?? "classic"
+        self = CustomArmStyle(rawValue: raw) ?? .classic
+    }
+}
+
+struct CustomPetArms: Codable, Equatable {
+    var style: CustomArmStyle = .classic
+
+    init(style: CustomArmStyle = .classic) {
+        self.style = style
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        style = (try? c.decode(CustomArmStyle.self, forKey: .style)) ?? .classic
+    }
+}
+
+enum CustomPartShape: String, Codable, CaseIterable, Identifiable {
+    case sphere
+    case capsule
+    case cylinder
+    case cone
+    case torus
+    case box
+    case star
+    case heart
+    case crescent
+
+    var id: String { rawValue }
+
+    init(from decoder: Decoder) throws {
+        let raw = (try? decoder.singleValueContainer().decode(String.self)) ?? "sphere"
+        self = CustomPartShape(rawValue: raw) ?? .sphere
+    }
+}
+
+enum CustomPartAttach: String, Codable, CaseIterable, Identifiable {
+    case head
+    case body
+    case leftArm
+    case rightArm
+    case back
+    case orbit
+
+    var id: String { rawValue }
+
+    init(from decoder: Decoder) throws {
+        let raw = (try? decoder.singleValueContainer().decode(String.self)) ?? "body"
+        self = CustomPartAttach(rawValue: raw) ?? .body
+    }
+}
+
+enum CustomPartAnim: String, Codable, CaseIterable, Identifiable {
+    case none
+    case float
+    case sway
+    case spin
+    case pulse
+
+    var id: String { rawValue }
+
+    init(from decoder: Decoder) throws {
+        let raw = (try? decoder.singleValueContainer().decode(String.self)) ?? "none"
+        self = CustomPartAnim(rawValue: raw) ?? .none
+    }
+}
+
+struct CustomPetPart: Codable, Equatable {
+    var shape: CustomPartShape = .sphere
+    var attach: CustomPartAttach = .body
+    var pos: [Double] = [0, 0, 0]
+    var rot: [Double] = [0, 0, 0]
+    var scale: [Double] = [0.2, 0.2, 0.2]
+    var color: String = "#ffffff"
+    var metalness: Double = 0.2
+    var roughness: Double = 0.35
+    var opacity: Double = 1.0
+    var emissive: Bool = false
+    var anim: CustomPartAnim = .none
+
+    init(
+        shape: CustomPartShape = .sphere,
+        attach: CustomPartAttach = .body,
+        pos: [Double] = [0, 0, 0],
+        rot: [Double] = [0, 0, 0],
+        scale: [Double] = [0.2, 0.2, 0.2],
+        color: String = "#ffffff",
+        metalness: Double = 0.2,
+        roughness: Double = 0.35,
+        opacity: Double = 1.0,
+        emissive: Bool = false,
+        anim: CustomPartAnim = .none
+    ) {
+        self.shape = shape
+        self.attach = attach
+        self.pos = pos
+        self.rot = rot
+        self.scale = scale
+        self.color = color
+        self.metalness = metalness
+        self.roughness = roughness
+        self.opacity = opacity
+        self.emissive = emissive
+        self.anim = anim
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        shape = (try? c.decode(CustomPartShape.self, forKey: .shape)) ?? .sphere
+        attach = (try? c.decode(CustomPartAttach.self, forKey: .attach)) ?? .body
+        pos = (try? c.decode([Double].self, forKey: .pos)) ?? [0, 0, 0]
+        rot = (try? c.decode([Double].self, forKey: .rot)) ?? [0, 0, 0]
+        scale = (try? c.decode([Double].self, forKey: .scale)) ?? [0.2, 0.2, 0.2]
+        color = (try? c.decode(String.self, forKey: .color)) ?? "#ffffff"
+        metalness = (try? c.decode(Double.self, forKey: .metalness)) ?? 0.2
+        roughness = (try? c.decode(Double.self, forKey: .roughness)) ?? 0.35
+        opacity = (try? c.decode(Double.self, forKey: .opacity)) ?? 1.0
+        emissive = (try? c.decode(Bool.self, forKey: .emissive)) ?? false
+        anim = (try? c.decode(CustomPartAnim.self, forKey: .anim)) ?? .none
+    }
+}
+
 struct CustomPetBody: Codable, Equatable {
     var shape: CustomBodyShape = .classic
     var color: String = "#1a1826"
@@ -90,11 +354,67 @@ struct CustomPetBody: Codable, Equatable {
     var metalness: Double = 0.25
     var roughness: Double = 0.35
     var opacity: Double = 1.0
+    var iridescence: Double = 0.0
+    var clearcoat: Double = 0.0
+    var sheen: Double = 0.0
+    var sheenColor: String? = nil
+
+    init(
+        shape: CustomBodyShape = .classic,
+        color: String = "#1a1826",
+        trimColor: String = "#ff4fd8",
+        metalness: Double = 0.25,
+        roughness: Double = 0.35,
+        opacity: Double = 1.0,
+        iridescence: Double = 0.0,
+        clearcoat: Double = 0.0,
+        sheen: Double = 0.0,
+        sheenColor: String? = nil
+    ) {
+        self.shape = shape
+        self.color = color
+        self.trimColor = trimColor
+        self.metalness = metalness
+        self.roughness = roughness
+        self.opacity = opacity
+        self.iridescence = iridescence
+        self.clearcoat = clearcoat
+        self.sheen = sheen
+        self.sheenColor = sheenColor
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        shape = (try? c.decode(CustomBodyShape.self, forKey: .shape)) ?? .classic
+        color = (try? c.decode(String.self, forKey: .color)) ?? "#1a1826"
+        trimColor = (try? c.decode(String.self, forKey: .trimColor)) ?? "#ff4fd8"
+        metalness = (try? c.decode(Double.self, forKey: .metalness)) ?? 0.25
+        roughness = (try? c.decode(Double.self, forKey: .roughness)) ?? 0.35
+        opacity = (try? c.decode(Double.self, forKey: .opacity)) ?? 1.0
+        iridescence = (try? c.decode(Double.self, forKey: .iridescence)) ?? 0.0
+        clearcoat = (try? c.decode(Double.self, forKey: .clearcoat)) ?? 0.0
+        sheen = (try? c.decode(Double.self, forKey: .sheen)) ?? 0.0
+        sheenColor = try? c.decodeIfPresent(String.self, forKey: .sheenColor)
+    }
 }
 
 struct CustomPetEars: Codable, Equatable {
     var style: CustomEarStyle = .cat
     var scale: Double = 1.05
+    var innerColor: String? = nil
+
+    init(style: CustomEarStyle = .cat, scale: Double = 1.05, innerColor: String? = nil) {
+        self.style = style
+        self.scale = scale
+        self.innerColor = innerColor
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        style = (try? c.decode(CustomEarStyle.self, forKey: .style)) ?? .cat
+        scale = (try? c.decode(Double.self, forKey: .scale)) ?? 1.05
+        innerColor = try? c.decodeIfPresent(String.self, forKey: .innerColor)
+    }
 }
 
 struct CustomPetVisor: Codable, Equatable {
@@ -126,6 +446,11 @@ struct CustomPetSpec: Codable, Identifiable, Equatable {
     var ears: CustomPetEars = CustomPetEars()
     var visor: CustomPetVisor = CustomPetVisor()
     var accessory: CustomAccessoryStyle = .none
+    var accessories: [CustomAccessoryStyle]? = nil
+    var forehead: CustomPetForehead? = nil
+    var outfit: CustomPetOutfit? = nil
+    var arms: CustomPetArms? = nil
+    var parts: [CustomPetPart]? = nil
 
     init(
         id: String,
@@ -133,7 +458,12 @@ struct CustomPetSpec: Codable, Identifiable, Equatable {
         body: CustomPetBody = CustomPetBody(),
         ears: CustomPetEars = CustomPetEars(),
         visor: CustomPetVisor = CustomPetVisor(),
-        accessory: CustomAccessoryStyle = .none
+        accessory: CustomAccessoryStyle = .none,
+        accessories: [CustomAccessoryStyle]? = nil,
+        forehead: CustomPetForehead? = nil,
+        outfit: CustomPetOutfit? = nil,
+        arms: CustomPetArms? = nil,
+        parts: [CustomPetPart]? = nil
     ) {
         self.id = id
         self.name = name
@@ -141,6 +471,11 @@ struct CustomPetSpec: Codable, Identifiable, Equatable {
         self.ears = ears
         self.visor = visor
         self.accessory = accessory
+        self.accessories = accessories
+        self.forehead = forehead
+        self.outfit = outfit
+        self.arms = arms
+        self.parts = parts
     }
 
     init(from decoder: Decoder) throws {
@@ -151,14 +486,65 @@ struct CustomPetSpec: Codable, Identifiable, Equatable {
         ears = (try? c.decode(CustomPetEars.self, forKey: .ears)) ?? CustomPetEars()
         visor = (try? c.decode(CustomPetVisor.self, forKey: .visor)) ?? CustomPetVisor()
         accessory = (try? c.decode(CustomAccessoryStyle.self, forKey: .accessory)) ?? .none
+        if let rawAccs = try? c.decodeIfPresent([String].self, forKey: .accessories) {
+            accessories = rawAccs.compactMap { CustomAccessoryStyle(rawValue: $0) }
+        } else {
+            accessories = nil
+        }
+        forehead = try? c.decodeIfPresent(CustomPetForehead.self, forKey: .forehead)
+        outfit = try? c.decodeIfPresent(CustomPetOutfit.self, forKey: .outfit)
+        arms = try? c.decodeIfPresent(CustomPetArms.self, forKey: .arms)
+        parts = try? c.decodeIfPresent([CustomPetPart].self, forKey: .parts)
+    }
+
+    var effectiveAccessories: [CustomAccessoryStyle] {
+        var result: [CustomAccessoryStyle] = []
+        if accessory != .none {
+            result.append(accessory)
+        }
+        if let extras = accessories {
+            for item in extras where item != .none && !result.contains(item) {
+                result.append(item)
+            }
+        }
+        return result
     }
 
     var signature: String {
-        "\(id)|\(body.shape.rawValue)|\(body.color)|\(body.trimColor)|\(Int(body.metalness*100))|\(Int(body.roughness*100))|\(Int(body.opacity*100))|\(ears.style.rawValue)|\(Int(ears.scale*100))|\(visor.eyeColor)|\(visor.eyeGlow)|\(visor.eyeStyle.rawValue)|\(visor.blush)|\(accessory.rawValue)"
+        let accSig = effectiveAccessories.map(\.rawValue).joined(separator: ",")
+        let fhSig = forehead.map { "\($0.style.rawValue):\($0.color):\($0.glow)" } ?? ""
+        let outSig = outfit.map { "\($0.style.rawValue):\($0.color):\($0.accentColor):\(Int($0.opacity * 100)):\($0.pin.rawValue)" } ?? ""
+        let armSig = arms?.style.rawValue ?? CustomArmStyle.classic.rawValue
+        let partsSig = (parts ?? []).map { p in
+            "\(p.shape.rawValue):\(p.attach.rawValue):\(p.pos.map { Int($0 * 100) }):\(p.rot.map { Int($0 * 100) }):\(p.scale.map { Int($0 * 100) }):\(p.color):\(Int(p.metalness * 100)):\(Int(p.roughness * 100)):\(Int(p.opacity * 100)):\(p.emissive):\(p.anim.rawValue)"
+        }.joined(separator: ";")
+        return "\(id)|\(body.shape.rawValue)|\(body.color)|\(body.trimColor)|\(Int(body.metalness*100))|\(Int(body.roughness*100))|\(Int(body.opacity*100))|\(Int(body.iridescence*100))|\(Int(body.clearcoat*100))|\(Int(body.sheen*100))|\(body.sheenColor ?? "")|\(ears.style.rawValue)|\(Int(ears.scale*100))|\(ears.innerColor ?? "")|\(visor.eyeColor)|\(visor.eyeGlow)|\(visor.eyeStyle.rawValue)|\(visor.blush)|\(accSig)|\(fhSig)|\(outSig)|\(armSig)|\(partsSig)"
     }
 
     static var presets: [CustomPetSpec] {
         [
+        CustomPetSpec(
+            id: "moon-princess",
+            name: LT("Лунная принцесса"),
+            body: CustomPetBody(
+                shape: .pearl,
+                color: "#f7f4fc",
+                trimColor: "#f0f3fa",
+                metalness: 0.04,
+                roughness: 0.26,
+                opacity: 1.0,
+                iridescence: 0.88,
+                clearcoat: 0.75,
+                sheen: 0.45,
+                sheenColor: "#e6d4ff"
+            ),
+            ears: CustomPetEars(style: .cat, scale: 1.08, innerColor: "#b192cc"),
+            visor: CustomPetVisor(eyeColor: "#e6c2ff", eyeGlow: "#b870ff", eyeStyle: .led, blush: true),
+            accessory: .none,
+            forehead: CustomPetForehead(style: .crescent, color: "#f0f3fa", glow: false),
+            outfit: CustomPetOutfit(style: .chiffon_scarf, color: "#c299e6", accentColor: "#f0f3fa", opacity: 0.82, pin: .star),
+            arms: CustomPetArms(style: .glow_pods)
+        ),
         CustomPetSpec(
             id: "cyber-cat",
             name: LT("Кибер-котик"),
@@ -234,21 +620,28 @@ struct CustomPetSpec: Codable, Identifiable, Equatable {
             ("#141b24", "#ffb703", "#ffd166", "#fb8500"),
             ("#18221e", "#80ed99", "#c7f9cc", "#57cc99"),
             ("#211a1e", "#f72585", "#ff70a6", "#b5179e"),
+            ("#f7f4fc", "#c299e6", "#e6c2ff", "#b870ff")
         ]
         let pal = palettes.randomElement()!
         let names = AppLocalization.isEnglishNow
             ? ["Neo Cat", "Star Bot", "Moon Fox", "Pixel", "Misty", "Sparky", "Cyber Chibi", "Aurora"]
             : ["Нео-кот", "Звёздный бот", "Лунный лис", "Пиксель", "Мисти", "Спарки", "Кибер-чиби", "Аврора"]
+        let shape = CustomBodyShape.allCases.randomElement()!
+        let isPearl = shape == .pearl
         return CustomPetSpec(
             id: "custom-\(Int.random(in: 1000...9999))",
             name: names.randomElement()!,
             body: CustomPetBody(
-                shape: CustomBodyShape.allCases.randomElement()!,
+                shape: shape,
                 color: pal.0,
                 trimColor: pal.1,
-                metalness: Double.random(in: 0.1...0.75),
+                metalness: isPearl ? Double.random(in: 0.04...0.14) : Double.random(in: 0.1...0.75),
                 roughness: Double.random(in: 0.16...0.55),
-                opacity: Int.random(in: 0..<4) == 0 ? Double.random(in: 0.55...0.82) : 1.0
+                opacity: Int.random(in: 0..<4) == 0 ? Double.random(in: 0.55...0.82) : 1.0,
+                iridescence: isPearl ? Double.random(in: 0.65...0.95) : (Int.random(in: 0..<4) == 0 ? Double.random(in: 0.3...0.7) : 0.0),
+                clearcoat: isPearl ? Double.random(in: 0.6...0.9) : 0.0,
+                sheen: isPearl ? Double.random(in: 0.3...0.55) : 0.0,
+                sheenColor: isPearl ? pal.2 : nil
             ),
             ears: CustomPetEars(
                 style: CustomEarStyle.allCases.filter { $0 != .none }.randomElement()!,
@@ -260,7 +653,10 @@ struct CustomPetSpec: Codable, Identifiable, Equatable {
                 eyeStyle: CustomEyeStyle.allCases.randomElement()!,
                 blush: Bool.random()
             ),
-            accessory: CustomAccessoryStyle.allCases.randomElement()!
+            accessory: CustomAccessoryStyle.allCases.randomElement()!,
+            forehead: Int.random(in: 0..<3) == 0 ? CustomPetForehead(style: CustomForeheadStyle.allCases.filter { $0 != .none }.randomElement()!, color: pal.1, glow: Bool.random()) : nil,
+            outfit: Int.random(in: 0..<3) == 0 ? CustomPetOutfit(style: CustomOutfitStyle.allCases.filter { $0 != .none }.randomElement()!, color: pal.1, accentColor: pal.2, opacity: 0.85, pin: CustomPinStyle.allCases.randomElement()!) : nil,
+            arms: CustomPetArms(style: CustomArmStyle.allCases.randomElement()!)
         )
     }
 }
@@ -367,7 +763,41 @@ final class CustomPetStore: ObservableObject {
         spec.body.metalness = max(0, min(1, spec.body.metalness))
         spec.body.roughness = max(0.05, min(1, spec.body.roughness))
         spec.body.opacity = max(0.35, min(1, spec.body.opacity))
+        spec.body.iridescence = max(0, min(1, spec.body.iridescence))
+        spec.body.clearcoat = max(0, min(1, spec.body.clearcoat))
+        spec.body.sheen = max(0, min(1, spec.body.sheen))
         spec.ears.scale = max(0.6, min(1.6, spec.ears.scale))
+
+        if var outfit = spec.outfit {
+            outfit.opacity = max(0.1, min(1.0, outfit.opacity))
+            spec.outfit = outfit
+        }
+
+        if let rawParts = spec.parts {
+            let clamped: [CustomPetPart] = rawParts.prefix(24).map { p in
+                var q = p
+                let px = p.pos.count > 0 ? p.pos[0] : 0
+                let py = p.pos.count > 1 ? p.pos[1] : 0
+                let pz = p.pos.count > 2 ? p.pos[2] : 0
+                q.pos = [max(-2, min(2, px)), max(-2, min(2, py)), max(-2, min(2, pz))]
+
+                let rx = p.rot.count > 0 ? p.rot[0] : 0
+                let ry = p.rot.count > 1 ? p.rot[1] : 0
+                let rz = p.rot.count > 2 ? p.rot[2] : 0
+                q.rot = [rx, ry, rz]
+
+                let sx = p.scale.count > 0 ? p.scale[0] : 0.2
+                let sy = p.scale.count > 1 ? p.scale[1] : 0.2
+                let sz = p.scale.count > 2 ? p.scale[2] : 0.2
+                q.scale = [max(0.02, min(2.0, sx)), max(0.02, min(2.0, sy)), max(0.02, min(2.0, sz))]
+
+                q.metalness = max(0, min(1, p.metalness))
+                q.roughness = max(0.05, min(1, p.roughness))
+                q.opacity = max(0.1, min(1.0, p.opacity))
+                return q
+            }
+            spec.parts = clamped.isEmpty ? nil : clamped
+        }
 
         let dir = Self.petsDirectory
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
@@ -430,56 +860,130 @@ final class CustomPetStore: ObservableObject {
 
     static var aiPromptTemplate: String {
         L("""
-        Сгенерируй скин питомца для Dots Companion строго в формате JSON (без лишнего текста, только JSON-объект) по этой схеме:
+        Сгенерируй скин питомца для Dots Companion строго в формате JSON (без лишнего текста, только JSON-объект) по схеме v2:
         {
           "id": "latin-slug-id",
           "name": "Красивое название на русском",
-          "accessory": "none | halo | crown | bow | glasses | sprout",
+          "accessory": "none | halo | crown | tiara | bow | glasses | sprout | wings",
+          "accessories": ["tiara", "wings"],
           "body": {
-            "shape": "classic | round | tall | chibi",
+            "shape": "classic | round | tall | chibi | pearl",
             "color": "#RRGGBB",
             "trimColor": "#RRGGBB",
             "metalness": 0.0..1.0,
             "roughness": 0.1..0.9,
-            "opacity": 0.45..1.0
+            "opacity": 0.45..1.0,
+            "iridescence": 0.0..1.0,
+            "clearcoat": 0.0..1.0,
+            "sheen": 0.0..1.0,
+            "sheenColor": "#RRGGBB"
           },
           "ears": {
             "style": "classic | cat | bunny | fox | bear | antenna | headphones | horns | none",
-            "scale": 0.7..1.5
+            "scale": 0.7..1.5,
+            "innerColor": "#RRGGBB"
           },
           "visor": {
             "eyeColor": "#RRGGBB",
             "eyeGlow": "#RRGGBB",
             "eyeStyle": "led | cat | dots | star",
             "blush": true | false
-          }
+          },
+          "forehead": {
+            "style": "none | crescent | star | gem | heart",
+            "color": "#RRGGBB",
+            "glow": true | false
+          },
+          "outfit": {
+            "style": "none | chiffon_scarf | bow_tie | collar | brooch",
+            "color": "#RRGGBB",
+            "accentColor": "#RRGGBB",
+            "opacity": 0.1..1.0,
+            "pin": "none | star | heart | moon"
+          },
+          "arms": {
+            "style": "classic | glow_pods | paws"
+          },
+          "parts": [
+            {
+              "shape": "sphere | capsule | cylinder | cone | torus | box | star | heart | crescent",
+              "attach": "head | body | leftArm | rightArm | back | orbit",
+              "pos": [0.0, 0.0, 0.0],
+              "rot": [0.0, 0.0, 0.0],
+              "scale": [0.2, 0.2, 0.2],
+              "color": "#RRGGBB",
+              "metalness": 0.2,
+              "roughness": 0.35,
+              "opacity": 1.0,
+              "emissive": false,
+              "anim": "none | float | sway | spin | pulse"
+            }
+          ]
         }
+        Опциональные поля (accessories, forehead, outfit, arms, parts, sheenColor, innerColor) можно опускать, если они не нужны. Максимум 24 элемента в parts.
         Опиши образ питомца ниже:
         """, """
-        Generate a pet skin for Dots Companion strictly as a JSON object (no extra text, JSON only) matching this schema:
+        Generate a pet skin for Dots Companion strictly as a JSON object (no extra text, JSON only) matching schema v2:
         {
           "id": "latin-slug-id",
           "name": "Creative Pet Name",
-          "accessory": "none | halo | crown | bow | glasses | sprout",
+          "accessory": "none | halo | crown | tiara | bow | glasses | sprout | wings",
+          "accessories": ["tiara", "wings"],
           "body": {
-            "shape": "classic | round | tall | chibi",
+            "shape": "classic | round | tall | chibi | pearl",
             "color": "#RRGGBB",
             "trimColor": "#RRGGBB",
             "metalness": 0.0..1.0,
             "roughness": 0.1..0.9,
-            "opacity": 0.45..1.0
+            "opacity": 0.45..1.0,
+            "iridescence": 0.0..1.0,
+            "clearcoat": 0.0..1.0,
+            "sheen": 0.0..1.0,
+            "sheenColor": "#RRGGBB"
           },
           "ears": {
             "style": "classic | cat | bunny | fox | bear | antenna | headphones | horns | none",
-            "scale": 0.7..1.5
+            "scale": 0.7..1.5,
+            "innerColor": "#RRGGBB"
           },
           "visor": {
             "eyeColor": "#RRGGBB",
             "eyeGlow": "#RRGGBB",
             "eyeStyle": "led | cat | dots | star",
             "blush": true | false
-          }
+          },
+          "forehead": {
+            "style": "none | crescent | star | gem | heart",
+            "color": "#RRGGBB",
+            "glow": true | false
+          },
+          "outfit": {
+            "style": "none | chiffon_scarf | bow_tie | collar | brooch",
+            "color": "#RRGGBB",
+            "accentColor": "#RRGGBB",
+            "opacity": 0.1..1.0,
+            "pin": "none | star | heart | moon"
+          },
+          "arms": {
+            "style": "classic | glow_pods | paws"
+          },
+          "parts": [
+            {
+              "shape": "sphere | capsule | cylinder | cone | torus | box | star | heart | crescent",
+              "attach": "head | body | leftArm | rightArm | back | orbit",
+              "pos": [0.0, 0.0, 0.0],
+              "rot": [0.0, 0.0, 0.0],
+              "scale": [0.2, 0.2, 0.2],
+              "color": "#RRGGBB",
+              "metalness": 0.2,
+              "roughness": 0.35,
+              "opacity": 1.0,
+              "emissive": false,
+              "anim": "none | float | sway | spin | pulse"
+            }
+          ]
         }
+        Optional fields (accessories, forehead, outfit, arms, parts, sheenColor, innerColor) may be omitted when unused. Max 24 items in parts.
         Describe your pet concept below:
         """)
     }
@@ -487,493 +991,4 @@ final class CustomPetStore: ObservableObject {
 
 extension Notification.Name {
     static let customPetDidChange = Notification.Name("DotsCompanionCustomPetDidChange")
-}
-
-// MARK: - Upgraded 2-Column 3D Pet Studio
-
-private enum StudioTab: String, CaseIterable, Identifiable {
-    case form
-    case material
-    case eyes
-
-    var id: String { rawValue }
-    var title: String {
-        switch self {
-        case .form: return LT("Силуэт")
-        case .material: return LT("Материал")
-        case .eyes: return LT("Глаза")
-        }
-    }
-}
-
-struct PetStudioSheetView: View {
-    @ObservedObject var store = CustomPetStore.shared
-    @ObservedObject private var loc = AppLocalization.shared
-    let onClose: () -> Void
-
-    @State private var draft: CustomPetSpec
-    @State private var isEditingExisting: Bool
-    @State private var originalName: String
-    @State private var bodyColor: Color
-    @State private var trimColor: Color
-    @State private var eyeColor: Color
-    @State private var glowColor: Color
-    @State private var studioTab: StudioTab = .form
-    @State private var yawAngle: Double = 16
-    @State private var pitchAngle: Double = -5
-    @State private var dragStartYaw: Double = 16
-    @State private var dragStartPitch: Double = -5
-    @State private var moodIdx: Int = 0
-    @State private var copiedJSON = false
-
-    private static var finishPresets: [(title: String, metal: Double, rough: Double, opacity: Double)] {
-        [
-            (LT("Керамика"), 0.06, 0.44, 1.0),
-            (LT("Металл"), 0.78, 0.24, 1.0),
-            (LT("Глянец"), 0.18, 0.14, 1.0),
-            (LT("Стекло"), 0.14, 0.16, 0.56)
-        ]
-    }
-
-    private static var colorSwatches: [(name: String, body: String, trim: String, eye: String, glow: String)] {
-        [
-            (LT("Кибер"), "#191726", "#ff4fd8", "#ff85eb", "#ff2ec4"),
-            (LT("Сакура"), "#f2dfe8", "#ff8ab8", "#ff9ed0", "#ff5ca8"),
-            (LT("Лёд"), "#121b2b", "#6be5ff", "#9ef6ff", "#38d9ff"),
-            (LT("Мята"), "#11191d", "#42f5c5", "#75ffe0", "#1be8b8"),
-            (LT("Золото"), "#221b16", "#f7c459", "#ffe08a", "#ffaa22"),
-            (LT("Индиго"), "#181529", "#9d7aff", "#c8b3ff", "#7b4dff")
-        ]
-    }
-
-    init(initial: CustomPetSpec? = nil, onClose: @escaping () -> Void) {
-        let base = initial ?? CustomPetSpec.presets[0]
-        let existing = CustomPetStore.shared.pets.contains(where: { $0.id == base.id })
-        self._draft = State(initialValue: base)
-        self._isEditingExisting = State(initialValue: existing)
-        self._originalName = State(initialValue: base.name)
-        self._bodyColor = State(initialValue: Color(hexString: base.body.color))
-        self._trimColor = State(initialValue: Color(hexString: base.body.trimColor))
-        self._eyeColor = State(initialValue: Color(hexString: base.visor.eyeColor))
-        self._glowColor = State(initialValue: Color(hexString: base.visor.eyeGlow))
-        self.onClose = onClose
-    }
-
-    private var previewMood: VisorMood {
-        switch moodIdx {
-        case 1: return .happy(0.9)
-        case 2: return .wink(1.0)
-        case 3: return .heart(1.0)
-        case 4: return .neutral(blink: 0.95, lookX: 0, lookY: 0.2, sly: 0.1)
-        default: return .neutral(blink: 0, lookX: 0.12, lookY: -0.04, sly: 0.3)
-        }
-    }
-
-    private func syncColorsIntoDraft() {
-        draft.body.color = NSColor(bodyColor).hexString
-        draft.body.trimColor = NSColor(trimColor).hexString
-        draft.visor.eyeColor = NSColor(eyeColor).hexString
-        draft.visor.eyeGlow = NSColor(glowColor).hexString
-    }
-
-    private func applySpec(_ p: CustomPetSpec, asNewTemplate: Bool = true) {
-        var next = p
-        if asNewTemplate && !isEditingExisting {
-            next.id = "\(p.id)-\(Int.random(in: 100...999))"
-        } else if asNewTemplate {
-            // Keep editing current pet's id unless user picks a fresh template when not editing
-            next.id = draft.id
-        }
-        draft = next
-        bodyColor = Color(hexString: p.body.color)
-        trimColor = Color(hexString: p.body.trimColor)
-        eyeColor = Color(hexString: p.visor.eyeColor)
-        glowColor = Color(hexString: p.visor.eyeGlow)
-    }
-
-    var body: some View {
-        VStack(spacing: 0) {
-            // Top bar
-            HStack {
-                HStack(spacing: 8) {
-                    Image(systemName: "wand.and.stars")
-                        .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(eyeColor)
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text(LT("Студия питомца"))
-                            .font(.system(size: 15, weight: .bold))
-                        Text(LT("Потяни 3D-модель, чтобы покрутить со всех сторон"))
-                            .font(.system(size: 11))
-                            .foregroundStyle(.secondary)
-                    }
-                }
-                Spacer()
-                PillButton(title: LT("Случайный"), symbol: "dice.fill", compact: true) {
-                    applySpec(CustomPetSpec.random())
-                }
-                Button(LT("Закрыть")) {
-                    onClose()
-                }
-                .buttonStyle(.bordered)
-            }
-            .padding(.horizontal, 18)
-            .padding(.vertical, 13)
-
-            Divider().opacity(0.35)
-
-            // Main 2-column studio
-            HStack(spacing: 0) {
-                // LEFT: Interactive 360° Turntable Stage
-                VStack(spacing: 12) {
-                    ZStack {
-                        RoundedRectangle(cornerRadius: 18, style: .continuous)
-                            .fill(
-                                RadialGradient(
-                                    colors: [glowColor.opacity(0.24), Color(red: 0.07, green: 0.075, blue: 0.11)],
-                                    center: .center,
-                                    startRadius: 16,
-                                    endRadius: 160
-                                )
-                            )
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 18, style: .continuous)
-                                    .strokeBorder(glowColor.opacity(0.28), lineWidth: 1)
-                            )
-
-                        VStack(spacing: 4) {
-                            ZStack {
-                                Ellipse()
-                                    .fill(
-                                        RadialGradient(
-                                            colors: [glowColor.opacity(0.32), Color.clear],
-                                            center: .center,
-                                            startRadius: 4,
-                                            endRadius: 68
-                                        )
-                                    )
-                                    .frame(width: 126, height: 22)
-                                    .offset(y: 78)
-
-                                BotBodyFace(
-                                    size: 192,
-                                    mood: previewMood,
-                                    skin: .obsidian,
-                                    eyeColor: .ice,
-                                    yaw: yawAngle,
-                                    pitch: pitchAngle,
-                                    customPet: draft
-                                )
-                                .frame(width: 196, height: 196)
-                            }
-
-                            HStack(spacing: 5) {
-                                ForEach([(0.0, LT("Спереди")), (22.0, "¾"), (88.0, LT("Сбоку")), (180.0, LT("Сзади"))], id: \.0) { deg, lbl in
-                                    Button {
-                                        yawAngle = deg
-                                        pitchAngle = deg == 22.0 ? -5 : 0
-                                        dragStartYaw = yawAngle
-                                        dragStartPitch = pitchAngle
-                                    } label: {
-                                        Text(lbl)
-                                            .font(.system(size: 10, weight: .medium))
-                                            .foregroundStyle(abs(yawAngle.truncatingRemainder(dividingBy: 360) - deg) < 12 ? .white : .white.opacity(0.55))
-                                            .padding(.horizontal, 7)
-                                            .padding(.vertical, 2.5)
-                                            .background(
-                                                Capsule().fill(
-                                                    abs(yawAngle.truncatingRemainder(dividingBy: 360) - deg) < 12
-                                                        ? eyeColor.opacity(0.32)
-                                                        : Color.white.opacity(0.08)
-                                                )
-                                            )
-                                    }
-                                    .buttonStyle(.plain)
-                                    .focusEffectDisabled()
-                                }
-                            }
-                        }
-                    }
-                    .frame(height: 244)
-                    .contentShape(Rectangle())
-                    .gesture(
-                        DragGesture()
-                            .onChanged { val in
-                                yawAngle = dragStartYaw + Double(val.translation.width) * 0.9
-                                pitchAngle = max(-25, min(25, dragStartPitch + Double(val.translation.height) * 0.25))
-                            }
-                            .onEnded { _ in
-                                dragStartYaw = yawAngle
-                                dragStartPitch = pitchAngle
-                            }
-                    )
-                    .onTapGesture(count: 2) {
-                        yawAngle = 16; pitchAngle = -5
-                        dragStartYaw = 16; dragStartPitch = -5
-                    }
-
-                    // Emotion preview bar
-                    HStack(spacing: 4) {
-                        ForEach([(0, LT("Обычный")), (1, LT("Радость")), (2, LT("Подмиг")), (3, LT("Сердца")), (4, LT("Сон"))], id: \.0) { idx, label in
-                            let active = moodIdx == idx
-                            Button {
-                                moodIdx = idx
-                            } label: {
-                                Text(label)
-                                    .font(.system(size: 10.5, weight: active ? .semibold : .medium))
-                                    .lineLimit(1)
-                                    .minimumScaleFactor(0.85)
-                                    .padding(.vertical, 5.5)
-                                    .frame(maxWidth: .infinity)
-                                    .background(
-                                        RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                            .fill(active ? eyeColor.opacity(0.24) : Color.white.opacity(0.06))
-                                    )
-                                    .overlay(
-                                        RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                            .strokeBorder(active ? eyeColor.opacity(0.75) : Color.white.opacity(0.09), lineWidth: 1)
-                                    )
-                                    .foregroundStyle(active ? eyeColor : .white.opacity(0.78))
-                            }
-                            .buttonStyle(.plain)
-                            .focusEffectDisabled()
-                        }
-                    }
-
-                    TextField(LT("Название питомца"), text: $draft.name)
-                        .textFieldStyle(.roundedBorder)
-                        .font(.system(size: 13, weight: .medium))
-
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text(LT("Готовые образы"))
-                            .font(.system(size: 10.5, weight: .semibold))
-                            .foregroundStyle(.secondary)
-                        LazyVGrid(columns: [GridItem(.flexible(), spacing: 6), GridItem(.flexible(), spacing: 6)], spacing: 6) {
-                            ForEach(CustomPetSpec.presets) { preset in
-                                Button {
-                                    applySpec(preset)
-                                } label: {
-                                    HStack(spacing: 6) {
-                                        Circle()
-                                            .fill(Color(hexString: preset.body.color))
-                                            .overlay(Circle().strokeBorder(Color(hexString: preset.body.trimColor), lineWidth: 1.8))
-                                            .frame(width: 15, height: 15)
-                                        Text(preset.name)
-                                            .font(.system(size: 11, weight: .medium))
-                                            .lineLimit(1)
-                                        Spacer(minLength: 0)
-                                    }
-                                    .padding(.horizontal, 8)
-                                    .padding(.vertical, 6)
-                                    .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.primary.opacity(0.055)))
-                                    .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Color.primary.opacity(0.08), lineWidth: 1))
-                                }
-                                .buttonStyle(.plain)
-                                .focusEffectDisabled()
-                            }
-                        }
-                    }
-
-                    Spacer(minLength: 0)
-                }
-                .padding(16)
-                .frame(width: 310)
-
-                Divider().opacity(0.3)
-
-                // RIGHT: Tabbed Studio Controls
-                VStack(spacing: 0) {
-                    HStack {
-                        CompactSegmentedPicker(
-                            options: StudioTab.allCases,
-                            titleFor: { $0.title },
-                            selection: $studioTab
-                        )
-                        Spacer()
-                    }
-                    .padding(.horizontal, 16)
-                    .padding(.top, 14)
-                    .padding(.bottom, 8)
-
-                    ScrollView {
-                        VStack(alignment: .leading, spacing: 14) {
-                            if studioTab == .form {
-                                SectionCard(title: LT("Форма корпуса")) {
-                                    LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 7) {
-                                        ForEach(CustomBodyShape.allCases) { sh in
-                                            PillButton(title: sh.title, active: draft.body.shape == sh, tint: eyeColor, compact: true, fullWidth: true) {
-                                                draft.body.shape = sh
-                                                syncColorsIntoDraft()
-                                            }
-                                        }
-                                    }
-                                }
-
-                                SectionCard(title: LT("Ушки и детали головы")) {
-                                    VStack(alignment: .leading, spacing: 10) {
-                                        LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 7) {
-                                            ForEach(CustomEarStyle.allCases) { st in
-                                                PillButton(title: st.title, active: draft.ears.style == st, tint: eyeColor, compact: true, fullWidth: true) {
-                                                    draft.ears.style = st
-                                                    syncColorsIntoDraft()
-                                                }
-                                            }
-                                        }
-                                        if draft.ears.style != .none {
-                                            HStack {
-                                                Text(LT("Размер")).font(.system(size: 12)).foregroundStyle(.secondary)
-                                                Slider(value: $draft.ears.scale, in: 0.7...1.5)
-                                                Text(String(format: "%.2f×", draft.ears.scale))
-                                                    .font(.system(size: 11, design: .monospaced))
-                                                    .frame(width: 38, alignment: .trailing)
-                                            }
-                                        }
-                                    }
-                                }
-
-                                SectionCard(title: LT("Аксессуар на макушке")) {
-                                    LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 7) {
-                                        ForEach(CustomAccessoryStyle.allCases) { acc in
-                                            PillButton(title: acc.title, active: draft.accessory == acc, tint: eyeColor, compact: true, fullWidth: true) {
-                                                draft.accessory = acc
-                                                syncColorsIntoDraft()
-                                            }
-                                        }
-                                    }
-                                }
-                            } else if studioTab == .material {
-                                SectionCard(title: LT("Готовые палитры")) {
-                                    LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible()), GridItem(.flexible())], spacing: 7) {
-                                        ForEach(Self.colorSwatches, id: \.name) { sw in
-                                            Button {
-                                                bodyColor = Color(hexString: sw.body)
-                                                trimColor = Color(hexString: sw.trim)
-                                                eyeColor = Color(hexString: sw.eye)
-                                                glowColor = Color(hexString: sw.glow)
-                                                syncColorsIntoDraft()
-                                            } label: {
-                                                HStack(spacing: 6) {
-                                                    Circle()
-                                                        .fill(Color(hexString: sw.body))
-                                                        .overlay(Circle().strokeBorder(Color(hexString: sw.trim), lineWidth: 2))
-                                                        .frame(width: 16, height: 16)
-                                                    Text(sw.name).font(.system(size: 11.5, weight: .medium))
-                                                }
-                                                .frame(maxWidth: .infinity)
-                                                .padding(.vertical, 7)
-                                                .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.primary.opacity(0.055)))
-                                                .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Color.primary.opacity(0.08), lineWidth: 1))
-                                            }
-                                            .buttonStyle(.plain)
-                                            .focusEffectDisabled()
-                                        }
-                                    }
-                                }
-
-                                SectionCard(title: LT("Точные цвета")) {
-                                    LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 10) {
-                                        ColorPicker(LT("Корпус"), selection: $bodyColor, supportsOpacity: false)
-                                        ColorPicker(LT("Акцент / ободок"), selection: $trimColor, supportsOpacity: false)
-                                        ColorPicker(LT("Глаза"), selection: $eyeColor, supportsOpacity: false)
-                                        ColorPicker(LT("Свечение"), selection: $glowColor, supportsOpacity: false)
-                                    }
-                                    .font(.system(size: 12))
-                                }
-
-                                SectionCard(title: LT("Фактура PBR")) {
-                                    VStack(alignment: .leading, spacing: 10) {
-                                        HStack(spacing: 6) {
-                                            ForEach(Self.finishPresets, id: \.title) { fin in
-                                                PillButton(title: fin.title, compact: true, fullWidth: true) {
-                                                    draft.body.metalness = fin.metal
-                                                    draft.body.roughness = fin.rough
-                                                    draft.body.opacity = fin.opacity
-                                                    syncColorsIntoDraft()
-                                                }
-                                            }
-                                        }
-                                        HStack {
-                                            Text(LT("Металл")).font(.system(size: 12)).foregroundStyle(.secondary).frame(width: 78, alignment: .leading)
-                                            Slider(value: $draft.body.metalness, in: 0...1)
-                                            Text("\(Int(draft.body.metalness * 100))%").font(.system(size: 11, design: .monospaced)).frame(width: 34, alignment: .trailing)
-                                        }
-                                        HStack {
-                                            Text(LT("Матовость")).font(.system(size: 12)).foregroundStyle(.secondary).frame(width: 78, alignment: .leading)
-                                            Slider(value: $draft.body.roughness, in: 0.1...0.95)
-                                            Text("\(Int(draft.body.roughness * 100))%").font(.system(size: 11, design: .monospaced)).frame(width: 34, alignment: .trailing)
-                                        }
-                                        HStack {
-                                            Text(LT("Плотность")).font(.system(size: 12)).foregroundStyle(.secondary).frame(width: 78, alignment: .leading)
-                                            Slider(value: $draft.body.opacity, in: 0.45...1.0)
-                                            Text("\(Int(draft.body.opacity * 100))%").font(.system(size: 11, design: .monospaced)).frame(width: 34, alignment: .trailing)
-                                        }
-                                    }
-                                }
-                            } else {
-                                SectionCard(title: LT("Стиль глаз на визоре")) {
-                                    LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 8) {
-                                        ForEach(CustomEyeStyle.allCases) { st in
-                                            PillButton(title: st.title, active: draft.visor.eyeStyle == st, tint: eyeColor, compact: false, fullWidth: true) {
-                                                draft.visor.eyeStyle = st
-                                                syncColorsIntoDraft()
-                                            }
-                                        }
-                                    }
-                                }
-
-                                SectionCard(title: LT("Детали лица")) {
-                                    SwitchRow(
-                                        title: LT("Румянец на визоре"),
-                                        subtitle: LT("Мягкие розовые щёчки под глазами"),
-                                        isOn: $draft.visor.blush
-                                    )
-                                }
-                            }
-                        }
-                        .padding(16)
-                    }
-                }
-                .frame(maxWidth: .infinity)
-            }
-
-            Divider().opacity(0.35)
-
-            // Footer
-            HStack(spacing: 10) {
-                PillButton(title: copiedJSON ? LT("JSON скопирован!") : LT("Скопировать JSON"), symbol: "doc.on.doc", compact: true) {
-                    syncColorsIntoDraft()
-                    let enc = JSONEncoder()
-                    enc.outputFormatting = [.prettyPrinted, .sortedKeys]
-                    if let data = try? enc.encode(draft), let txt = String(data: data, encoding: .utf8) {
-                        NSPasteboard.general.clearContents()
-                        NSPasteboard.general.setString(txt, forType: .string)
-                        copiedJSON = true
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 1.8) { copiedJSON = false }
-                    }
-                }
-                Spacer()
-                Button(LT("Сохранить и применить")) {
-                    syncColorsIntoDraft()
-                    var toSave = draft
-                    // If user started from a preset template and changed its name (or another pet already has this preset id), don't clobber an existing pet
-                    if !isEditingExisting && store.pets.contains(where: { $0.id == toSave.id }) {
-                        toSave.id = "\(toSave.id)-\(Int.random(in: 100...999))"
-                    } else if isEditingExisting && toSave.name != originalName && CustomPetSpec.presets.contains(where: { $0.id == toSave.id }) {
-                        // Keep editing in-place when user explicitly clicked edit on their own saved pet
-                    }
-                    store.save(toSave, activate: true)
-                    onClose()
-                }
-                .buttonStyle(.borderedProminent)
-            }
-            .padding(.horizontal, 18)
-            .padding(.vertical, 12)
-        }
-        .frame(width: 760, height: 640)
-        .background(Color(red: 0.082, green: 0.088, blue: 0.118))
-        .preferredColorScheme(.dark)
-        .onChange(of: bodyColor) { _, _ in syncColorsIntoDraft() }
-        .onChange(of: trimColor) { _, _ in syncColorsIntoDraft() }
-        .onChange(of: eyeColor) { _, _ in syncColorsIntoDraft() }
-        .onChange(of: glowColor) { _, _ in syncColorsIntoDraft() }
-    }
 }

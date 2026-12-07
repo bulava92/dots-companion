@@ -84,6 +84,26 @@ export function getBodyMetrics(shape: CustomBodyShape): BotBodyMetrics {
         headphoneY: 0.16,
         headphoneTopY: 0.835,
       };
+    case "pearl":
+      return {
+        shellScale: [1.02, 0.96, 0.92],
+        topY: 0.787,
+        sideX: 0.836,
+        frontZ: 0.754,
+        backAccentZ: -0.745,
+        visorY: 0.08,
+        visorZOffset: 0.045,
+        visorScale: 1.0,
+        topRingPos: [0, 0.72, 0.29],
+        armX: 0.81,
+        armY: -0.04,
+        earAnchorX: 0.42,
+        earAnchorY: 0.56,
+        earAnchorZ: -0.02,
+        headphoneX: 0.81,
+        headphoneY: 0.16,
+        headphoneTopY: 0.84,
+      };
     case "classic":
     default:
       return {
@@ -118,7 +138,7 @@ export interface Bot3DMaterialSet {
 
 const UP = new THREE.Vector3(0, 1, 0);
 
-function alignYAxis(obj: THREE.Object3D, dx: number, dy: number, dz: number) {
+export function alignYAxis(obj: THREE.Object3D, dx: number, dy: number, dz: number) {
   const v = new THREE.Vector3(dx, dy, dz);
   const len = v.length();
   if (len < 0.0001) return;
@@ -126,7 +146,7 @@ function alignYAxis(obj: THREE.Object3D, dx: number, dy: number, dz: number) {
   obj.quaternion.setFromUnitVectors(UP, v);
 }
 
-function addTubeSegment(
+export function addTubeSegment(
   p0: THREE.Vector3,
   p1: THREE.Vector3,
   radius: number,
@@ -144,7 +164,7 @@ function addTubeSegment(
   parent.add(mesh);
 }
 
-function disposeGroupChildren(group: THREE.Group) {
+export function disposeGroupChildren(group: THREE.Group) {
   const disposedMats = new Set<THREE.Material>();
   while (group.children.length > 0) {
     const child = group.children[0];
@@ -167,7 +187,7 @@ function disposeGroupChildren(group: THREE.Group) {
   }
 }
 
-function ownMat<T extends THREE.Material>(mat: T): T {
+export function ownMat<T extends THREE.Material>(mat: T): T {
   mat.userData = { ...(mat.userData || {}), ownedMaterial: true };
   return mat;
 }
@@ -271,7 +291,8 @@ export function buildCustomEars(
   leftPivot: THREE.Group,
   rightPivot: THREE.Group,
   headbandGroup: THREE.Group,
-  mats: Bot3DMaterialSet
+  mats: Bot3DMaterialSet,
+  innerColor?: string
 ) {
   disposeGroupChildren(leftPivot);
   disposeGroupChildren(rightPivot);
@@ -282,6 +303,19 @@ export function buildCustomEars(
     buildHeadphones(s, metrics, headbandGroup, mats);
     return;
   }
+
+  const earInnerMat: THREE.Material = innerColor
+    ? ownMat(
+        new THREE.MeshPhysicalMaterial({
+          color: innerColor,
+          roughness: 0.5,
+          metalness: 0.04,
+          sheen: 0.65,
+          sheenColor: new THREE.Color(0xebd9ff),
+          sheenRoughness: 0.4,
+        })
+      )
+    : mats.accent;
 
   for (const side of [-1, 1]) {
     const pivot = side < 0 ? leftPivot : rightPivot;
@@ -310,12 +344,12 @@ export function buildCustomEars(
       tipCap.position.set(0, 0.39, 0);
       root.add(tipCap);
 
-      const inner = new THREE.Mesh(new THREE.CylinderGeometry(0.024, 0.135, 0.27, 28), mats.accent);
+      const inner = new THREE.Mesh(new THREE.CylinderGeometry(0.024, 0.135, 0.27, 28), earInnerMat);
       inner.scale.set(0.95, 1.0, 0.28);
       inner.position.set(0, 0.145, 0.048);
       root.add(inner);
 
-      const innerTip = new THREE.Mesh(new THREE.SphereGeometry(0.024, 16, 12), mats.accent);
+      const innerTip = new THREE.Mesh(new THREE.SphereGeometry(0.024, 16, 12), earInnerMat);
       innerTip.scale.set(0.95, 0.9, 0.28);
       innerTip.position.set(0, 0.28, 0.044);
       root.add(innerTip);
@@ -333,7 +367,7 @@ export function buildCustomEars(
       ear.position.set(0, 0.31, 0);
       base.add(ear);
 
-      const inner = new THREE.Mesh(new THREE.CapsuleGeometry(0.068, 0.4, 14, 24), mats.accent);
+      const inner = new THREE.Mesh(new THREE.CapsuleGeometry(0.068, 0.4, 14, 24), earInnerMat);
       inner.scale.set(0.96, 1.0, 0.22);
       inner.position.set(0, 0.29, 0.043);
       base.add(inner);
@@ -359,7 +393,7 @@ export function buildCustomEars(
       tipBall.position.set(0, 0.545, 0);
       root.add(tipBall);
 
-      const inner = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.125, 0.27, 24), mats.accent);
+      const inner = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.125, 0.27, 24), earInnerMat);
       inner.scale.set(0.92, 1.0, 0.24);
       inner.position.set(0, 0.145, 0.048);
       root.add(inner);
@@ -374,7 +408,7 @@ export function buildCustomEars(
       outer.scale.set(1.06, 0.96, 0.48);
       root.add(outer);
 
-      const inner = new THREE.Mesh(new THREE.SphereGeometry(0.132, 22, 18), mats.accent);
+      const inner = new THREE.Mesh(new THREE.SphereGeometry(0.132, 22, 18), earInnerMat);
       inner.scale.set(1.0, 0.92, 0.3);
       inner.position.set(0, -0.01, 0.068);
       root.add(inner);
@@ -446,13 +480,12 @@ export function buildCustomEars(
   }
 }
 
-export function buildCustomAccessory(
+export function appendV1Accessory(
   style: CustomAccessoryStyle,
   metrics: BotBodyMetrics,
   parent: THREE.Group,
   mats: Bot3DMaterialSet
 ) {
-  disposeGroupChildren(parent);
   const topY = metrics.topY;
 
   if (style === "none") return;

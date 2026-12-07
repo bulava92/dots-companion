@@ -699,12 +699,15 @@ final class Bot3DScene {
     let rightArmNode = SCNNode()
     let shellNode = SCNNode()
     let accessoryNode = SCNNode()
+    let customV2Node = SCNNode()
     private var currentSkin: BotSkin = .obsidian
     private var lastCustomSig: String = ""
     private var appliedBodyShape: CustomBodyShape = .classic
     private var appliedEarStyle: CustomEarStyle = .classic
     private var appliedEarScale: Double = 1.0
-    private var appliedAccessory: CustomAccessoryStyle = .none
+    private var appliedEarInnerColor: String? = nil
+    private var appliedAccessories: [CustomAccessoryStyle] = []
+    private var appliedArmStyle: CustomArmStyle = .classic
     private var currentMetrics: BotBodyMetrics = .forShape(.classic)
     private var materialSet: Bot3DMaterialSet {
         Bot3DMaterialSet(
@@ -881,31 +884,18 @@ final class Bot3DScene {
         rigNode.addChildNode(rightEarNode)
         rigNode.addChildNode(headbandNode)
         rigNode.addChildNode(accessoryNode)
+        rigNode.addChildNode(customV2Node)
 
         // Side titanium pod-arms on shoulder pivots
-        for side in [-1.0, 1.0] {
-            let armPivot = side < 0 ? leftArmNode : rightArmNode
-            armPivot.position = SCNVector3(side * 0.84, -0.04, 0.0)
-
-            let podRimGeo = SCNCapsule(capRadius: 0.16, height: 0.60)
-            podRimGeo.radialSegmentCount = 32
-            podRimGeo.materials = [titaniumMaterial]
-            let podRim = SCNNode(geometry: podRimGeo)
-            podRim.scale = SCNVector3(0.40, 1.0, 0.82)
-            podRim.position = SCNVector3(0.0, -0.14, 0.0)
-            podRim.eulerAngles = SCNVector3(0, 0, side * 0.08)
-            armPivot.addChildNode(podRim)
-
-            let podCapGeo = SCNCapsule(capRadius: 0.14, height: 0.52)
-            podCapGeo.materials = [ceramicMaterial]
-            let podCap = SCNNode(geometry: podCapGeo)
-            podCap.scale = SCNVector3(0.38, 0.94, 0.78)
-            podCap.position = SCNVector3(side * 0.022, -0.14, 0.0)
-            podCap.eulerAngles = SCNVector3(0, 0, side * 0.08)
-            armPivot.addChildNode(podCap)
-
-            rigNode.addChildNode(armPivot)
-        }
+        Bot3DCustomPartsV2.buildArms(
+            style: .classic,
+            metrics: currentMetrics,
+            leftArm: leftArmNode,
+            rightArm: rightArmNode,
+            mats: materialSet
+        )
+        rigNode.addChildNode(leftArmNode)
+        rigNode.addChildNode(rightArmNode)
 
         // Rear subtle titanium spine accent (visible on 360° pirouette)
         let backAccentGeo = SCNCapsule(capRadius: 0.048, height: 0.48)
@@ -1084,6 +1074,8 @@ final class Bot3DScene {
         currentSkin = skin
         ceramicMaterial.clearCoat.contents = 0.0
         ceramicMaterial.clearCoatRoughness.contents = 0.25
+        ceramicMaterial.emission.contents = NSColor.black
+        ceramicMaterial.emission.intensity = 0.0
         switch skin {
         case .obsidian:
             ceramicMaterial.diffuse.contents = NSColor(red: 0.085, green: 0.092, blue: 0.115, alpha: 1)
@@ -1144,12 +1136,14 @@ final class Bot3DScene {
         backAccentNode.position = SCNVector3(0, 0.06, metrics.backAccentZ)
     }
 
-    private func rebuildEars(style: CustomEarStyle, scale: Double) {
+    private func rebuildEars(style: CustomEarStyle, scale: Double, innerColor: String? = nil) {
         appliedEarStyle = style
         appliedEarScale = scale
+        appliedEarInnerColor = innerColor
         Bot3DCustomGeometry.buildEars(
             style: style,
             scale: scale,
+            innerColor: innerColor,
             metrics: currentMetrics,
             leftPivot: leftEarNode,
             rightPivot: rightEarNode,
@@ -1158,10 +1152,10 @@ final class Bot3DScene {
         )
     }
 
-    private func rebuildAccessory(_ style: CustomAccessoryStyle) {
-        appliedAccessory = style
-        Bot3DCustomGeometry.buildAccessory(
-            style: style,
+    private func rebuildAccessories(_ styles: [CustomAccessoryStyle]) {
+        appliedAccessories = styles
+        Bot3DCustomGeometry.buildAccessories(
+            styles: styles,
             metrics: currentMetrics,
             parent: accessoryNode,
             mats: materialSet
@@ -1174,51 +1168,46 @@ final class Bot3DScene {
         lastCustomSig = sig
         guard let spec else {
             appliedBodyShape = .classic
+            Bot3DCustomPartsV2.updateShellGeometry(for: .classic, shellNode: shellNode, ceramicMaterial: ceramicMaterial)
             applyBodyMetrics(.forShape(.classic))
-            if appliedEarStyle != .classic || appliedEarScale != 1.0 {
-                rebuildEars(style: .classic, scale: 1.0)
+            if appliedEarStyle != .classic || appliedEarScale != 1.0 || appliedEarInnerColor != nil {
+                rebuildEars(style: .classic, scale: 1.0, innerColor: nil)
             }
-            if appliedAccessory != .none { rebuildAccessory(.none) }
+            if !appliedAccessories.isEmpty { rebuildAccessories([]) }
+            customV2Node.childNodes.forEach { $0.removeFromParentNode() }
+            appliedArmStyle = .classic
+            Bot3DCustomPartsV2.buildArms(style: .classic, metrics: currentMetrics, leftArm: leftArmNode, rightArm: rightArmNode, mats: materialSet)
             applySkin(currentSkin)
             return
         }
         let shapeChanged = appliedBodyShape != spec.body.shape
         appliedBodyShape = spec.body.shape
+        Bot3DCustomPartsV2.updateShellGeometry(for: spec.body.shape, shellNode: shellNode, ceramicMaterial: ceramicMaterial)
         applyBodyMetrics(.forShape(spec.body.shape))
-
-        let bodyCol = NSColor(hexString: spec.body.color) ?? NSColor(red: 0.12, green: 0.12, blue: 0.16, alpha: 1)
-        let trimCol = NSColor(hexString: spec.body.trimColor) ?? NSColor(red: 0.55, green: 0.60, blue: 0.72, alpha: 1)
-        let eyeCol = NSColor(hexString: spec.visor.eyeColor) ?? NSColor(red: 0.78, green: 0.92, blue: 1.0, alpha: 1)
-        let glowCol = NSColor(hexString: spec.visor.eyeGlow) ?? eyeCol
-
-        ceramicMaterial.diffuse.contents = bodyCol
-        ceramicMaterial.roughness.contents = spec.body.roughness
-        ceramicMaterial.metalness.contents = spec.body.metalness
-        ceramicMaterial.clearCoat.contents = spec.body.opacity < 0.9 ? 0.92 : (spec.body.roughness < 0.25 ? 0.75 : 0.28)
-        ceramicMaterial.clearCoatRoughness.contents = spec.body.opacity < 0.9 ? 0.06 : 0.24
-        ceramicMaterial.transparency = CGFloat(spec.body.opacity)
-
-        titaniumMaterial.diffuse.contents = trimCol
-        titaniumMaterial.metalness.contents = max(0.42, min(0.86, spec.body.metalness + 0.28))
-        titaniumMaterial.roughness.contents = max(0.18, min(0.36, spec.body.roughness))
-
-        // Satin true-color accent for organic parts (bow, inner ears, ear tips, curved horns)
-        accentMaterial.diffuse.contents = trimCol
-        accentMaterial.metalness.contents = 0.08
-        accentMaterial.roughness.contents = 0.34
-
-        emissiveAccentMaterial.diffuse.contents = eyeCol
-        emissiveAccentMaterial.emission.contents = glowCol
-        emissiveAccentMaterial.emission.intensity = 1.65
-
+        Bot3DCustomPartsV2.applyMaterials(
+            spec: spec,
+            ceramic: ceramicMaterial,
+            titanium: titaniumMaterial,
+            accent: accentMaterial,
+            emissiveAccent: emissiveAccentMaterial
+        )
         innerCoreNode.isHidden = spec.body.opacity > 0.85
 
-        if shapeChanged || appliedEarStyle != spec.ears.style || appliedEarScale != spec.ears.scale {
-            rebuildEars(style: spec.ears.style, scale: spec.ears.scale)
+        if shapeChanged || appliedEarStyle != spec.ears.style || appliedEarScale != spec.ears.scale || appliedEarInnerColor != spec.ears.innerColor {
+            rebuildEars(style: spec.ears.style, scale: spec.ears.scale, innerColor: spec.ears.innerColor)
         }
-        if shapeChanged || appliedAccessory != spec.accessory {
-            rebuildAccessory(spec.accessory)
+        let nextAccs = spec.effectiveAccessories
+        if shapeChanged || appliedAccessories != nextAccs {
+            rebuildAccessories(nextAccs)
         }
+        let nextArmStyle = spec.arms?.style ?? .classic
+        appliedArmStyle = nextArmStyle
+        Bot3DCustomPartsV2.buildArms(style: nextArmStyle, metrics: currentMetrics, leftArm: leftArmNode, rightArm: rightArmNode, mats: materialSet)
+
+        customV2Node.childNodes.forEach { $0.removeFromParentNode() }
+        Bot3DCustomPartsV2.buildForehead(forehead: spec.forehead, metrics: currentMetrics, parent: customV2Node)
+        Bot3DCustomPartsV2.buildOutfit(outfit: spec.outfit, metrics: currentMetrics, parent: customV2Node, mats: materialSet)
+        Bot3DCustomPartsV2.buildCustomParts(parts: spec.parts, metrics: currentMetrics, bodyRoot: customV2Node, leftArm: leftArmNode, rightArm: rightArmNode)
     }
 
     func apply(_ pose: Bot3DPose, customPet: CustomPetSpec? = nil) {

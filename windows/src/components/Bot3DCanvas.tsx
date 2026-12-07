@@ -10,20 +10,30 @@ import {
 import {
   customPetSignature,
   getActiveCustomPet,
+  getEffectiveAccessories,
   subscribeCustomPets,
-  type CustomAccessoryStyle,
+  type CustomArmStyle,
   type CustomBodyShape,
   type CustomEarStyle,
   type CustomEyeStyle,
   type CustomPetSpec,
 } from "../lib/customPets";
 import {
-  buildCustomAccessory,
   buildCustomEars,
   getBodyMetrics,
   type Bot3DMaterialSet,
   type BotBodyMetrics,
 } from "../lib/bot3dCustomParts";
+import {
+  animateCustomParts,
+  buildCustomAccessories,
+  buildCustomArms,
+  buildCustomForehead,
+  buildCustomOutfit,
+  buildCustomParts,
+  type AnimatedCustomPart,
+  type CustomPartAnchors,
+} from "../lib/bot3dCustomPartsV2";
 
 interface Bot3DCanvasProps {
   size: number;
@@ -564,8 +574,13 @@ export const Bot3DCanvas: React.FC<Bot3DCanvasProps> = ({ size, poseRef, customP
     innerCore.visible = false;
     rig.add(innerCore);
 
-    // Main sculpted shell
-    const shell = new THREE.Mesh(new THREE.CapsuleGeometry(0.82, 0.28, 32, 64), ceramicMat);
+    // Main sculpted shell (capsule for standard shapes, smooth sphere for pearl)
+    const capsuleShellGeo = new THREE.CapsuleGeometry(0.82, 0.28, 32, 64);
+    const pearlShellGeo = new THREE.SphereGeometry(0.82, 64, 48);
+    const shell = new THREE.Mesh<THREE.BufferGeometry, THREE.MeshPhysicalMaterial>(
+      capsuleShellGeo,
+      ceramicMat
+    );
     shell.scale.set(1.04, 0.94, 0.86);
     shell.position.set(0, 0.02, 0);
     rig.add(shell);
@@ -579,44 +594,62 @@ export const Bot3DCanvas: React.FC<Bot3DCanvasProps> = ({ size, poseRef, customP
     let appliedBodyShape: CustomBodyShape = "classic";
     let appliedEarStyle: CustomEarStyle = "classic";
     let appliedEarScale = 1.0;
+    let appliedEarInnerColor: string | undefined = undefined;
     let currentMetrics: BotBodyMetrics = getBodyMetrics("classic");
 
-    const rebuildEars = (style: CustomEarStyle, scale: number) => {
+    const rebuildEars = (style: CustomEarStyle, scale: number, innerColor?: string) => {
       appliedEarStyle = style;
       appliedEarScale = scale;
-      buildCustomEars(style, scale, currentMetrics, leftEarPivot, rightEarPivot, headbandGroup, materialSet);
+      appliedEarInnerColor = innerColor;
+      buildCustomEars(
+        style,
+        scale,
+        currentMetrics,
+        leftEarPivot,
+        rightEarPivot,
+        headbandGroup,
+        materialSet,
+        innerColor
+      );
     };
     rebuildEars("classic", 1.0);
 
     const accessoryGroup = new THREE.Group();
-    rig.add(accessoryGroup);
-    let appliedAccessory: CustomAccessoryStyle = "none";
+    const foreheadGroup = new THREE.Group();
+    const outfitGroup = new THREE.Group();
+    rig.add(accessoryGroup, foreheadGroup, outfitGroup);
 
-    const rebuildAccessory = (style: CustomAccessoryStyle) => {
-      appliedAccessory = style;
-      buildCustomAccessory(style, currentMetrics, accessoryGroup, materialSet);
-    };
-
-    // Side titanium pod-arms
+    // Side arms (rebuilt dynamically for classic / glow_pods / paws)
     const leftArmPivot = new THREE.Group();
     const rightArmPivot = new THREE.Group();
-    for (const side of [-1, 1]) {
-      const pivot = side < 0 ? leftArmPivot : rightArmPivot;
-      pivot.position.set(side * 0.84, -0.04, 0);
+    const leftArmMeshGroup = new THREE.Group();
+    const rightArmMeshGroup = new THREE.Group();
+    const partsLeftArmGroup = new THREE.Group();
+    const partsRightArmGroup = new THREE.Group();
+    leftArmPivot.position.set(-0.84, -0.04, 0);
+    rightArmPivot.position.set(0.84, -0.04, 0);
+    leftArmPivot.add(leftArmMeshGroup, partsLeftArmGroup);
+    rightArmPivot.add(rightArmMeshGroup, partsRightArmGroup);
+    rig.add(leftArmPivot, rightArmPivot);
 
-      const podRim = new THREE.Mesh(new THREE.CapsuleGeometry(0.16, 0.28, 16, 28), titaniumMat);
-      podRim.scale.set(0.4, 1.0, 0.82);
-      podRim.position.set(0, -0.14, 0);
-      podRim.rotation.z = side * 0.08;
+    let appliedArmStyle: CustomArmStyle = "classic";
+    buildCustomArms("classic", leftArmMeshGroup, rightArmMeshGroup, materialSet);
 
-      const podCap = new THREE.Mesh(new THREE.CapsuleGeometry(0.14, 0.24, 16, 24), ceramicMat);
-      podCap.scale.set(0.38, 0.94, 0.78);
-      podCap.position.set(side * 0.022, -0.14, 0);
-      podCap.rotation.z = side * 0.08;
+    const partsHeadGroup = new THREE.Group();
+    const partsBodyGroup = new THREE.Group();
+    const partsBackGroup = new THREE.Group();
+    const partsOrbitGroup = new THREE.Group();
+    rig.add(partsHeadGroup, partsBodyGroup, partsBackGroup, partsOrbitGroup);
 
-      pivot.add(podRim, podCap);
-      rig.add(pivot);
-    }
+    const customPartAnchors: CustomPartAnchors = {
+      head: partsHeadGroup,
+      body: partsBodyGroup,
+      leftArm: partsLeftArmGroup,
+      rightArm: partsRightArmGroup,
+      back: partsBackGroup,
+      orbit: partsOrbitGroup,
+    };
+    let animatedParts: AnimatedCustomPart[] = [];
 
     // Rear titanium spine accent
     const backAccent = new THREE.Mesh(new THREE.CapsuleGeometry(0.048, 0.38, 12, 20), titaniumMat);
@@ -731,6 +764,10 @@ export const Bot3DCanvas: React.FC<Bot3DCanvasProps> = ({ size, poseRef, customP
     let appliedSkin: BotSkin | null = null;
     const applySkin = (skin: BotSkin) => {
       appliedSkin = skin;
+      ceramicMat.iridescence = 0;
+      ceramicMat.sheen = 0;
+      ceramicMat.sheenColor.setRGB(0, 0, 0);
+      ceramicMat.envMapIntensity = 1.05;
       switch (skin) {
         case "obsidian":
           ceramicMat.color.setRGB(0.085, 0.092, 0.115);
@@ -819,21 +856,56 @@ export const Bot3DCanvas: React.FC<Bot3DCanvasProps> = ({ size, poseRef, customP
       lastCustomSig = sig;
       if (!spec) {
         appliedBodyShape = "classic";
+        shell.geometry = capsuleShellGeo;
+        shell.position.set(0, 0.02, 0);
+        topRing.visible = true;
+        backAccent.visible = true;
         applyBodyMetrics(getBodyMetrics("classic"));
-        if (appliedEarStyle !== "classic" || appliedEarScale !== 1.0) rebuildEars("classic", 1.0);
-        if (appliedAccessory !== "none") rebuildAccessory("none");
+        if (appliedEarStyle !== "classic" || appliedEarScale !== 1.0 || appliedEarInnerColor !== undefined) {
+          rebuildEars("classic", 1.0, undefined);
+        }
+        buildCustomAccessories([], currentMetrics, accessoryGroup, materialSet);
+        buildCustomForehead(undefined, currentMetrics, false, foreheadGroup);
+        buildCustomOutfit(undefined, currentMetrics, outfitGroup);
+        if (appliedArmStyle !== "classic") {
+          appliedArmStyle = "classic";
+          buildCustomArms("classic", leftArmMeshGroup, rightArmMeshGroup, materialSet);
+        }
+        animatedParts = buildCustomParts(undefined, currentMetrics, customPartAnchors);
         if (appliedSkin) applySkin(appliedSkin);
         return;
       }
       const shapeChanged = appliedBodyShape !== spec.body.shape;
       appliedBodyShape = spec.body.shape;
+      const isPearl = spec.body.shape === "pearl";
+      shell.geometry = isPearl ? pearlShellGeo : capsuleShellGeo;
+      shell.position.set(0, isPearl ? 0 : 0.02, 0);
+      topRing.visible = !isPearl && (!spec.forehead || spec.forehead.style === "none");
+      backAccent.visible = !isPearl;
       applyBodyMetrics(getBodyMetrics(spec.body.shape));
 
+      const irid = spec.body.iridescence ?? 0;
+      const sheenVal = spec.body.sheen ?? 0;
       ceramicMat.color.set(spec.body.color);
       ceramicMat.roughness = spec.body.roughness;
       ceramicMat.metalness = spec.body.metalness;
-      ceramicMat.clearcoat = spec.body.opacity < 0.9 ? 0.92 : spec.body.roughness < 0.25 ? 0.75 : 0.28;
-      ceramicMat.clearcoatRoughness = spec.body.opacity < 0.9 ? 0.06 : 0.24;
+      ceramicMat.iridescence = irid;
+      ceramicMat.iridescenceIOR = 1.32;
+      ceramicMat.iridescenceThicknessRange = [180, 480];
+      ceramicMat.clearcoat =
+        spec.body.clearcoat !== undefined
+          ? spec.body.clearcoat
+          : spec.body.opacity < 0.9
+            ? 0.92
+            : spec.body.roughness < 0.25
+              ? 0.75
+              : 0.28;
+      ceramicMat.clearcoatRoughness =
+        spec.body.opacity < 0.9 ? 0.06 : spec.body.clearcoat !== undefined ? 0.16 : 0.24;
+      ceramicMat.sheen = sheenVal;
+      ceramicMat.sheenColor.set(spec.body.sheenColor || "#ffffff");
+      ceramicMat.sheenRoughness = 0.4;
+      ceramicMat.envMapIntensity = irid > 0.1 ? 1.18 : 1.05;
       ceramicMat.transparent = spec.body.opacity < 0.99;
       ceramicMat.opacity = spec.body.opacity;
       ceramicMat.needsUpdate = true;
@@ -852,11 +924,26 @@ export const Bot3DCanvas: React.FC<Bot3DCanvasProps> = ({ size, poseRef, customP
 
       innerCore.visible = spec.body.opacity <= 0.85;
 
-      if (shapeChanged || appliedEarStyle !== spec.ears.style || appliedEarScale !== spec.ears.scale) {
-        rebuildEars(spec.ears.style, spec.ears.scale);
+      if (
+        shapeChanged ||
+        appliedEarStyle !== spec.ears.style ||
+        appliedEarScale !== spec.ears.scale ||
+        appliedEarInnerColor !== spec.ears.innerColor
+      ) {
+        rebuildEars(spec.ears.style, spec.ears.scale, spec.ears.innerColor);
       }
-      const nextAcc = spec.accessory ?? "none";
-      if (shapeChanged || appliedAccessory !== nextAcc) rebuildAccessory(nextAcc);
+
+      buildCustomAccessories(getEffectiveAccessories(spec), currentMetrics, accessoryGroup, materialSet);
+      buildCustomForehead(spec.forehead, currentMetrics, isPearl, foreheadGroup);
+      buildCustomOutfit(spec.outfit, currentMetrics, outfitGroup);
+
+      const nextArmStyle: CustomArmStyle = spec.arms?.style ?? "classic";
+      if (appliedArmStyle !== nextArmStyle) {
+        appliedArmStyle = nextArmStyle;
+        buildCustomArms(nextArmStyle, leftArmMeshGroup, rightArmMeshGroup, materialSet);
+      }
+
+      animatedParts = buildCustomParts(spec.parts, currentMetrics, customPartAnchors);
     };
 
     let lastVisorKey = "";
@@ -873,6 +960,7 @@ export const Bot3DCanvas: React.FC<Bot3DCanvasProps> = ({ size, poseRef, customP
       if (document.hidden) return;
       const pose = poseRef.current;
       const isIdle =
+        animatedParts.length === 0 &&
         pose.mood.type === "neutral" &&
         pose.prop.type === "none" &&
         Math.abs(pose.yaw - prevYaw) < 0.05 &&
@@ -1144,6 +1232,10 @@ export const Bot3DCanvas: React.FC<Bot3DCanvasProps> = ({ size, poseRef, customP
         skilletCake.scale.setScalar(amount);
       }
 
+      if (animatedParts.length > 0) {
+        animateCustomParts(animatedParts, now * 0.001);
+      }
+
       renderer.render(scene, camera);
       rafId = requestAnimationFrame(renderFrame);
     };
@@ -1177,6 +1269,8 @@ export const Bot3DCanvas: React.FC<Bot3DCanvasProps> = ({ size, poseRef, customP
           mat.dispose();
         }
       });
+      capsuleShellGeo.dispose();
+      pearlShellGeo.dispose();
       envTex.dispose();
       visorTex.dispose();
       renderer.dispose();

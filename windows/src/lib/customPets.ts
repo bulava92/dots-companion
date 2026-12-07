@@ -1,14 +1,63 @@
 import { isEnglishUi, t } from "./i18n";
 
-export type CustomBodyShape = "classic" | "round" | "tall" | "chibi";
+export type CustomBodyShape = "classic" | "round" | "tall" | "chibi" | "pearl";
 export type CustomEarStyle = "classic" | "cat" | "bunny" | "fox" | "bear" | "antenna" | "headphones" | "horns" | "none";
-export type CustomAccessoryStyle = "none" | "halo" | "crown" | "bow" | "glasses" | "sprout";
+export type CustomAccessoryStyle = "none" | "halo" | "crown" | "bow" | "glasses" | "sprout" | "tiara" | "wings";
 export type CustomEyeStyle = "led" | "cat" | "dots" | "star";
+export type CustomForeheadStyle = "none" | "crescent" | "star" | "gem" | "heart";
+export type CustomOutfitStyle = "none" | "chiffon_scarf" | "bow_tie" | "collar" | "brooch";
+export type CustomOutfitPin = "none" | "star" | "heart" | "moon";
+export type CustomArmStyle = "classic" | "glow_pods" | "paws";
+export type CustomPartShape =
+  | "sphere"
+  | "capsule"
+  | "cylinder"
+  | "cone"
+  | "torus"
+  | "box"
+  | "star"
+  | "heart"
+  | "crescent";
+export type CustomPartAttach = "head" | "body" | "leftArm" | "rightArm" | "back" | "orbit";
+export type CustomPartAnim = "none" | "float" | "sway" | "spin" | "pulse";
+
+export interface CustomPetForehead {
+  style: CustomForeheadStyle;
+  color?: string;
+  glow?: boolean;
+}
+
+export interface CustomPetOutfit {
+  style: CustomOutfitStyle;
+  color?: string;
+  accentColor?: string;
+  opacity?: number;
+  pin?: CustomOutfitPin;
+}
+
+export interface CustomPetArms {
+  style: CustomArmStyle;
+}
+
+export interface CustomPetPart {
+  shape: CustomPartShape;
+  attach?: CustomPartAttach;
+  pos?: [number, number, number];
+  rot?: [number, number, number];
+  scale?: [number, number, number];
+  color?: string;
+  metalness?: number;
+  roughness?: number;
+  opacity?: number;
+  emissive?: boolean;
+  anim?: CustomPartAnim;
+}
 
 export interface CustomPetSpec {
   id: string;
   name: string;
   accessory?: CustomAccessoryStyle;
+  accessories?: CustomAccessoryStyle[];
   body: {
     shape: CustomBodyShape;
     color: string;
@@ -16,10 +65,15 @@ export interface CustomPetSpec {
     metalness: number;
     roughness: number;
     opacity: number;
+    iridescence?: number;
+    clearcoat?: number;
+    sheen?: number;
+    sheenColor?: string;
   };
   ears: {
     style: CustomEarStyle;
     scale: number;
+    innerColor?: string;
   };
   visor: {
     eyeColor: string;
@@ -27,9 +81,109 @@ export interface CustomPetSpec {
     eyeStyle?: CustomEyeStyle;
     blush: boolean;
   };
+  forehead?: CustomPetForehead;
+  outfit?: CustomPetOutfit;
+  arms?: CustomPetArms;
+  parts?: CustomPetPart[];
+}
+
+const VALID_SHAPES: CustomBodyShape[] = ["classic", "round", "tall", "chibi", "pearl"];
+const VALID_EARS: CustomEarStyle[] = ["classic", "cat", "bunny", "fox", "bear", "antenna", "headphones", "horns", "none"];
+const VALID_ACCESSORIES: CustomAccessoryStyle[] = ["none", "halo", "crown", "bow", "glasses", "sprout", "tiara", "wings"];
+const VALID_EYE_STYLES: CustomEyeStyle[] = ["led", "cat", "dots", "star"];
+const VALID_FOREHEAD_STYLES: CustomForeheadStyle[] = ["none", "crescent", "star", "gem", "heart"];
+const VALID_OUTFIT_STYLES: CustomOutfitStyle[] = ["none", "chiffon_scarf", "bow_tie", "collar", "brooch"];
+const VALID_OUTFIT_PINS: CustomOutfitPin[] = ["none", "star", "heart", "moon"];
+const VALID_ARM_STYLES: CustomArmStyle[] = ["classic", "glow_pods", "paws"];
+const VALID_PART_SHAPES: CustomPartShape[] = [
+  "sphere",
+  "capsule",
+  "cylinder",
+  "cone",
+  "torus",
+  "box",
+  "star",
+  "heart",
+  "crescent",
+];
+const VALID_PART_ATTACH: CustomPartAttach[] = ["head", "body", "leftArm", "rightArm", "back", "orbit"];
+const VALID_PART_ANIM: CustomPartAnim[] = ["none", "float", "sway", "spin", "pulse"];
+const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
+
+function clampNum(val: unknown, min: number, max: number, fallback: number): number {
+  const n = Number(val);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.max(min, Math.min(max, n));
+}
+
+function optionalClamp(val: unknown, min: number, max: number): number | undefined {
+  if (val === undefined || val === null || val === "") return undefined;
+  const n = Number(val);
+  if (!Number.isFinite(n)) return undefined;
+  return Math.max(min, Math.min(max, n));
+}
+
+function optionalHex(val: unknown): string | undefined {
+  return typeof val === "string" && HEX_COLOR_RE.test(val) ? val : undefined;
+}
+
+function clampVec3(
+  raw: unknown,
+  min: number,
+  max: number,
+  fallback: [number, number, number]
+): [number, number, number] | undefined {
+  if (!Array.isArray(raw) || raw.length < 3) return undefined;
+  return [
+    clampNum(raw[0], min, max, fallback[0]),
+    clampNum(raw[1], min, max, fallback[1]),
+    clampNum(raw[2], min, max, fallback[2]),
+  ];
+}
+
+export function getEffectiveAccessories(spec: CustomPetSpec | null | undefined): CustomAccessoryStyle[] {
+  if (!spec) return [];
+  const out: CustomAccessoryStyle[] = [];
+  const push = (val: unknown) => {
+    if (
+      typeof val === "string" &&
+      val !== "none" &&
+      VALID_ACCESSORIES.includes(val as CustomAccessoryStyle) &&
+      !out.includes(val as CustomAccessoryStyle)
+    ) {
+      out.push(val as CustomAccessoryStyle);
+    }
+  };
+  push(spec.accessory);
+  if (Array.isArray(spec.accessories)) {
+    for (const item of spec.accessories) push(item);
+  }
+  return out;
 }
 
 export const CUSTOM_PET_PRESETS: CustomPetSpec[] = [
+  {
+    id: "moon-princess",
+    name: "Лунная принцесса",
+    accessory: "none",
+    body: {
+      shape: "pearl",
+      color: "#f7f4fc",
+      trimColor: "#f0f3fa",
+      metalness: 0.04,
+      roughness: 0.26,
+      opacity: 1,
+      iridescence: 0.88,
+      clearcoat: 0.75,
+      sheen: 0.45,
+      sheenColor: "#e6d4ff",
+    },
+    ears: { style: "cat", scale: 1.08, innerColor: "#b192cc" },
+    visor: { eyeColor: "#e6c2ff", eyeGlow: "#b870ff", eyeStyle: "led", blush: true },
+    forehead: { style: "crescent", color: "#f0f3fa", glow: false },
+    outfit: { style: "chiffon_scarf", color: "#c299e6", accentColor: "#f0f3fa", opacity: 0.82, pin: "star" },
+    arms: { style: "glow_pods" },
+  },
   {
     id: "cyber-cat",
     name: "Кибер-котик",
@@ -96,56 +250,130 @@ export const CUSTOM_PET_PRESETS: CustomPetSpec[] = [
   },
 ];
 
-export const AI_PET_PROMPT = `Сгенерируй скин питомца для Dots Companion строго в формате JSON (без лишнего текста, только JSON-объект) по этой схеме:
+export const AI_PET_PROMPT = `Сгенерируй скин питомца для Dots Companion строго в формате JSON (без лишнего текста, только JSON-объект) по этой схеме v2:
 {
   "id": "latin-slug-id",
   "name": "Красивое название на русском",
-  "accessory": "none | halo | crown | bow | glasses | sprout",
+  "accessory": "none | halo | crown | bow | glasses | sprout | tiara | wings",
+  "accessories": ["tiara", "wings"],
   "body": {
-    "shape": "classic | round | tall | chibi",
+    "shape": "classic | round | tall | chibi | pearl",
     "color": "#RRGGBB",
     "trimColor": "#RRGGBB",
     "metalness": 0.0..1.0,
     "roughness": 0.1..0.9,
-    "opacity": 0.45..1.0
+    "opacity": 0.45..1.0,
+    "iridescence": 0.0..1.0,
+    "clearcoat": 0.0..1.0,
+    "sheen": 0.0..1.0,
+    "sheenColor": "#RRGGBB"
   },
   "ears": {
     "style": "classic | cat | bunny | fox | bear | antenna | headphones | horns | none",
-    "scale": 0.7..1.5
+    "scale": 0.7..1.5,
+    "innerColor": "#RRGGBB"
   },
   "visor": {
     "eyeColor": "#RRGGBB",
     "eyeGlow": "#RRGGBB",
     "eyeStyle": "led | cat | dots | star",
     "blush": true | false
-  }
+  },
+  "forehead": {
+    "style": "none | crescent | star | gem | heart",
+    "color": "#RRGGBB",
+    "glow": false
+  },
+  "outfit": {
+    "style": "none | chiffon_scarf | bow_tie | collar | brooch",
+    "color": "#RRGGBB",
+    "accentColor": "#RRGGBB",
+    "opacity": 0.3..1.0,
+    "pin": "none | star | heart | moon"
+  },
+  "arms": {
+    "style": "classic | glow_pods | paws"
+  },
+  "parts": [
+    {
+      "shape": "sphere | capsule | cylinder | cone | torus | box | star | heart | crescent",
+      "attach": "head | body | leftArm | rightArm | back | orbit",
+      "pos": [0, 0.9, 0],
+      "rot": [0, 0, 0],
+      "scale": [0.15, 0.15, 0.15],
+      "color": "#RRGGBB",
+      "metalness": 0.2,
+      "roughness": 0.3,
+      "opacity": 1.0,
+      "emissive": false,
+      "anim": "none | float | sway | spin | pulse"
+    }
+  ]
 }
+Поля accessories, forehead, outfit, arms, parts и перламутровые параметры body опциональны (parts — до 24 деталей).
 Опиши образ питомца ниже:`;
 
-const AI_PET_PROMPT_EN = `Generate a pet skin for Dots Companion strictly as a JSON object (no extra text, only the JSON object) following this schema:
+const AI_PET_PROMPT_EN = `Generate a pet skin for Dots Companion strictly as a JSON object (no extra text, only the JSON object) following this v2 schema:
 {
   "id": "latin-slug-id",
   "name": "Nice pet name",
-  "accessory": "none | halo | crown | bow | glasses | sprout",
+  "accessory": "none | halo | crown | bow | glasses | sprout | tiara | wings",
+  "accessories": ["tiara", "wings"],
   "body": {
-    "shape": "classic | round | tall | chibi",
+    "shape": "classic | round | tall | chibi | pearl",
     "color": "#RRGGBB",
     "trimColor": "#RRGGBB",
     "metalness": 0.0..1.0,
     "roughness": 0.1..0.9,
-    "opacity": 0.45..1.0
+    "opacity": 0.45..1.0,
+    "iridescence": 0.0..1.0,
+    "clearcoat": 0.0..1.0,
+    "sheen": 0.0..1.0,
+    "sheenColor": "#RRGGBB"
   },
   "ears": {
     "style": "classic | cat | bunny | fox | bear | antenna | headphones | horns | none",
-    "scale": 0.7..1.5
+    "scale": 0.7..1.5,
+    "innerColor": "#RRGGBB"
   },
   "visor": {
     "eyeColor": "#RRGGBB",
     "eyeGlow": "#RRGGBB",
     "eyeStyle": "led | cat | dots | star",
     "blush": true | false
-  }
+  },
+  "forehead": {
+    "style": "none | crescent | star | gem | heart",
+    "color": "#RRGGBB",
+    "glow": false
+  },
+  "outfit": {
+    "style": "none | chiffon_scarf | bow_tie | collar | brooch",
+    "color": "#RRGGBB",
+    "accentColor": "#RRGGBB",
+    "opacity": 0.3..1.0,
+    "pin": "none | star | heart | moon"
+  },
+  "arms": {
+    "style": "classic | glow_pods | paws"
+  },
+  "parts": [
+    {
+      "shape": "sphere | capsule | cylinder | cone | torus | box | star | heart | crescent",
+      "attach": "head | body | leftArm | rightArm | back | orbit",
+      "pos": [0, 0.9, 0],
+      "rot": [0, 0, 0],
+      "scale": [0.15, 0.15, 0.15],
+      "color": "#RRGGBB",
+      "metalness": 0.2,
+      "roughness": 0.3,
+      "opacity": 1.0,
+      "emissive": false,
+      "anim": "none | float | sway | spin | pulse"
+    }
+  ]
 }
+Fields accessories, forehead, outfit, arms, parts, and iridescent body parameters are optional (up to 24 custom parts).
 Describe the pet look below:`;
 
 export function getAiPetPrompt(): string {
@@ -217,6 +445,38 @@ export function selectCustomPet(id: string | null): void {
   notifyAll();
 }
 
+function sanitizeParts(rawParts: unknown): CustomPetPart[] | undefined {
+  if (!Array.isArray(rawParts) || rawParts.length === 0) return undefined;
+  const result: CustomPetPart[] = [];
+  for (const item of rawParts.slice(0, 24)) {
+    if (!item || typeof item !== "object") continue;
+    const p = item as Partial<CustomPetPart>;
+    const shape = VALID_PART_SHAPES.includes(p.shape as CustomPartShape)
+      ? (p.shape as CustomPartShape)
+      : "sphere";
+    const part: CustomPetPart = { shape };
+    if (p.attach && VALID_PART_ATTACH.includes(p.attach)) part.attach = p.attach;
+    const pos = clampVec3(p.pos, -2, 2, [0, 0, 0]);
+    if (pos) part.pos = pos;
+    const rot = clampVec3(p.rot, -Math.PI * 2, Math.PI * 2, [0, 0, 0]);
+    if (rot) part.rot = rot;
+    const scale = clampVec3(p.scale, 0.02, 2.0, [0.2, 0.2, 0.2]);
+    if (scale) part.scale = scale;
+    const col = optionalHex(p.color);
+    if (col) part.color = col;
+    const met = optionalClamp(p.metalness, 0, 1);
+    if (met !== undefined) part.metalness = met;
+    const rgh = optionalClamp(p.roughness, 0.05, 1);
+    if (rgh !== undefined) part.roughness = rgh;
+    const op = optionalClamp(p.opacity, 0.1, 1.0);
+    if (op !== undefined) part.opacity = op;
+    if (typeof p.emissive === "boolean") part.emissive = p.emissive;
+    if (p.anim && VALID_PART_ANIM.includes(p.anim)) part.anim = p.anim;
+    result.push(part);
+  }
+  return result.length > 0 ? result : undefined;
+}
+
 export function saveCustomPet(raw: CustomPetSpec, activate = true): CustomPetSpec {
   const cleanId =
     (raw.id || raw.name || "pet")
@@ -224,35 +484,93 @@ export function saveCustomPet(raw: CustomPetSpec, activate = true): CustomPetSpe
       .replace(/[^a-z0-9_-]+/g, "-")
       .replace(/^-+|-+$/g, "")
       .slice(0, 36) || `pet-${Date.now()}`;
+
+  const accessory: CustomAccessoryStyle = VALID_ACCESSORIES.includes(raw.accessory as CustomAccessoryStyle)
+    ? (raw.accessory as CustomAccessoryStyle)
+    : "none";
+
+  const accessories = Array.isArray(raw.accessories)
+    ? Array.from(
+        new Set(
+          raw.accessories.filter(
+            (a): a is CustomAccessoryStyle => a !== "none" && VALID_ACCESSORIES.includes(a)
+          )
+        )
+      )
+    : undefined;
+
+  const body: CustomPetSpec["body"] = {
+    shape: VALID_SHAPES.includes(raw.body?.shape) ? raw.body.shape : "classic",
+    color: optionalHex(raw.body?.color) ?? "#1a1826",
+    trimColor: optionalHex(raw.body?.trimColor) ?? "#ff4fd8",
+    metalness: clampNum(raw.body?.metalness, 0, 1, 0.25),
+    roughness: clampNum(raw.body?.roughness, 0.08, 1, 0.35),
+    opacity: clampNum(raw.body?.opacity, 0.4, 1, 1),
+  };
+  const iridescence = optionalClamp(raw.body?.iridescence, 0, 1);
+  if (iridescence !== undefined) body.iridescence = iridescence;
+  const clearcoat = optionalClamp(raw.body?.clearcoat, 0, 1);
+  if (clearcoat !== undefined) body.clearcoat = clearcoat;
+  const sheen = optionalClamp(raw.body?.sheen, 0, 1);
+  if (sheen !== undefined) body.sheen = sheen;
+  const sheenColor = optionalHex(raw.body?.sheenColor);
+  if (sheenColor) body.sheenColor = sheenColor;
+
+  const ears: CustomPetSpec["ears"] = {
+    style: VALID_EARS.includes(raw.ears?.style) ? raw.ears.style : "cat",
+    scale: clampNum(raw.ears?.scale, 0.65, 1.55, 1.05),
+  };
+  const earInner = optionalHex(raw.ears?.innerColor);
+  if (earInner) ears.innerColor = earInner;
+
   const spec: CustomPetSpec = {
     id: cleanId,
     name: (raw.name || t("Мой питомец")).trim().slice(0, 40),
-    accessory: ["none", "halo", "crown", "bow", "glasses", "sprout"].includes(raw.accessory || "")
-      ? (raw.accessory as CustomAccessoryStyle)
-      : "none",
-    body: {
-      shape: ["classic", "round", "tall", "chibi"].includes(raw.body?.shape) ? raw.body.shape : "classic",
-      color: /^#[0-9a-fA-F]{6}$/.test(raw.body?.color || "") ? raw.body.color : "#1a1826",
-      trimColor: /^#[0-9a-fA-F]{6}$/.test(raw.body?.trimColor || "") ? raw.body.trimColor : "#ff4fd8",
-      metalness: Math.max(0, Math.min(1, Number(raw.body?.metalness ?? 0.25))),
-      roughness: Math.max(0.08, Math.min(1, Number(raw.body?.roughness ?? 0.35))),
-      opacity: Math.max(0.4, Math.min(1, Number(raw.body?.opacity ?? 1))),
-    },
-    ears: {
-      style: ["classic", "cat", "bunny", "fox", "bear", "antenna", "headphones", "horns", "none"].includes(raw.ears?.style)
-        ? raw.ears.style
-        : "cat",
-      scale: Math.max(0.65, Math.min(1.55, Number(raw.ears?.scale ?? 1.05))),
-    },
+    accessory,
+    body,
+    ears,
     visor: {
-      eyeColor: /^#[0-9a-fA-F]{6}$/.test(raw.visor?.eyeColor || "") ? raw.visor.eyeColor : "#ff7be5",
-      eyeGlow: /^#[0-9a-fA-F]{6}$/.test(raw.visor?.eyeGlow || "") ? raw.visor.eyeGlow : "#ff2ec4",
-      eyeStyle: ["led", "cat", "dots", "star"].includes(raw.visor?.eyeStyle || "")
+      eyeColor: optionalHex(raw.visor?.eyeColor) ?? "#ff7be5",
+      eyeGlow: optionalHex(raw.visor?.eyeGlow) ?? "#ff2ec4",
+      eyeStyle: VALID_EYE_STYLES.includes(raw.visor?.eyeStyle as CustomEyeStyle)
         ? (raw.visor.eyeStyle as CustomEyeStyle)
         : "led",
       blush: Boolean(raw.visor?.blush),
     },
   };
+
+  if (accessories && accessories.length > 0) {
+    spec.accessories = accessories;
+  }
+
+  if (raw.forehead && typeof raw.forehead === "object") {
+    const fStyle = VALID_FOREHEAD_STYLES.includes(raw.forehead.style) ? raw.forehead.style : "none";
+    const fh: CustomPetForehead = { style: fStyle };
+    const fCol = optionalHex(raw.forehead.color);
+    if (fCol) fh.color = fCol;
+    if (typeof raw.forehead.glow === "boolean") fh.glow = raw.forehead.glow;
+    if (fStyle !== "none" || fCol || fh.glow) spec.forehead = fh;
+  }
+
+  if (raw.outfit && typeof raw.outfit === "object") {
+    const oStyle = VALID_OUTFIT_STYLES.includes(raw.outfit.style) ? raw.outfit.style : "none";
+    const out: CustomPetOutfit = { style: oStyle };
+    const oCol = optionalHex(raw.outfit.color);
+    if (oCol) out.color = oCol;
+    const oAcc = optionalHex(raw.outfit.accentColor);
+    if (oAcc) out.accentColor = oAcc;
+    const oOp = optionalClamp(raw.outfit.opacity, 0.1, 1.0);
+    if (oOp !== undefined) out.opacity = oOp;
+    if (raw.outfit.pin && VALID_OUTFIT_PINS.includes(raw.outfit.pin)) out.pin = raw.outfit.pin;
+    if (oStyle !== "none") spec.outfit = out;
+  }
+
+  if (raw.arms && typeof raw.arms === "object" && VALID_ARM_STYLES.includes(raw.arms.style)) {
+    spec.arms = { style: raw.arms.style };
+  }
+
+  const parts = sanitizeParts(raw.parts);
+  if (parts) spec.parts = parts;
 
   const list = loadCustomPets();
   const idx = list.findIndex((p) => p.id === spec.id);
@@ -295,9 +613,49 @@ export function importCustomPetFromText(raw: string): CustomPetSpec | null {
 
 export function customPetSignature(spec: CustomPetSpec | null): string {
   if (!spec) return "";
-  return `${spec.id}|${spec.accessory ?? "none"}|${spec.body.shape}|${spec.body.color}|${spec.body.trimColor}|${Math.round(
-    spec.body.metalness * 100
-  )}|${Math.round(spec.body.roughness * 100)}|${Math.round(spec.body.opacity * 100)}|${spec.ears.style}|${Math.round(
-    spec.ears.scale * 100
-  )}|${spec.visor.eyeColor}|${spec.visor.eyeGlow}|${spec.visor.eyeStyle ?? "led"}|${spec.visor.blush}`;
+  const accs = getEffectiveAccessories(spec).join(",");
+  const fh = spec.forehead ? `${spec.forehead.style}:${spec.forehead.color ?? ""}:${spec.forehead.glow ? 1 : 0}` : "";
+  const out = spec.outfit
+    ? `${spec.outfit.style}:${spec.outfit.color ?? ""}:${spec.outfit.accentColor ?? ""}:${Math.round(
+        (spec.outfit.opacity ?? 1) * 100
+      )}:${spec.outfit.pin ?? "none"}`
+    : "";
+  const arms = spec.arms?.style ?? "classic";
+  const partsSig = spec.parts?.length
+    ? spec.parts
+        .map(
+          (p) =>
+            `${p.shape},${p.attach ?? "body"},${(p.pos ?? []).join("/")},${(p.rot ?? []).join("/")},${(
+              p.scale ?? []
+            ).join("/")},${p.color ?? ""},${p.metalness ?? ""},${p.roughness ?? ""},${p.opacity ?? ""},${
+              p.emissive ? 1 : 0
+            },${p.anim ?? "none"}`
+        )
+        .join(";")
+    : "";
+  return [
+    spec.id,
+    accs,
+    spec.body.shape,
+    spec.body.color,
+    spec.body.trimColor,
+    Math.round(spec.body.metalness * 100),
+    Math.round(spec.body.roughness * 100),
+    Math.round(spec.body.opacity * 100),
+    spec.body.iridescence !== undefined ? Math.round(spec.body.iridescence * 100) : "",
+    spec.body.clearcoat !== undefined ? Math.round(spec.body.clearcoat * 100) : "",
+    spec.body.sheen !== undefined ? Math.round(spec.body.sheen * 100) : "",
+    spec.body.sheenColor ?? "",
+    spec.ears.style,
+    Math.round(spec.ears.scale * 100),
+    spec.ears.innerColor ?? "",
+    spec.visor.eyeColor,
+    spec.visor.eyeGlow,
+    spec.visor.eyeStyle ?? "led",
+    spec.visor.blush ? 1 : 0,
+    fh,
+    out,
+    arms,
+    partsSig,
+  ].join("|");
 }

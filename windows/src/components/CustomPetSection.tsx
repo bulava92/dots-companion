@@ -3,11 +3,17 @@ import {
   CUSTOM_PET_PRESETS,
   deleteCustomPet,
   getAiPetPrompt,
+  getEffectiveAccessories,
   importCustomPetFromText,
   loadCustomPets,
   saveCustomPet,
   selectCustomPet,
   subscribeCustomPets,
+  type CustomAccessoryStyle,
+  type CustomArmStyle,
+  type CustomForeheadStyle,
+  type CustomOutfitPin,
+  type CustomOutfitStyle,
   type CustomPetSpec,
 } from "../lib/customPets";
 import { useUiLanguage } from "../lib/i18n";
@@ -18,12 +24,43 @@ interface CustomPetSectionProps {
   activeCustomId: string | null;
 }
 
-const FINISH_PRESETS = [
-  { title: "Керамика", metal: 0.06, rough: 0.44, opacity: 1.0 },
-  { title: "Металл", metal: 0.78, rough: 0.24, opacity: 1.0 },
-  { title: "Глянец", metal: 0.18, rough: 0.14, opacity: 1.0 },
-  { title: "Стекло", metal: 0.14, rough: 0.16, opacity: 0.56 },
+const FINISH_PRESETS: {
+  title: string;
+  metal: number;
+  rough: number;
+  opacity: number;
+  iridescence: number;
+  clearcoat?: number;
+  sheen: number;
+  sheenColor?: string;
+}[] = [
+  { title: "Керамика", metal: 0.06, rough: 0.44, opacity: 1.0, iridescence: 0, clearcoat: 0.28, sheen: 0 },
+  {
+    title: "Перламутр",
+    metal: 0.04,
+    rough: 0.26,
+    opacity: 1.0,
+    iridescence: 0.88,
+    clearcoat: 0.75,
+    sheen: 0.45,
+    sheenColor: "#e6d4ff",
+  },
+  { title: "Металл", metal: 0.78, rough: 0.24, opacity: 1.0, iridescence: 0, clearcoat: 0.4, sheen: 0 },
+  { title: "Глянец", metal: 0.18, rough: 0.14, opacity: 1.0, iridescence: 0, clearcoat: 0.85, sheen: 0 },
+  { title: "Стекло", metal: 0.14, rough: 0.16, opacity: 0.56, iridescence: 0, clearcoat: 0.92, sheen: 0 },
 ];
+
+const ACCESSORY_CHIPS: { id: CustomAccessoryStyle; label: string }[] = [
+  { id: "halo", label: "Нимб" },
+  { id: "crown", label: "Корона" },
+  { id: "tiara", label: "Тиара" },
+  { id: "bow", label: "Бантик" },
+  { id: "glasses", label: "Очки" },
+  { id: "sprout", label: "Росток" },
+  { id: "wings", label: "Крылья" },
+];
+
+const INNER_COLOR_EARS = new Set(["cat", "bunny", "fox", "bear"]);
 
 const CAMERA_ANGLES: [number, string][] = [
   [0, "Спереди"],
@@ -266,6 +303,7 @@ export const CustomPetSection: React.FC<CustomPetSectionProps> = ({ activeCustom
               <option value="round">{t("Корпус: Шар")}</option>
               <option value="tall">{t("Корпус: Вытянутый")}</option>
               <option value="chibi">{t("Корпус: Чиби")}</option>
+              <option value="pearl">{t("Корпус: Жемчуг")}</option>
             </select>
             <select
               className="cc-select"
@@ -291,23 +329,6 @@ export const CustomPetSection: React.FC<CustomPetSectionProps> = ({ activeCustom
           <div className="cc-inline-field">
             <select
               className="cc-select"
-              value={studioDraft.accessory ?? "none"}
-              onChange={(e) =>
-                setStudioDraft({
-                  ...studioDraft,
-                  accessory: e.target.value as NonNullable<CustomPetSpec["accessory"]>,
-                })
-              }
-            >
-              <option value="none">{t("Аксессуар: Нет")}</option>
-              <option value="halo">{t("Аксессуар: Нимб")}</option>
-              <option value="crown">{t("Аксессуар: Корона")}</option>
-              <option value="bow">{t("Аксессуар: Бантик")}</option>
-              <option value="glasses">{t("Аксессуар: Очки")}</option>
-              <option value="sprout">{t("Аксессуар: Росток")}</option>
-            </select>
-            <select
-              className="cc-select"
               value={studioDraft.visor.eyeStyle ?? "led"}
               onChange={(e) =>
                 setStudioDraft({
@@ -323,6 +344,20 @@ export const CustomPetSection: React.FC<CustomPetSectionProps> = ({ activeCustom
               <option value="cat">{t("Глаза: Кошачьи")}</option>
               <option value="dots">{t("Глаза: Точки")}</option>
               <option value="star">{t("Глаза: Звёзды")}</option>
+            </select>
+            <select
+              className="cc-select"
+              value={studioDraft.arms?.style ?? "classic"}
+              onChange={(e) =>
+                setStudioDraft({
+                  ...studioDraft,
+                  arms: { style: e.target.value as CustomArmStyle },
+                })
+              }
+            >
+              <option value="classic">{t("Ручки: Классика")}</option>
+              <option value="glow_pods">{t("Ручки: Свето-поды")}</option>
+              <option value="paws">{t("Ручки: Лапки")}</option>
             </select>
             <label className="cc-field-label" style={{ minWidth: 110 }}>
               {t(`Размер ${studioDraft.ears.scale.toFixed(2)}×`, `Size ${studioDraft.ears.scale.toFixed(2)}×`)}
@@ -341,8 +376,156 @@ export const CustomPetSection: React.FC<CustomPetSectionProps> = ({ activeCustom
               />
             </label>
           </div>
-          <div className="cc-row-between" style={{ flexWrap: "wrap", gap: 6 }}>
-            <div style={{ display: "flex", gap: 5 }}>
+          {/* Multi-accessory toggle chips */}
+          <div className="cc-row-between" style={{ flexWrap: "wrap", gap: 5, marginTop: 6 }}>
+            <span className="cc-field-label" style={{ marginRight: 2 }}>{t("Аксессуары")}:</span>
+            <div style={{ display: "flex", flexWrap: "wrap", gap: 4, flex: 1 }}>
+              {ACCESSORY_CHIPS.map((chip) => {
+                const activeList = getEffectiveAccessories(studioDraft);
+                const isOn = activeList.includes(chip.id);
+                return (
+                  <button
+                    key={chip.id}
+                    type="button"
+                    className={`cc-pill-btn ${isOn ? "is-accent" : ""}`}
+                    style={{ fontSize: 10.5, padding: "2px 8px" }}
+                    onClick={() => {
+                      const next = isOn ? activeList.filter((a) => a !== chip.id) : [...activeList, chip.id];
+                      setStudioDraft({
+                        ...studioDraft,
+                        accessory: next[0] ?? "none",
+                        accessories: next.length > 0 ? next : undefined,
+                      });
+                    }}
+                  >
+                    {t(chip.label)}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+          {/* Forehead & Outfit controls */}
+          <div className="cc-inline-field" style={{ marginTop: 6 }}>
+            <select
+              className="cc-select"
+              value={studioDraft.forehead?.style ?? "none"}
+              onChange={(e) => {
+                const style = e.target.value as CustomForeheadStyle;
+                setStudioDraft({
+                  ...studioDraft,
+                  forehead:
+                    style === "none"
+                      ? undefined
+                      : {
+                          style,
+                          color: studioDraft.forehead?.color ?? "#f0f3fa",
+                          glow: studioDraft.forehead?.glow ?? false,
+                        },
+                });
+              }}
+            >
+              <option value="none">{t("Лоб: Нет")}</option>
+              <option value="crescent">{t("Лоб: Полумесяц")}</option>
+              <option value="star">{t("Лоб: Звезда")}</option>
+              <option value="gem">{t("Лоб: Кристалл")}</option>
+              <option value="heart">{t("Лоб: Сердечко")}</option>
+            </select>
+            {studioDraft.forehead && studioDraft.forehead.style !== "none" && (
+              <>
+                <label className="cc-field-label">
+                  <input
+                    type="color"
+                    value={studioDraft.forehead.color ?? "#f0f3fa"}
+                    onChange={(e) =>
+                      setStudioDraft({
+                        ...studioDraft,
+                        forehead: { ...studioDraft.forehead!, color: e.target.value },
+                      })
+                    }
+                  />
+                </label>
+                <label className="cc-field-label">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(studioDraft.forehead.glow)}
+                    onChange={(e) =>
+                      setStudioDraft({
+                        ...studioDraft,
+                        forehead: { ...studioDraft.forehead!, glow: e.target.checked },
+                      })
+                    }
+                  />{" "}
+                  {t("Светится")}
+                </label>
+              </>
+            )}
+          </div>
+          <div className="cc-inline-field" style={{ marginTop: 6 }}>
+            <select
+              className="cc-select"
+              value={studioDraft.outfit?.style ?? "none"}
+              onChange={(e) => {
+                const style = e.target.value as CustomOutfitStyle;
+                setStudioDraft({
+                  ...studioDraft,
+                  outfit:
+                    style === "none"
+                      ? undefined
+                      : {
+                          style,
+                          color: studioDraft.outfit?.color ?? "#c299e6",
+                          accentColor: studioDraft.outfit?.accentColor ?? "#f0f3fa",
+                          opacity: studioDraft.outfit?.opacity ?? 0.82,
+                          pin: studioDraft.outfit?.pin ?? "star",
+                        },
+                });
+              }}
+            >
+              <option value="none">{t("Наряд: Нет")}</option>
+              <option value="chiffon_scarf">{t("Наряд: Шифоновый шарф")}</option>
+              <option value="bow_tie">{t("Наряд: Бабочка")}</option>
+              <option value="collar">{t("Наряд: Ошейник")}</option>
+              <option value="brooch">{t("Наряд: Брошь")}</option>
+            </select>
+            {studioDraft.outfit && studioDraft.outfit.style !== "none" && (
+              <>
+                <label className="cc-field-label">
+                  <input
+                    type="color"
+                    value={studioDraft.outfit.color ?? "#c299e6"}
+                    onChange={(e) =>
+                      setStudioDraft({
+                        ...studioDraft,
+                        outfit: { ...studioDraft.outfit!, color: e.target.value },
+                      })
+                    }
+                  />
+                </label>
+                <select
+                  className="cc-select"
+                  value={studioDraft.outfit.pin ?? "none"}
+                  onChange={(e) =>
+                    setStudioDraft({
+                      ...studioDraft,
+                      outfit: { ...studioDraft.outfit!, pin: e.target.value as CustomOutfitPin },
+                    })
+                  }
+                >
+                  <option value="none">{t("Брошка: Нет")}</option>
+                  <option value="star">{t("Брошка: Звезда")}</option>
+                  <option value="heart">{t("Брошка: Сердце")}</option>
+                  <option value="moon">{t("Брошка: Луна")}</option>
+                </select>
+              </>
+            )}
+          </div>
+          {studioDraft.parts && studioDraft.parts.length > 0 && (
+            <div className="cc-muted" style={{ marginTop: 6, fontSize: 11 }}>
+              {t(`3D-детали (из JSON): ${studioDraft.parts.length}`, `Custom 3D parts (from JSON): ${studioDraft.parts.length}`)}
+            </div>
+          )}
+          <div className="cc-row-between" style={{ flexWrap: "wrap", gap: 6, marginTop: 6 }}>
+            <div style={{ display: "flex", flexWrap: "wrap", gap: 5 }}>
               {FINISH_PRESETS.map((fin) => (
                 <button
                   key={fin.title}
@@ -357,6 +540,10 @@ export const CustomPetSection: React.FC<CustomPetSectionProps> = ({ activeCustom
                         metalness: fin.metal,
                         roughness: fin.rough,
                         opacity: fin.opacity,
+                        iridescence: fin.iridescence,
+                        clearcoat: fin.clearcoat,
+                        sheen: fin.sheen,
+                        sheenColor: fin.sheenColor,
                       },
                     })
                   }
@@ -426,6 +613,46 @@ export const CustomPetSection: React.FC<CustomPetSectionProps> = ({ activeCustom
               />
             </label>
           </div>
+          <div className="cc-row-between" style={{ gap: 10, flexWrap: "wrap" }}>
+            <label className="cc-field-label" style={{ flex: 1, minWidth: 110 }}>
+              {t(
+                `Перелив ${Math.round((studioDraft.body.iridescence ?? 0) * 100)}%`,
+                `Iridescence ${Math.round((studioDraft.body.iridescence ?? 0) * 100)}%`
+              )}
+              <input
+                type="range"
+                min={0}
+                max={1}
+                step={0.02}
+                value={studioDraft.body.iridescence ?? 0}
+                onChange={(e) =>
+                  setStudioDraft({
+                    ...studioDraft,
+                    body: { ...studioDraft.body, iridescence: Number(e.target.value) },
+                  })
+                }
+              />
+            </label>
+            <label className="cc-field-label" style={{ flex: 1, minWidth: 110 }}>
+              {t(
+                `Лак ${Math.round((studioDraft.body.clearcoat ?? 0.28) * 100)}%`,
+                `Clearcoat ${Math.round((studioDraft.body.clearcoat ?? 0.28) * 100)}%`
+              )}
+              <input
+                type="range"
+                min={0}
+                max={1}
+                step={0.02}
+                value={studioDraft.body.clearcoat ?? 0.28}
+                onChange={(e) =>
+                  setStudioDraft({
+                    ...studioDraft,
+                    body: { ...studioDraft.body, clearcoat: Number(e.target.value) },
+                  })
+                }
+              />
+            </label>
+          </div>
           <div className="cc-row-between" style={{ flexWrap: "wrap", gap: 8 }}>
             <label className="cc-field-label">
               {t("Корпус")}{" "}
@@ -473,6 +700,21 @@ export const CustomPetSection: React.FC<CustomPetSectionProps> = ({ activeCustom
                 }
               />
             </label>
+            {INNER_COLOR_EARS.has(studioDraft.ears.style) && (
+              <label className="cc-field-label">
+                {t("Внутри ушек")}{" "}
+                <input
+                  type="color"
+                  value={studioDraft.ears.innerColor ?? studioDraft.body.trimColor}
+                  onChange={(e) =>
+                    setStudioDraft({
+                      ...studioDraft,
+                      ears: { ...studioDraft.ears, innerColor: e.target.value },
+                    })
+                  }
+                />
+              </label>
+            )}
           </div>
           <div className="cc-row-between">
             <button

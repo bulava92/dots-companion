@@ -20,6 +20,9 @@ struct BotBodyMetrics {
     let headphoneX: CGFloat
     let headphoneY: CGFloat
     let headphoneTopY: CGFloat
+    let foreheadPos: SCNVector3
+    let foreheadPitch: CGFloat
+    let outfitY: CGFloat
 
     static func forShape(_ shape: CustomBodyShape) -> BotBodyMetrics {
         switch shape {
@@ -41,7 +44,10 @@ struct BotBodyMetrics {
                 earAnchorZ: -0.02,
                 headphoneX: 0.82,
                 headphoneY: 0.22,
-                headphoneTopY: 0.968
+                headphoneTopY: 0.968,
+                foreheadPos: SCNVector3(0, 0.61, 0.565),
+                foreheadPitch: -0.58,
+                outfitY: -0.34
             )
         case .round:
             return BotBodyMetrics(
@@ -61,7 +67,10 @@ struct BotBodyMetrics {
                 earAnchorZ: -0.02,
                 headphoneX: 0.85,
                 headphoneY: 0.18,
-                headphoneTopY: 0.892
+                headphoneTopY: 0.892,
+                foreheadPos: SCNVector3(0, 0.56, 0.575),
+                foreheadPitch: -0.60,
+                outfitY: -0.34
             )
         case .tall:
             return BotBodyMetrics(
@@ -81,7 +90,10 @@ struct BotBodyMetrics {
                 earAnchorZ: -0.02,
                 headphoneX: 0.745,
                 headphoneY: 0.28,
-                headphoneTopY: 1.102
+                headphoneTopY: 1.102,
+                foreheadPos: SCNVector3(0, 0.71, 0.57),
+                foreheadPitch: -0.52,
+                outfitY: -0.30
             )
         case .chibi:
             return BotBodyMetrics(
@@ -101,7 +113,33 @@ struct BotBodyMetrics {
                 earAnchorZ: -0.02,
                 headphoneX: 0.88,
                 headphoneY: 0.16,
-                headphoneTopY: 0.835
+                headphoneTopY: 0.835,
+                foreheadPos: SCNVector3(0, 0.535, 0.55),
+                foreheadPitch: -0.62,
+                outfitY: -0.34
+            )
+        case .pearl:
+            return BotBodyMetrics(
+                shellScale: SCNVector3(1.02, 0.96, 0.92),
+                topY: 0.884,
+                sideX: 0.918,
+                frontZ: 0.828,
+                backAccentZ: -0.825,
+                visorY: 0.12,
+                visorZOffset: 0.095,
+                visorScale: 1.0,
+                topRingPos: SCNVector3(0, 0.81, 0.34),
+                armX: 0.91,
+                armY: -0.06,
+                earAnchorX: 0.45,
+                earAnchorY: 0.66,
+                earAnchorZ: -0.02,
+                headphoneX: 0.89,
+                headphoneY: 0.18,
+                headphoneTopY: 0.93,
+                foreheadPos: SCNVector3(0, 0.585, 0.635),
+                foreheadPitch: -0.64,
+                outfitY: -0.36
             )
         }
     }
@@ -161,6 +199,7 @@ enum Bot3DCustomGeometry {
     static func buildEars(
         style: CustomEarStyle,
         scale: Double,
+        innerColor: String? = nil,
         metrics: BotBodyMetrics,
         leftPivot: SCNNode,
         rightPivot: SCNNode,
@@ -172,6 +211,19 @@ enum Bot3DCustomGeometry {
         headbandNode.childNodes.forEach { $0.removeFromParentNode() }
 
         let s = CGFloat(max(0.7, min(1.5, scale)))
+
+        let innerEarMat: SCNMaterial
+        if let hex = innerColor, let col = NSColor(hexString: hex) {
+            let m = SCNMaterial()
+            m.lightingModel = .physicallyBased
+            m.diffuse.contents = col
+            m.metalness.contents = 0.06
+            m.roughness.contents = 0.36
+            m.clearCoat.contents = 0.25
+            innerEarMat = m
+        } else {
+            innerEarMat = mats.accent
+        }
 
         if style == .headphones {
             buildHeadphones(scale: s, metrics: metrics, parent: headbandNode, mats: mats)
@@ -222,7 +274,7 @@ enum Bot3DCustomGeometry {
                 // Vibrant satin inner ear scoop nestled cleanly inside front face
                 let inner = SCNCone(topRadius: 0.024, bottomRadius: 0.135, height: 0.27)
                 inner.radialSegmentCount = 28
-                inner.materials = [mats.accent]
+                inner.materials = [innerEarMat]
                 let innerNode = SCNNode(geometry: inner)
                 innerNode.scale = SCNVector3(0.95, 1.0, 0.28)
                 innerNode.position = SCNVector3(0, 0.145, 0.048)
@@ -230,7 +282,7 @@ enum Bot3DCustomGeometry {
 
                 let innerTip = SCNSphere(radius: 0.024)
                 innerTip.segmentCount = 16
-                innerTip.materials = [mats.accent]
+                innerTip.materials = [innerEarMat]
                 let innerTipNode = SCNNode(geometry: innerTip)
                 innerTipNode.scale = SCNVector3(0.95, 0.9, 0.28)
                 innerTipNode.position = SCNVector3(0, 0.28, 0.044)
@@ -259,7 +311,7 @@ enum Bot3DCustomGeometry {
                 let innerGeo = SCNCapsule(capRadius: 0.068, height: 0.54)
                 innerGeo.radialSegmentCount = 28
                 innerGeo.capSegmentCount = 16
-                innerGeo.materials = [mats.accent]
+                innerGeo.materials = [innerEarMat]
                 let innerNode = SCNNode(geometry: innerGeo)
                 innerNode.scale = SCNVector3(0.96, 1.0, 0.22)
                 innerNode.position = SCNVector3(0, 0.29, 0.043)
@@ -301,7 +353,7 @@ enum Bot3DCustomGeometry {
                 // Refined recessed inner ear scoop (framed cleanly inside the outer ear border)
                 let inner = SCNCone(topRadius: 0.020, bottomRadius: 0.125, height: 0.27)
                 inner.radialSegmentCount = 24
-                inner.materials = [mats.accent]
+                inner.materials = [innerEarMat]
                 let innerNode = SCNNode(geometry: inner)
                 innerNode.scale = SCNVector3(0.92, 1.0, 0.24)
                 innerNode.position = SCNVector3(0, 0.145, 0.048)
@@ -323,7 +375,7 @@ enum Bot3DCustomGeometry {
 
                 let inner = SCNSphere(radius: 0.132)
                 inner.segmentCount = 24
-                inner.materials = [mats.accent]
+                inner.materials = [innerEarMat]
                 let innerNode = SCNNode(geometry: inner)
                 innerNode.scale = SCNVector3(1.0, 0.92, 0.30)
                 innerNode.position = SCNVector3(0, -0.01, 0.068)
@@ -573,7 +625,27 @@ enum Bot3DCustomGeometry {
         parent: SCNNode,
         mats: Bot3DMaterialSet
     ) {
+        buildAccessories(styles: [style], metrics: metrics, parent: parent, mats: mats)
+    }
+
+    static func buildAccessories(
+        styles: [CustomAccessoryStyle],
+        metrics: BotBodyMetrics,
+        parent: SCNNode,
+        mats: Bot3DMaterialSet
+    ) {
         parent.childNodes.forEach { $0.removeFromParentNode() }
+        for style in styles where style != .none {
+            appendAccessory(style: style, metrics: metrics, parent: parent, mats: mats)
+        }
+    }
+
+    private static func appendAccessory(
+        style: CustomAccessoryStyle,
+        metrics: BotBodyMetrics,
+        parent: SCNNode,
+        mats: Bot3DMaterialSet
+    ) {
         let topY = metrics.topY
 
         switch style {
@@ -860,6 +932,122 @@ enum Bot3DCustomGeometry {
             sRoot.addChildNode(budNode)
 
             parent.addChildNode(sRoot)
+
+        case .tiara:
+            let tRoot = SCNNode()
+            tRoot.position = SCNVector3(0, topY - 0.04, 0.16)
+            tRoot.eulerAngles = SCNVector3(-0.18, 0, 0)
+
+            let silverMat = SCNMaterial()
+            silverMat.lightingModel = .physicallyBased
+            silverMat.diffuse.contents = NSColor(red: 0.92, green: 0.94, blue: 0.99, alpha: 1)
+            silverMat.metalness.contents = 0.88
+            silverMat.roughness.contents = 0.14
+            silverMat.clearCoat.contents = 0.7
+
+            // Delicate crescent headband arc across the front crown
+            let arcSteps = 16
+            var prevArc: SCNVector3? = nil
+            for i in 0...arcSteps {
+                let t = CGFloat(i) / CGFloat(arcSteps)
+                let ang = -0.95 + t * 1.90
+                let x = sin(ang) * 0.34
+                let z = (cos(ang) - 1.0) * 0.26
+                let y = (1.0 - abs(ang) / 1.1) * 0.03
+                let pt = SCNVector3(x, y, z)
+                if let prev = prevArc {
+                    addTubeSegment(from: prev, to: pt, radius: 0.016, material: silverMat, parent: tRoot)
+                }
+                prevArc = pt
+            }
+
+            // 5 delicate tiara spires (tall center peak + flanking peaks)
+            let peaks: [(ang: CGFloat, h: CGFloat, r: CGFloat)] = [
+                (-0.62, 0.085, 0.018),
+                (-0.32, 0.13, 0.022),
+                (0.0, 0.19, 0.028),
+                (0.32, 0.13, 0.022),
+                (0.62, 0.085, 0.018)
+            ]
+            for pk in peaks {
+                let x = sin(pk.ang) * 0.34
+                let z = (cos(pk.ang) - 1.0) * 0.26
+                let spire = SCNCone(topRadius: 0.005, bottomRadius: pk.r, height: pk.h)
+                spire.radialSegmentCount = 16
+                spire.materials = [silverMat]
+                let sn = SCNNode(geometry: spire)
+                sn.position = SCNVector3(x, 0.02 + pk.h * 0.5, z)
+                sn.eulerAngles = SCNVector3(0.14, 0, -pk.ang * 0.28)
+                tRoot.addChildNode(sn)
+
+                let tipPearl = SCNSphere(radius: pk.ang == 0 ? 0.022 : 0.014)
+                tipPearl.segmentCount = 14
+                tipPearl.materials = [pk.ang == 0 ? mats.emissiveAccent : silverMat]
+                let pn = SCNNode(geometry: tipPearl)
+                pn.position = SCNVector3(x * 1.02, 0.02 + pk.h + 0.006, z + 0.015)
+                tRoot.addChildNode(pn)
+            }
+
+            // Center sparkling gem
+            let centerGem = SCNSphere(radius: 0.032)
+            centerGem.segmentCount = 18
+            centerGem.materials = [mats.emissiveAccent]
+            let gn = SCNNode(geometry: centerGem)
+            gn.scale = SCNVector3(0.85, 1.25, 0.55)
+            gn.position = SCNVector3(0, 0.085, 0.018)
+            tRoot.addChildNode(gn)
+
+            parent.addChildNode(tRoot)
+
+        case .wings:
+            let wRoot = SCNNode()
+            wRoot.position = SCNVector3(0, 0.08, metrics.backAccentZ - 0.02)
+
+            let wingMat = SCNMaterial()
+            wingMat.lightingModel = .physicallyBased
+            wingMat.diffuse.contents = NSColor(red: 0.96, green: 0.95, blue: 1.0, alpha: 0.88)
+            wingMat.emission.contents = NSColor(red: 0.85, green: 0.80, blue: 1.0, alpha: 1)
+            wingMat.emission.intensity = 0.22
+            wingMat.metalness.contents = 0.08
+            wingMat.roughness.contents = 0.26
+            wingMat.clearCoat.contents = 0.65
+            wingMat.transparency = 0.88
+
+            for side in [-1.0, 1.0] {
+                let sf = CGFloat(side)
+                let wingSide = SCNNode()
+                wingSide.position = SCNVector3(sf * 0.16, 0.04, 0)
+                wingSide.eulerAngles = SCNVector3(0.08, -sf * 0.42, sf * 0.18)
+
+                // 3 layered graceful feathers sweeping outward & upward
+                let feathers: [(x: CGFloat, y: CGFloat, z: CGFloat, sx: CGFloat, sy: CGFloat, rz: CGFloat)] = [
+                    (0.32, 0.20, 0.0, 1.75, 0.54, 0.44),
+                    (0.36, 0.02, -0.015, 1.55, 0.48, 0.16),
+                    (0.28, -0.15, -0.025, 1.25, 0.42, -0.16)
+                ]
+                for f in feathers {
+                    let geo = SCNSphere(radius: 0.165)
+                    geo.segmentCount = 24
+                    geo.materials = [wingMat]
+                    let fn = SCNNode(geometry: geo)
+                    fn.scale = SCNVector3(f.sx, f.sy, 0.16)
+                    fn.position = SCNVector3(sf * f.x, f.y, f.z)
+                    fn.eulerAngles = SCNVector3(0, 0, sf * f.rz)
+                    wingSide.addChildNode(fn)
+                }
+
+                // Subtle metallic wing hinge clasp
+                let clasp = SCNSphere(radius: 0.045)
+                clasp.segmentCount = 16
+                clasp.materials = [mats.titanium]
+                let cn = SCNNode(geometry: clasp)
+                cn.position = SCNVector3(sf * 0.04, 0.02, 0.02)
+                wingSide.addChildNode(cn)
+
+                wRoot.addChildNode(wingSide)
+            }
+
+            parent.addChildNode(wRoot)
         }
     }
 }
