@@ -1338,7 +1338,32 @@ extension CompanionDelegate {
     func applySizeIndex(_ index: Int) {
         guard Self.sizes.indices.contains(index) else { return }
         undock(restore: true)
-        figure.size = Self.sizes[index]
+        let oldSize = figure.size
+        let newSize = Self.sizes[index]
+        if let p = panel, oldSize != newSize {
+            let oldFace = avatarFrame() ?? CGRect(
+                x: p.frame.minX + p.frame.width - 83 - oldSize,
+                y: p.frame.minY + 35,
+                width: oldSize,
+                height: oldSize
+            )
+            let delta = newSize - oldSize
+            var origin = NSPoint(x: p.frame.origin.x + delta / 2, y: p.frame.origin.y - delta / 2)
+            if let screen = activeScreen(oldFace) {
+                let b = screen.visibleFrame
+                let faceMinX = origin.x + p.frame.width - 83 - newSize
+                let faceMinY = origin.y + 35
+                let clampedX = min(max(faceMinX, b.minX), max(b.minX, b.maxX - newSize))
+                let clampedY = min(max(faceMinY, b.minY), max(b.minY, b.maxY - newSize))
+                origin.x += clampedX - faceMinX
+                origin.y += clampedY - faceMinY
+            }
+            placing = true
+            p.setFrameOrigin(origin)
+            placing = false
+            UserDefaults.standard.set(NSStringFromPoint(origin), forKey: "figure-origin-v3")
+        }
+        figure.size = newSize
         UserDefaults.standard.set(figure.size, forKey: "figure-size")
         alignBubble()
     }

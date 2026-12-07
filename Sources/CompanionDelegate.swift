@@ -1421,9 +1421,7 @@ import IOKit.ps
         sound.play()
     }
     @objc func changeSize(_ sender:NSMenuItem) {
-        guard Self.sizes.indices.contains(sender.tag) else {return}
-        undock(restore:true)
-        figure.size=Self.sizes[sender.tag];UserDefaults.standard.set(figure.size,forKey:"figure-size");alignBubble()
+        applySizeIndex(sender.tag)
     }
     func setVisibility(_ visible:Bool) {
         figure.active=visible
