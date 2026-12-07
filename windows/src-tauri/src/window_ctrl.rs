@@ -445,16 +445,15 @@ fn track_cursor(
     last_moved_at: &mut Instant,
 ) -> u64 {
     let (is_visible, is_dragging, mascot_size, gaze_on, gaze_everywhere) = {
-        if let Ok(st) = inner.lock() {
-            (
+        match inner.try_lock() {
+            Ok(st) => (
                 st.settings.visible,
                 st.dragging,
                 st.settings.size,
                 st.settings.gaze_tracking,
                 st.settings.gaze_everywhere,
-            )
-        } else {
-            (false, false, 96.0, true, false)
+            ),
+            Err(_) => return 16,
         }
     };
 
@@ -487,13 +486,26 @@ fn track_cursor(
     }
     let recently_moved = last_moved_at.elapsed() < Duration::from_millis(650);
 
+    // Query window geometry outside the mutex lock to avoid AB-BA deadlocks with Tauri commands.
+    let outer_pos = if !is_dragging {
+        win.outer_position().ok().map(|p| (p.x as f64, p.y as f64))
+    } else {
+        None
+    };
+    let scale_fac = if !is_dragging {
+        win.scale_factor().ok().filter(|sf| *sf > 0.4)
+    } else {
+        None
+    };
+
     let mut emit_pos: Option<MascotLocalPos> = None;
     let mut emit_cursor: Option<CursorTelemetry> = None;
     let mut emit_edge: Option<(Option<String>, bool)> = None;
     let mut set_ignore: Option<bool> = None;
+    let mut ctrl_v_toggle: Option<bool> = None;
     let mut sleep_ms = 40;
 
-    if let Ok(mut st) = inner.lock() {
+    if let Ok(mut st) = inner.try_lock() {
         if is_dragging {
             let nx = cursor.x - st.drag_offset_phys.0;
             let ny = cursor.y - st.drag_offset_phys.1;
@@ -506,13 +518,11 @@ fn track_cursor(
             }
             sleep_ms = 16;
         } else {
-            if let Ok(outer) = win.outer_position() {
-                st.win_origin_phys = (outer.x as f64, outer.y as f64);
+            if let Some(outer) = outer_pos {
+                st.win_origin_phys = outer;
             }
-            if let Ok(sf) = win.scale_factor() {
-                if sf > 0.4 {
-                    st.scale_factor = sf;
-                }
+            if let Some(sf) = scale_fac {
+                st.scale_factor = sf;
             }
 
             let lx = (cursor.x - st.win_origin_phys.0) / st.scale_factor;
@@ -524,8 +534,8 @@ fn track_cursor(
                 if r.id == "face" {
                     let cx = r.x + r.width * 0.5;
                     let cy = r.y + r.height * 0.5;
-                    let rx = (r.width * 0.35).max(16.0);
-                    let ry = (r.height * 0.40).max(18.0);
+                    let rx = (r.width * 0.48).max(18.0);
+                    let ry = (r.height * 0.48).max(18.0);
                     let nx = (lx - cx) / rx;
                     let ny = (ly - cy) / ry;
                     if nx * nx + ny * ny <= 1.0 {
@@ -603,17 +613,23 @@ fn track_cursor(
                 }
             }
             if inside_face != *was_inside_face {
-                if let Ok(sc) = "ctrl+v".parse::<Shortcut>() {
-                    if inside_face && !is_dragging {
-                        let _ = app.global_shortcut().register(sc);
-                    } else {
-                        let _ = app.global_shortcut().unregister(sc);
-                    }
-                }
+                ctrl_v_toggle = Some(inside_face && !is_dragging);
             }
             *was_near_gaze = active;
             *was_inside_face = inside_face;
             *was_everywhere = gaze_everywhere;
+        }
+    } else {
+        return 16;
+    }
+
+    if let Some(enable_ctrl_v) = ctrl_v_toggle {
+        if let Ok(sc) = "ctrl+v".parse::<Shortcut>() {
+            if enable_ctrl_v {
+                let _ = app.global_shortcut().register(sc);
+            } else {
+                let _ = app.global_shortcut().unregister(sc);
+            }
         }
     }
 

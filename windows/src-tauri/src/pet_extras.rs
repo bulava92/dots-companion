@@ -772,23 +772,32 @@ pub struct SystemMicState {
 }
 
 #[tauri::command]
-pub fn get_system_mic_state() -> SystemMicState {
-    SystemMicState {
+pub async fn get_system_mic_state() -> SystemMicState {
+    tauri::async_runtime::spawn_blocking(|| SystemMicState {
         in_use: win_monitors::is_mic_in_use(),
         muted: win_monitors::get_mic_muted(),
-    }
+    })
+    .await
+    .unwrap_or(SystemMicState {
+        in_use: false,
+        muted: false,
+    })
 }
 
 #[tauri::command]
-pub fn toggle_system_mic_mute() -> bool {
-    win_monitors::toggle_mic_mute()
+pub async fn toggle_system_mic_mute() -> bool {
+    tauri::async_runtime::spawn_blocking(win_monitors::toggle_mic_mute)
+        .await
+        .unwrap_or(false)
 }
 
 // MARK: - Windows Media Playing (SMTC) & Network/VPN Health Monitor
 
 #[tauri::command]
-pub fn get_system_media_playing() -> bool {
-    win_monitors::is_media_playing()
+pub async fn get_system_media_playing() -> bool {
+    tauri::async_runtime::spawn_blocking(win_monitors::is_media_playing)
+        .await
+        .unwrap_or(false)
 }
 
 #[derive(Debug, Serialize)]
@@ -799,24 +808,31 @@ pub struct SystemHealthState {
 }
 
 #[tauri::command]
-pub fn get_system_health() -> SystemHealthState {
-    let network_online = "1.1.1.1:443"
-        .parse::<SocketAddr>()
-        .ok()
-        .and_then(|a| TcpStream::connect_timeout(&a, Duration::from_millis(1200)).ok())
-        .is_some()
-        || "8.8.8.8:53"
+pub async fn get_system_health() -> SystemHealthState {
+    tauri::async_runtime::spawn_blocking(|| {
+        let network_online = "1.1.1.1:443"
             .parse::<SocketAddr>()
             .ok()
             .and_then(|a| TcpStream::connect_timeout(&a, Duration::from_millis(1200)).ok())
-            .is_some();
+            .is_some()
+            || "8.8.8.8:53"
+                .parse::<SocketAddr>()
+                .ok()
+                .and_then(|a| TcpStream::connect_timeout(&a, Duration::from_millis(1200)).ok())
+                .is_some();
 
-    let vpn_active = win_monitors::is_vpn_active();
+        let vpn_active = win_monitors::is_vpn_active();
 
-    SystemHealthState {
-        network_online,
-        vpn_active,
-    }
+        SystemHealthState {
+            network_online,
+            vpn_active,
+        }
+    })
+    .await
+    .unwrap_or(SystemHealthState {
+        network_online: true,
+        vpn_active: false,
+    })
 }
 
 #[cfg(test)]
@@ -826,13 +842,14 @@ mod tests {
     #[test]
     fn native_monitors_fast_and_safe() {
         let t0 = Instant::now();
-        let mic = get_system_mic_state();
-        let media = get_system_media_playing();
+        let mic_in_use = win_monitors::is_mic_in_use();
+        let mic_muted = win_monitors::get_mic_muted();
+        let media = win_monitors::is_media_playing();
         let vpn = win_monitors::is_vpn_active();
         let elapsed = t0.elapsed();
         eprintln!(
             "[audit] native monitors: mic_in_use={}, mic_muted={}, media_playing={}, vpn_active={} in {:?}",
-            mic.in_use, mic.muted, media, vpn, elapsed
+            mic_in_use, mic_muted, media, vpn, elapsed
         );
         assert!(elapsed < Duration::from_secs(2), "native monitors took too long: {elapsed:?}");
     }

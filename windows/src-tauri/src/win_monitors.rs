@@ -5,6 +5,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 #[cfg(target_os = "windows")]
 static LAST_MIC_MUTED: AtomicBool = AtomicBool::new(false);
+#[cfg(target_os = "windows")]
+static LAST_MEDIA_PLAYING: AtomicBool = AtomicBool::new(false);
+#[cfg(target_os = "windows")]
+static SMTC_IN_FLIGHT: AtomicBool = AtomicBool::new(false);
 
 #[cfg(target_os = "windows")]
 const VPN_KEYWORDS: &[&str] = &[
@@ -112,30 +116,69 @@ pub fn toggle_mic_mute() -> bool {
     false
 }
 
-/// Native WinRT SMTC check (0 PowerShell spawns, ~1ms).
+/// Native WinRT SMTC check with MTA init, 400ms hard timeout, and single-flight protection
+/// so a wedged Windows SMTC broker can never hang the app or leak worker threads.
 #[cfg(target_os = "windows")]
 pub fn is_media_playing() -> bool {
+    use std::sync::mpsc;
+    use std::time::Duration;
     use windows::Media::Control::{
         GlobalSystemMediaTransportControlsSessionManager,
         GlobalSystemMediaTransportControlsSessionPlaybackStatus,
     };
+    use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_MULTITHREADED};
 
-    let Ok(op) = GlobalSystemMediaTransportControlsSessionManager::RequestAsync() else {
-        return false;
-    };
-    let Ok(mgr) = op.join() else {
-        return false;
-    };
-    let Ok(session) = mgr.GetCurrentSession() else {
-        return false;
-    };
-    let Ok(info) = session.GetPlaybackInfo() else {
-        return false;
-    };
-    let Ok(status) = info.PlaybackStatus() else {
-        return false;
-    };
-    status == GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing
+    if SMTC_IN_FLIGHT
+        .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+        .is_err()
+    {
+        return LAST_MEDIA_PLAYING.load(Ordering::Relaxed);
+    }
+
+    struct InFlightGuard;
+    impl Drop for InFlightGuard {
+        fn drop(&mut self) {
+            SMTC_IN_FLIGHT.store(false, Ordering::SeqCst);
+        }
+    }
+
+    let (tx, rx) = mpsc::sync_channel::<bool>(1);
+    std::thread::spawn(move || {
+        let _guard = InFlightGuard;
+        let playing = unsafe {
+            let hr = CoInitializeEx(None, COINIT_MULTITHREADED);
+            let should_uninit = hr.is_ok();
+            let res = (|| -> bool {
+                let Ok(op) = GlobalSystemMediaTransportControlsSessionManager::RequestAsync() else {
+                    return false;
+                };
+                let Ok(mgr) = op.join() else {
+                    return false;
+                };
+                let Ok(session) = mgr.GetCurrentSession() else {
+                    return false;
+                };
+                let Ok(info) = session.GetPlaybackInfo() else {
+                    return false;
+                };
+                let Ok(status) = info.PlaybackStatus() else {
+                    return false;
+                };
+                status == GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing
+            })();
+            if should_uninit {
+                CoUninitialize();
+            }
+            res
+        };
+        LAST_MEDIA_PLAYING.store(playing, Ordering::Relaxed);
+        let _ = tx.try_send(playing);
+    });
+
+    match rx.recv_timeout(Duration::from_millis(400)) {
+        Ok(val) => val,
+        Err(_) => LAST_MEDIA_PLAYING.load(Ordering::Relaxed),
+    }
 }
 
 #[cfg(not(target_os = "windows"))]
