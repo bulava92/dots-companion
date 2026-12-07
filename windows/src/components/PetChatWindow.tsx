@@ -3,6 +3,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
   createPetLinkBridgeClient,
   formatByteCount,
+  LONG_PASTE_FILE_THRESHOLD,
   PET_LINK_REACTIONS,
   PET_LINK_STATUSES,
   PetLinkPresenceStatus,
@@ -514,6 +515,18 @@ export const PetChatWindow: React.FC = () => {
                   const val = e.target.value;
                   setChatDraft(val);
                   bridgeRef.current?.notifyTyping(val.trim().length > 0);
+                }}
+                onPaste={(e) => {
+                  if (!connected) return;
+                  const items = Array.from(e.clipboardData?.items ?? []);
+                  const hasMediaOrFile = items.some((it) => it.kind === "file" || it.type.startsWith("image/"));
+                  if (hasMediaOrFile) return;
+                  const pasted = e.clipboardData?.getData("text/plain") ?? "";
+                  if (pasted.length > LONG_PASTE_FILE_THRESHOLD) {
+                    e.preventDefault();
+                    bridgeRef.current?.notifyTyping(false);
+                    bridgeRef.current?.sendTextAsFile(pasted, selectedTarget?.peerId ?? null);
+                  }
                 }}
                 onKeyDown={(e) => {
                   if (e.key === "Enter") submitChat();

@@ -438,6 +438,42 @@ enum PetPastePayload {
     }
 }
 
+// MARK: - Long Paste as .txt File
+
+extension PetLinkManager {
+    static let longPasteFileThreshold = 1000
+
+    private static let longTextFileDateFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.dateFormat = "yyyyMMdd-HHmmss"
+        return f
+    }()
+
+    func sendTextAsFile(_ text: String, toPeerId: String? = nil, completion: (@MainActor (Result<String, Error>) -> Void)? = nil) {
+        guard canSendNow else {
+            completion?(.failure(NSError(domain: "PetLink", code: 1, userInfo: [NSLocalizedDescriptionKey: LT("Нет подключения к Pet Link")])))
+            return
+        }
+        let stamp = Self.longTextFileDateFormatter.string(from: Date())
+        let tempDir = FileManager.default.temporaryDirectory
+        var tempURL = tempDir.appendingPathComponent("text-\(stamp).txt")
+        if FileManager.default.fileExists(atPath: tempURL.path) {
+            tempURL = tempDir.appendingPathComponent("text-\(stamp)-\(UUID().uuidString.prefix(4)).txt")
+        }
+        do {
+            try Data(text.utf8).write(to: tempURL, options: .atomic)
+        } catch {
+            completion?(.failure(error))
+            return
+        }
+        sendFile(url: tempURL, toPeerId: toPeerId) { result in
+            try? FileManager.default.removeItem(at: tempURL)
+            completion?(result)
+        }
+    }
+}
+
 // MARK: - Shelf Window Controller & View
 
 @MainActor

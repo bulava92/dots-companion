@@ -928,7 +928,7 @@ final class PetLinkManager: ObservableObject {
         let cleanCaption = caption?.trimmingCharacters(in: .whitespacesAndNewlines)
         var body: [String: Any] = ["kind": "reaction", "effect": effect]
         if let cleanCaption, !cleanCaption.isEmpty {
-            body["caption"] = String(cleanCaption.prefix(120))
+            body["caption"] = String(cleanCaption.prefix(500))
         }
         let target = resolvedTarget(overridePeerId: toPeerId)
         let myName = effectiveDisplayName
@@ -955,12 +955,12 @@ final class PetLinkManager: ObservableObject {
         let cleanTitle = title?.trimmingCharacters(in: .whitespacesAndNewlines)
         var body: [String: Any] = [
             "kind": "card",
-            "text": String(cleanText.prefix(240)),
+            "text": String(cleanText.prefix(4000)),
             "style": style.rawValue,
             "speak": speak
         ]
         if let cleanTitle, !cleanTitle.isEmpty {
-            body["title"] = String(cleanTitle.prefix(48))
+            body["title"] = String(cleanTitle.prefix(120))
         }
         let target = resolvedTarget(overridePeerId: toPeerId)
         let myName = effectiveDisplayName
@@ -970,7 +970,7 @@ final class PetLinkManager: ObservableObject {
             kind: "card",
             senderName: myName,
             senderPlatform: "macos",
-            text: String(cleanText.prefix(240)),
+            text: String(cleanText.prefix(4000)),
             title: cleanTitle?.isEmpty == false ? cleanTitle : nil,
             effect: nil,
             style: style.rawValue,
@@ -990,7 +990,7 @@ final class PetLinkManager: ObservableObject {
             target = (mention.peer.peerId, mention.peer.name)
             effectiveText = mention.cleanedText
         }
-        let clipped = String(effectiveText.prefix(400))
+        let clipped = String(effectiveText.prefix(16000))
         let body: [String: Any] = ["kind": "chat", "text": clipped]
         let myName = effectiveDisplayName
         let msg = PetLinkMessage(
@@ -1028,7 +1028,7 @@ final class PetLinkManager: ObservableObject {
             "imageBase64": b64
         ]
         if let cleanCaption, !cleanCaption.isEmpty {
-            body["caption"] = String(cleanCaption.prefix(160))
+            body["caption"] = String(cleanCaption.prefix(1000))
         }
         let myName = effectiveDisplayName
         let msg = PetLinkMessage(

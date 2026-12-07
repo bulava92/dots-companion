@@ -132,6 +132,9 @@ struct PetChatWindowView: View {
     @State private var hoveredGridReaction: String?
     @State private var hoveredCardStyle: CardStyle?
     @State private var hoveredSendCard = false
+    @State private var pasteMonitor: Any?
+    @State private var pasteToast: String?
+    @State private var pasteToastTask: Task<Void, Never>?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private static let bottomAnchorId = "pet-chat-bottom-anchor"
@@ -211,6 +214,8 @@ struct PetChatWindowView: View {
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
+                .onAppear { installPasteMonitor() }
+                .onDisappear { removePasteMonitor() }
             } else {
                 Color.clear
             }
@@ -871,6 +876,22 @@ struct PetChatWindowView: View {
             .padding(.top, 7)
             .padding(.bottom, 6)
 
+            if let toast = pasteToast {
+                HStack(spacing: 6) {
+                    Image(systemName: "doc.text.fill")
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(accent)
+                    Text(toast)
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(.white.opacity(0.86))
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                    Spacer()
+                }
+                .padding(.horizontal, 14)
+                .padding(.top, 4)
+            }
+
             // Isolated capsule composer so typing doesn't re-render messages or header
             PetChatComposerView(
                 accent: accent,
@@ -1017,10 +1038,10 @@ struct PetChatWindowView: View {
                             .foregroundStyle(styleColor(cardStyle))
                             .lineLimit(1)
                         Spacer()
-                        if cardText.count > 180 {
-                            Text("\(cardText.count)/240")
+                        if cardText.count > 3500 {
+                            Text("\(cardText.count)/4000")
                                 .font(.system(size: 10, design: .monospaced))
-                                .foregroundStyle(cardText.count > 240 ? .red : .white.opacity(0.42))
+                                .foregroundStyle(cardText.count > 4000 ? .red : .white.opacity(0.42))
                         }
                     }
 
@@ -1119,6 +1140,71 @@ struct PetChatWindowView: View {
         link.sendCard(title: cardTitle, text: clean, style: cardStyle, speak: cardSpeak)
         cardTitle = ""
         cardText = ""
+    }
+
+    private func installPasteMonitor() {
+        guard pasteMonitor == nil else { return }
+        pasteMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+            MainActor.assumeIsolated {
+                handleLocalKeyDown(event)
+            }
+        }
+    }
+
+    private func removePasteMonitor() {
+        if let monitor = pasteMonitor {
+            NSEvent.removeMonitor(monitor)
+            pasteMonitor = nil
+        }
+        pasteToastTask?.cancel()
+        pasteToastTask = nil
+    }
+
+    private func handleLocalKeyDown(_ event: NSEvent) -> NSEvent? {
+        let mods = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        guard mods == .command else { return event }
+        let isV = event.keyCode == 9 || event.charactersIgnoringModifiers?.lowercased() == "v"
+        guard isV else { return event }
+        guard event.window?.contentViewController is NSHostingController<PetChatWindowView> else { return event }
+        guard mode == .chat, link.enabled, link.canSendNow else { return event }
+
+        let pb = NSPasteboard.general
+        guard let text = pb.string(forType: .string),
+              text.count > PetLinkManager.longPasteFileThreshold else {
+            return event
+        }
+        if let urls = pb.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL],
+           !urls.isEmpty {
+            return event
+        }
+        if let img = NSImage(pasteboard: pb), img.size.width > 1, img.size.height > 1 {
+            return event
+        }
+
+        link.notifyTyping(false)
+        link.sendTextAsFile(text, toPeerId: link.selectedTargetPeerId) { result in
+            switch result {
+            case .success(let fileName):
+                showPasteToast(L("Отправлено файлом: \(fileName)", "Sent as file: \(fileName)"))
+            case .failure(let err):
+                showPasteToast(L("Ошибка отправки файла: \(err.localizedDescription)", "File send failed: \(err.localizedDescription)"))
+            }
+        }
+        return nil
+    }
+
+    private func showPasteToast(_ message: String) {
+        pasteToastTask?.cancel()
+        withAnimation(.easeOut(duration: 0.16)) {
+            pasteToast = message
+        }
+        pasteToastTask = Task { @MainActor in
+            try? await Task.sleep(for: .seconds(2.8))
+            guard !Task.isCancelled else { return }
+            withAnimation(.easeOut(duration: 0.2)) {
+                pasteToast = nil
+            }
+        }
     }
 }
 

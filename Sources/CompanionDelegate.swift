@@ -1106,8 +1106,12 @@ import IOKit.ps
             PetShelfStore.shared.addText(text)
             let preview = String(text.prefix(80))
             if canPushToPeer {
-                link.sendChat(text: text)
-                figure.act(Command(id: UUID(), kind: .card, text: L("Отправила \(targetDesc): «\(preview)»", "Sent \(targetDesc): \"\(preview)\""), expiresAt: Date().timeIntervalSince1970 + 20, style: .praise))
+                if text.count > PetLinkManager.longPasteFileThreshold {
+                    sendLongTextAsFileToPetLinkWithCard(text, targetDesc: targetDesc)
+                } else {
+                    link.sendChat(text: text)
+                    figure.act(Command(id: UUID(), kind: .card, text: L("Отправила \(targetDesc): «\(preview)»", "Sent \(targetDesc): \"\(preview)\""), expiresAt: Date().timeIntervalSince1970 + 20, style: .praise))
+                }
             } else {
                 figure.act(Command(id: UUID(), kind: .card, text: L("Сохранила в кармашек: «\(preview)»", "Saved to Pocket: \"\(preview)\""), expiresAt: Date().timeIntervalSince1970 + 20, style: .note))
             }
@@ -1207,25 +1211,34 @@ import IOKit.ps
 
     private func sendFileToPetLinkWithCard(_ url: URL, targetDesc: String) {
         PetLinkManager.shared.sendFile(url: url) { [weak self] result in
-            guard let self else { return }
-            switch result {
-            case .success(let sentName):
-                self.figure.act(Command(
-                    id: UUID(),
-                    kind: .card,
-                    text: L("Отправила \(targetDesc): \(sentName)", "Sent \(targetDesc): \(sentName)"),
-                    expiresAt: Date().timeIntervalSince1970 + 22,
-                    style: .praise
-                ))
-            case .failure(let err):
-                self.figure.act(Command(
-                    id: UUID(),
-                    kind: .card,
-                    text: L("Сохранила в кармашек, но отправить не вышло: \(err.localizedDescription)", "Saved to Pocket, but failed to send: \(err.localizedDescription)"),
-                    expiresAt: Date().timeIntervalSince1970 + 26,
-                    style: .important
-                ))
-            }
+            self?.presentFileSendResultCard(result, targetDesc: targetDesc)
+        }
+    }
+
+    private func sendLongTextAsFileToPetLinkWithCard(_ text: String, targetDesc: String) {
+        PetLinkManager.shared.sendTextAsFile(text) { [weak self] result in
+            self?.presentFileSendResultCard(result, targetDesc: targetDesc)
+        }
+    }
+
+    private func presentFileSendResultCard(_ result: Result<String, Error>, targetDesc: String) {
+        switch result {
+        case .success(let sentName):
+            figure.act(Command(
+                id: UUID(),
+                kind: .card,
+                text: L("Отправила \(targetDesc): \(sentName)", "Sent \(targetDesc): \(sentName)"),
+                expiresAt: Date().timeIntervalSince1970 + 22,
+                style: .praise
+            ))
+        case .failure(let err):
+            figure.act(Command(
+                id: UUID(),
+                kind: .card,
+                text: L("Сохранила в кармашек, но отправить не вышло: \(err.localizedDescription)", "Saved to Pocket, but failed to send: \(err.localizedDescription)"),
+                expiresAt: Date().timeIntervalSince1970 + 26,
+                style: .important
+            ))
         }
     }
 

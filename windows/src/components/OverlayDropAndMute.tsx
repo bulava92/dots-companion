@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from "react";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { ORIGINAL_MOTIONS, SIGNATURE_MOTIONS } from "../lib/animations";
 import { playChime } from "../lib/audio";
-import { formatByteCount, PetLinkHost } from "../lib/petLink";
+import { formatByteCount, LONG_PASTE_FILE_THRESHOLD, PetLinkHost } from "../lib/petLink";
 import {
   addShelfFile,
   addShelfImage,
@@ -496,8 +496,29 @@ export function useOverlayDropAndPaste(cb: DropAndPasteCallbacks) {
         if (/^https?:\/\//i.test(text)) addShelfUrl(text);
         else addShelfText(text);
         if (canPush && host) {
-          await host.sendChat(text);
-          cbRef.current.onCard(t(`Отправила ${targetDesc}: «${text.slice(0, 80)}»`, `Sent ${targetDesc}: "${text.slice(0, 80)}"`), "praise");
+          if (text.length > LONG_PASTE_FILE_THRESHOLD) {
+            const res = await host.sendTextAsFile(text);
+            if (res.ok) {
+              cbRef.current.onCard(
+                t(
+                  `Отправила файлом ${targetDesc}: ${res.fileName ?? "text.txt"}`,
+                  `Sent as file ${targetDesc}: ${res.fileName ?? "text.txt"}`
+                ),
+                "praise"
+              );
+            } else {
+              cbRef.current.onCard(
+                t(
+                  `Не удалось отправить текст файлом: ${res.error ?? ""}`,
+                  `Failed to send text file: ${res.error ?? ""}`
+                ),
+                "important"
+              );
+            }
+          } else {
+            await host.sendChat(text);
+            cbRef.current.onCard(t(`Отправила ${targetDesc}: «${text.slice(0, 80)}»`, `Sent ${targetDesc}: "${text.slice(0, 80)}"`), "praise");
+          }
         } else {
           cbRef.current.onCard(t(`Сохранила в кармашек: «${text.slice(0, 80)}»`, `Saved to pocket: "${text.slice(0, 80)}"`), "note");
         }

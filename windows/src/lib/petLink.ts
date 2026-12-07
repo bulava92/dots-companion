@@ -33,6 +33,8 @@ export function formatByteCount(bytes: number): string {
   return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} ${en ? "GB" : "ГБ"}`;
 }
 
+export const LONG_PASTE_FILE_THRESHOLD = 1000;
+
 const PEER_ID_KEY = "dots-pet-link-peer-id";
 const HISTORY_KEY = "dots-pet-link-history-v1";
 const STATUS_KEY = "dots-pet-link-presence-status";
@@ -279,6 +281,8 @@ export class PetLinkHost {
           void this.sendImage(String(msg.base64 ?? ""), (msg.caption as string) || null, (msg.toPeerId as string) || null);
         } else if (msg.cmd === "sendFilePath") {
           void this.sendFilePath(String(msg.path ?? ""), (msg.toPeerId as string) || null);
+        } else if (msg.cmd === "sendTextAsFile") {
+          void this.sendTextAsFile(String(msg.text ?? ""), (msg.toPeerId as string) || null);
         } else if (msg.cmd === "setTargetPeer") {
           this.setTargetPeer((msg.peerId as string) || null);
         } else if (msg.cmd === "deleteMessage") {
@@ -944,7 +948,7 @@ export class PetLinkHost {
   }
 
   async sendReaction(effect: string, caption: string | null, toPeerId?: string | null) {
-    const clean = caption?.trim() ? caption.trim().slice(0, 120) : null;
+    const clean = caption?.trim() ? caption.trim().slice(0, 500) : null;
     const meta = PET_LINK_REACTIONS.find((r) => r.effect === effect);
     const target = this.resolveTarget(toPeerId);
     const body: Record<string, unknown> = { kind: "reaction", effect, ...(clean ? { caption: clean } : {}) };
@@ -967,9 +971,9 @@ export class PetLinkHost {
   }
 
   async sendCard(title: string | null, text: string, style: CardStyle, speak: boolean, toPeerId?: string | null) {
-    const cleanText = text.trim().slice(0, 240);
+    const cleanText = text.trim().slice(0, 4000);
     if (!cleanText) return;
-    const cleanTitle = title?.trim() ? title.trim().slice(0, 48) : null;
+    const cleanTitle = title?.trim() ? title.trim().slice(0, 120) : null;
     const target = this.resolveTarget(toPeerId);
     const body: Record<string, unknown> = {
       kind: "card",
@@ -1009,7 +1013,7 @@ export class PetLinkHost {
         effectiveText = mention.cleaned;
       }
     }
-    const clipped = effectiveText.slice(0, 400);
+    const clipped = effectiveText.slice(0, 16000);
     await this.sendRelay(
       { kind: "chat", text: clipped },
       {
@@ -1030,7 +1034,7 @@ export class PetLinkHost {
   async sendImage(base64: string, caption: string | null = null, toPeerId?: string | null): Promise<boolean> {
     if (!base64 || !this.canSendNow()) return false;
     const target = this.resolveTarget(toPeerId);
-    const cleanCaption = caption?.trim() ? caption.trim().slice(0, 160) : null;
+    const cleanCaption = caption?.trim() ? caption.trim().slice(0, 1000) : null;
     const body: Record<string, unknown> = {
       kind: "image",
       imageBase64: base64,
@@ -1286,6 +1290,86 @@ export class PetLinkHost {
     }
   }
 
+  async sendTextAsFile(text: string, toPeerId?: string | null): Promise<{ ok: boolean; fileName?: string; error?: string }> {
+    if (!text || !this.canSendNow()) {
+      return { ok: false, error: t("Нет подключения к Pet Link") };
+    }
+    const target = this.resolveTarget(toPeerId);
+    const transferId = crypto.randomUUID().toLowerCase();
+    const bytes = new TextEncoder().encode(text);
+    const totalBytes = bytes.length;
+    const chunkSize = 512 * 1024;
+    const totalChunks = Math.max(1, Math.ceil(totalBytes / chunkSize));
+    const now = new Date();
+    const pad = (n: number) => String(n).padStart(2, "0");
+    const fileName = `text-${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}.txt`;
+
+    try {
+      this.upsertTransfer({
+        id: transferId,
+        direction: "out",
+        fileName,
+        totalBytes,
+        transferredBytes: 0,
+        peerName: target.name ?? t("Все"),
+      });
+
+      const startOk = await this.sendStreamPacket(
+        {
+          kind: "file_start",
+          transferId,
+          fileName,
+          fileSize: totalBytes,
+          totalChunks,
+        },
+        target.peerId
+      );
+      if (!startOk) throw new Error(t("Обрыв связи при старте передачи"));
+
+      let seq = 0;
+      for (let offset = 0; offset < totalBytes; offset += chunkSize) {
+        const slice = bytes.subarray(offset, Math.min(offset + chunkSize, totalBytes));
+        const b64 = bytesToBase64(slice);
+        const ok = await this.sendStreamPacket(
+          { kind: "file_chunk", transferId, seq, data: b64 },
+          target.peerId
+        );
+        if (!ok) throw new Error(t(`Обрыв связи на чанке ${seq}`, `Connection dropped at chunk ${seq}`));
+        seq += 1;
+        this.updateTransferProgress(transferId, Math.min(totalBytes, offset + slice.length));
+      }
+
+      await this.sendStreamPacket(
+        { kind: "file_end", transferId, fileName, fileSize: totalBytes },
+        target.peerId
+      );
+
+      this.removeTransfer(transferId);
+      const lanIds = new Set(this.lanPeers.map((p) => p.peerId));
+      const isPureLan = target.peerId
+        ? lanIds.has(target.peerId)
+        : this.lanPeers.length > 0 && this.peers.filter((p) => p.peerId !== this.peerId && !lanIds.has(p.peerId)).length === 0;
+      this.record({
+        id: transferId,
+        direction: "out",
+        kind: "file",
+        senderName: this.config?.name || "Dots",
+        senderPlatform: "windows",
+        text: fileName,
+        fileName,
+        fileSize: totalBytes,
+        at: Date.now() / 1000,
+        toPeerId: target.peerId,
+        toName: target.name,
+        transport: isPureLan ? "lan" : "relay",
+      });
+      return { ok: true, fileName };
+    } catch (e) {
+      this.removeTransfer(transferId);
+      return { ok: false, error: e instanceof Error ? e.message : String(e) };
+    }
+  }
+
   private record(msg: PetLinkMessage) {
     this.messages = [...this.messages, msg].slice(-40);
     saveHistory(this.messages);
@@ -1322,6 +1406,8 @@ export function createPetLinkBridgeClient(onSnapshot: (snap: PetLinkSnapshot) =>
       ch?.postMessage({ cmd: "sendImage", base64, caption, toPeerId }),
     sendFilePath: (path: string, toPeerId?: string | null) =>
       ch?.postMessage({ cmd: "sendFilePath", path, toPeerId }),
+    sendTextAsFile: (text: string, toPeerId?: string | null) =>
+      ch?.postMessage({ cmd: "sendTextAsFile", text, toPeerId }),
     deleteMessage: (id: string) => ch?.postMessage({ cmd: "deleteMessage", id }),
     notifyTyping: (active: boolean) => ch?.postMessage({ cmd: "notifyTyping", active }),
     setMyStatus: (status: PetLinkPresenceStatus) => ch?.postMessage({ cmd: "setMyStatus", status }),
