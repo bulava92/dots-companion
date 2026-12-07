@@ -293,6 +293,8 @@ interface OverlayFloatingSlotProps {
   onCopy: () => void;
   onDismissCard: () => void;
   onCardClick?: () => void;
+  isCardPaused?: boolean;
+  onCardHoverChange?: (hovering: boolean) => void;
   onReplyPeer: () => void;
   onQuickReplyPeer: (replyText: string) => void;
   onQuickReplyFocus: (focused: boolean) => void;
@@ -316,6 +318,8 @@ export const OverlayFloatingSlot: React.FC<OverlayFloatingSlotProps> = ({
   onCopy,
   onDismissCard,
   onCardClick,
+  isCardPaused,
+  onCardHoverChange,
   onReplyPeer,
   onQuickReplyPeer,
   onQuickReplyFocus,
@@ -358,6 +362,7 @@ export const OverlayFloatingSlot: React.FC<OverlayFloatingSlotProps> = ({
       }}
     >
       <NotificationCard
+        key={activeCard.id}
         cardRef={cardRef}
         card={activeCard}
         companionName={companionName}
@@ -372,6 +377,8 @@ export const OverlayFloatingSlot: React.FC<OverlayFloatingSlotProps> = ({
         onCopy={onCopy}
         onDismiss={onDismissCard}
         onCardClick={onCardClick}
+        isPaused={isCardPaused}
+        onHoverChange={onCardHoverChange}
         onReplyPeer={onReplyPeer}
         onQuickReplyPeer={onQuickReplyPeer}
         onQuickReplyFocus={onQuickReplyFocus}

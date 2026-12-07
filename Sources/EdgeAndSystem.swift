@@ -509,7 +509,6 @@ extension CompanionDelegate {
             view.reveal={ [weak self] in
                 self?.moveDock(tucked:false,animated:true)
                 self?.updateTracking()
-                self?.openChat()
             }
             view.showContextMenu={ [weak self] event,host in self?.showPetMenu(event,at:host) }
             peek.contentView=view

@@ -14,6 +14,8 @@ import {
   IconStop,
 } from "./Icons";
 
+export type CardTapTarget = "none" | "dots" | "miniChat" | "shelf";
+
 export interface ActiveCard {
   id: string;
   text: string;
@@ -26,6 +28,7 @@ export interface ActiveCard {
   senderPeerId?: string | null;
   senderIsDirect?: boolean;
   fromPeer?: boolean;
+  tapTarget?: CardTapTarget;
 }
 
 interface NotificationCardProps {
@@ -38,10 +41,12 @@ interface NotificationCardProps {
   isSpeakingThis: boolean;
   canSpeak: boolean;
   allowChatAction?: boolean;
+  isPaused?: boolean;
   onSpeak: () => void;
   onCopy: () => void;
   onDismiss: () => void;
   onCardClick?: () => void;
+  onHoverChange?: (hovering: boolean) => void;
   onResultAction: () => void;
   onReplyPeer?: () => void;
   onQuickReplyPeer?: (text: string) => void;
@@ -134,10 +139,12 @@ export const NotificationCard: React.FC<NotificationCardProps> = ({
   isSpeakingThis,
   canSpeak,
   allowChatAction = true,
+  isPaused = false,
   onSpeak,
   onCopy,
   onDismiss,
   onCardClick,
+  onHoverChange,
   onResultAction,
   onReplyPeer,
   onQuickReplyPeer,
@@ -149,7 +156,6 @@ export const NotificationCard: React.FC<NotificationCardProps> = ({
   const [copied, setCopied] = useState(false);
   const [quickDraft, setQuickDraft] = useState("");
   const [nowMs, setNowMs] = useState(() => Date.now());
-  const [drained, setDrained] = useState(false);
   const [boxH, setBoxH] = useState(110);
 
   const eyeAccent = (EYE_COLORS.find((e) => e.id === eyeColor) ?? EYE_COLORS[0]).accent;
@@ -166,13 +172,8 @@ export const NotificationCard: React.FC<NotificationCardProps> = ({
 
   useEffect(() => {
     setNowMs(Date.now());
-    setDrained(false);
     const id = setInterval(() => setNowMs(Date.now()), 15000);
-    const raf = requestAnimationFrame(() => setDrained(true));
-    return () => {
-      clearInterval(id);
-      cancelAnimationFrame(raf);
-    };
+    return () => clearInterval(id);
   }, [card.id]);
 
   useEffect(() => {
@@ -204,8 +205,14 @@ export const NotificationCard: React.FC<NotificationCardProps> = ({
         transformOrigin: `${tailX}px ${tailPointsDown ? "100%" : "0%"}`,
         ["--card-accent" as string]: accent,
       }}
-      onMouseEnter={() => setHovering(true)}
-      onMouseLeave={() => setHovering(false)}
+      onMouseEnter={() => {
+        setHovering(true);
+        onHoverChange?.(true);
+      }}
+      onMouseLeave={() => {
+        setHovering(false);
+        onHoverChange?.(false);
+      }}
       onClick={(e) => {
         if ((e.target as HTMLElement).closest("button, input, textarea, .visor-quick-reply-row")) return;
         if (onCardClick) onCardClick();
@@ -386,12 +393,13 @@ export const NotificationCard: React.FC<NotificationCardProps> = ({
           style={{ bottom: tailPointsDown ? 7 + TAIL_H : 7 }}
         >
           <div
+            key={card.id}
             className="visor-card-drain-fill"
             style={{
               backgroundColor: accent,
               boxShadow: `0 0 6px ${accent}`,
-              width: drained ? "0%" : "100%",
-              transitionDuration: `${card.lifetimeMs}ms`,
+              animationDuration: `${card.lifetimeMs}ms`,
+              animationPlayState: isPaused ? "paused" : "running",
             }}
           />
         </div>

@@ -298,19 +298,24 @@ export async function runPetGesture(
   dispatchPetGestureAction(action, opts.handlers);
 }
 
+export type CardTapTarget = "none" | "dots" | "miniChat" | "shelf";
+
 export function handleNotificationCardClick(
-  card: { senderPeerId?: string | null; fromPeer?: boolean } | null,
+  card: { senderPeerId?: string | null; fromPeer?: boolean; tapTarget?: CardTapTarget } | null,
   dotsEnabled: boolean,
   dismiss: () => void,
   openDotsChat: () => void,
-  openMiniChat: () => void
+  openMiniChat: () => void,
+  openShelf?: () => void
 ): void {
   if (!card) return;
-  const isPeer = Boolean(card.senderPeerId || card.fromPeer);
+  const target: CardTapTarget =
+    card.tapTarget ?? (card.senderPeerId || card.fromPeer ? "miniChat" : "none");
   dismiss();
   if (!getPetGesturePrefs().cardClickOpensChat) return;
-  if (isPeer) openMiniChat();
-  else if (dotsEnabled) openDotsChat();
+  if (target === "miniChat") openMiniChat();
+  else if (target === "shelf") openShelf?.();
+  else if (target === "dots" && dotsEnabled) openDotsChat();
 }
 
 export function pickNextClickReaction<T>(pool: readonly T[], last: T | null, fallback: T): T {

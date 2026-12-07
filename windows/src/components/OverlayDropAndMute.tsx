@@ -15,7 +15,7 @@ import { isTauriEnv, listenAction, setMascotVisible } from "../lib/tauri";
 import { t } from "../lib/i18n";
 import type { AppSettings, CardStyle, Effect, SignatureMotion } from "../types/companion";
 import { isDndActive } from "./OverlayWidgets";
-import type { ActiveCard } from "./NotificationCard";
+import type { ActiveCard, CardTapTarget } from "./NotificationCard";
 
 export function useOverlayPetLinkHost(params: {
   settings: AppSettings;
@@ -302,7 +302,7 @@ export interface DropAndPasteCallbacks {
   hoveringFace: boolean;
   onReactionHop: () => void;
   onChime: (sound: "tink" | "pop" | "glass") => void;
-  onCard: (text: string, style: CardStyle) => void;
+  onCard: (text: string, style: CardStyle, tapTarget?: CardTapTarget) => void;
 }
 
 export function useOverlayDropAndPaste(cb: DropAndPasteCallbacks) {
@@ -362,16 +362,17 @@ export function useOverlayDropAndPaste(cb: DropAndPasteCallbacks) {
         target
           ? t(`Отправила картинку для ${target.name} и положила в кармашек`, `Sent image to ${target.name} and saved to pocket`)
           : t("Отправила картинку в комнату и положила в кармашек", "Sent image to room and saved to pocket"),
-        "praise"
+        "praise",
+        "miniChat"
       );
       return;
     }
     const ocr = await runShelfOcr(item);
     if (ocr) {
       const snippet = ocr.replace(/\n+/g, " ").slice(0, 130);
-      cbRef.current.onCard(t(`OCR скопирован в буфер:\n${snippet}`, `OCR copied to clipboard:\n${snippet}`), "praise");
+      cbRef.current.onCard(t(`OCR скопирован в буфер:\n${snippet}`, `OCR copied to clipboard:\n${snippet}`), "praise", "shelf");
     } else {
-      cbRef.current.onCard(t(`Поймала картинку «${title}» в кармашек`, `Saved image "${title}" to pocket`), "note");
+      cbRef.current.onCard(t(`Поймала картинку «${title}» в кармашек`, `Saved image "${title}" to pocket`), "note", "shelf");
     }
   };
 
@@ -390,17 +391,18 @@ export function useOverlayDropAndPaste(cb: DropAndPasteCallbacks) {
     if (canPush && host) {
       const res = await host.sendFilePath(first);
       if (res.ok) {
-        cbRef.current.onCard(t(`Отправила ${targetDesc}: ${res.fileName}`, `Sent ${targetDesc}: ${res.fileName}`), "praise");
+        cbRef.current.onCard(t(`Отправила ${targetDesc}: ${res.fileName}`, `Sent ${targetDesc}: ${res.fileName}`), "praise", "miniChat");
       } else {
         const err = res.error ?? t("ошибка", "error");
         cbRef.current.onCard(
           t(`Сохранила в кармашек, но отправить не вышло: ${err}`, `Saved to pocket, but failed to send: ${err}`),
-          "important"
+          "important",
+          "miniChat"
         );
       }
     } else {
       const name = first.split(/[\\/]/).filter(Boolean).pop() || first;
-      cbRef.current.onCard(t(`Поймала в кармашек: ${name}`, `Saved to pocket: ${name}`), "praise");
+      cbRef.current.onCard(t(`Поймала в кармашек: ${name}`, `Saved to pocket: ${name}`), "praise", "shelf");
     }
   };
 
@@ -428,10 +430,27 @@ export function useOverlayDropAndPaste(cb: DropAndPasteCallbacks) {
       addShelfText(text);
     }
     if (canPush && host) {
-      await host.sendChat(text);
-      cbRef.current.onCard(t(`Отправила ${targetDesc}: «${text.slice(0, 80)}»`, `Sent ${targetDesc}: "${text.slice(0, 80)}"`), "praise");
+      if (text.length > LONG_PASTE_FILE_THRESHOLD) {
+        const res = await host.sendTextAsFile(text);
+        if (res.ok) {
+          cbRef.current.onCard(
+            t(`Отправила файлом ${targetDesc}: ${res.fileName ?? "text.txt"}`, `Sent as file ${targetDesc}: ${res.fileName ?? "text.txt"}`),
+            "praise",
+            "miniChat"
+          );
+        } else {
+          cbRef.current.onCard(
+            t(`Не удалось отправить текст файлом: ${res.error ?? ""}`, `Failed to send text file: ${res.error ?? ""}`),
+            "important",
+            "miniChat"
+          );
+        }
+      } else {
+        await host.sendChat(text);
+        cbRef.current.onCard(t(`Отправила ${targetDesc}: «${text.slice(0, 80)}»`, `Sent ${targetDesc}: "${text.slice(0, 80)}"`), "praise", "miniChat");
+      }
     } else {
-      cbRef.current.onCard(t(`Сохранила в кармашек: «${text.slice(0, 80)}»`, `Saved to pocket: "${text.slice(0, 80)}"`), "praise");
+      cbRef.current.onCard(t(`Сохранила в кармашек: «${text.slice(0, 80)}»`, `Saved to pocket: "${text.slice(0, 80)}"`), "praise", "shelf");
     }
   };
 
@@ -504,7 +523,8 @@ export function useOverlayDropAndPaste(cb: DropAndPasteCallbacks) {
                   `Отправила файлом ${targetDesc}: ${res.fileName ?? "text.txt"}`,
                   `Sent as file ${targetDesc}: ${res.fileName ?? "text.txt"}`
                 ),
-                "praise"
+                "praise",
+                "miniChat"
               );
             } else {
               cbRef.current.onCard(
@@ -512,15 +532,16 @@ export function useOverlayDropAndPaste(cb: DropAndPasteCallbacks) {
                   `Не удалось отправить текст файлом: ${res.error ?? ""}`,
                   `Failed to send text file: ${res.error ?? ""}`
                 ),
-                "important"
+                "important",
+                "miniChat"
               );
             }
           } else {
             await host.sendChat(text);
-            cbRef.current.onCard(t(`Отправила ${targetDesc}: «${text.slice(0, 80)}»`, `Sent ${targetDesc}: "${text.slice(0, 80)}"`), "praise");
+            cbRef.current.onCard(t(`Отправила ${targetDesc}: «${text.slice(0, 80)}»`, `Sent ${targetDesc}: "${text.slice(0, 80)}"`), "praise", "miniChat");
           }
         } else {
-          cbRef.current.onCard(t(`Сохранила в кармашек: «${text.slice(0, 80)}»`, `Saved to pocket: "${text.slice(0, 80)}"`), "note");
+          cbRef.current.onCard(t(`Сохранила в кармашек: «${text.slice(0, 80)}»`, `Saved to pocket: "${text.slice(0, 80)}"`), "note", "shelf");
         }
       } catch {
         // ignore clipboard permission errors

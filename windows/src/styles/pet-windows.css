@@ -366,6 +366,8 @@
 .pc-msg-sender {
   font-weight: 600;
   color: var(--muted);
+  user-select: text;
+  -webkit-user-select: text;
 }
 
 .pc-msg.is-out .pc-msg-sender {
@@ -392,6 +394,9 @@
   line-height: 1.38;
   white-space: pre-wrap;
   word-break: break-word;
+  user-select: text;
+  -webkit-user-select: text;
+  cursor: text;
 }
 
 .pc-quick-reactions {

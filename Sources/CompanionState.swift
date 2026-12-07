@@ -202,6 +202,21 @@ enum CompanionRuntime {
         look = head
     }
 }
+enum CardTapTarget { case none, dots, miniChat, shelf }
+
+struct QueuedCard {
+    let text: String
+    let style: CardStyle
+    let filename: String?
+    let speak: Bool?
+    let senderName: String?
+    let senderPeerId: String?
+    let senderIsDirect: Bool
+    let fromPeer: Bool
+    let tapTarget: CardTapTarget
+    let duration: TimeInterval?
+}
+
 @MainActor final class Companion: ObservableObject {
     @Published var wink = false
     @Published var card: String?
@@ -212,6 +227,12 @@ enum CompanionRuntime {
     var cardSenderPeerId: String?
     var cardSenderIsDirect: Bool = false
     var cardFromPeer: Bool = false
+    var cardTapTarget: CardTapTarget = .none
+    private var cardQueue: [QueuedCard] = []
+    private var cardHovered: Bool = false
+    private var cardRemaining: TimeInterval? = nil
+    private var cardTimerStartedAt: TimeInterval? = nil
+    private var cardTimerTask: Task<Void, Never>? = nil
     @Published var burst = false
     @Published var petHearts = false
     private var petHeartsGeneration = UUID()
@@ -405,7 +426,7 @@ enum CompanionRuntime {
             }
         }
     }
-    func act(_ command: Command, onComplete:(()->Void)?=nil) {
+    func act(_ command: Command, cardTarget: CardTapTarget = .none, onComplete:(()->Void)?=nil) {
         guard command.valid else { return }
         var deferred=false
         defer { if !deferred {onComplete?()} }
@@ -458,44 +479,125 @@ enum CompanionRuntime {
         generation[command.kind] = mark
         switch command.kind {
         case .wink: flashExpression(.wink,seconds:0.6)
-        case .card: cardStyle = command.style ?? .note; resultFile = command.filename; cardSpeakOverride = command.speak; cardSenderName = nil; cardSenderPeerId = nil; cardSenderIsDirect = false; cardFromPeer = false; card = command.text
+        case .card:
+            let item = QueuedCard(
+                text: command.text ?? "",
+                style: command.style ?? .note,
+                filename: command.filename,
+                speak: command.speak,
+                senderName: nil,
+                senderPeerId: nil,
+                senderIsDirect: false,
+                fromPeer: false,
+                tapTarget: cardTarget,
+                duration: command.style == .result ? nil : 8
+            )
+            enqueueOrShowCard(item)
+            return
         case .confetti:
             burst = true
             if !originalMotionBusy { _ = playOriginal(.hop) }
         case .show, .hide, .inspect, .typing, .painting, .thinking, .wave, .nod, .hop, .bow, .doubleBlink, .tilt, .eyeSmile, .pirouette, .backflip, .skillet, .comet, .doze, .heart, .music, .coffee, .working, .idle, .pomodoro, .speak, .timer, .dnd, .magsafe: break
         }
         Task { @MainActor in
-            if command.kind == .card && command.style == .result { return }
-            let millis: UInt64 = command.kind == .wink ? 550 : command.kind == .card ? 8000 : 1750
+            let millis: UInt64 = command.kind == .wink ? 550 : 1750
             try? await Task.sleep(nanoseconds: millis * 1_000_000)
             guard generation[command.kind] == mark else { return }
             switch command.kind {
             case .wink: break
-            case .card: card = nil
+            case .card: break
             case .confetti: burst = false
             case .show, .hide, .inspect, .typing, .painting, .thinking, .wave, .nod, .hop, .bow, .doubleBlink, .tilt, .eyeSmile, .pirouette, .backflip, .skillet, .comet, .doze, .heart, .music, .coffee, .working, .idle, .pomodoro, .speak, .timer, .dnd, .magsafe: break
             }
         }
     }
-    func presentPeerCard(sender: String, peerId: String? = nil, isDirect: Bool = false, text: String, style: CardStyle, speak: Bool?) {
-        if !active { setVisible?(true) }
+    private func enqueueOrShowCard(_ item: QueuedCard) {
+        if card != nil && cardHovered {
+            if cardQueue.count >= 20 { cardQueue.removeFirst() }
+            cardQueue.append(item)
+            return
+        }
+        applyCard(item)
+    }
+    private func applyCard(_ item: QueuedCard) {
+        cardTimerTask?.cancel()
+        cardTimerTask = nil
+        cardRemaining = item.duration
+        cardTimerStartedAt = nil
+        cardStyle = item.style
+        resultFile = item.filename
+        cardSpeakOverride = item.speak
+        cardSenderName = item.senderName
+        cardSenderPeerId = item.senderPeerId
+        cardSenderIsDirect = item.senderIsDirect
+        cardFromPeer = item.fromPeer
+        cardTapTarget = item.tapTarget
+        card = item.text
+        if let dur = item.duration, !cardHovered {
+            scheduleCardTimer(dur)
+        }
+    }
+    private func scheduleCardTimer(_ seconds: TimeInterval) {
+        cardTimerTask?.cancel()
+        cardRemaining = seconds
+        cardTimerStartedAt = Date().timeIntervalSinceReferenceDate
         let mark = UUID()
         generation[.card] = mark
-        cardStyle = style
-        resultFile = nil
-        cardSpeakOverride = speak
-        cardSenderName = sender
-        cardSenderPeerId = peerId
-        cardSenderIsDirect = isDirect
-        cardFromPeer = true
-        card = text
-        Task { @MainActor in
-            try? await Task.sleep(nanoseconds: 10_000_000_000)
-            guard generation[.card] == mark else { return }
+        let ns = UInt64(max(0.1, seconds) * 1_000_000_000)
+        cardTimerTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: ns)
+            guard !Task.isCancelled, let self, self.generation[.card] == mark, !self.cardHovered else { return }
+            self.dismissCurrentCard()
+        }
+    }
+    func setCardHovered(_ hovered: Bool) {
+        guard cardHovered != hovered else { return }
+        cardHovered = hovered
+        if hovered {
+            if let started = cardTimerStartedAt, let rem = cardRemaining {
+                let elapsed = Date().timeIntervalSinceReferenceDate - started
+                cardRemaining = max(1.5, rem - elapsed)
+            }
+            cardTimerTask?.cancel()
+            cardTimerTask = nil
+            cardTimerStartedAt = nil
+        } else if card != nil, let rem = cardRemaining {
+            scheduleCardTimer(rem)
+        }
+    }
+    func dismissCurrentCard() {
+        cardTimerTask?.cancel()
+        cardTimerTask = nil
+        cardTimerStartedAt = nil
+        cardRemaining = nil
+        cardHovered = false
+        if !cardQueue.isEmpty {
+            let next = cardQueue.removeFirst()
+            applyCard(next)
+        } else {
             card = nil
         }
     }
+    func presentPeerCard(sender: String, peerId: String? = nil, isDirect: Bool = false, text: String, style: CardStyle, speak: Bool?) {
+        if !active { setVisible?(true) }
+        enqueueOrShowCard(QueuedCard(
+            text: text,
+            style: style,
+            filename: nil,
+            speak: speak,
+            senderName: sender,
+            senderPeerId: peerId,
+            senderIsDirect: isDirect,
+            fromPeer: true,
+            tapTarget: .miniChat,
+            duration: 10
+        ))
+    }
     func restoreCard(text:String,style:CardStyle,filename:String?) {
+        cardTimerTask?.cancel()
+        cardTimerTask = nil
+        cardRemaining = nil
+        cardTimerStartedAt = nil
         generation[.card]=nil
         cardStyle=style
         resultFile=filename
@@ -504,6 +606,7 @@ enum CompanionRuntime {
         cardSenderPeerId=nil
         cardSenderIsDirect=false
         cardFromPeer=false
+        cardTapTarget = .none
         card=text
     }
     func preview(_ effect: Effect) {
@@ -673,7 +776,7 @@ enum CompanionRuntime {
             if !inboxSeen.contains(id) {
                 inboxSeen = Array((inboxSeen + [id]).suffix(256))
                 defaults.set(inboxSeen, forKey: seenKey)
-                act(command) { [weak self] in
+                act(command, cardTarget: .dots) { [weak self] in
                     guard let self else { return }
                     if let receipt = try? JSONSerialization.data(withJSONObject: [
                         "id": id.lowercased(),

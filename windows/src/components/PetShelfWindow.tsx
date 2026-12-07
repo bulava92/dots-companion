@@ -235,7 +235,7 @@ export const PetShelfWindow: React.FC = () => {
                       </span>
                     </div>
                     {item.ocrText ? (
-                      <div style={{ fontSize: 11, color: "rgba(255,255,255,0.76)", marginTop: 3, lineHeight: 1.35 }}>
+                      <div style={{ fontSize: 11, color: "rgba(255,255,255,0.76)", marginTop: 3, lineHeight: 1.35, userSelect: "text", cursor: "text" }}>
                         {item.ocrText.slice(0, 140)}
                       </div>
                     ) : item.text ? (
@@ -247,6 +247,8 @@ export const PetShelfWindow: React.FC = () => {
                           overflow: "hidden",
                           textOverflow: "ellipsis",
                           whiteSpace: "nowrap",
+                          userSelect: "text",
+                          cursor: "text",
                         }}
                       >
                         {item.text}

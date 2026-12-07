@@ -1,5 +1,4 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { ActiveCard } from "./NotificationCard";
 import {
   CLICK_REACTION_POOL,
   DEFAULT_SETTINGS,
@@ -31,6 +30,7 @@ import { playChime, voiceTTS } from "../lib/audio";
 import { t } from "../lib/i18n";
 import { useOverlayDropAndPaste, useOverlayPetLinkHost } from "./OverlayDropAndMute";
 import { PetGestureDetector } from "../lib/petDetector";
+import { useCardQueue } from "../lib/cardQueue";
 import { handleNotificationCardClick, pickNextClickReaction, runPetGesture, usePetGestureTracker } from "../lib/gestures";
 import { useSmartMonitors } from "../lib/smartMonitors";
 import {
@@ -49,7 +49,6 @@ import {
   openControlCenter,
   openPetChat,
   openPetShelf,
-  recordCardHistory,
   revealResultFile,
   setHitRects,
   setInputFocusable,
@@ -66,7 +65,6 @@ import {
   type AppSettings,
   type Bot3DPose,
   type BotEyeColor,
-  type CardStyle,
   type Command,
   Effect,
   HitRect,
@@ -84,7 +82,15 @@ export const OverlayApp: React.FC = () => {
   const mascotPosRef = useRef(mascotPos);
   mascotPosRef.current = mascotPos;
 
-  const [activeCard, setActiveCard] = useState<ActiveCard | null>(null);
+  const {
+    activeCard,
+    isCardPaused,
+    showCard,
+    dismissCard,
+    clearAllCards,
+    setCardHovered,
+    setQuickReplyFocused,
+  } = useCardQueue(settingsRef);
   const [qtInputOpen, setQtInputOpen] = useState(false);
   const [qt, setQt] = useState<QuickTimerState>({
     active: false,
@@ -140,7 +146,6 @@ export const OverlayApp: React.FC = () => {
   });
   const dragDistanceRef = useRef(0);
   const dragStartPosRef = useRef<{ x: number; y: number } | null>(null);
-  const cardTimerRef = useRef<number | null>(null);
   const alertTimerRef = useRef<number | null>(null);
   const qtFinishDismissRef = useRef<number | null>(null);
   const pomAlertTimerRef = useRef<number | null>(null);
@@ -256,70 +261,6 @@ export const OverlayApp: React.FC = () => {
     signatureClipRef.current = { motion, startMs: performance.now(), durationMs };
     setActiveSigMotion(motion);
   }, []);
-
-  const showCard = useCallback(
-    (params: {
-      id: string;
-      text: string;
-      style: CardStyle;
-      filename: string | null;
-      speakOverride?: boolean | null;
-      recordHistory?: boolean;
-      senderName?: string | null;
-      senderPeerId?: string | null;
-      senderIsDirect?: boolean;
-      fromPeer?: boolean;
-    }) => {
-      if (cardTimerRef.current) {
-        window.clearTimeout(cardTimerRef.current);
-        cardTimerRef.current = null;
-      }
-      const cfg = settingsRef.current;
-      const isResult = params.style === "result";
-      const lifetimeMs = isResult ? null : params.fromPeer ? 10000 : 8000;
-      const postedAtMs = Date.now();
-      setActiveCard({
-        id: params.id,
-        text: params.text,
-        style: params.style,
-        filename: params.filename,
-        postedAtMs,
-        lifetimeMs,
-        speakOverride: params.speakOverride,
-        senderName: params.senderName ?? null,
-        senderPeerId: params.senderPeerId ?? null,
-        senderIsDirect: Boolean(params.senderIsDirect),
-        fromPeer: Boolean(params.fromPeer),
-      });
-
-      if (params.recordHistory !== false) {
-        void recordCardHistory({
-          id: params.id,
-          text: params.text,
-          style: params.style,
-          filename: params.filename,
-          at: postedAtMs / 1000,
-        });
-      }
-
-      if (!isDndActive(cfg)) {
-        playChime(cfg.chime, 0.42);
-        if (params.speakOverride === true) {
-          void voiceTTS.speak(params.text, cfg, { automatic: true, requireAutoSpeak: false });
-        } else if (params.speakOverride !== false) {
-          void voiceTTS.speak(params.text, cfg, { automatic: true, requireAutoSpeak: true });
-        }
-      }
-
-      if (lifetimeMs !== null) {
-        cardTimerRef.current = window.setTimeout(() => {
-          setActiveCard((prev) => (prev?.id === params.id ? null : prev));
-          cardTimerRef.current = null;
-        }, lifetimeMs);
-      }
-    },
-    []
-  );
 
   // Quick Timer actions
   const startQuickTimer = useCallback((seconds: number, label: string | null) => {
@@ -677,7 +618,7 @@ export const OverlayApp: React.FC = () => {
         const nextCfg = { ...cfg, dndUntil: until };
         setSettings(nextCfg);
         cfg = await updateSettings(nextCfg);
-        if (isDndActive(cfg)) setActiveCard(null);
+        if (isDndActive(cfg)) clearAllCards();
       } else if (cmd.kind === "pomodoro" && cmd.pomodoro) {
         const p = cmd.pomodoro;
         const nextPom = {
@@ -702,7 +643,7 @@ export const OverlayApp: React.FC = () => {
         if (cmd.style === "result") stopWorking();
         if (isDndActive(cfg)) {
           suppressed = true;
-          setActiveCard(null);
+          clearAllCards();
         } else {
           if (!cfg.visible) await setMascotVisible(true);
           showCard({
@@ -711,6 +652,7 @@ export const OverlayApp: React.FC = () => {
             style: cmd.style ?? "note",
             filename: cmd.filename ?? null,
             speakOverride: cmd.speak,
+            tapTarget: "dots",
           });
         }
       } else if (cmd.kind === "confetti") {
@@ -779,7 +721,7 @@ export const OverlayApp: React.FC = () => {
     hoveringFace,
     onReactionHop: () => playOriginal("hop"),
     onChime: (s) => { if (!isDndActive(settingsRef.current)) playChime(s, 0.35); },
-    onCard: (text, style) => showCard({ id: crypto.randomUUID(), text, style, filename: null, speakOverride: false }),
+    onCard: (text, style, tapTarget) => showCard({ id: crypto.randomUUID(), text, style, filename: null, speakOverride: false, tapTarget }),
   });
 
   const edgeDock = useSmartMonitors({
@@ -1417,10 +1359,12 @@ export const OverlayApp: React.FC = () => {
             void navigator.clipboard?.writeText(activeCard.text);
           }
         }}
-        onDismissCard={() => setActiveCard(null)}
-        onCardClick={() => handleNotificationCardClick(activeCard, settings.dotsEnabled, () => setActiveCard(null), () => void openChat(), () => void openPetChat())}
+        onDismissCard={dismissCard}
+        isCardPaused={isCardPaused}
+        onCardHoverChange={setCardHovered}
+        onCardClick={() => handleNotificationCardClick(activeCard, settings.dotsEnabled, dismissCard, () => void openChat(), () => void openPetChat(), () => void openPetShelf())}
         onReplyPeer={() => {
-          setActiveCard(null);
+          dismissCard();
           void openPetChat();
         }}
         onQuickReplyPeer={(replyText) => {
@@ -1429,25 +1373,16 @@ export const OverlayApp: React.FC = () => {
           const targetId = pid && (activeCard?.senderIsDirect || (host?.getOtherPeersCount() ?? 0) > 1) ? pid : null;
           void host?.sendChat(replyText, targetId);
           void setInputFocusable(false);
-          setActiveCard(null);
+          dismissCard();
         }}
         onQuickReplyFocus={(focused) => {
           void setInputFocusable(focused);
-          if (focused && cardTimerRef.current) {
-            window.clearTimeout(cardTimerRef.current);
-            cardTimerRef.current = null;
-          } else if (!focused && activeCard && activeCard.lifetimeMs !== null) {
-            const cardId = activeCard.id;
-            cardTimerRef.current = window.setTimeout(() => {
-              setActiveCard((prev) => (prev?.id === cardId ? null : prev));
-              cardTimerRef.current = null;
-            }, 6000);
-          }
+          setQuickReplyFocused(focused);
         }}
         onResultAction={() => {
           if (!activeCard) return;
           const fn = activeCard.filename;
-          setActiveCard(null);
+          dismissCard();
           if (fn) {
             void revealResultFile(fn).then((found) => {
               if (!found) {

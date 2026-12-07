@@ -774,6 +774,7 @@ func resultFooterRect(_ bounds:NSRect, flipped:Bool,tail:ResultTail) -> NSRect {
 final class CardHost: NSHostingView<Bubble> {
     var dismiss:(() -> Void)?
     var onCardTap:(() -> Void)?
+    var onHoverChanged:((Bool) -> Void)?
     var showResult:(() -> Void)?
     var copyText:(() -> Void)?
     var speakText:(() -> Void)?
@@ -843,7 +844,10 @@ final class CardHost: NSHostingView<Bubble> {
         let onCopy=point.map(targetsCopy) ?? false
         let onSpeak=point.map(targetsSpeak) ?? false
         let inside=point.map { resultCardBounds(bounds,flipped:isFlipped,tail:rootView.motion.tail).contains($0) } ?? false
-        if rootView.motion.cardHovering != inside {rootView.motion.cardHovering=inside}
+        if rootView.motion.cardHovering != inside {
+            rootView.motion.cardHovering = inside
+            onHoverChanged?(inside)
+        }
         if rootView.motion.hovering != onResult {rootView.motion.hovering=onResult}
         if rootView.motion.closeHovering != onClose {rootView.motion.closeHovering=onClose}
         if rootView.motion.copyHovering != onCopy {rootView.motion.copyHovering=onCopy}

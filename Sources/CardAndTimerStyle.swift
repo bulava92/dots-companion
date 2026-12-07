@@ -258,7 +258,7 @@ struct NoteCardView: View {
     @ObservedObject var motion: ResultCardMotion
     @ObservedObject private var loc = AppLocalization.shared
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var drained = false
+    @State private var remainingFraction: CGFloat = 1.0
 
     var body: some View {
         let shape = SpeechBubbleShape(tail: motion.tail)
@@ -296,17 +296,27 @@ struct NoteCardView: View {
         .padding(.bottom, lifetime == nil ? 12 : 16)
         .frame(width: width)
         .overlay(alignment: .bottomLeading) {
-            if let lifetime {
+            if let lifetime, lifetime > 0 {
                 GeometryReader { g in
                     Capsule()
                         .fill(accent.opacity(0.75))
-                        .frame(width: drained ? 0 : g.size.width, height: 2)
+                        .frame(width: max(0, g.size.width * remainingFraction), height: 2)
                         .shadow(color: accent.opacity(0.6), radius: 2)
                 }
                 .frame(height: 2)
                 .padding(.horizontal, 16)
                 .padding(.bottom, 7)
-                .onAppear { withAnimation(.linear(duration: lifetime)) { drained = true } }
+                .task(id: motion.cardHovering) {
+                    guard !motion.cardHovering else { return }
+                    let step: Double = 0.05
+                    while !Task.isCancelled && remainingFraction > 0 {
+                        try? await Task.sleep(nanoseconds: UInt64(step * 1_000_000_000))
+                        guard !Task.isCancelled, !motion.cardHovering else { break }
+                        withAnimation(.linear(duration: step)) {
+                            remainingFraction = max(0, remainingFraction - CGFloat(step / lifetime))
+                        }
+                    }
+                }
                 .allowsHitTesting(false)
             }
         }
