@@ -62,7 +62,6 @@ import IOKit.ps
     var shelfController: PetShelfWindowController?
     private var dropHoldTimer: Task<Void, Never>?
     private var dndTimer:Timer?
-    private var pendingSingleClick:Task<Void,Never>?
     private var petDetector = PetGestureDetector()
     private var hoverCandidate: (onFace: Bool, since: TimeInterval)?
     private var lastPointerLocation: CGPoint = .zero
@@ -708,6 +707,15 @@ import IOKit.ps
             if VoiceTTSManager.shared.activeText == text { VoiceTTSManager.shared.stop() }
             self?.figure.card=nil;self?.bubble?.orderOut(nil)
         }
+        let isPeerCard = figure.cardFromPeer
+        host.onCardTap = { [weak self] in
+            guard let self else { return }
+            if VoiceTTSManager.shared.activeText == text { VoiceTTSManager.shared.stop() }
+            self.figure.card = nil; self.bubble?.orderOut(nil)
+            guard PetGesturePrefs.cardClickOpensChat else { return }
+            if isPeerCard { self.openPetChatAction() }
+            else if CompanionModulePrefs.dotsEnabled { self.openChat() }
+        }
         host.copyText={
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString(text,forType:.string)
@@ -861,20 +869,20 @@ import IOKit.ps
     }
     func leftClick(_ event:NSEvent) {
         guard let p=panel, region(at:p.convertPoint(toScreen:event.locationInWindow))=="face" else {return}
-        pendingSingleClick?.cancel()
-        pendingSingleClick=nil
         interacting=true
         figureClickCount=event.clickCount
         figureDragged=false
         let nowPoint = NSEvent.mouseLocation
         dragOrigin=(nowPoint,p.frame.origin)
         lastDragSample=(nowPoint, ProcessInfo.processInfo.systemUptime)
+        beginPetGesturePress(clickCount: event.clickCount)
     }
     func dragFigure() {
         guard let p=panel,let from=dragOrigin else {return}
+        let to=NSEvent.mouseLocation
+        if shouldDeferDragForLongPress(to: to, from: from.pointer) { return }
         if !figureDragged {undock(restore:false); figure.dragging=true}
         figureDragged=true
-        let to=NSEvent.mouseLocation
         let now=ProcessInfo.processInfo.systemUptime
         if let prev = lastDragSample {
             let dt = max(0.008, now - prev.time)
@@ -903,9 +911,7 @@ import IOKit.ps
         figure.dragTilt=0
         figure.dragging=false
         let releasedOnFace = region(at:NSEvent.mouseLocation)=="face"
-        let open = opensChat(clickCount:figureClickCount, dragged:figureDragged,
-                             releasedOnFace:releasedOnFace, docked:edgeDock != nil)
-        let singleTap = !figureDragged && figureClickCount == 1 && releasedOnFace
+        let clickCount = figureClickCount
         let dragged=figureDragged
         figureClickCount=0
         figureDragged=false
@@ -927,29 +933,7 @@ import IOKit.ps
         UserDefaults.standard.set(NSStringFromPoint(edgeDock?.openOrigin ?? p.frame.origin),forKey:"figure-origin-v3")
         interacting=false
         updateTracking()
-        if open {
-            pendingSingleClick?.cancel()
-            pendingSingleClick=nil
-            if CompanionModulePrefs.dotsEnabled {
-                openChat()
-            } else if PetLinkManager.shared.enabled {
-                openPetChatWindow()
-            }
-        } else if singleTap {
-            pendingSingleClick?.cancel()
-            let delay = UInt64(min(0.24, max(0.15, NSEvent.doubleClickInterval * 0.5)) * 1_000_000_000)
-            pendingSingleClick = Task { @MainActor [weak self] in
-                try? await Task.sleep(nanoseconds: delay)
-                guard !Task.isCancelled, let self, !self.interacting else { return }
-                let clickToMute = UserDefaults.standard.object(forKey: clickToMuteMicKey) == nil
-                    ? true : UserDefaults.standard.bool(forKey: clickToMuteMicKey)
-                if clickToMute && (self.figure.micMuted || isMicrophoneInUse()) {
-                    self.toggleMicMuteAction()
-                } else {
-                    self.figure.triggerClickReaction()
-                }
-            }
-        }
+        finishPetGestureRelease(clickCount: clickCount, dragged: dragged, releasedOnFace: releasedOnFace)
     }
     func revealPet() {
         undock(restore:true)

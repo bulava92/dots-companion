@@ -31,6 +31,7 @@ import { playChime, voiceTTS } from "../lib/audio";
 import { t } from "../lib/i18n";
 import { useOverlayDropAndPaste, useOverlayPetLinkHost } from "./OverlayDropAndMute";
 import { PetGestureDetector } from "../lib/petDetector";
+import { handleNotificationCardClick, pickNextClickReaction, runPetGesture, usePetGestureTracker } from "../lib/gestures";
 import { useSmartMonitors } from "../lib/smartMonitors";
 import {
   beginDrag,
@@ -47,6 +48,7 @@ import {
   openChat,
   openControlCenter,
   openPetChat,
+  openPetShelf,
   recordCardHistory,
   revealResultFile,
   setHitRects,
@@ -138,7 +140,6 @@ export const OverlayApp: React.FC = () => {
   });
   const dragDistanceRef = useRef(0);
   const dragStartPosRef = useRef<{ x: number; y: number } | null>(null);
-  const clickTimerRef = useRef<number | null>(null);
   const cardTimerRef = useRef<number | null>(null);
   const alertTimerRef = useRef<number | null>(null);
   const qtFinishDismissRef = useRef<number | null>(null);
@@ -1244,8 +1245,38 @@ export const OverlayApp: React.FC = () => {
   }, [drop.dropTargeted, lowBattery, nightVisor, petHearts, timerAlertLabel]);
 
   // Click / Drag / ContextMenu on Mascot
+  const gestureTracker = usePetGestureTracker((trigger, action) => {
+    void runPetGesture(trigger, action, {
+      onLongPressStart: () => { setDragging(false); void endDrag(); },
+      tryMuteMic: async () => {
+        if (!(settingsRef.current.clickToMuteMic ?? true)) return false;
+        const st = await getSystemMicState();
+        if (!st.inUse && !st.muted && !micMutedRef.current) return false;
+        const nextMuted = await toggleSystemMicMute();
+        setMicMuted(nextMuted);
+        playOriginal(nextMuted ? "nod" : "hop");
+        if (!isDndActive(settingsRef.current)) playChime(nextMuted ? "pop" : "tink", 0.32);
+        return true;
+      },
+      handlers: {
+        reaction: () => {
+          if (originalClipRef.current || signatureClipRef.current || burst) return;
+          const chosen = pickNextClickReaction(CLICK_REACTION_POOL, lastClickReactionRef.current, "wink");
+          lastClickReactionRef.current = chosen;
+          if (SIGNATURE_MOTIONS.has(chosen as SignatureMotion)) playSignature(chosen as SignatureMotion);
+          else playOriginal(chosen);
+        },
+        dotsChat: () => void openChat(),
+        miniChat: () => void openPetChat(),
+        settings: () => void openControlCenter(),
+        shelf: () => void openPetShelf(),
+        quickTimer: () => setQtInputOpen((p) => { const n = !p; void setInputFocusable(n); return n; }),
+        pomodoro: () => (pomodoroRef.current.phase !== "idle" ? setPomodoro((p) => ({ ...p, paused: !p.paused })) : startPomodoro()),
+      },
+    });
+  });
+
   const handleFacePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (e.button === 2) return;
     if (e.button !== 0) return;
     e.preventDefault();
     (e.currentTarget as HTMLDivElement).setPointerCapture(e.pointerId);
@@ -1253,64 +1284,31 @@ export const OverlayApp: React.FC = () => {
     dragDistanceRef.current = 0;
     dragStartPosRef.current = { x: e.screenX, y: e.screenY };
     dragMotionRef.current = { lastScreenX: e.screenX, lastT: performance.now(), tilt: 0 };
+    gestureTracker.onPointerDown(e.screenX, e.screenY);
     void beginDrag();
   };
 
   const handleFacePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
     if (!dragging || !dragStartPosRef.current) return;
-    dragDistanceRef.current = Math.max(
-      dragDistanceRef.current,
-      Math.hypot(e.screenX - dragStartPosRef.current.x, e.screenY - dragStartPosRef.current.y)
-    );
+    gestureTracker.onPointerMove(e.screenX, e.screenY);
+    dragDistanceRef.current = Math.max(dragDistanceRef.current, Math.hypot(e.screenX - dragStartPosRef.current.x, e.screenY - dragStartPosRef.current.y));
     const now = performance.now();
     const dt = Math.max(0.008, (now - dragMotionRef.current.lastT) / 1000);
     const vx = (e.screenX - dragMotionRef.current.lastScreenX) / dt;
     dragMotionRef.current.lastScreenX = e.screenX;
     dragMotionRef.current.lastT = now;
-    const targetTilt = Math.max(-16, Math.min(16, vx * 0.018));
-    dragMotionRef.current.tilt += (targetTilt - dragMotionRef.current.tilt) * 0.35;
+    dragMotionRef.current.tilt += (Math.max(-16, Math.min(16, vx * 0.018)) - dragMotionRef.current.tilt) * 0.35;
   };
 
   const finishFaceDrag = () => {
-    if (!dragging) return;
-    setDragging(false);
-    void endDrag();
+    const wasDragging = dragging;
+    if (wasDragging) { setDragging(false); void endDrag(); }
+    if (gestureTracker.onPointerUp(!wasDragging || dragDistanceRef.current > 4) || !wasDragging) return;
     if (dragDistanceRef.current > 4) {
       springsRef.current.bounceX.vel += 0.65;
       springsRef.current.bounceY.vel -= 0.75;
       setLandingBounce(true);
       window.setTimeout(() => setLandingBounce(false), 140);
-      return;
-    }
-    // Click vs Double-click
-    if (clickTimerRef.current) {
-      window.clearTimeout(clickTimerRef.current);
-      clickTimerRef.current = null;
-      if (settingsRef.current.dotsEnabled) {
-        void openChat();
-      } else if (settingsRef.current.petLinkEnabled) {
-        void openPetChat();
-      }
-    } else {
-      clickTimerRef.current = window.setTimeout(async () => {
-        clickTimerRef.current = null;
-        if (settingsRef.current.clickToMuteMic ?? true) {
-          const st = await getSystemMicState();
-          if (st.inUse || st.muted || micMutedRef.current) {
-            const nextMuted = await toggleSystemMicMute();
-            setMicMuted(nextMuted);
-            playOriginal(nextMuted ? "nod" : "hop");
-            if (!isDndActive(settingsRef.current)) playChime(nextMuted ? "pop" : "tink", 0.32);
-            return;
-          }
-        }
-        if (originalClipRef.current || signatureClipRef.current || burst) return;
-        const candidates = CLICK_REACTION_POOL.filter((x) => x !== lastClickReactionRef.current);
-        const chosen = candidates[Math.floor(Math.random() * candidates.length)] ?? "wink";
-        lastClickReactionRef.current = chosen;
-        if (SIGNATURE_MOTIONS.has(chosen as SignatureMotion)) playSignature(chosen as SignatureMotion);
-        else playOriginal(chosen);
-      }, 240);
     }
   };
 
@@ -1420,6 +1418,7 @@ export const OverlayApp: React.FC = () => {
           }
         }}
         onDismissCard={() => setActiveCard(null)}
+        onCardClick={() => handleNotificationCardClick(activeCard, settings.dotsEnabled, () => setActiveCard(null), () => void openChat(), () => void openPetChat())}
         onReplyPeer={() => {
           setActiveCard(null);
           void openPetChat();

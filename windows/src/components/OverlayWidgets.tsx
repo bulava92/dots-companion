@@ -292,6 +292,7 @@ interface OverlayFloatingSlotProps {
   onSpeak: () => void;
   onCopy: () => void;
   onDismissCard: () => void;
+  onCardClick?: () => void;
   onReplyPeer: () => void;
   onQuickReplyPeer: (replyText: string) => void;
   onQuickReplyFocus: (focused: boolean) => void;
@@ -314,6 +315,7 @@ export const OverlayFloatingSlot: React.FC<OverlayFloatingSlotProps> = ({
   onSpeak,
   onCopy,
   onDismissCard,
+  onCardClick,
   onReplyPeer,
   onQuickReplyPeer,
   onQuickReplyFocus,
@@ -369,6 +371,7 @@ export const OverlayFloatingSlot: React.FC<OverlayFloatingSlotProps> = ({
         onSpeak={onSpeak}
         onCopy={onCopy}
         onDismiss={onDismissCard}
+        onCardClick={onCardClick}
         onReplyPeer={onReplyPeer}
         onQuickReplyPeer={onQuickReplyPeer}
         onQuickReplyFocus={onQuickReplyFocus}

@@ -280,6 +280,8 @@ struct BehaviorTabView: View {
 
             SmartBehaviorCardView(onNightVisorToggle: { model.delegate.syncNightVisorState() })
 
+            PetGesturesCardView()
+
             SectionCard(title: LT("Модули и интеграции"), subtitle: LT("Включай только те функции, которыми пользуешься")) {
                 VStack(alignment: .leading, spacing: 11) {
                     SwitchRow(

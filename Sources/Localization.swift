@@ -682,7 +682,21 @@ final class AppLocalization: ObservableObject {
         "Звук карточек и «Не беспокоить»": "Card Sound & Do Not Disturb",
         "30 мин": "30 min",
         "Клик по питомцу мьютит микрофон": "Click pet to mute microphone",
-        "Когда микрофон активен или замьючен, одиночный клик переключает MUTE": "When mic is active or muted, a single click toggles MUTE"
+        "Когда микрофон активен или замьючен, одиночный клик переключает MUTE": "When mic is active or muted, a single click toggles MUTE",
+
+        // PetGestures
+        "Ничего": "None",
+        "Реакция": "Reaction",
+        "Чат с Dots": "Dots Chat",
+        "Быстрый таймер": "Quick Timer",
+        "Действия по клику": "Click & Hold Gestures",
+        "Назначь действия на клики, удержание и нажатие по карточке": "Assign actions to clicks, long press, and card taps",
+        "1 клик": "1 Click",
+        "2 клика": "2 Clicks",
+        "3 клика": "3 Clicks",
+        "Удерживание": "Long Press",
+        "Клик по карточке открывает чат": "Click card to open chat",
+        "Открывает чат с Dots или Мини-чат, в зависимости от карточки": "Opens Dots Chat or Mini-Chat depending on the card"
     ]
 }
 

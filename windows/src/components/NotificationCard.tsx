@@ -41,6 +41,7 @@ interface NotificationCardProps {
   onSpeak: () => void;
   onCopy: () => void;
   onDismiss: () => void;
+  onCardClick?: () => void;
   onResultAction: () => void;
   onReplyPeer?: () => void;
   onQuickReplyPeer?: (text: string) => void;
@@ -136,6 +137,7 @@ export const NotificationCard: React.FC<NotificationCardProps> = ({
   onSpeak,
   onCopy,
   onDismiss,
+  onCardClick,
   onResultAction,
   onReplyPeer,
   onQuickReplyPeer,
@@ -205,8 +207,9 @@ export const NotificationCard: React.FC<NotificationCardProps> = ({
       onMouseEnter={() => setHovering(true)}
       onMouseLeave={() => setHovering(false)}
       onClick={(e) => {
-        if ((e.target as HTMLElement).closest("button")) return;
-        onDismiss();
+        if ((e.target as HTMLElement).closest("button, input, textarea, .visor-quick-reply-row")) return;
+        if (onCardClick) onCardClick();
+        else onDismiss();
       }}
     >
       {/* Speech Bubble SVG Glass Shape */}

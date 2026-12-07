@@ -433,6 +433,21 @@ export const RU_TO_EN: Record<string, string> = {
   "Нет подключения к Pet Link": "Not connected to Pet Link",
   "Обрыв связи при старте передачи": "Connection dropped when starting transfer",
   "сейчас": "just now",
+
+  // Pet Click & Hold Gestures
+  "Действия по клику": "Click & Hold Gestures",
+  "Назначь действия на клики, удержание и нажатие по карточке":
+    "Assign actions to clicks, long press, and card taps",
+  "1 клик": "Single click",
+  "2 клика": "Double click",
+  "3 клика": "Triple click",
+  "Удерживание": "Long press",
+  "Клик по карточке открывает чат": "Click card to open chat",
+  "Ничего": "None",
+  "Реакция / анимация": "Reaction / animation",
+  "Чат с ИИ": "AI Chat",
+  "Мини-чат (Pet Link)": "Mini Chat (Pet Link)",
+  "Помодоро (старт/пауза)": "Pomodoro (start/pause)",
 };
 
 export function t(ru: string, en?: string): string {

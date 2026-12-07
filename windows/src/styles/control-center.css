@@ -861,6 +861,33 @@
   flex-shrink: 0;
 }
 
+.cc-gesture-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.cc-gesture-row {
+  padding: 2px 0;
+}
+
+.cc-gesture-label {
+  font-size: 12.5px;
+  color: var(--ink);
+}
+
+.cc-gesture-select {
+  width: 196px;
+  flex-shrink: 0;
+}
+
+.cc-gesture-switch {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+}
+
 .cc-mono {
   font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
   font-size: 12px;

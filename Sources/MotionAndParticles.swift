@@ -773,10 +773,12 @@ func resultFooterRect(_ bounds:NSRect, flipped:Bool,tail:ResultTail) -> NSRect {
 }
 final class CardHost: NSHostingView<Bubble> {
     var dismiss:(() -> Void)?
+    var onCardTap:(() -> Void)?
     var showResult:(() -> Void)?
     var copyText:(() -> Void)?
     var speakText:(() -> Void)?
     private var resultPressed=false
+    private var bodyPressed=false
     private var buttonCursor=false
     private var hoverArea:NSTrackingArea?
     private var copiedResetTask:Task<Void,Never>?
@@ -815,6 +817,7 @@ final class CardHost: NSHostingView<Bubble> {
         if speakText != nil { addCursorRect(speakRect,cursor:.pointingHand) }
         if copyText != nil { addCursorRect(copyRect,cursor:.pointingHand) }
         if showResult != nil || dismiss != nil { addCursorRect(closeRect,cursor:.pointingHand) }
+        if onCardTap != nil { addCursorRect(resultCardBounds(bounds,flipped:isFlipped,tail:rootView.motion.tail),cursor:.pointingHand) }
         guard showResult != nil else {return}
         addCursorRect(resultFooterRect(bounds,flipped:isFlipped,tail:rootView.motion.tail),cursor:.pointingHand)
     }
@@ -845,7 +848,7 @@ final class CardHost: NSHostingView<Bubble> {
         if rootView.motion.closeHovering != onClose {rootView.motion.closeHovering=onClose}
         if rootView.motion.copyHovering != onCopy {rootView.motion.copyHovering=onCopy}
         if rootView.motion.speakHovering != onSpeak {rootView.motion.speakHovering=onSpeak}
-        if onResult || onClose || onCopy || onSpeak {
+        if onResult || onClose || onCopy || onSpeak || (inside && onCardTap != nil) {
             // Nonactivating panels do not reliably receive AppKit cursor updates.
             NSCursor.pointingHand.set()
             buttonCursor=true
@@ -876,13 +879,29 @@ final class CardHost: NSHostingView<Bubble> {
             }
             return
         }
+        if targetsClose(pt) {
+            restoreCursor()
+            dismiss?()
+            return
+        }
         resultPressed=targetsResult(pt)
         rootView.motion.pressing=resultPressed
-        if !resultPressed {restoreCursor();dismiss?()}
+        bodyPressed = !resultPressed
+        if bodyPressed && onCardTap == nil {
+            bodyPressed=false
+            restoreCursor()
+            dismiss?()
+        }
     }
     override func mouseUp(with event:NSEvent) {
-        defer {resultPressed=false;rootView.motion.pressing=false}
-        if resultPressed && targetsResult(convert(event.locationInWindow,from:nil)) {restoreCursor();showResult?()}
+        let wasBody = bodyPressed
+        defer {resultPressed=false;bodyPressed=false;rootView.motion.pressing=false}
+        let pt = convert(event.locationInWindow,from:nil)
+        if resultPressed && targetsResult(pt) {restoreCursor();showResult?();return}
+        if wasBody && resultCardBounds(bounds,flipped:isFlipped,tail:rootView.motion.tail).contains(pt) {
+            restoreCursor()
+            if let onCardTap { onCardTap() } else { dismiss?() }
+        }
     }
     override func acceptsFirstMouse(for event:NSEvent?) -> Bool {true}
     override func hitTest(_ point:NSPoint) -> NSView? {self}
