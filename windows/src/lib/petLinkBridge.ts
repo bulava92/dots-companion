@@ -130,6 +130,8 @@ export function createPetLinkBridgeClient(onSnapshot: (snap: PetLinkSnapshot) =>
     deleteMessage: (id: string) => ch?.postMessage({ cmd: "deleteMessage", id }),
     toggleMessageReaction: (messageId: string, emoji: string, roomId?: string) =>
       ch?.postMessage({ cmd: "toggleMessageReaction", messageId, emoji, roomId }),
+    sendGameAction: (payload: Record<string, unknown>, toPeerId?: string | null) =>
+      ch?.postMessage({ cmd: "sendGameAction", payload, toPeerId }),
     notifyTyping: (active: boolean) => ch?.postMessage({ cmd: "notifyTyping", active }),
     setMyStatus: (status: PetLinkPresenceStatus) => ch?.postMessage({ cmd: "setMyStatus", status }),
     setChatWindowActive: (active: boolean) => ch?.postMessage({ cmd: "setChatWindowActive", active }),

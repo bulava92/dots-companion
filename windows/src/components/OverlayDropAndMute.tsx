@@ -354,20 +354,20 @@ export function useOverlayDropAndPaste(cb: DropAndPasteCallbacks) {
     const canPush = sendNow && !!host && host.canSendNow() && host.getOtherPeers().length > 0;
     const b64 = await compressBlobToJpegBase64(blob, canPush ? 1024 : 1280, canPush ? 250_000 : 750_000);
     if (!b64) return;
-    const item = addShelfImage(b64, title);
     if (canPush && host) {
       const snap = host.getSnapshot();
       const target = snap.peers.find((p) => p.peerId === snap.selectedTargetPeerId);
       await host.sendImage(b64, null);
       cbRef.current.onCard(
         target
-          ? t(`Отправила картинку для ${target.name} и положила в кармашек`, `Sent image to ${target.name} and saved to pocket`)
-          : t("Отправила картинку в комнату и положила в кармашек", "Sent image to room and saved to pocket"),
+          ? t(`Отправила картинку для ${target.name}`, `Sent image to ${target.name}`)
+          : t("Отправила картинку в комнату", "Sent image to room"),
         "praise",
         "miniChat"
       );
       return;
     }
+    const item = addShelfImage(b64, title);
     const ocr = await runShelfOcr(item);
     if (ocr) {
       const snippet = ocr.replace(/\n+/g, " ").slice(0, 130);
@@ -388,7 +388,6 @@ export function useOverlayDropAndPaste(cb: DropAndPasteCallbacks) {
     cbRef.current.onReactionHop();
     cbRef.current.onChime(canPush ? "glass" : "pop");
 
-    addShelfFile(first, false);
     if (canPush && host) {
       const res = await host.sendFilePath(first);
       if (res.ok) {
@@ -396,12 +395,13 @@ export function useOverlayDropAndPaste(cb: DropAndPasteCallbacks) {
       } else {
         const err = res.error ?? t("ошибка", "error");
         cbRef.current.onCard(
-          t(`Сохранила в кармашек, но отправить не вышло: ${err}`, `Saved to pocket, but failed to send: ${err}`),
+          t(`Не удалось отправить файл: ${err}`, `Failed to send file: ${err}`),
           "important",
           "miniChat"
         );
       }
     } else {
+      addShelfFile(first, false);
       const name = first.split(/[\\/]/).filter(Boolean).pop() || first;
       cbRef.current.onCard(t(`Поймала в кармашек: ${name}`, `Saved to pocket: ${name}`), "praise", "shelf");
     }
@@ -424,12 +424,6 @@ export function useOverlayDropAndPaste(cb: DropAndPasteCallbacks) {
     }
     const text = (dt.getData("text/uri-list") || dt.getData("text/plain") || "").trim();
     if (!text) return;
-    const isUrl = /^https?:\/\//i.test(text);
-    if (isUrl) {
-      addShelfUrl(text);
-    } else {
-      addShelfText(text);
-    }
     if (canPush && host) {
       if (text.length > LONG_PASTE_FILE_THRESHOLD) {
         const res = await host.sendTextAsFile(text);
@@ -451,6 +445,9 @@ export function useOverlayDropAndPaste(cb: DropAndPasteCallbacks) {
         cbRef.current.onCard(t(`Отправила ${targetDesc}: «${text.slice(0, 80)}»`, `Sent ${targetDesc}: "${text.slice(0, 80)}"`), "praise", "miniChat");
       }
     } else {
+      const isUrl = /^https?:\/\//i.test(text);
+      if (isUrl) addShelfUrl(text);
+      else addShelfText(text);
       cbRef.current.onCard(t(`Сохранила в кармашек: «${text.slice(0, 80)}»`, `Saved to pocket: "${text.slice(0, 80)}"`), "praise", "shelf");
     }
   };
@@ -513,8 +510,6 @@ export function useOverlayDropAndPaste(cb: DropAndPasteCallbacks) {
       try {
         const text = (await navigator.clipboard?.readText())?.trim();
         if (!text) return;
-        if (/^https?:\/\//i.test(text)) addShelfUrl(text);
-        else addShelfText(text);
         if (canPush && host) {
           if (text.length > LONG_PASTE_FILE_THRESHOLD) {
             const res = await host.sendTextAsFile(text);
@@ -542,6 +537,8 @@ export function useOverlayDropAndPaste(cb: DropAndPasteCallbacks) {
             cbRef.current.onCard(t(`Отправила ${targetDesc}: «${text.slice(0, 80)}»`, `Sent ${targetDesc}: "${text.slice(0, 80)}"`), "praise", "miniChat");
           }
         } else {
+          if (/^https?:\/\//i.test(text)) addShelfUrl(text);
+          else addShelfText(text);
           cbRef.current.onCard(t(`Сохранила в кармашек: «${text.slice(0, 80)}»`, `Saved to pocket: "${text.slice(0, 80)}"`), "note", "shelf");
         }
       } catch {

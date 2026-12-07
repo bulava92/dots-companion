@@ -1123,22 +1123,20 @@ import IOKit.ps
         switch payload {
         case .image(let img, let title):
             if canPushToPeer {
-                PetShelfStore.shared.addImage(img, title: title, runOCR: false)
                 _ = link.sendImage(image: img, caption: nil)
-                figure.act(Command(id: UUID(), kind: .card, text: L("Отправила картинку \(targetDesc) и положила в кармашек", "Sent image \(targetDesc) and saved to Pocket"), expiresAt: Date().timeIntervalSince1970 + 20, style: .praise), cardTarget: .miniChat)
+                figure.act(Command(id: UUID(), kind: .card, text: L("Отправила картинку \(targetDesc)", "Sent image \(targetDesc)"), expiresAt: Date().timeIntervalSince1970 + 20, style: .praise), cardTarget: .miniChat)
             } else {
                 ingestImageWithOCR(img, title: title)
             }
         case .url(let url):
-            PetShelfStore.shared.addURL(url)
             if canPushToPeer {
                 link.sendChat(text: url.absoluteString)
                 figure.act(Command(id: UUID(), kind: .card, text: L("Отправила ссылку \(targetDesc): \(url.host ?? url.absoluteString)", "Sent link \(targetDesc): \(url.host ?? url.absoluteString)"), expiresAt: Date().timeIntervalSince1970 + 20, style: .praise), cardTarget: .miniChat)
             } else {
+                PetShelfStore.shared.addURL(url)
                 figure.act(Command(id: UUID(), kind: .card, text: L("Сохранила ссылку в кармашек: \(url.host ?? url.absoluteString)", "Saved link to Pocket: \(url.host ?? url.absoluteString)"), expiresAt: Date().timeIntervalSince1970 + 20, style: .note), cardTarget: .shelf)
             }
         case .text(let text):
-            PetShelfStore.shared.addText(text)
             let preview = String(text.prefix(80))
             if canPushToPeer {
                 if text.count > PetLinkManager.longPasteFileThreshold {
@@ -1148,13 +1146,14 @@ import IOKit.ps
                     figure.act(Command(id: UUID(), kind: .card, text: L("Отправила \(targetDesc): «\(preview)»", "Sent \(targetDesc): \"\(preview)\""), expiresAt: Date().timeIntervalSince1970 + 20, style: .praise), cardTarget: .miniChat)
                 }
             } else {
+                PetShelfStore.shared.addText(text)
                 figure.act(Command(id: UUID(), kind: .card, text: L("Сохранила в кармашек: «\(preview)»", "Saved to Pocket: \"\(preview)\""), expiresAt: Date().timeIntervalSince1970 + 20, style: .note), cardTarget: .shelf)
             }
         case .file(let url):
-            PetShelfStore.shared.addFile(url)
             if canPushToPeer {
                 sendFileToPetLinkWithCard(url, targetDesc: targetDesc)
             } else {
+                PetShelfStore.shared.addFile(url)
                 figure.act(Command(id: UUID(), kind: .card, text: L("Положила в кармашек: \(url.lastPathComponent)", "Saved to Pocket: \(url.lastPathComponent)"), expiresAt: Date().timeIntervalSince1970 + 20, style: .note), cardTarget: .shelf)
             }
         }
@@ -1207,32 +1206,30 @@ import IOKit.ps
         switch payload {
         case .image(let img, let title):
             if canPush {
-                PetShelfStore.shared.addImage(img, title: title, runOCR: false)
                 _ = link.sendImage(image: img, caption: nil)
-                figure.act(Command(id: UUID(), kind: .card, text: L("Отправила картинку \(targetDesc) и положила в кармашек", "Sent image \(targetDesc) and saved to Pocket"), expiresAt: Date().timeIntervalSince1970 + 22, style: .praise), cardTarget: .miniChat)
+                figure.act(Command(id: UUID(), kind: .card, text: L("Отправила картинку \(targetDesc)", "Sent image \(targetDesc)"), expiresAt: Date().timeIntervalSince1970 + 22, style: .praise), cardTarget: .miniChat)
             } else {
                 ingestImageWithOCR(img, title: title)
             }
         case .url(let url):
-            PetShelfStore.shared.addURL(url)
             if canPush {
                 link.sendChat(text: url.absoluteString)
                 figure.act(Command(id: UUID(), kind: .card, text: L("Отправила ссылку \(targetDesc): \(url.host ?? url.absoluteString)", "Sent link \(targetDesc): \(url.host ?? url.absoluteString)"), expiresAt: Date().timeIntervalSince1970 + 22, style: .praise), cardTarget: .miniChat)
             } else {
+                PetShelfStore.shared.addURL(url)
                 figure.act(Command(id: UUID(), kind: .card, text: L("Поймала ссылку в кармашек: \(url.host ?? url.absoluteString)", "Caught link in Pocket: \(url.host ?? url.absoluteString)"), expiresAt: Date().timeIntervalSince1970 + 20, style: .praise), cardTarget: .shelf)
             }
         case .file(let url):
-            PetShelfStore.shared.addFile(url)
             if canPush {
                 sendFileToPetLinkWithCard(url, targetDesc: targetDesc)
             } else {
+                PetShelfStore.shared.addFile(url)
                 var isDir: ObjCBool = false
                 let isFolder = FileManager.default.fileExists(atPath: url.path, isDirectory: &isDir) && isDir.boolValue
                 let label = isFolder ? L("папку", "folder") : L("файл", "file")
                 figure.act(Command(id: UUID(), kind: .card, text: L("Поймала \(label) в кармашек: \(url.lastPathComponent)", "Caught \(label) in Pocket: \(url.lastPathComponent)"), expiresAt: Date().timeIntervalSince1970 + 20, style: .praise), cardTarget: .shelf)
             }
         case .text(let text):
-            PetShelfStore.shared.addText(text)
             let preview = String(text.prefix(90))
             if canPush {
                 if text.count > PetLinkManager.longPasteFileThreshold {
@@ -1242,6 +1239,7 @@ import IOKit.ps
                     figure.act(Command(id: UUID(), kind: .card, text: L("Отправила \(targetDesc): «\(preview)»", "Sent \(targetDesc): \"\(preview)\""), expiresAt: Date().timeIntervalSince1970 + 22, style: .praise), cardTarget: .miniChat)
                 }
             } else {
+                PetShelfStore.shared.addText(text)
                 figure.act(Command(id: UUID(), kind: .card, text: L("Сохранила в кармашек: «\(preview)»", "Saved to Pocket: \"\(preview)\""), expiresAt: Date().timeIntervalSince1970 + 20, style: .praise), cardTarget: .shelf)
             }
         }

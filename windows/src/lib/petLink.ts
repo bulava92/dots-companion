@@ -38,6 +38,7 @@ import {
   updateTransferItemProgress,
   upsertTransferItem,
 } from "./petLinkReactions";
+import { dispatchGameAction, type GameDispatchContext } from "./petChatGames";
 import { streamSendFilePath, streamSendTextAsFile, type StreamSendContext } from "./petLinkStreams";
 import {
   lanSend,
@@ -167,6 +168,8 @@ export class PetLinkHost {
             String(msg.emoji ?? ""),
             typeof msg.roomId === "string" ? msg.roomId : undefined
           );
+        } else if (msg.cmd === "sendGameAction") {
+          void this.sendGameAction(msg.payload as Record<string, unknown>, (msg.toPeerId as string) || null);
         } else if (msg.cmd === "clearHistory") {
           this.messagesByRoom[this.activeRoomId] = [];
           this.messages = [];
@@ -1105,6 +1108,8 @@ export class PetLinkHost {
           this.broadcastState();
         }
       }
+    } else if (body.kind === "game") {
+      void this.runGameAction(targetRoomId, body, "in", fromName, fromPlatform, at, isDirect ? this.peerId : null, isDirect ? cfg.name || "Dots" : null, transport, shouldMarkUnread, isDirect ? fromPeerId : null, targetRoom);
     }
   }
 
@@ -1454,6 +1459,28 @@ export class PetLinkHost {
 
   async sendTextAsFile(text: string, toPeerId?: string | null): Promise<{ ok: boolean; fileName?: string; error?: string }> {
     return streamSendTextAsFile(this.getStreamSendContext(), text, toPeerId);
+  }
+
+  private runGameAction(
+    rid: string, payload: Record<string, unknown>, direction: "in" | "out", senderName: string, senderPlatform: string,
+    at: number, toPeerId: string | null, toName: string | null, transport?: "lan" | "relay" | null,
+    markUnread = false, replyToPeerId: string | null = null, roomOverride: PetLinkRoom | null = null
+  ) {
+    const myName = this.config?.name || "Dots";
+    const ctx: GameDispatchContext = {
+      getMessages: (r) => this.messagesByRoom[r] ?? [],
+      setMessages: (r, next, u) => { this.messagesByRoom[r] = next; if (r === this.activeRoomId) this.messages = next; if (u) this.incrementUnread(r); saveRoomHistories(this.messagesByRoom); this.broadcastState(); },
+      getMyPeerId: () => this.peerId, getMyName: () => myName,
+      celebrate: (e, c) => this.handlers.onReaction(this.peerId, myName, false, e, c),
+      sendPacket: async (p, tp, ro) => { if (!this.canSendNow()) return; const env = await this.makeEnvelope(crypto.randomUUID().toLowerCase(), Date.now() / 1000, { ...p, kind: "game" }, tp, ro as PetLinkRoom | null); if (env) await deliverRelayEnvelope(JSON.stringify(env), tp, this.peerId, this.peers, this.lanPeers, this.ws); },
+    };
+    return dispatchGameAction(ctx, rid, payload, { direction, senderName, senderPlatform, at, toPeerId, toName, transport, markUnread, replyToPeerId, roomOverride });
+  }
+
+  async sendGameAction(payload: Record<string, unknown>, toPeerId?: string | null) {
+    if (!payload || typeof payload.gameId !== "string") return;
+    const t = this.resolveTarget(toPeerId);
+    await this.runGameAction(this.activeRoomId, payload, "out", this.config?.name || "Dots", "windows", Date.now() / 1000, t.peerId, t.name);
   }
 
   private record(msg: PetLinkMessage, roomId?: string) {

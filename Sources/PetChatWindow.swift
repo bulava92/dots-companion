@@ -120,7 +120,7 @@ final class PetChatWindowController: NSObject, NSWindowDelegate {
     }
 }
 
-private struct SafePointingCursorModifier: ViewModifier {
+struct SafePointingCursorModifier: ViewModifier {
     let active: Bool
     @State private var pushed = false
 
@@ -653,6 +653,8 @@ struct PetChatWindowView: View {
                                                 Image(systemName: (msg.fileName?.hasSuffix(".zip") == true) ? "doc.zipper" : "doc.fill")
                                                     .font(.system(size: 9.5, weight: .semibold))
                                                     .foregroundStyle(accent)
+                                            } else if msg.kind == "game" {
+                                                Image(systemName: "gamecontroller.fill").font(.system(size: 9.5, weight: .semibold)).foregroundStyle(accent)
                                             }
                                             Text(isOut ? LT("Ты") : msg.senderName)
                                                 .font(.system(size: 10.5, weight: .semibold))
@@ -666,7 +668,7 @@ struct PetChatWindowView: View {
                                                     .foregroundStyle(accent)
                                             }
                                             if msg.kind != "chat" && msg.kind != "image" && msg.kind != "file" {
-                                                Text(msg.kind == "reaction" ? LT("реакция") : LT("карточка"))
+                                                Text(msg.kind == "game" ? LT("игра") : (msg.kind == "reaction" ? LT("реакция") : LT("карточка")))
                                                     .font(.system(size: 9, weight: .semibold))
                                                     .padding(.horizontal, 5)
                                                     .padding(.vertical, 1)
@@ -772,7 +774,9 @@ struct PetChatWindowView: View {
                                                 }
                                             }
                                         }
-                                        if msg.kind == "file" {
+                                        if msg.kind == "game", let gs = msg.gameState {
+                                            PetChatGameCardView(msg: msg, state: gs, accent: accent)
+                                        } else if msg.kind == "file" {
                                             HStack(spacing: 8) {
                                                 Image(systemName: (msg.fileName?.hasSuffix(".zip") == true) ? "doc.zipper" : "doc.fill")
                                                     .font(.system(size: 18, weight: .semibold))
@@ -1435,50 +1439,38 @@ private struct PetChatComposerView: View {
     var body: some View {
         let canSend = isConnected && !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         HStack(alignment: .center, spacing: 8) {
-            TextField(placeholder, text: $draft)
-                .textFieldStyle(.plain)
-                .font(.system(size: 13))
-                .foregroundStyle(.white)
-                .focused($focused)
-                .onChange(of: draft) { _, val in
-                    onTypingChanged(!val.trimmingCharacters(in: .whitespaces).isEmpty)
-                }
-                .onSubmit(submit)
-                .frame(minHeight: 28)
+            PetChatGamesLauncherButton(accent: accent, isConnected: isConnected)
+            HStack(alignment: .center, spacing: 8) {
+                TextField(placeholder, text: $draft)
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 13))
+                    .foregroundStyle(.white)
+                    .focused($focused)
+                    .onChange(of: draft) { _, val in onTypingChanged(!val.trimmingCharacters(in: .whitespaces).isEmpty) }
+                    .onSubmit(submit)
+                    .frame(minHeight: 28)
 
-            Button(action: submit) {
-                Image(systemName: "arrow.up")
-                    .font(.system(size: 12.5, weight: .bold))
-                    .foregroundStyle(canSend ? Color.black.opacity(0.88) : Color.white.opacity(0.35))
-                    .frame(width: 28, height: 28)
-                    .background(
-                        Circle()
-                            .fill(canSend ? accent : Color.white.opacity(0.08))
-                    )
-                    .shadow(color: canSend && hoveredSend ? accent.opacity(0.6) : .clear, radius: 5)
-                    .scaleEffect(canSend && hoveredSend && !reduceMotion ? 1.05 : 1.0)
-            }
-            .buttonStyle(.plain)
-            .focusEffectDisabled()
-            .disabled(!canSend)
-            .onHover { inside in
-                withAnimation(reduceMotion ? nil : .easeOut(duration: 0.14)) {
-                    hoveredSend = inside
+                Button(action: submit) {
+                    Image(systemName: "arrow.up")
+                        .font(.system(size: 12.5, weight: .bold))
+                        .foregroundStyle(canSend ? Color.black.opacity(0.88) : Color.white.opacity(0.35))
+                        .frame(width: 28, height: 28)
+                        .background(Circle().fill(canSend ? accent : Color.white.opacity(0.08)))
+                        .shadow(color: canSend && hoveredSend ? accent.opacity(0.6) : .clear, radius: 5)
+                        .scaleEffect(canSend && hoveredSend && !reduceMotion ? 1.05 : 1.0)
                 }
+                .buttonStyle(.plain)
+                .focusEffectDisabled()
+                .disabled(!canSend)
+                .onHover { inside in withAnimation(reduceMotion ? nil : .easeOut(duration: 0.14)) { hoveredSend = inside } }
+                .modifier(SafePointingCursorModifier(active: canSend && hoveredSend))
             }
-            .modifier(SafePointingCursorModifier(active: canSend && hoveredSend))
+            .padding(.leading, 14)
+            .padding(.trailing, 4)
+            .padding(.vertical, 4)
+            .background(Capsule().fill(Color.white.opacity(0.065)))
+            .overlay(Capsule().strokeBorder(focused ? accent.opacity(0.55) : Color.white.opacity(0.11), lineWidth: 1))
         }
-        .padding(.leading, 14)
-        .padding(.trailing, 4)
-        .padding(.vertical, 4)
-        .background(
-            Capsule()
-                .fill(Color.white.opacity(0.065))
-        )
-        .overlay(
-            Capsule()
-                .strokeBorder(focused ? accent.opacity(0.55) : Color.white.opacity(0.11), lineWidth: 1)
-        )
         .padding(.horizontal, 14)
         .padding(.top, 4)
         .padding(.bottom, 14)

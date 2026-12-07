@@ -1,3 +1,5 @@
+import type { PetChatGameState } from "../lib/petChatGames";
+
 export type Effect =
   | "card"
   | "wink"
@@ -199,7 +201,7 @@ export interface PetReplyRef {
 export interface PetLinkMessage {
   id: string;
   direction: "in" | "out";
-  kind: "chat" | "reaction" | "card" | "image" | "file";
+  kind: "chat" | "reaction" | "card" | "image" | "file" | "game";
   senderName: string;
   senderPlatform: string;
   text: string;
@@ -218,6 +220,7 @@ export interface PetLinkMessage {
   replyToSender?: string | null;
   replyToText?: string | null;
   reactions?: Record<string, string[]>;
+  gameState?: PetChatGameState | null;
 }
 
 export type PetLinkStatus = "disabled" | "disconnected" | "connecting" | "connected" | "error";

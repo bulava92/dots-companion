@@ -42,6 +42,7 @@ struct PetLinkMessage: Codable, Equatable, Identifiable {
     var replyToSender: String? = nil
     var replyToText: String? = nil
     var reactions: [String: [String]]? = nil
+    var gameState: PetChatGameState? = nil
 }
 
 enum PetLinkStatus: Equatable {
@@ -1103,6 +1104,9 @@ final class PetLinkManager: ObservableObject {
 
         case "msg_reaction":
             handleIncomingMessageReaction(body: body, fromPeerId: fromPeerId, roomId: targetRoomId)
+
+        case "game":
+            handleIncomingGame(body: body, fromPeerId: fromPeerId, fromName: fromName, fromPlatform: fromPlatform, msgId: msgId, at: at, roomId: targetRoomId, toPeerId: isDirect ? peerId : nil)
 
         default:
             break

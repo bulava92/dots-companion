@@ -15,6 +15,7 @@ import { getBootstrap, listenSettingsUpdated, openControlTab, openPathInExplorer
 import { AppSettings, CardStyle, EYE_COLORS, PetLinkMessage, PetReplyRef } from "../types/companion";
 import { isEnglishUi, useUiLanguage } from "../lib/i18n";
 import { IconFolder, IconSend, IconSliders, IconTrash } from "./Icons";
+import { PetChatGameCard, PetGameLauncher } from "./PetChatGames";
 
 type ChatMode = "chat" | "reactions" | "card";
 
@@ -39,6 +40,7 @@ export const PetChatWindow: React.FC = () => {
   const [replyingTo, setReplyingTo] = useState<PetReplyRef | null>(null);
   const [highlightedMsgId, setHighlightedMsgId] = useState<string | null>(null);
   const [pickerMsgId, setPickerMsgId] = useState<string | null>(null);
+  const [gameLauncherOpen, setGameLauncherOpen] = useState(false);
   const [reactionCaption, setReactionCaption] = useState("");
   const [cardTitle, setCardTitle] = useState("");
   const [cardText, setCardText] = useState("");
@@ -103,6 +105,8 @@ export const PetChatWindow: React.FC = () => {
   const connected = petSnap.status === "connected" || lanPeerSet.size > 0;
   const otherPeers = petSnap.peers.filter((p) => p.peerId !== petSnap.peerId);
   const selectedTarget = otherPeers.find((p) => p.peerId === petSnap.selectedTargetPeerId) ?? null;
+  const myDisplayName =
+    settings?.petLinkDisplayName?.trim() || settings?.companionName?.trim() || "Dots";
   const hasDupName = (name: string) =>
     otherPeers.filter((p) => p.name.toLowerCase() === name.toLowerCase()).length > 1;
 
@@ -448,7 +452,11 @@ export const PetChatWindow: React.FC = () => {
                     )}
                     {m.kind !== "chat" && m.kind !== "image" && m.kind !== "file" && (
                       <span className="pc-msg-kind">
-                        {m.kind === "reaction" ? t("реакция") : t("карточка")}
+                        {m.kind === "game"
+                          ? t("игра")
+                          : m.kind === "reaction"
+                          ? t("реакция")
+                          : t("карточка")}
                       </span>
                     )}
                     {m.transport === "lan" && (
@@ -520,7 +528,22 @@ export const PetChatWindow: React.FC = () => {
                       )}
                     </div>
                   )}
-                  {m.kind === "file" ? (
+                  {m.kind === "game" && m.gameState ? (
+                    <PetChatGameCard
+                      gameState={m.gameState}
+                      myPeerId={petSnap.peerId}
+                      myName={myDisplayName}
+                      connected={connected}
+                      toPeerId={
+                        m.toPeerId && m.toPeerId !== petSnap.peerId
+                          ? m.toPeerId
+                          : selectedTarget?.peerId ?? null
+                      }
+                      onAction={(payload, targetId) =>
+                        bridgeRef.current?.sendGameAction(payload, targetId)
+                      }
+                    />
+                  ) : m.kind === "file" ? (
                     <div style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 3 }}>
                       <span style={{ fontSize: 15 }}>{m.fileName?.endsWith(".zip") ? "🗜️" : "📄"}</span>
                       <div style={{ minWidth: 0, flex: 1 }}>
@@ -703,7 +726,34 @@ export const PetChatWindow: React.FC = () => {
           )}
 
           <div className="pc-composer">
-            <div className="pc-composer-capsule">
+            {gameLauncherOpen && (
+              <PetGameLauncher
+                myPeerId={petSnap.peerId}
+                myName={myDisplayName}
+                connected={connected}
+                onStartGame={(payload) =>
+                  bridgeRef.current?.sendGameAction(payload, selectedTarget?.peerId ?? null)
+                }
+                onClose={() => setGameLauncherOpen(false)}
+              />
+            )}
+            <div className="pc-composer-row">
+              <button
+                type="button"
+                className={`pc-game-btn${gameLauncherOpen ? " is-open" : ""}`}
+                disabled={!connected}
+                title={t("Мини-игры")}
+                aria-label={t("Мини-игры")}
+                onClick={() => setGameLauncherOpen((v) => !v)}
+              >
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <rect x="2" y="6" width="20" height="12" rx="6" />
+                  <path d="M8 10v4M6 12h4" />
+                  <circle cx="15.5" cy="11" r="0.8" fill="currentColor" stroke="none" />
+                  <circle cx="17.5" cy="13" r="0.8" fill="currentColor" stroke="none" />
+                </svg>
+              </button>
+              <div className="pc-composer-capsule">
               <input
                 ref={chatInputRef}
                 className="pc-composer-input"
@@ -746,6 +796,7 @@ export const PetChatWindow: React.FC = () => {
               >
                 <IconSend size={13} />
               </button>
+              </div>
             </div>
           </div>
         </div>
