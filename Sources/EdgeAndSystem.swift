@@ -300,8 +300,11 @@ func makePetDock(face:CGRect,origin:CGPoint,screen:CGRect,neighbors:[CGRect],
     if let forced = forceSide {
         side = forced
     } else {
-        // Dock only when the companion itself touches (or crosses) a screen edge on release.
-        let candidates=PetEdge.allCases.filter{$0.gap(from:face,inside:screen)<=2}
+        // Dock only when more than 10% of the companion is dragged past a screen edge.
+        let candidates=PetEdge.allCases.filter{
+            let span = $0.vertical ? face.width : face.height
+            return $0.gap(from:face,inside:screen) < -span * 0.10
+        }
         guard let touched=candidates.min(by:{$0.gap(from:face,inside:screen)<$1.gap(from:face,inside:screen)}) else {return nil}
         side = touched
     }
@@ -559,8 +562,8 @@ extension CompanionDelegate {
             } else {
                 self.edgePeekWindow?.orderOut(nil)
                 p.alphaValue=1
-                p.ignoresMouseEvents=false
                 p.displayIfNeeded()
+                self.updateTracking()
                 DispatchQueue.main.async { [weak self] in self?.restartAmbient() }
             }
             self.alignPomodoroHUD(animated: false)
@@ -609,12 +612,12 @@ extension CompanionDelegate {
         clearEdgeMotion()
         edgePeekWindow?.orderOut(nil)
         panel?.alphaValue=1
-        panel?.ignoresMouseEvents=false
         if restore,let p=panel,let dock=edgeDock {p.setFrameOrigin(dock.openOrigin)}
         let wasTucked=isTucked
         edgeDock=nil;isTucked=false;edgeArmed=false
         if wasTucked {restartAmbient()}
         alignPomodoroHUD()
+        updateTracking()
     }
 
     func trackEdge(_ pointer:CGPoint) {

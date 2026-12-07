@@ -1078,7 +1078,7 @@ export const OverlayApp: React.FC = () => {
             ringAlert,
             scaleZ: (p.scaleX + p.scaleY) * 0.5,
             workingGlow: isWorkingRef.current ? 1 : 0,
-            nightDim: nightVisor, hdrGlow: !!cfg.hdrGlow,
+            nightDim: nightVisor, hdrGlow: !!cfg.hdrGlow, hdrIntensity: cfg.hdrIntensity ?? 1.0,
           };
           raf = requestAnimationFrame(tick);
           return;
@@ -1119,7 +1119,7 @@ export const OverlayApp: React.FC = () => {
             ringAlert,
             scaleZ: (p.scaleX + p.scaleY) * 0.5,
             workingGlow: isWorkingRef.current ? 1 : 0,
-            nightDim: nightVisor, hdrGlow: !!cfg.hdrGlow,
+            nightDim: nightVisor, hdrGlow: !!cfg.hdrGlow, hdrIntensity: cfg.hdrIntensity ?? 1.0,
           };
           raf = requestAnimationFrame(tick);
           return;
@@ -1173,7 +1173,7 @@ export const OverlayApp: React.FC = () => {
         dx: 0,
         dy: floatDy + sp.hoverDy,
         workingGlow: isWorkingRef.current ? 1 : 0,
-        nightDim: nightVisor, hdrGlow: !!cfg.hdrGlow,
+        nightDim: nightVisor, hdrGlow: !!cfg.hdrGlow, hdrIntensity: cfg.hdrIntensity ?? 1.0,
         earL: 0,
         earR: 0,
         armL: 0,
@@ -1333,6 +1333,11 @@ export const OverlayApp: React.FC = () => {
         qtInputOpen={qtInputOpen}
         activeCard={activeCard}
         layout={layout}
+        belowHudOffset={
+          !layout.showCardAbove && layout.hudBelow && (pomVisible || qtVisible)
+            ? (isWorking ? 20 : 0) + (pomVisible ? 42 : 0) + (qtVisible ? 42 : 0) + (pomVisible && qtVisible ? 6 : 0)
+            : 0
+        }
         eyeColor={activeEyeColor}
         companionName={settings.companionName || "Dots"}
         activeSpeechTarget={activeSpeechTarget}

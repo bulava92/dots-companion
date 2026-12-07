@@ -260,15 +260,15 @@ import IOKit.ps
             model.act(Command(id:uuid,kind:.card,text:"Видимый тест",expiresAt:now+10,style:.result))
             precondition(!model.cardSuppressed && model.card=="Видимый тест" && woke)
             let monitor=CGRect(x:-1200,y:20,width:1200,height:800)
-            let leftFace=CGRect(x:-1200,y:130,width:99,height:99)
-            let rightFace=CGRect(x:-99,y:130,width:99,height:99)
+            let leftFace=CGRect(x:-1215,y:130,width:99,height:99)
+            let rightFace=CGRect(x:-84,y:130,width:99,height:99)
             let left=makePetDock(face:leftFace,origin:.zero,screen:monitor,neighbors:[])
             let right=makePetDock(face:rightFace,origin:.zero,screen:monitor,neighbors:[])
             precondition(left?.side == .left && right?.side == .right)
             precondition(left!.visiblePeek.width>=22 && left!.visiblePeek.width<=32 && monitor.contains(left!.visiblePeek))
             precondition(right!.visiblePeek.width>=22 && right!.visiblePeek.width<=32 && monitor.contains(right!.visiblePeek))
             precondition(makePetDock(face:rightFace,origin:.zero,screen:monitor,neighbors:[CGRect(x:0,y:10,width:1000,height:850)])==nil)
-            precondition(makePetDock(face:leftFace.offsetBy(dx:10,dy:0),origin:.zero,screen:monitor,neighbors:[])==nil)
+            precondition(makePetDock(face:CGRect(x:-1205,y:130,width:99,height:99),origin:.zero,screen:monitor,neighbors:[])==nil)
             precondition(makePetDock(face:leftFace.offsetBy(dx:160,dy:0),origin:.zero,screen:monitor,neighbors:[])==nil)
             precondition(left!.openOrigin.x>left!.tuckedOrigin.x && right!.openOrigin.x<right!.tuckedOrigin.x)
             var rescues=0
@@ -308,8 +308,8 @@ import IOKit.ps
             }
             let reserved=CGRect(x:0,y:54,width:1512,height:895)
             for (edge,pointer,face) in [
-                (PetEdge.top,CGPoint(x:670,y:946),CGRect(x:638,y:889,width:60,height:60)),
-                (.bottom,CGPoint(x:670,y:57),CGRect(x:638,y:54,width:60,height:60))
+                (PetEdge.top,CGPoint(x:670,y:946),CGRect(x:638,y:898,width:60,height:60)),
+                (.bottom,CGPoint(x:670,y:57),CGRect(x:638,y:45,width:60,height:60))
             ] {
                 let dock=makePetDock(face:face,origin:.zero,screen:reserved,neighbors:[],physicalScreen:actual,pointer:pointer)
                 precondition(dock?.side == edge && reserved.contains(dock!.tabFrame))

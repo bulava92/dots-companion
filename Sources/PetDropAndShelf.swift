@@ -477,12 +477,73 @@ extension PetLinkManager {
 // MARK: - Shelf Window Controller & View
 
 @MainActor
+struct WindowPinButton: View {
+    let storageKey: String
+    let accent: Color
+    var styleDark: Bool = true
+    let onToggle: (Bool) -> Void
+    @State private var pinned: Bool
+    @State private var hovered = false
+
+    init(storageKey: String, accent: Color, styleDark: Bool = true, onToggle: @escaping (Bool) -> Void) {
+        self.storageKey = storageKey
+        self.accent = accent
+        self.styleDark = styleDark
+        self.onToggle = onToggle
+        self._pinned = State(initialValue: UserDefaults.standard.bool(forKey: storageKey))
+    }
+
+    var body: some View {
+        Button {
+            pinned.toggle()
+            UserDefaults.standard.set(pinned, forKey: storageKey)
+            onToggle(pinned)
+        } label: {
+            Image(systemName: pinned ? "pin.fill" : "pin")
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(
+                    pinned ? accent : (styleDark ? Color.white.opacity(hovered ? 0.92 : 0.65) : Color.secondary)
+                )
+                .frame(width: 26, height: 26)
+                .background(
+                    Circle().fill(
+                        pinned
+                            ? accent.opacity(0.20)
+                            : (styleDark ? Color.white.opacity(hovered ? 0.14 : 0.07) : Color.primary.opacity(hovered ? 0.10 : 0.05))
+                    )
+                )
+                .overlay(
+                    Circle().strokeBorder(
+                        pinned ? accent.opacity(0.65) : (styleDark ? Color.white.opacity(0.12) : Color.primary.opacity(0.09)),
+                        lineWidth: 1
+                    )
+                )
+        }
+        .buttonStyle(.plain)
+        .focusEffectDisabled()
+        .onHover { inside in
+            hovered = inside
+            if inside { NSCursor.pointingHand.push() } else { NSCursor.pop() }
+        }
+        .onDisappear { if hovered { hovered = false; NSCursor.pop() } }
+        .help(pinned ? LT("Открепить окно") : LT("Поверх всех окон"))
+    }
+}
+
+@MainActor
 final class PetShelfWindowController: NSObject, NSWindowDelegate {
+    static let pinKey = "window-pin-pet-shelf"
     private var window: NSWindow?
+
+    func setPinned(_ pinned: Bool) {
+        window?.level = pinned ? .floating : .normal
+    }
 
     func show() {
         if window == nil {
-            let root = PetShelfWindowView()
+            let root = PetShelfWindowView(onTogglePin: { [weak self] pinned in
+                self?.setPinned(pinned)
+            })
             let hosting = NSHostingController(rootView: root)
             hosting.sizingOptions = []
             let win = NSWindow(
@@ -497,6 +558,7 @@ final class PetShelfWindowController: NSObject, NSWindowDelegate {
             win.isMovableByWindowBackground = true
             win.isReleasedWhenClosed = false
             win.minSize = NSSize(width: 400, height: 380)
+            win.level = UserDefaults.standard.bool(forKey: Self.pinKey) ? .floating : .normal
             win.contentViewController = hosting
             win.center()
             win.delegate = self
@@ -518,6 +580,7 @@ final class PetShelfWindowController: NSObject, NSWindowDelegate {
 }
 
 struct PetShelfWindowView: View {
+    var onTogglePin: (Bool) -> Void = { _ in }
     @ObservedObject private var store = PetShelfStore.shared
     @ObservedObject private var link = PetLinkManager.shared
     @ObservedObject private var loc = AppLocalization.shared
@@ -588,6 +651,12 @@ struct PetShelfWindowView: View {
                             .lineLimit(1)
                     }
                     Spacer(minLength: 6)
+                    WindowPinButton(
+                        storageKey: PetShelfWindowController.pinKey,
+                        accent: accent,
+                        styleDark: true,
+                        onToggle: onTogglePin
+                    )
                     if !store.items.isEmpty {
                         HudCircleButton(
                             systemName: "trash",

@@ -76,6 +76,7 @@ export interface AppSettings {
   skin: BotSkin;
   eyeColor: BotEyeColor;
   hdrGlow?: boolean;
+  hdrIntensity?: number;
   size: number;
   visible: boolean;
   chime: CardChime;
@@ -282,6 +283,7 @@ export interface Bot3DPose {
   workingGlow: number;
   nightDim: boolean;
   hdrGlow?: boolean;
+  hdrIntensity?: number;
   earL: number;
   earR: number;
   armL: number;
@@ -340,6 +342,7 @@ export const SIZE_OPTIONS: { size: number; label: string }[] = [
   { size: 96, label: "Обычная" },
   { size: 126, label: "Крупная" },
   { size: 156, label: "Огромная" },
+  { size: 192, label: "Гигантская" },
 ];
 
 export const CHIME_OPTIONS: { id: CardChime; title: string }[] = [

@@ -571,6 +571,19 @@ let hudShadowPadX: CGFloat = 36
 let hudShadowPadTop: CGFloat = 34
 let hudShadowPadBottom: CGFloat = 36
 
+func visualHUDRect(for window: NSWindow) -> CGRect {
+    let f = window.frame
+    let padX = min(hudShadowPadX, max(0, (f.width - 48) / 2))
+    let padTop = min(hudShadowPadTop, max(0, (f.height - 24) / 2))
+    let padBottom = min(hudShadowPadBottom, max(0, (f.height - 24) / 2))
+    return CGRect(
+        x: f.minX + padX,
+        y: f.minY + padBottom,
+        width: max(0, f.width - padX * 2),
+        height: max(0, f.height - padTop - padBottom)
+    )
+}
+
 func pomodoroHUDFrame(avatar: CGRect?, peek: CGRect?, isTucked: Bool, bounds: CGRect, size: CGSize) -> CGRect {
     let visualGap: CGFloat = 6
     let padX = min(hudShadowPadX, max(0, (size.width - 48) / 2))

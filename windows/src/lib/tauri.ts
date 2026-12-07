@@ -363,6 +363,11 @@ export async function setEdgeDockState(edge: EdgeDockState["edge"], tucked: bool
   await invoke("set_edge_dock_state", { edge, tucked }).catch(() => {});
 }
 
+export async function setWindowAlwaysOnTop(pinned: boolean): Promise<void> {
+  if (!isTauriEnv()) return;
+  await invoke("set_window_always_on_top", { pinned }).catch(() => {});
+}
+
 export function listenEdgeState(handler: (st: EdgeDockState) => void): Promise<UnlistenFn> {
   return listen<EdgeDockState>("companion://edge-state", (e) => handler(e.payload));
 }

@@ -27,6 +27,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   skin: "obsidian",
   eyeColor: "ice",
   hdrGlow: false,
+  hdrIntensity: 1.0,
   size: 96,
   visible: true,
   chime: "tink",
@@ -280,6 +281,7 @@ interface OverlayFloatingSlotProps {
   qtInputOpen: boolean;
   activeCard: ActiveCard | null;
   layout: OverlayLayout;
+  belowHudOffset?: number;
   eyeColor: BotEyeColor;
   companionName: string;
   activeSpeechTarget: boolean;
@@ -305,6 +307,7 @@ export const OverlayFloatingSlot: React.FC<OverlayFloatingSlotProps> = ({
   qtInputOpen,
   activeCard,
   layout,
+  belowHudOffset = 0,
   eyeColor,
   companionName,
   activeSpeechTarget,
@@ -333,7 +336,7 @@ export const OverlayFloatingSlot: React.FC<OverlayFloatingSlotProps> = ({
           left: layout.qtInputLeft,
           ...(layout.showCardAbove
             ? { bottom: WIN_H - layout.faceTop + 4 }
-            : { top: layout.faceBottom + 6 }),
+            : { top: layout.faceBottom + 6 + belowHudOffset }),
         }}
       >
         <QuickTimerInputBubble
@@ -358,7 +361,7 @@ export const OverlayFloatingSlot: React.FC<OverlayFloatingSlotProps> = ({
         left: layout.bubbleLeft,
         ...(layout.showCardAbove
           ? { bottom: WIN_H - layout.faceTop + 4 }
-          : { top: layout.faceBottom + 6 }),
+          : { top: layout.faceBottom + 6 + belowHudOffset }),
       }}
     >
       <NotificationCard

@@ -61,6 +61,7 @@ final class ControlCenterModel: ObservableObject {
     @Published var skin: BotSkin = .obsidian
     @Published var eyeColor: BotEyeColor = .ice
     @Published var hdrGlow: Bool = false
+    @Published var hdrIntensity: Double = BotHDRMode.intensity()
     @Published var sizeIndex: Int = 2
     @Published var cardChime: CardChime = .tink
     @Published var edgeDock: Bool = false
@@ -77,7 +78,7 @@ final class ControlCenterModel: ObservableObject {
 
     private var cancellables: Set<AnyCancellable> = []
 
-    static var sizeNames: [String] { [LT("Крошечная"), LT("Маленькая"), LT("Обычная"), LT("Крупная"), LT("Огромная")] }
+    static var sizeNames: [String] { [LT("Крошечная"), LT("Маленькая"), LT("Обычная"), LT("Крупная"), LT("Огромная"), LT("Гигантская")] }
     static var basicAnimations: [(String, String, Effect)] {
         [
             (LT("Подмигнуть"), "eye", .wink),
@@ -154,6 +155,7 @@ final class ControlCenterModel: ObservableObject {
         skin = BotSkin.selected(in: d)
         eyeColor = BotEyeColor.selected(in: d)
         hdrGlow = BotHDRMode.isEnabled(in: d)
+        hdrIntensity = BotHDRMode.intensity(in: d)
         sizeIndex = CompanionDelegate.sizes.firstIndex(of: companion.size) ?? 2
         cardChime = CardChime.selected(in: d)
         edgeDock = d.bool(forKey: "tuck-at-screen-edge")
@@ -226,6 +228,12 @@ final class ControlCenterModel: ObservableObject {
     func pickSkin(_ next: BotSkin) { CustomPetStore.shared.select(id: nil); delegate.applySkin(next); syncFromDelegate(); petLink.refreshProfileOnServer() }
     func pickEyeColor(_ next: BotEyeColor) { delegate.applyEyeColor(next); syncFromDelegate(); petLink.refreshProfileOnServer() }
     func setHDRGlow(_ enabled: Bool) { guard enabled != hdrGlow else { return }; delegate.applyHDRGlow(enabled); syncFromDelegate() }
+    func setHDRIntensity(_ value: Double) {
+        let clamped = min(2.0, max(0.5, value))
+        guard abs(clamped - hdrIntensity) > 0.001 else { return }
+        hdrIntensity = clamped
+        delegate.applyHDRIntensity(clamped)
+    }
     func pickSize(index: Int) { delegate.applySizeIndex(index); syncFromDelegate() }
     func pickCardChime(_ next: CardChime) { delegate.applyCardChime(next); syncFromDelegate() }
     func setEdgeDock(_ enabled: Bool) { guard enabled != edgeDock else { return }; delegate.toggleEdgeDock(); syncFromDelegate() }
@@ -264,13 +272,21 @@ final class ControlCenterWindowController: NSObject, NSWindowDelegate {
         super.init()
     }
 
+    static let pinKey = "window-pin-control-center"
+
+    func setPinned(_ pinned: Bool) {
+        window?.level = pinned ? .floating : .normal
+    }
+
     func show(tab: ControlCenterTab? = nil) {
         model.setObserving(true)
         if let tab { model.selectedTab = tab }
         model.syncFromDelegate()
 
         if window == nil {
-            let root = ControlCenterRootView(model: model)
+            let root = ControlCenterRootView(model: model, onTogglePin: { [weak self] pinned in
+                self?.setPinned(pinned)
+            })
             let hosting = NSHostingController(rootView: root)
             let win = NSWindow(
                 contentRect: NSRect(x: 0, y: 0, width: 840, height: 600),
@@ -284,6 +300,7 @@ final class ControlCenterWindowController: NSObject, NSWindowDelegate {
             win.isMovableByWindowBackground = true
             win.isReleasedWhenClosed = false
             win.minSize = NSSize(width: 720, height: 520)
+            win.level = UserDefaults.standard.bool(forKey: Self.pinKey) ? .floating : .normal
             win.contentViewController = hosting
             win.center()
             win.delegate = self
@@ -330,6 +347,7 @@ struct SidebarVisualEffect: NSViewRepresentable {
 
 struct ControlCenterRootView: View {
     @ObservedObject var model: ControlCenterModel
+    var onTogglePin: (Bool) -> Void = { _ in }
     @ObservedObject private var loc = AppLocalization.shared
     @Environment(\.colorScheme) private var colorScheme
 
@@ -390,7 +408,8 @@ struct ControlCenterRootView: View {
                     eyeColor: model.eyeColor,
                     yaw: 12,
                     pitch: -4,
-                    hdrEnabled: model.hdrGlow
+                    hdrEnabled: model.hdrGlow,
+                    hdrIntensity: model.hdrIntensity
                 )
                 .frame(width: 38, height: 38)
                 .background(
@@ -537,6 +556,12 @@ struct ControlCenterRootView: View {
                 .foregroundStyle(.secondary)
             Spacer()
             UpdateTopBarBadge(accent: uiAccent)
+            WindowPinButton(
+                storageKey: ControlCenterWindowController.pinKey,
+                accent: uiAccent,
+                styleDark: false,
+                onToggle: onTogglePin
+            )
         }
         .padding(.horizontal, 24)
         .frame(height: 36)
@@ -1301,6 +1326,12 @@ extension CompanionDelegate {
     func applyHDRGlow(_ enabled: Bool) {
         UserDefaults.standard.set(enabled, forKey: BotHDRMode.key)
         figure.hdrGlow = enabled
+    }
+
+    func applyHDRIntensity(_ value: Double) {
+        let clamped = min(2.0, max(0.5, value))
+        UserDefaults.standard.set(clamped, forKey: BotHDRMode.intensityKey)
+        figure.hdrIntensity = clamped
     }
 
     func applySizeIndex(_ index: Int) {

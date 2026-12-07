@@ -56,7 +56,8 @@ struct AppearanceTabView: View {
                         yaw: 16,
                         pitch: -5,
                         customPet: activeCustom,
-                        hdrEnabled: model.hdrGlow
+                        hdrEnabled: model.hdrGlow,
+                        hdrIntensity: model.hdrIntensity
                     )
                     .frame(width: 108, height: 108)
                 }
@@ -199,6 +200,25 @@ struct AppearanceTabView: View {
                             .labelsHidden()
                             .toggleStyle(.switch)
                             .tint(uiAccent)
+                    }
+
+                    if model.hdrGlow {
+                        HStack(alignment: .center, spacing: 10) {
+                            Text(LT("Яркость HDR"))
+                                .font(.system(size: 11.5, weight: .medium))
+                                .foregroundStyle(.secondary)
+                            Slider(
+                                value: Binding(get: { model.hdrIntensity }, set: { model.setHDRIntensity($0) }),
+                                in: 0.5...2.0,
+                                step: 0.05
+                            )
+                            .tint(uiAccent)
+                            Text("\(Int((model.hdrIntensity * 100).rounded()))%")
+                                .font(.system(size: 11, weight: .semibold).monospacedDigit())
+                                .foregroundStyle(.secondary)
+                                .frame(width: 40, alignment: .trailing)
+                        }
+                        .padding(.top, 2)
                     }
                 }
             }

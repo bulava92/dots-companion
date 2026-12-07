@@ -92,7 +92,7 @@ import IOKit.ps
     var edgeMotionStart:EdgeSpritePose?
     private let edgePreference="tuck-at-screen-edge"
     var placing = false
-    static let sizes = [36.0,66.0,96.0,126.0,156.0]
+    static let sizes = [36.0,66.0,96.0,126.0,156.0,192.0]
     static func resolvedSize(_ saved:Double)->Double {
         switch saved {
         case 60, 44: return sizes[0]
@@ -125,9 +125,11 @@ import IOKit.ps
         guard let p=panel else { return nil }
         let point=CGPoint(x:screenPoint.x-p.frame.minX,y:p.frame.maxY-screenPoint.y)
         if let face=regions["face"] {
-            let centered=CGPoint(x:point.x-face.midX,y:point.y-face.midY)
-            let distance=(centered.x*centered.x+centered.y*centered.y).squareRoot()
-            if face.contains(point) && distance <= figure.size*0.57 { return "face" }
+            let rx = max(16, figure.size * 0.35)
+            let ry = max(18, figure.size * 0.40)
+            let nx = (point.x - face.midX) / rx
+            let ny = (point.y - face.midY) / ry
+            if nx * nx + ny * ny <= 1.0 { return "face" }
         }
         return nil
     }
@@ -379,15 +381,18 @@ import IOKit.ps
                 abs(headTargetY - Double(appliedHead.y)) < 0.004 &&
                 abs(eyeTargetX - Double(appliedEye.x)) < 0.004 &&
                 abs(eyeTargetY - Double(appliedEye.y)) < 0.004
+            let nearHUD = [pomodoroWindow, QuickTimerManager.shared.hudWindow].compactMap { $0 }
+                .contains { $0.isVisible && (!$0.ignoresMouseEvents || $0.frame.contains(pointer)) }
+            let nearPanel = !p.ignoresMouseEvents || p.frame.contains(pointer) || nearHUD
             let needFast: Bool
             if isAnimating {
-                needFast = false
+                needFast = nearPanel
             } else if gazeOn && gazeEverywhere {
-                needFast = pointerRecentlyMoved || !gazeSettled
+                needFast = pointerRecentlyMoved || !gazeSettled || nearPanel
             } else if gazeOn {
-                needFast = (dist <= fastRadius && pointerRecentlyMoved) || !gazeSettled
+                needFast = (dist <= fastRadius && pointerRecentlyMoved) || !gazeSettled || nearPanel
             } else {
-                needFast = !gazeSettled || (dist <= petRadius && pointerRecentlyMoved)
+                needFast = !gazeSettled || (dist <= petRadius && pointerRecentlyMoved) || nearPanel
             }
             setMouseTrackingFast(needFast)
         } else {
@@ -417,6 +422,10 @@ import IOKit.ps
         hoverPasteHotKey?.setArmed(shouldArmPaste)
         let ignore = !onFace && !figure.dropTargeted
         if p.ignoresMouseEvents != ignore {p.ignoresMouseEvents=ignore}
+        for hud in [pomodoroWindow, QuickTimerManager.shared.hudWindow].compactMap({ $0 }) where hud.isVisible {
+            let hit = visualHUDRect(for: hud).insetBy(dx: -4, dy: -4).contains(pointer)
+            if hud.ignoresMouseEvents == hit { hud.ignoresMouseEvents = !hit }
+        }
     }
     private func setupMainMenu() {
         let mainMenu = NSMenu()
@@ -483,7 +492,7 @@ import IOKit.ps
              name:NSWorkspace.didActivateApplicationNotification,object:nil)
         let chosen=UserDefaults.standard.double(forKey:"figure-size")
         figure.size=Self.resolvedSize(chosen)
-        let p=FloatingFigure(contentRect:NSRect(x:0,y:0,width:280,height:266),
+        let p=FloatingFigure(contentRect:NSRect(x:0,y:0,width:330,height:310),
                              styleMask:[.borderless,.nonactivatingPanel],backing:.buffered,defer:false)
         p.isOpaque=false; p.backgroundColor = .clear; p.hasShadow=false
         p.ignoresMouseEvents=true; p.hidesOnDeactivate=false; p.level = .floating
@@ -778,7 +787,7 @@ import IOKit.ps
         }
         b.contentView=host
         b.acceptsMouseMovedEvents=true
-        let layout=speechPlacement(avatar:avatar,bounds:screen.visibleFrame,size:size)
+        let layout=speechPlacement(avatar:avatar,bounds:screen.visibleFrame,size:size,avoid:visibleHUDRects())
         host.rootView.motion.tail=layout.tail
         b.setFrame(layout.frame,display:true)
         bubble=b
@@ -800,11 +809,17 @@ import IOKit.ps
             }
         }
     }
+    func visibleHUDRects() -> [CGRect] {
+        [pomodoroWindow, QuickTimerManager.shared.hudWindow]
+            .compactMap { $0 }
+            .filter { $0.isVisible }
+            .map { visualHUDRect(for: $0) }
+    }
     func alignBubble(fastMove: Bool = false) {
         alignPomodoroHUD(animated: false, fastMove: fastMove)
         alignQuickTimerHUD(fastMove: fastMove)
         guard let b=bubble,b.isVisible,let a=avatarFrame(),let screen=activeScreen(a) else {return}
-        let layout=speechPlacement(avatar:a,bounds:screen.visibleFrame,size:b.frame.size)
+        let layout=speechPlacement(avatar:a,bounds:screen.visibleFrame,size:b.frame.size,avoid:visibleHUDRects())
         if let host=b.contentView as? CardHost,host.rootView.motion.tail != layout.tail {host.rootView.motion.tail=layout.tail}
         b.setFrameOrigin(layout.frame.origin)
     }
@@ -812,6 +827,7 @@ import IOKit.ps
         let shouldShow = figure.pomodoro.isActive && figure.pomodoro.config.showTimer
         guard shouldShow else {
             pomodoroWindow?.orderOut(nil)
+            if bubble?.isVisible == true { alignBubble() }
             return
         }
         if pomodoroWindow == nil {
@@ -819,7 +835,7 @@ import IOKit.ps
             w.isOpaque = false
             w.backgroundColor = .clear
             w.hasShadow = false
-            w.ignoresMouseEvents = false
+            w.ignoresMouseEvents = true
             w.hidesOnDeactivate = false
             w.level = .floating
             w.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
@@ -847,6 +863,7 @@ import IOKit.ps
         } else {
             pomodoroWindow?.orderFrontRegardless()
         }
+        if bubble?.isVisible == true { alignBubble() }
     }
     func alignPomodoroHUD(animated: Bool = false, fastMove: Bool = false) {
         guard let w = pomodoroWindow, let host = pomodoroHost else { return }

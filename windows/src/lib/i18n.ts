@@ -50,6 +50,7 @@ export const RU_TO_EN: Record<string, string> = {
   "Обычная": "Medium",
   "Крупная": "Large",
   "Огромная": "Huge",
+  "Гигантская": "Giant",
 
   // Chimes
   "Без звука": "Silent",
@@ -186,6 +187,9 @@ export const RU_TO_EN: Record<string, string> = {
   "Нажми, чтобы сменить эмоцию": "Click to cycle mood",
   "Скин корпуса и размер": "Body Skin & Size",
   "HDR-режим": "HDR Mode",
+  "Яркость HDR": "HDR Intensity",
+  "Поверх всех окон": "Always on Top",
+  "Открепить окно": "Unpin Window",
   "Усиленное свечение глаз, акцентов и бликов металла (и Display P3, если экран поддерживает); ночью приглушается":
     "Enhanced eye glow, accents, and metallic highlights (with Display P3 when supported); dims at night",
   "Имя и отображение": "Name & Display",

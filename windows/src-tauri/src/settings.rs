@@ -47,6 +47,8 @@ pub struct AppSettings {
     pub eye_color: String,
     #[serde(default)]
     pub hdr_glow: bool,
+    #[serde(default = "default_hdr_intensity")]
+    pub hdr_intensity: f64,
     pub size: f64,
     pub visible: bool,
     pub chime: String,
@@ -94,6 +96,7 @@ impl Default for AppSettings {
             skin: "obsidian".to_string(),
             eye_color: "ice".to_string(),
             hdr_glow: false,
+            hdr_intensity: default_hdr_intensity(),
             size: 96.0,
             visible: true,
             chime: "tink".to_string(),
@@ -190,6 +193,10 @@ pub fn load_settings(runtime_dir: &Path) -> AppSettings {
         return AppSettings::default();
     };
     serde_json::from_slice(&bytes).unwrap_or_default()
+}
+
+fn default_hdr_intensity() -> f64 {
+    1.0
 }
 
 pub fn save_settings(runtime_dir: &Path, settings: &AppSettings) {

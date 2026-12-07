@@ -165,20 +165,32 @@ fn begin_drag(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> 
 #[tauri::command]
 fn end_drag(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
     let edge_out: Option<String>;
+    let mut emit_pos = None;
     {
         let mut inner = state.inner.lock().map_err(|_| "lock poisoned".to_string())?;
         inner.dragging = false;
+        edge_out = detect_edge_dock(&app, &inner);
+        inner.docked_edge = edge_out.clone();
+        inner.tucked = false;
+        if edge_out.is_none() {
+            emit_pos = Some(sync_main_window_position(&app, &mut inner));
+        }
         if let Some((cx, cy)) = inner.mascot_phys {
             inner.settings.mascot_x = Some(cx);
             inner.settings.mascot_y = Some(cy);
             save_settings(&inner.runtime_dir, &inner.settings);
         }
-        edge_out = detect_edge_dock(&app, &inner);
-        inner.docked_edge = edge_out.clone();
-        inner.tucked = false;
+    }
+    if let Some(local) = emit_pos {
+        let _ = app.emit("companion://mascot-pos", local);
     }
     let _ = app.emit("companion://edge-state", serde_json::json!({ "edge": edge_out, "tucked": false }));
     Ok(())
+}
+
+#[tauri::command]
+fn set_window_always_on_top(window: tauri::WebviewWindow, pinned: bool) -> Result<(), String> {
+    window.set_always_on_top(pinned).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -546,6 +558,7 @@ pub fn run() {
             updater::get_update_platform,
             updater::download_and_install_update,
             set_edge_dock_state,
+            set_window_always_on_top,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Dots Companion");

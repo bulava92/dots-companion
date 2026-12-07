@@ -504,7 +504,7 @@ final class QuickTimerManager {
 
     private weak var boundDelegate: CompanionDelegate?
     private var inputPanel: QuickTimerInputPanel?
-    private var hudWindow: FloatingFigure?
+    var hudWindow: FloatingFigure?
     private var hudHost: NSHostingView<QuickTimerHUDView>?
     private var resignObserver: NSObjectProtocol?
 
@@ -533,6 +533,7 @@ final class QuickTimerManager {
             let msg = (finishedLabel?.isEmpty == false)
                 ? L("Время вышло: \(finishedLabel!)", "Time's up: \(finishedLabel!)")
                 : LT("Быстрый таймер завершён!")
+            self.syncHUD(for: delegate)
             delegate.figure.act(Command(
                 id: UUID(),
                 kind: .card,
@@ -540,7 +541,6 @@ final class QuickTimerManager {
                 expiresAt: Date().timeIntervalSince1970 + 30,
                 style: .important
             ))
-            self.syncHUD(for: delegate)
         }
     }
 
@@ -554,7 +554,7 @@ final class QuickTimerManager {
         guard let avatar = delegate.avatarFrame(),
               let screen = delegate.activeScreen(avatar) else { return }
         let width: CGFloat = min(264, screen.visibleFrame.width - 14)
-        let placeholderLayout = speechPlacement(avatar: avatar, bounds: screen.visibleFrame, size: CGSize(width: width, height: 132))
+        let placeholderLayout = speechPlacement(avatar: avatar, bounds: screen.visibleFrame, size: CGSize(width: width, height: 132), avoid: delegate.visibleHUDRects())
         let view = QuickTimerInputView(
             accent: delegate.figure.effectiveEyeColor.swiftUIColor,
             tail: placeholderLayout.tail,
@@ -570,7 +570,7 @@ final class QuickTimerManager {
         let host = NSHostingView(rootView: view)
         host.layoutSubtreeIfNeeded()
         let size = CGSize(width: width, height: max(116, ceil(host.fittingSize.height)))
-        let layout = speechPlacement(avatar: avatar, bounds: screen.visibleFrame, size: size)
+        let layout = speechPlacement(avatar: avatar, bounds: screen.visibleFrame, size: size, avoid: delegate.visibleHUDRects())
 
         let p = inputPanel ?? QuickTimerInputPanel(
             contentRect: layout.frame,
@@ -614,6 +614,7 @@ final class QuickTimerManager {
         if boundDelegate !== delegate { bind(to: delegate) }
         guard controller.isVisibleInHUD else {
             hudWindow?.orderOut(nil)
+            if delegate.bubble?.isVisible == true { delegate.alignBubble() }
             return
         }
         if hudWindow == nil {
@@ -621,7 +622,7 @@ final class QuickTimerManager {
             w.isOpaque = false
             w.backgroundColor = .clear
             w.hasShadow = false
-            w.ignoresMouseEvents = false
+            w.ignoresMouseEvents = true
             w.hidesOnDeactivate = false
             w.level = .floating
             w.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
@@ -639,6 +640,7 @@ final class QuickTimerManager {
         DispatchQueue.main.async { [weak self, weak delegate] in
             guard let self, let delegate, self.controller.isVisibleInHUD else { return }
             self.alignHUD(for: delegate, fastMove: false)
+            if delegate.bubble?.isVisible == true { delegate.alignBubble() }
         }
     }
 

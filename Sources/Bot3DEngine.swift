@@ -360,12 +360,13 @@ enum Bot3DTextures {
 
     static func visor(mood: VisorMood, eyeColor: BotEyeColor = .ice, label: String? = nil, customVisor: CustomPetVisor? = nil) -> CGImage {
         let w: CGFloat = 256, h: CGFloat = 192
-        let ctx = CGContext(data: nil, width: Int(w), height: Int(h), bitsPerComponent: 8, bytesPerRow: 0,
+        let texScale: CGFloat = 2
+        let ctx = CGContext(data: nil, width: Int(w * texScale), height: Int(h * texScale), bitsPerComponent: 8, bytesPerRow: 0,
                             space: CGColorSpace(name: CGColorSpace.sRGB)!,
                             bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
         // Flip to top-left origin so drawing matches VisorOverlay intuition
-        ctx.translateBy(x: 0, y: h)
-        ctx.scaleBy(x: 1, y: -1)
+        ctx.translateBy(x: 0, y: h * texScale)
+        ctx.scaleBy(x: texScale, y: -texScale)
 
         let effectiveVisor = customVisor ?? CustomPetStore.currentOverride?.visor
         let eyeCol: CGColor = effectiveVisor.flatMap({ NSColor(hexString: $0.eyeColor)?.cgColor }) ?? eyeColor.primaryCG

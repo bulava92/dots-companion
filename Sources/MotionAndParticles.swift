@@ -435,13 +435,13 @@ struct OverlayView: View {
                     else if let e=app.stillExpression { ExpressionFace(expression:e,size:app.size,skin:app.skin,eyeColor:app.effectiveEyeColor,nightDim:app.nightVisorActive,hdrEnabled:app.hdrGlow).transition(.identity) }
                     else if app.petHearts {
                         let a = botGazeAngles(lookX: Double(app.gaze.look.x), lookY: Double(app.gaze.look.y))
-                        BotBodyFace(size:app.size,mood:.happy(1),skin:app.skin,eyeColor:app.effectiveEyeColor,visorLabel:app.activeVisorLabel,ringAlert:app.ringAlertActive,yaw:a.yaw,pitch:a.pitch,roll:a.roll,workingGlow:app.isWorking ? 1 : 0,nightDim:app.nightVisorActive,hdrEnabled:app.hdrGlow).transition(.identity)
+                        BotBodyFace(size:app.size,mood:.happy(1),skin:app.skin,eyeColor:app.effectiveEyeColor,visorLabel:app.activeVisorLabel,ringAlert:app.ringAlertActive,yaw:a.yaw,pitch:a.pitch,roll:a.roll,workingGlow:app.isWorking ? 1 : 0,nightDim:app.nightVisorActive,hdrEnabled:app.hdrGlow,hdrIntensity:app.hdrIntensity).transition(.identity)
                     }
                     else if app.musicVisible && !app.onCallIndicator && !app.lowBattery {
-                        MusicGrooveFace(size:app.size,skin:app.skin,eyeColor:app.effectiveEyeColor,visorLabel:app.activeVisorLabel,ringAlert:app.ringAlertActive,workingGlow:app.isWorking ? 1 : 0,playing:app.musicPlaying,entryLook:app.musicEntryLook,nightDim:app.nightVisorActive,hdrEnabled:app.hdrGlow).transition(.identity)
+                        MusicGrooveFace(size:app.size,skin:app.skin,eyeColor:app.effectiveEyeColor,visorLabel:app.activeVisorLabel,ringAlert:app.ringAlertActive,workingGlow:app.isWorking ? 1 : 0,playing:app.musicPlaying,entryLook:app.musicEntryLook,nightDim:app.nightVisorActive,hdrEnabled:app.hdrGlow,hdrIntensity:app.hdrIntensity).transition(.identity)
                     }
                     else {
-                        LiveGazeFace(size:app.size,skin:app.skin,eyeColor:app.effectiveEyeColor,visorLabel:app.activeVisorLabel,ringAlert:app.ringAlertActive,sleepy:app.lowBattery,blink:app.blink,sly:(hovered || app.dropTargeted) ? 0.92 : 0.35,gaze:app.gaze,workingGlow:app.isWorking ? 1 : 0,nightDim:app.nightVisorActive,hdrEnabled:app.hdrGlow)
+                        LiveGazeFace(size:app.size,skin:app.skin,eyeColor:app.effectiveEyeColor,visorLabel:app.activeVisorLabel,ringAlert:app.ringAlertActive,sleepy:app.lowBattery,blink:app.blink,sly:(hovered || app.dropTargeted) ? 0.92 : 0.35,gaze:app.gaze,workingGlow:app.isWorking ? 1 : 0,nightDim:app.nightVisorActive,hdrEnabled:app.hdrGlow,hdrIntensity:app.hdrIntensity)
                             .frame(width:app.size,height:app.size)
                             .accessibilityLabel(CompanionBranding.name())
                             .transition(.identity)
@@ -742,18 +742,35 @@ struct Bubble: View {
         }
     }
 }
-func bubbleFrame(avatar:CGRect,bounds:CGRect,size:CGSize,gap:CGFloat=9)->CGRect {
+func bubbleFrame(avatar:CGRect,bounds:CGRect,size:CGSize,gap:CGFloat=9,avoid:[CGRect]=[])->CGRect {
     let inset:CGFloat=7
     let safe=bounds.insetBy(dx:inset,dy:inset)
     let w=min(size.width,safe.width),h=min(size.height,safe.height)
-    let above=avatar.maxY+gap,below=avatar.minY-gap-h
-    let y=above+h<=safe.maxY ? above : below>=safe.minY ? below :
-        (safe.maxY-avatar.maxY>avatar.minY-safe.minY ? above : below)
+    let avoidAbove=avoid.filter{$0.midY >= avatar.midY}
+    let avoidBelow=avoid.filter{$0.midY < avatar.midY}
+    let aboveAnchor=avoidAbove.map(\.maxY).max() ?? avatar.maxY
+    let belowAnchor=avoidBelow.map(\.minY).min() ?? avatar.minY
+    let above=max(avatar.maxY,aboveAnchor)+gap
+    let below=min(avatar.minY,belowAnchor)-gap-h
+    let aboveFits = above+h <= safe.maxY
+    let belowFits = below >= safe.minY
+    let y:CGFloat
+    if avoidAbove.isEmpty && !avoidBelow.isEmpty && aboveFits {
+        y = above
+    } else if avoidBelow.isEmpty && !avoidAbove.isEmpty && belowFits {
+        y = below
+    } else if aboveFits {
+        y = above
+    } else if belowFits {
+        y = below
+    } else {
+        y = (safe.maxY - aboveAnchor > belowAnchor - safe.minY) ? above : below
+    }
     let x=min(max(avatar.midX-w/2,safe.minX),safe.maxX-w)
     return CGRect(x:x,y:min(max(y,safe.minY),safe.maxY-h),width:w,height:h)
 }
-func speechPlacement(avatar:CGRect,bounds:CGRect,size:CGSize)->(frame:CGRect,tail:ResultTail) {
-    var frame=bubbleFrame(avatar:avatar,bounds:bounds,size:size,gap:4)
+func speechPlacement(avatar:CGRect,bounds:CGRect,size:CGSize,avoid:[CGRect]=[])->(frame:CGRect,tail:ResultTail) {
+    var frame=bubbleFrame(avatar:avatar,bounds:bounds,size:size,gap:4,avoid:avoid)
     let safe=bounds.insetBy(dx:7,dy:7)
     frame.origin.x=min(max(safe.minX,avatar.midX-34),safe.maxX-frame.width)
     let x=min(max(avatar.midX-frame.minX,24),max(24,frame.width-24))

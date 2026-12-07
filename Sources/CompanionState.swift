@@ -250,6 +250,7 @@ struct QueuedCard {
     @Published var skin: BotSkin = BotSkin.selected()
     @Published var eyeColor: BotEyeColor = BotEyeColor.selected()
     @Published var hdrGlow: Bool = BotHDRMode.isEnabled()
+    @Published var hdrIntensity: Double = BotHDRMode.intensity()
     @Published var nightVisorActive = false
     var effectiveEyeColor: BotEyeColor { nightVisorActive ? .amber : eyeColor }
     let pomodoro = PomodoroController(

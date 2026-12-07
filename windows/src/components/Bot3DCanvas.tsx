@@ -860,7 +860,7 @@ export const Bot3DCanvas: React.FC<Bot3DCanvasProps> = ({ size, poseRef, customP
     };
 
     let lastVisorKey = "";
-    let lastHdrActive = false;
+    let lastHdrActive = -1;
     let rafId = 0;
     let lastRenderAt = 0;
     let prevYaw = 0;
@@ -1062,8 +1062,10 @@ export const Bot3DCanvas: React.FC<Bot3DCanvasProps> = ({ size, poseRef, customP
       }
 
       const hdrActive = !!pose.hdrGlow && !pose.nightDim;
-      if (hdrActive !== lastHdrActive) {
-        lastHdrActive = hdrActive;
+      const hdrInt = Math.min(2.0, Math.max(0.5, pose.hdrIntensity ?? 1.0));
+      const hdrState = hdrActive ? Math.round(hdrInt * 20) : 0;
+      if (hdrState !== lastHdrActive) {
+        lastHdrActive = hdrState;
         const glCtx = renderer.getContext() as WebGL2RenderingContext & { drawingBufferColorSpace?: string };
         try {
           if ("drawingBufferColorSpace" in glCtx) {
@@ -1072,16 +1074,19 @@ export const Bot3DCanvas: React.FC<Bot3DCanvasProps> = ({ size, poseRef, customP
         } catch {
           // ignore unsupported color space
         }
-        renderer.toneMappingExposure = hdrActive ? 1.12 : 1.0;
-        keyLight.intensity = hdrActive ? 1.35 * 1.45 : 1.35;
-        rimRight.intensity = hdrActive ? 1.85 * 1.45 : 1.85;
-        rimLeft.intensity = hdrActive ? 1.15 * 1.45 : 1.15;
-        visorEyeMat.color.setScalar(hdrActive ? 1.45 : 1.0);
-        emissiveAccentMat.emissiveIntensity = hdrActive ? 2.85 : 1.65;
-        renderer.domElement.style.filter = hdrActive ? "contrast(1.03) saturate(1.12)" : "";
+        renderer.toneMappingExposure = hdrActive ? 1.0 + 0.14 * hdrInt : 1.0;
+        const lightBoost = 1.0 + 0.45 * hdrInt;
+        keyLight.intensity = hdrActive ? 1.35 * lightBoost : 1.35;
+        rimRight.intensity = hdrActive ? 1.85 * lightBoost : 1.85;
+        rimLeft.intensity = hdrActive ? 1.15 * lightBoost : 1.15;
+        visorEyeMat.color.setScalar(hdrActive ? 1.0 + 0.55 * hdrInt : 1.0);
+        emissiveAccentMat.emissiveIntensity = hdrActive ? 1.65 + 1.35 * hdrInt : 1.65;
+        renderer.domElement.style.filter = hdrActive
+          ? `contrast(${(1.0 + 0.03 * hdrInt).toFixed(2)}) saturate(${(1.0 + 0.12 * hdrInt).toFixed(2)})`
+          : "";
       }
 
-      const hdrMul = hdrActive ? 1.75 : 1.0;
+      const hdrMul = hdrActive ? 1.0 + 0.75 * hdrInt : 1.0;
       if (pose.ringAlert) {
         amberMat.color.setRGB(1.0, 0.24, 0.2);
         amberMat.emissive.setRGB(1.0, 0.18, 0.15);

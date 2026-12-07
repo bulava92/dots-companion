@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
+import { WindowPinButton } from "./WindowPinButton";
 import {
   createPetLinkBridgeClient,
   formatByteCount,
@@ -221,6 +222,7 @@ export const PetChatWindow: React.FC = () => {
               <IconTrash size={12} />
             </button>
           )}
+          <WindowPinButton storageKey="dots-pin-petchat" accent={accent} />
           <button
             type="button"
             className="pc-icon-btn"

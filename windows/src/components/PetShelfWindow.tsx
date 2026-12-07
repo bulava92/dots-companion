@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
+import { WindowPinButton } from "./WindowPinButton";
 import { createPetLinkBridgeClient, PetLinkSnapshot } from "../lib/petLink";
 import {
   clearShelf,
@@ -134,6 +135,7 @@ export const PetShelfWindow: React.FC = () => {
           </span>
         </div>
         <div className="pc-header-right">
+          <WindowPinButton storageKey="dots-pin-petshelf" accent={accent} />
           {items.length > 0 && (
             <button
               type="button"

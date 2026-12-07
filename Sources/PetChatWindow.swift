@@ -33,9 +33,17 @@ final class PetChatWindowController: NSObject, NSWindowDelegate {
         return w.isVisible && !w.isMiniaturized
     }
 
+    static let pinKey = "window-pin-pet-chat"
+
+    func setPinned(_ pinned: Bool) {
+        window?.level = pinned ? .floating : .normal
+    }
+
     func show() {
         if window == nil {
-            let root = PetChatWindowView(onOpenSettings: onOpenSettings)
+            let root = PetChatWindowView(onOpenSettings: onOpenSettings, onTogglePin: { [weak self] pinned in
+                self?.setPinned(pinned)
+            })
             let hosting = NSHostingController(rootView: root)
             hosting.sizingOptions = []
             let win = NSWindow(
@@ -50,6 +58,7 @@ final class PetChatWindowController: NSObject, NSWindowDelegate {
             win.isMovableByWindowBackground = true
             win.isReleasedWhenClosed = false
             win.minSize = NSSize(width: 370, height: 490)
+            win.level = UserDefaults.standard.bool(forKey: Self.pinKey) ? .floating : .normal
             win.contentViewController = hosting
             win.center()
             win.delegate = self
@@ -115,6 +124,7 @@ private struct SafePointingCursorModifier: ViewModifier {
 
 struct PetChatWindowView: View {
     let onOpenSettings: () -> Void
+    var onTogglePin: (Bool) -> Void = { _ in }
     @ObservedObject private var link = PetLinkManager.shared
     @ObservedObject private var loc = AppLocalization.shared
 
@@ -336,6 +346,13 @@ struct PetChatWindowView: View {
                     .focusEffectDisabled()
                     .help(LT("Очистить историю чата"))
                 }
+
+                WindowPinButton(
+                    storageKey: PetChatWindowController.pinKey,
+                    accent: accent,
+                    styleDark: true,
+                    onToggle: onTogglePin
+                )
 
                 HudCircleButton(
                     systemName: "gearshape.fill",

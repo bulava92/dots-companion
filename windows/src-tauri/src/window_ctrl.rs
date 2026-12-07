@@ -127,31 +127,33 @@ pub fn detect_edge_dock(app: &AppHandle, state: &InnerState) -> Option<String> {
     }
     let (cx, cy) = state.mascot_phys?;
     let win = app.get_webview_window("main")?;
-    let monitor = win.current_monitor().ok().flatten()?;
-    let mpos = monitor.position();
-    let msize = monitor.size();
-    let sf = state.scale_factor.max(0.5);
+    let monitor = win
+        .monitor_from_point(cx, cy)
+        .ok()
+        .flatten()
+        .or_else(|| win.current_monitor().ok().flatten())?;
+    let work = monitor.work_area();
+    let sf = monitor.scale_factor().max(0.5);
     let half = state.settings.size * 0.5 * sf;
-    let margin = 26.0 * sf;
+    // Dock only when more than 10% of the companion is dragged past a screen edge.
+    let threshold = state.settings.size * 0.10 * sf;
 
-    let left = mpos.x as f64;
-    let right = (mpos.x + msize.width as i32) as f64;
-    let top = mpos.y as f64;
-    let bottom = (mpos.y + msize.height as i32) as f64;
+    let left = work.position.x as f64;
+    let right = (work.position.x + work.size.width as i32) as f64;
+    let top = work.position.y as f64;
+    let bottom = (work.position.y + work.size.height as i32) as f64;
 
-    if (cx - half) - left <= margin {
-        return Some("left".to_string());
-    }
-    if right - (cx + half) <= margin {
-        return Some("right".to_string());
-    }
-    if (cy - half) - top <= margin {
-        return Some("top".to_string());
-    }
-    if bottom - (cy + half) <= margin {
-        return Some("bottom".to_string());
-    }
-    None
+    let overflows = [
+        ("left", left - (cx - half)),
+        ("right", (cx + half) - right),
+        ("top", top - (cy - half)),
+        ("bottom", (cy + half) - bottom),
+    ];
+    overflows
+        .into_iter()
+        .filter(|(_, over)| *over > threshold)
+        .max_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal))
+        .map(|(edge, _)| edge.to_string())
 }
 
 pub fn sync_main_window_position(app: &AppHandle, state: &mut InnerState) -> MascotLocalPos {
@@ -188,7 +190,12 @@ pub fn sync_main_window_position(app: &AppHandle, state: &mut InnerState) -> Mas
         wy + wh - 106.0 * scale,
     ));
 
-    let margin = (state.settings.size * 0.5 + 14.0) * scale;
+    let margin = if state.dragging {
+        // Allow dragging past screen edges (>10% overflow triggers edge dock on release)
+        (state.settings.size * 0.05) * scale
+    } else {
+        (state.settings.size * 0.5 + 6.0) * scale
+    };
     let max_cx = (wx + ww - margin).max(wx + margin);
     let max_cy = (wy + wh - margin).max(wy + margin);
     let cx = raw_cx.clamp(wx + margin, max_cx);
@@ -514,15 +521,25 @@ fn track_cursor(
             let mut inside_face = false;
             let mut hit_any = false;
             for r in &st.hit_rects {
-                let pad = if r.id == "face" { 4.0 } else { 2.0 };
-                if lx >= r.x - pad
-                    && lx <= r.x + r.width + pad
-                    && ly >= r.y - pad
-                    && ly <= r.y + r.height + pad
-                {
-                    hit_any = true;
-                    if r.id == "face" {
+                if r.id == "face" {
+                    let cx = r.x + r.width * 0.5;
+                    let cy = r.y + r.height * 0.5;
+                    let rx = (r.width * 0.35).max(16.0);
+                    let ry = (r.height * 0.40).max(18.0);
+                    let nx = (lx - cx) / rx;
+                    let ny = (ly - cy) / ry;
+                    if nx * nx + ny * ny <= 1.0 {
+                        hit_any = true;
                         inside_face = true;
+                    }
+                } else {
+                    let pad = 2.0;
+                    if lx >= r.x - pad
+                        && lx <= r.x + r.width + pad
+                        && ly >= r.y - pad
+                        && ly <= r.y + r.height + pad
+                    {
+                        hit_any = true;
                     }
                 }
             }

@@ -7,6 +7,7 @@ import { SmartFeaturesCard } from "./SmartFeaturesCard";
 import { PetGesturesCard } from "./PetGesturesCard";
 import { SwitchRow } from "./SwitchRow";
 import { UpdateBanner, UpdateVersionTrigger } from "./UpdateBanner";
+import { WindowPinButton } from "./WindowPinButton";
 import {
   IconChat,
   IconCheck,
@@ -249,7 +250,7 @@ export const ControlCenter: React.FC = () => {
           ...miniPoseRef.current,
           skin: settings.skin,
           eyeColor: settings.eyeColor,
-          hdrGlow: !!settings.hdrGlow,
+          hdrGlow: !!settings.hdrGlow, hdrIntensity: settings.hdrIntensity ?? 1.0,
         };
 
         const clip = previewClipRef.current;
@@ -270,7 +271,7 @@ export const ControlCenter: React.FC = () => {
               scaleZ: (p.scaleX + p.scaleY) * 0.5,
               workingGlow: 0,
               nightDim: false,
-              hdrGlow: !!settings.hdrGlow,
+              hdrGlow: !!settings.hdrGlow, hdrIntensity: settings.hdrIntensity ?? 1.0,
             };
             raf = requestAnimationFrame(tick);
             return;
@@ -302,7 +303,7 @@ export const ControlCenter: React.FC = () => {
           dy: Math.sin(t * 1.6) * 0.014,
           workingGlow: 0,
           nightDim: false,
-          hdrGlow: !!settings.hdrGlow,
+          hdrGlow: !!settings.hdrGlow, hdrIntensity: settings.hdrIntensity ?? 1.0,
           earL: 0,
           earR: 0,
           armL: 0,
@@ -469,7 +470,7 @@ export const ControlCenter: React.FC = () => {
             onClick={() => void handleWindowAction("max")}
           />
         </div>
-        <div className="cc-titlebar-drag" data-tauri-drag-region />
+        <div className="cc-titlebar-drag" data-tauri-drag-region /><div style={{ paddingRight: 10, display: "flex", alignItems: "center" }}><WindowPinButton storageKey="dots-pin-control" accent={accentMeta.accent} compact /></div>
       </div>
 
       {/* Sidebar */}
@@ -786,6 +787,13 @@ export const ControlCenter: React.FC = () => {
                   checked={!!settings.hdrGlow}
                   onChange={(v) => void patchSettings({ hdrGlow: v })}
                 />
+                {settings.hdrGlow && (
+                  <div className="cc-inline-field" style={{ gap: 10, paddingTop: 4 }}>
+                    <span className="cc-muted" style={{ fontSize: 12 }}>{t("Яркость HDR")}</span>
+                    <input type="range" min={0.5} max={2.0} step={0.05} value={settings.hdrIntensity ?? 1.0} onChange={(e) => void patchSettings({ hdrIntensity: Number(e.target.value) })} style={{ flex: 1 }} />
+                    <span className="cc-muted" style={{ fontSize: 12, width: 38, textAlign: "right" }}>{Math.round((settings.hdrIntensity ?? 1.0) * 100)}%</span>
+                  </div>
+                )}
               </div>
             </section>
 
