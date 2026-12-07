@@ -9,7 +9,7 @@ const LATEST_API_URL = `https://api.github.com/repos/${REPO_SLUG}/releases/lates
 const ALLOWED_DOWNLOAD_PREFIX = `https://github.com/${REPO_SLUG}/releases/download/`;
 const LAST_CHECK_KEY = "dots.updater.lastCheckAt";
 const CHECK_INTERVAL_MS = 12 * 60 * 60 * 1000;
-const FALLBACK_VERSION = "0.5.6";
+const FALLBACK_VERSION = "0.5.7";
 
 export interface UpdateRelease {
   version: string;

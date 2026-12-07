@@ -125,7 +125,7 @@ final class AppUpdater: ObservableObject {
 
     var currentVersion: String {
         (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String)?
-            .trimmingCharacters(in: .whitespacesAndNewlines) ?? "0.5.6"
+            .trimmingCharacters(in: .whitespacesAndNewlines) ?? "0.5.7"
     }
 
     var autoCheckEnabled: Bool {
