@@ -249,53 +249,39 @@ struct PetChatWindowView: View {
     }
 
     private var headerBar: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 7) {
-                Spacer().frame(width: 52)
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 6) {
+                Spacer().frame(width: 58)
 
-                BotBodyFace(
-                    size: 24,
-                    mood: .neutral(blink: 0, lookX: 0.1, lookY: 0, sly: 0.2),
-                    skin: skin,
-                    eyeColor: eyeColor,
-                    yaw: 10,
-                    pitch: -4
-                )
-                .frame(width: 24, height: 24)
-                .background(
-                    Circle()
-                        .fill(accent.opacity(0.22))
-                        .blur(radius: 5)
-                )
-
-                VStack(alignment: .leading, spacing: 1) {
+                HStack(spacing: 6) {
                     Text(LT("Мини-чат"))
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(.white)
-                        .lineLimit(1)
-                    HStack(spacing: 5) {
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .foregroundStyle(.white.opacity(0.92))
+                        .fixedSize(horizontal: true, vertical: false)
+
+                    if link.canSendNow && !link.otherPeers.isEmpty {
+                        Text("\(link.otherPeers.count)" + (!link.lanPeerIds.isEmpty ? " LAN" : ""))
+                            .font(.system(size: 10, weight: .medium, design: .monospaced))
+                            .foregroundStyle(accent.opacity(0.92))
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 1)
+                            .background(Capsule().fill(accent.opacity(0.14)))
+                            .fixedSize(horizontal: true, vertical: false)
+                    } else if !link.canSendNow {
                         Circle()
                             .fill(link.status.color)
-                            .frame(width: 6, height: 6)
-                            .shadow(color: link.status.color.opacity(0.75), radius: 3)
-                        Text(link.canSendNow && !link.otherPeers.isEmpty
-                             ? L("\(link.otherPeers.count) онлайн", "\(link.otherPeers.count) online") + (!link.lanPeerIds.isEmpty ? " · LAN" : "")
-                             : link.status.label)
-                            .font(.system(size: 10.5, weight: .medium))
-                            .foregroundStyle(.white.opacity(0.62))
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.82)
+                            .frame(width: 5.5, height: 5.5)
                     }
                 }
-                .layoutPriority(1)
+                .layoutPriority(2)
+                .help(link.status.label)
 
                 Spacer(minLength: 4)
 
                 HStack(spacing: 4) {
                     Circle()
                         .fill(link.myStatus.color)
-                        .frame(width: 6, height: 6)
-                        .shadow(color: link.myStatus.color.opacity(hoveredStatus ? 0.85 : 0.35), radius: 3)
+                        .frame(width: 5.5, height: 5.5)
                     Menu {
                         ForEach(PetLinkPresenceStatus.allCases) { st in
                             Button {
@@ -307,23 +293,19 @@ struct PetChatWindowView: View {
                     } label: {
                         Text(link.myStatus.shortTitle)
                             .font(.system(size: 10.5, weight: .medium))
-                            .foregroundStyle(hoveredStatus ? Color.white : Color.white.opacity(0.88))
+                            .foregroundStyle(hoveredStatus ? Color.white : Color.white.opacity(0.80))
                     }
                     .menuStyle(.borderlessButton)
                     .fixedSize()
                 }
-                .padding(.horizontal, 7)
-                .padding(.vertical, 3.5)
-                .background {
-                    Capsule()
-                        .fill(Color.white.opacity(hoveredStatus ? 0.14 : 0.07))
-                        .overlay(Capsule().fill(link.myStatus.color.opacity(hoveredStatus ? 0.16 : 0)))
-                }
-                .overlay(Capsule().strokeBorder(link.myStatus.color.opacity(hoveredStatus ? 0.78 : 0.35), lineWidth: 1))
-                .shadow(color: link.myStatus.color.opacity(hoveredStatus ? 0.42 : 0), radius: 4.5)
-                .scaleEffect(hoveredStatus && !reduceMotion ? 1.04 : 1.0)
+                .padding(.horizontal, 6.5)
+                .frame(height: 22)
+                .background(
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .fill(Color.white.opacity(hoveredStatus ? 0.12 : 0.055))
+                )
                 .onHover { inside in
-                    withAnimation(reduceMotion ? nil : .easeOut(duration: 0.14)) {
+                    withAnimation(reduceMotion ? nil : .easeOut(duration: 0.12)) {
                         hoveredStatus = inside
                     }
                     if inside { NSCursor.pointingHand.push() } else { NSCursor.pop() }
@@ -333,40 +315,36 @@ struct PetChatWindowView: View {
                 }
                 .help(LT("Твой статус для собеседника"))
 
-                if !link.messages.isEmpty {
-                    HudCircleButton(
-                        systemName: "trash",
-                        tint: Color(red: 1.0, green: 0.46, blue: 0.46),
-                        size: 26,
-                        iconSize: 11,
-                        iconWeight: .medium
-                    ) {
-                        confirmClearHistory = true
+                HStack(spacing: 2) {
+                    if !link.messages.isEmpty {
+                        WindowHeaderIconButton(
+                            systemName: "trash",
+                            tint: Color(red: 1.0, green: 0.46, blue: 0.46),
+                            styleDark: true,
+                            helpText: LT("Очистить историю чата")
+                        ) {
+                            confirmClearHistory = true
+                        }
                     }
-                    .focusEffectDisabled()
-                    .help(LT("Очистить историю чата"))
+
+                    WindowPinButton(
+                        storageKey: PetChatWindowController.pinKey,
+                        accent: accent,
+                        styleDark: true,
+                        onToggle: onTogglePin
+                    )
+
+                    WindowHeaderIconButton(
+                        systemName: "gearshape",
+                        tint: accent,
+                        styleDark: true,
+                        helpText: LT("Настройки комнаты, имени и сервера"),
+                        action: onOpenSettings
+                    )
                 }
-
-                WindowPinButton(
-                    storageKey: PetChatWindowController.pinKey,
-                    accent: accent,
-                    styleDark: true,
-                    onToggle: onTogglePin
-                )
-
-                HudCircleButton(
-                    systemName: "gearshape.fill",
-                    tint: accent,
-                    size: 26,
-                    iconSize: 11.5,
-                    iconWeight: .medium,
-                    action: onOpenSettings
-                )
-                .focusEffectDisabled()
-                .help(LT("Настройки комнаты, имени и сервера"))
             }
-            .padding(.top, 11)
-            .padding(.horizontal, 14)
+            .padding(.horizontal, 12)
+            .frame(height: 34)
 
             if !link.otherPeers.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {
@@ -451,17 +429,16 @@ struct PetChatWindowView: View {
                             .help(selected ? L("Снять личный выбор (писать всем)", "Clear DM filter (message everyone)") : L("Писать лично для \(peer.name)", "Send direct message to \(peer.name)") + (isLAN ? L(" (напрямую по LAN P2P)", " (direct LAN P2P)") : ""))
                         }
                     }
-                    .padding(.horizontal, 14)
+                    .padding(.horizontal, 12)
                 }
-                .padding(.bottom, 10)
-            } else {
-                Spacer().frame(height: 2)
+                .padding(.top, 2)
+                .padding(.bottom, 8)
             }
         }
-        .background(Color.white.opacity(0.025))
+        .background(Color.white.opacity(0.02))
         .overlay(alignment: .bottom) {
             Rectangle()
-                .fill(Color.white.opacity(0.07))
+                .fill(Color.white.opacity(0.06))
                 .frame(height: 1)
         }
     }

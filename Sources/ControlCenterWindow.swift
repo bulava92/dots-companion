@@ -560,6 +560,7 @@ struct ControlCenterRootView: View {
                 storageKey: ControlCenterWindowController.pinKey,
                 accent: uiAccent,
                 styleDark: false,
+                size: 20,
                 onToggle: onTogglePin
             )
         }

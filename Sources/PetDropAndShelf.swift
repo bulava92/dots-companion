@@ -477,44 +477,41 @@ extension PetLinkManager {
 // MARK: - Shelf Window Controller & View
 
 @MainActor
-struct WindowPinButton: View {
-    let storageKey: String
-    let accent: Color
+struct WindowHeaderIconButton: View {
+    let systemName: String
+    let tint: Color
+    var active: Bool = false
     var styleDark: Bool = true
-    let onToggle: (Bool) -> Void
-    @State private var pinned: Bool
+    var size: CGFloat = 22
+    var iconSize: CGFloat = 10.5
+    let helpText: String
+    let action: () -> Void
     @State private var hovered = false
 
-    init(storageKey: String, accent: Color, styleDark: Bool = true, onToggle: @escaping (Bool) -> Void) {
-        self.storageKey = storageKey
-        self.accent = accent
-        self.styleDark = styleDark
-        self.onToggle = onToggle
-        self._pinned = State(initialValue: UserDefaults.standard.bool(forKey: storageKey))
-    }
-
     var body: some View {
-        Button {
-            pinned.toggle()
-            UserDefaults.standard.set(pinned, forKey: storageKey)
-            onToggle(pinned)
-        } label: {
-            Image(systemName: pinned ? "pin.fill" : "pin")
-                .font(.system(size: 11, weight: .semibold))
+        Button(action: action) {
+            Image(systemName: systemName)
+                .font(.system(size: iconSize, weight: .semibold))
                 .foregroundStyle(
-                    pinned ? accent : (styleDark ? Color.white.opacity(hovered ? 0.92 : 0.65) : Color.secondary)
+                    active
+                        ? tint
+                        : (hovered
+                            ? (styleDark ? Color.white.opacity(0.92) : Color.primary)
+                            : (styleDark ? Color.white.opacity(0.54) : Color.secondary))
                 )
-                .frame(width: 26, height: 26)
+                .frame(width: size, height: size)
                 .background(
-                    Circle().fill(
-                        pinned
-                            ? accent.opacity(0.20)
-                            : (styleDark ? Color.white.opacity(hovered ? 0.14 : 0.07) : Color.primary.opacity(hovered ? 0.10 : 0.05))
+                    RoundedRectangle(cornerRadius: 6, style: .continuous).fill(
+                        active
+                            ? tint.opacity(0.18)
+                            : (hovered
+                                ? (styleDark ? Color.white.opacity(0.11) : Color.primary.opacity(0.08))
+                                : Color.clear)
                     )
                 )
                 .overlay(
-                    Circle().strokeBorder(
-                        pinned ? accent.opacity(0.65) : (styleDark ? Color.white.opacity(0.12) : Color.primary.opacity(0.09)),
+                    RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(
+                        active ? tint.opacity(0.45) : Color.clear,
                         lineWidth: 1
                     )
                 )
@@ -526,7 +523,42 @@ struct WindowPinButton: View {
             if inside { NSCursor.pointingHand.push() } else { NSCursor.pop() }
         }
         .onDisappear { if hovered { hovered = false; NSCursor.pop() } }
-        .help(pinned ? LT("Открепить окно") : LT("Поверх всех окон"))
+        .help(helpText)
+    }
+}
+
+@MainActor
+struct WindowPinButton: View {
+    let storageKey: String
+    let accent: Color
+    var styleDark: Bool = true
+    var size: CGFloat = 22
+    let onToggle: (Bool) -> Void
+    @State private var pinned: Bool
+
+    init(storageKey: String, accent: Color, styleDark: Bool = true, size: CGFloat = 22, onToggle: @escaping (Bool) -> Void) {
+        self.storageKey = storageKey
+        self.accent = accent
+        self.styleDark = styleDark
+        self.size = size
+        self.onToggle = onToggle
+        self._pinned = State(initialValue: UserDefaults.standard.bool(forKey: storageKey))
+    }
+
+    var body: some View {
+        WindowHeaderIconButton(
+            systemName: pinned ? "pin.fill" : "pin",
+            tint: accent,
+            active: pinned,
+            styleDark: styleDark,
+            size: size,
+            iconSize: size <= 20 ? 9.5 : 10.5,
+            helpText: pinned ? LT("Открепить окно") : LT("Поверх всех окон")
+        ) {
+            pinned.toggle()
+            UserDefaults.standard.set(pinned, forKey: storageKey)
+            onToggle(pinned)
+        }
     }
 }
 
@@ -623,60 +655,43 @@ struct PetShelfWindowView: View {
             .allowsHitTesting(false)
 
             VStack(spacing: 0) {
-                HStack(spacing: 8) {
-                    Spacer().frame(width: 56)
-                    ZStack {
-                        Circle()
-                            .fill(accent.opacity(0.18))
-                            .frame(width: 24, height: 24)
-                        Image(systemName: "tray.full.fill")
-                            .font(.system(size: 11.5, weight: .semibold))
-                            .foregroundStyle(accent)
-                    }
-                    VStack(alignment: .leading, spacing: 1) {
-                        HStack(spacing: 6) {
-                            Text(LT("Кармашек"))
-                                .font(.system(size: 13, weight: .semibold))
-                                .foregroundStyle(.white)
-                            Text("\(store.items.count)/\(PetShelfStore.maxItems)")
-                                .font(.system(size: 10, weight: .semibold, design: .monospaced))
-                                .foregroundStyle(accent)
-                                .padding(.horizontal, 6)
-                                .padding(.vertical, 1.5)
-                                .background(Capsule().fill(accent.opacity(0.16)))
-                        }
-                        Text(LT("Дроп на питомца или ⌘V при наведении"))
-                            .font(.system(size: 10.5, weight: .medium))
-                            .foregroundStyle(.white.opacity(0.58))
-                            .lineLimit(1)
-                    }
+                HStack(spacing: 6) {
+                    Spacer().frame(width: 60)
+                    Text(LT("Кармашек"))
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .foregroundStyle(.white.opacity(0.92))
+                    Text("\(store.items.count)/\(PetShelfStore.maxItems)")
+                        .font(.system(size: 10, weight: .medium, design: .monospaced))
+                        .foregroundStyle(accent.opacity(0.92))
+                        .padding(.horizontal, 5.5)
+                        .padding(.vertical, 1)
+                        .background(Capsule().fill(accent.opacity(0.14)))
                     Spacer(minLength: 6)
-                    WindowPinButton(
-                        storageKey: PetShelfWindowController.pinKey,
-                        accent: accent,
-                        styleDark: true,
-                        onToggle: onTogglePin
-                    )
-                    if !store.items.isEmpty {
-                        HudCircleButton(
-                            systemName: "trash",
-                            tint: Color(red: 1.0, green: 0.46, blue: 0.46),
-                            size: 26,
-                            iconSize: 11,
-                            iconWeight: .medium
-                        ) {
-                            store.clear()
+                    HStack(spacing: 3) {
+                        if !store.items.isEmpty {
+                            WindowHeaderIconButton(
+                                systemName: "trash",
+                                tint: Color(red: 1.0, green: 0.46, blue: 0.46),
+                                styleDark: true,
+                                helpText: LT("Очистить кармашек")
+                            ) {
+                                store.clear()
+                            }
                         }
-                        .focusEffectDisabled()
-                        .help(LT("Очистить кармашек"))
+                        WindowPinButton(
+                            storageKey: PetShelfWindowController.pinKey,
+                            accent: accent,
+                            styleDark: true,
+                            onToggle: onTogglePin
+                        )
                     }
                 }
-                .padding(.horizontal, 14)
-                .padding(.top, 11)
-                .padding(.bottom, 10)
-                .background(Color.white.opacity(0.025))
+                .help(LT("Дроп на питомца или ⌘V при наведении"))
+                .padding(.horizontal, 12)
+                .frame(height: 34)
+                .background(Color.white.opacity(0.02))
                 .overlay(alignment: .bottom) {
-                    Rectangle().fill(Color.white.opacity(0.07)).frame(height: 1)
+                    Rectangle().fill(Color.white.opacity(0.06)).frame(height: 1)
                 }
 
                 if store.items.isEmpty {

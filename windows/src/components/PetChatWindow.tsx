@@ -13,7 +13,7 @@ import {
 import { getBootstrap, listenSettingsUpdated, openControlTab, openPathInExplorer } from "../lib/tauri";
 import { AppSettings, CardStyle, EYE_COLORS } from "../types/companion";
 import { isEnglishUi, useUiLanguage } from "../lib/i18n";
-import { IconFolder, IconPets, IconSend, IconSliders, IconTrash } from "./Icons";
+import { IconFolder, IconSend, IconSliders, IconTrash } from "./Icons";
 
 type ChatMode = "chat" | "reactions" | "card";
 
@@ -180,22 +180,19 @@ export const PetChatWindow: React.FC = () => {
             aria-label={t("Развернуть")}
           />
         </div>
-        <div className="pc-title-stack" data-tauri-drag-region>
-          <div className="pc-title-row" data-tauri-drag-region>
-            <IconPets size={13} />
-            <span>{t("Мини-чат")}</span>
-          </div>
-          <div className="pc-sub-row" data-tauri-drag-region>
-            <span className="pc-status-dot" style={{ background: statusColor }} />
-            <span>
-              {connected && otherPeers.length > 0
-                ? t(
-                    `${otherPeers.length} онлайн${lanPeerSet.size > 0 ? " · LAN" : ""}`,
-                    `${otherPeers.length} online${lanPeerSet.size > 0 ? " · LAN" : ""}`
-                  )
-                : statusLabel}
+        <div className="pc-title-inline" title={statusLabel} data-tauri-drag-region>
+          <span className="pc-title-text">{t("Мини-чат")}</span>
+          {connected && otherPeers.length > 0 ? (
+            <span
+              className="pc-title-badge"
+              style={{ color: accent, background: `${accent}20` }}
+            >
+              {otherPeers.length}
+              {lanPeerSet.size > 0 ? " LAN" : ""}
             </span>
-          </div>
+          ) : !connected ? (
+            <span className="pc-status-dot" style={{ background: statusColor }} />
+          ) : null}
         </div>
         <div className="pc-header-right">
           <select
@@ -212,25 +209,27 @@ export const PetChatWindow: React.FC = () => {
               </option>
             ))}
           </select>
-          {petSnap.messages.length > 0 && (
+          <div className="pc-header-actions">
+            {petSnap.messages.length > 0 && (
+              <button
+                type="button"
+                className="pc-icon-btn pc-icon-danger"
+                title={t("Очистить историю чата")}
+                onClick={() => bridgeRef.current?.clearHistory()}
+              >
+                <IconTrash size={11} />
+              </button>
+            )}
+            <WindowPinButton storageKey="dots-pin-petchat" accent={accent} />
             <button
               type="button"
-              className="pc-icon-btn pc-icon-danger"
-              title={t("Очистить историю чата")}
-              onClick={() => bridgeRef.current?.clearHistory()}
+              className="pc-icon-btn"
+              title={t("Настройки комнаты и сервера")}
+              onClick={() => void openControlTab("petlink")}
             >
-              <IconTrash size={12} />
+              <IconSliders size={11} />
             </button>
-          )}
-          <WindowPinButton storageKey="dots-pin-petchat" accent={accent} />
-          <button
-            type="button"
-            className="pc-icon-btn"
-            title={t("Настройки комнаты и сервера")}
-            onClick={() => void openControlTab("petlink")}
-          >
-            <IconSliders size={13} />
-          </button>
+          </div>
         </div>
       </div>
 

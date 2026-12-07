@@ -119,15 +119,19 @@ export const PetShelfWindow: React.FC = () => {
           <button type="button" className="cc-tl cc-tl-close" onClick={handleClose} aria-label={t("Закрыть")} />
           <button type="button" className="cc-tl cc-tl-min" onClick={handleMinimize} aria-label={t("Свернуть")} />
         </div>
-        <div className="pc-title-center" data-tauri-drag-region>
+        <div
+          className="pc-title-center"
+          title={t("Дроп на питомца (быстро — сюда, удержать 0.85с — в чат) или Ctrl+V при наведении")}
+          data-tauri-drag-region
+        >
           <span>{t("Кармашек")}</span>
           <span
             style={{
               fontSize: 10,
-              fontWeight: 700,
+              fontWeight: 600,
               color: accent,
-              background: `${accent}24`,
-              padding: "1px 6px",
+              background: `${accent}20`,
+              padding: "1px 5.5px",
               borderRadius: 999,
             }}
           >
@@ -135,22 +139,20 @@ export const PetShelfWindow: React.FC = () => {
           </span>
         </div>
         <div className="pc-header-right">
-          <WindowPinButton storageKey="dots-pin-petshelf" accent={accent} />
-          {items.length > 0 && (
-            <button
-              type="button"
-              className="pc-icon-btn pc-icon-danger"
-              title={t("Очистить кармашек")}
-              onClick={() => clearShelf()}
-            >
-              <IconTrash size={12} />
-            </button>
-          )}
+          <div className="pc-header-actions">
+            {items.length > 0 && (
+              <button
+                type="button"
+                className="pc-icon-btn pc-icon-danger"
+                title={t("Очистить кармашек")}
+                onClick={() => clearShelf()}
+              >
+                <IconTrash size={11} />
+              </button>
+            )}
+            <WindowPinButton storageKey="dots-pin-petshelf" accent={accent} />
+          </div>
         </div>
-      </div>
-
-      <div style={{ padding: "6px 14px 8px", fontSize: 11, color: "rgba(255,255,255,0.52)", borderBottom: "1px solid rgba(255,255,255,0.07)" }}>
-        {t("Дроп на питомца (быстро — сюда, удержать 0.85с — в чат) или Ctrl+V при наведении")}
       </div>
 
       <div className="pc-scroll-pane" style={{ padding: 14 }}>
