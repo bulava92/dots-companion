@@ -254,10 +254,54 @@ struct PetChatWindowView: View {
                 Spacer().frame(width: 58)
 
                 HStack(spacing: 6) {
-                    Text(LT("Мини-чат"))
-                        .font(.system(size: 12.5, weight: .semibold))
-                        .foregroundStyle(.white.opacity(0.92))
-                        .fixedSize(horizontal: true, vertical: false)
+                    let otherRoomUnread = link.unreadByRoom
+                        .filter { $0.key != link.activeRoomId }
+                        .values.reduce(0, +)
+                    Menu {
+                        ForEach(link.rooms) { room in
+                            let cnt = link.otherPeers(in: room.id).count
+                            let unr = link.unreadByRoom[room.id] ?? 0
+                            Button {
+                                link.selectRoom(room.id)
+                            } label: {
+                                let badge = (cnt > 0 ? " (\(cnt))" : "") + (unr > 0 ? " · +\(unr)" : "")
+                                Label(
+                                    "\(room.name)\(badge)",
+                                    systemImage: room.id == link.activeRoomId ? "checkmark" : (room.isPublic ? "globe" : "lock.fill")
+                                )
+                            }
+                        }
+                        Divider()
+                        if !link.hasPublicRoom {
+                            Button {
+                                link.addPublicRoom()
+                            } label: {
+                                Label(LT("Добавить общую комнату"), systemImage: "globe")
+                            }
+                        }
+                        Button {
+                            onOpenSettings()
+                        } label: {
+                            Label(LT("Управление комнатами…"), systemImage: "slider.horizontal.3")
+                        }
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: link.activeRoom?.isPublic == true ? "globe" : "lock.fill")
+                                .font(.system(size: 10, weight: .semibold))
+                                .foregroundStyle(.white.opacity(0.62))
+                            Text(link.activeRoom?.name ?? LT("Мини-чат"))
+                                .font(.system(size: 12.5, weight: .semibold))
+                                .foregroundStyle(.white.opacity(0.92))
+                                .lineLimit(1)
+                            if otherRoomUnread > 0 {
+                                Circle()
+                                    .fill(accent)
+                                    .frame(width: 5.5, height: 5.5)
+                            }
+                        }
+                    }
+                    .menuStyle(.borderlessButton)
+                    .fixedSize()
 
                     if link.canSendNow && !link.otherPeers.isEmpty {
                         Text("\(link.otherPeers.count)" + (!link.lanPeerIds.isEmpty ? " LAN" : ""))

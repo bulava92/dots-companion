@@ -5,6 +5,7 @@ import { CustomPetSection } from "./CustomPetSection";
 import { LanguagePicker } from "./LanguagePicker";
 import { SmartFeaturesCard } from "./SmartFeaturesCard";
 import { PetGesturesCard } from "./PetGesturesCard";
+import { PetLinkSettingsTab } from "./PetLinkSettingsTab";
 import { SwitchRow } from "./SwitchRow";
 import { UpdateBanner, UpdateVersionTrigger } from "./UpdateBanner";
 import { WindowPinButton } from "./WindowPinButton";
@@ -12,7 +13,6 @@ import {
   IconChat,
   IconCheck,
   IconChevronRight,
-  IconCopy,
   IconEye,
   IconEyeOff,
   IconPalette,
@@ -21,7 +21,6 @@ import {
   IconPlay,
   IconSliders,
   IconSparkles,
-  IconStop,
   IconTimer,
   IconWaveform,
 } from "./Icons";
@@ -37,7 +36,6 @@ import { useUiLanguage } from "../lib/i18n";
 import { useAppUpdater } from "../lib/updater";
 import {
   createPetLinkBridgeClient,
-  generateInviteCode,
   type PetLinkSnapshot,
 } from "../lib/petLink";
 import {
@@ -47,14 +45,10 @@ import {
 } from "../lib/customPets";
 import {
   getBootstrap,
-  getDefaultDownloadDir,
   isTauriEnv,
   listenSelectTab,
   listenSettingsUpdated,
   openChat,
-  openPathInExplorer,
-  openPetChat,
-  pickDownloadFolder,
   setAutostart,
   triggerAction,
   updateSettings,
@@ -127,7 +121,6 @@ export const ControlCenter: React.FC = () => {
   const [chatDraft, setChatDraft] = useState("https://chatgpt.com/");
   const [chatAppDraft, setChatAppDraft] = useState("");
   const [serverDraft, setServerDraft] = useState("ws://127.0.0.1:8787/ws");
-  const [roomDraft, setRoomDraft] = useState("");
   const [previewMoodIdx, setPreviewMoodIdx] = useState(0);
 
   // Pet Link state bridged from OverlayApp
@@ -138,7 +131,6 @@ export const ControlCenter: React.FC = () => {
     messages: [],
     peerId: "",
   });
-  const [copiedCode, setCopiedCode] = useState(false);
   const [activeCustomId, setActiveCustomId] = useState<string | null>(() => getActiveCustomPetId());
   const updater = useAppUpdater();
 
@@ -201,7 +193,6 @@ export const ControlCenter: React.FC = () => {
       setChatDraft(boot.settings.chatUrl || "https://chatgpt.com/");
       setChatAppDraft(boot.settings.chatAppPath || "");
       setServerDraft(boot.settings.petLinkServerUrl || "ws://127.0.0.1:8787/ws");
-      setRoomDraft(boot.settings.petLinkRoomCode || "");
     } catch {
       // ignore in browser preview
     }
@@ -1320,178 +1311,17 @@ export const ControlCenter: React.FC = () => {
         )}
 
         {tab === "petlink" && (
-          <div className="cc-page">
-            <header className="cc-page-header">
-              <div>
-                <h1 className="cc-h1">{t("Питомцы / Мини-чат")}</h1>
-                <p className="cc-subtitle">{t("Связь питомцев macOS ↔ Windows: реакции, карточки и мини-чат")}</p>
-              </div>
-              <span className="cc-info-chip">
-                <span className="cc-chip-dot" style={{ backgroundColor: petStatusColor }} />
-                <span>{petStatusLabel}</span>
-              </span>
-            </header>
-
-            <section className="cc-card">
-              <div className="cc-card-head">
-                <div>
-                  <h2 className="cc-card-title">{t("Подключение к комнате")}</h2>
-                  <p className="cc-card-sub">{t("Без регистрации — общий код комнаты и опциональное E2EE (AES-256-GCM)")}</p>
-                </div>
-              </div>
-
-              <div className="cc-switch-stack">
-                <SwitchRow
-                  title={t("Включить связь питомцев")}
-                  checked={settings.petLinkEnabled}
-                  onChange={(v) => void patchSettings({ petLinkEnabled: v })}
-                />
-
-                {settings.petLinkEnabled && (
-                  <>
-                    <div className="cc-field-group">
-                      <span className="cc-field-label">{t("Имя в чате (опционально)")}</span>
-                      <input className="cc-input" value={settings.petLinkDisplayName ?? ""} placeholder={settings.companionName || "Dots"} onChange={(e) => void patchSettings({ petLinkDisplayName: e.target.value })} />
-                    </div>
-                    <div className="cc-field-group">
-                      <span className="cc-field-label">{t("Папка загрузок")}</span>
-                      <div className="cc-inline-field">
-                        <input className="cc-input cc-mono" value={settings.petLinkDownloadDir ?? ""} placeholder={t("Загрузки\\Dots Companion")} onChange={(e) => void patchSettings({ petLinkDownloadDir: e.target.value })} />
-                        <button type="button" className="cc-pill-btn" onClick={async () => { const p = await pickDownloadFolder(settings.petLinkDownloadDir || null); if (p) void patchSettings({ petLinkDownloadDir: p }); }}>{t("Выбрать…")}</button>
-                        <button type="button" className="cc-pill-btn" onClick={async () => { const d = (settings.petLinkDownloadDir || "").trim() || (await getDefaultDownloadDir()); if (d) void openPathInExplorer(d, false); }}>{t("Открыть")}</button>
-                      </div>
-                    </div>
-
-                    <div className="cc-field-group">
-                      <span className="cc-field-label">{t("Relay URL (ws:// или wss://)")}</span>
-                      <input
-                        className="cc-input cc-mono"
-                        value={serverDraft}
-                        placeholder="ws://127.0.0.1:8787/ws"
-                        onChange={(e) => setServerDraft(e.target.value)}
-                        onBlur={() =>
-                          void patchSettings({
-                            petLinkServerUrl: serverDraft.trim() || "ws://127.0.0.1:8787/ws",
-                          })
-                        }
-                      />
-                    </div>
-
-                    <div className="cc-field-group">
-                      <span className="cc-field-label">{t("Код комнаты / инвайт")}</span>
-                      <div className="cc-inline-field">
-                        <input
-                          className="cc-input cc-mono"
-                          value={roomDraft}
-                          placeholder="XXXX-XXXX-XXXX"
-                          onChange={(e) => setRoomDraft(e.target.value)}
-                          onBlur={() => void patchSettings({ petLinkRoomCode: roomDraft.trim() })}
-                        />
-                        <button
-                          type="button"
-                          className="cc-pill-btn"
-                          onClick={() => {
-                            const code = generateInviteCode();
-                            setRoomDraft(code);
-                            void patchSettings({ petLinkRoomCode: code });
-                          }}
-                        >
-                          {t("Создать")}
-                        </button>
-                        {roomDraft.trim() && (
-                          <button
-                            type="button"
-                            className="cc-pill-btn"
-                            onClick={() => {
-                              void navigator.clipboard?.writeText(roomDraft.trim());
-                              setCopiedCode(true);
-                              setTimeout(() => setCopiedCode(false), 1200);
-                            }}
-                          >
-                            {copiedCode ? <IconCheck size={11} /> : <IconCopy size={11} />}
-                            <span>{copiedCode ? t("Скопировано") : t("Копировать")}</span>
-                          </button>
-                        )}
-                      </div>
-                    </div>
-
-                    <SwitchRow
-                      title={t("Шифрование E2EE (AES-256-GCM из кода комнаты)")}
-                      checked={settings.petLinkE2ee}
-                      onChange={(v) => void patchSettings({ petLinkE2ee: v })}
-                    />
-
-                    <div className="cc-row-between">
-                      <div className="cc-pill-row">
-                        {petSnap.status === "connected" ? (
-                          <button
-                            type="button"
-                            className="cc-pill-btn"
-                            onClick={() => bridgeRef.current?.disconnect()}
-                          >
-                            <IconStop size={9} />
-                            <span>{t("Отключиться")}</span>
-                          </button>
-                        ) : (
-                          <button
-                            type="button"
-                            className="cc-pill-btn is-accent"
-                            onClick={() => {
-                              void patchSettings({
-                                petLinkServerUrl: serverDraft.trim() || "ws://127.0.0.1:8787/ws",
-                                petLinkRoomCode: roomDraft.trim(),
-                              }).then(() => bridgeRef.current?.connect());
-                            }}
-                          >
-                            <IconPlay size={9} />
-                            <span>{t("Подключиться")}</span>
-                          </button>
-                        )}
-                      </div>
-                      <span className="cc-muted">{t(`В комнате: ${petSnap.peers.length}`, `In room: ${petSnap.peers.length}`)}</span>
-                    </div>
-
-                    {otherPeers.length > 0 && (
-                      <div className="cc-peer-list">
-                        {otherPeers.map((peer) => (
-                          <span key={peer.peerId} className="cc-info-chip">
-                            <span className="cc-chip-dot" style={{ backgroundColor: "#4be38f" }} />
-                            <span>
-                              {peer.name} ({peer.platform})
-                            </span>
-                          </span>
-                        ))}
-                      </div>
-                    )}
-                  </>
-                )}
-              </div>
-            </section>
-
-            {settings.petLinkEnabled && (
-              <section className="cc-card">
-                <div className="cc-card-head">
-                  <div>
-                    <h2 className="cc-card-title">{t("Окно мини-чата")}</h2>
-                    <p className="cc-card-sub">
-                      {t("Отдельное компактное окно для переписки, отправки анимаций и карточек")}
-                    </p>
-                  </div>
-                </div>
-                <div className="cc-row-between">
-                  <button
-                    type="button"
-                    className="cc-cta-primary"
-                    onClick={() => void openPetChat()}
-                  >
-                    <IconPets size={13} />
-                    <span>{t("Открыть мини-чат питомцев")}</span>
-                  </button>
-                  <span className="cc-muted">{t("Также доступно по ПКМ на питомце")}</span>
-                </div>
-              </section>
-            )}
-          </div>
+          <PetLinkSettingsTab
+            settings={settings}
+            petSnap={petSnap}
+            petStatusColor={petStatusColor}
+            petStatusLabel={petStatusLabel}
+            otherPeers={otherPeers}
+            serverDraft={serverDraft}
+            setServerDraft={setServerDraft}
+            patchSettings={patchSettings}
+            bridge={bridgeRef.current}
+          />
         )}
       </main>
     </div>

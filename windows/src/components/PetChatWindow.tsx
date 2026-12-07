@@ -181,7 +181,41 @@ export const PetChatWindow: React.FC = () => {
           />
         </div>
         <div className="pc-title-inline" title={statusLabel} data-tauri-drag-region>
-          <span className="pc-title-text">{t("Мини-чат")}</span>
+          {(petSnap.rooms?.length ?? 0) > 0 ? (
+            <select
+              className="pc-status-select"
+              value={petSnap.activeRoomId ?? petSnap.rooms?.[0]?.id ?? ""}
+              title={t("Переключить комнату")}
+              onChange={(e) => {
+                if (e.target.value === "__add_public__") {
+                  bridgeRef.current?.addPublicRoom();
+                } else {
+                  bridgeRef.current?.selectRoom(e.target.value);
+                }
+              }}
+            >
+              {(petSnap.rooms ?? []).map((room) => {
+                const cnt = (petSnap.peersByRoom?.[room.id] ?? []).filter(
+                  (p) => p.peerId !== petSnap.peerId
+                ).length;
+                const unr = petSnap.unreadByRoom?.[room.id] ?? 0;
+                const prefix = room.isPublic ? "🌐 " : "";
+                const suffix = (cnt > 0 ? ` (${cnt})` : "") + (unr > 0 ? ` · +${unr}` : "");
+                return (
+                  <option key={room.id} value={room.id}>
+                    {prefix}
+                    {room.name}
+                    {suffix}
+                  </option>
+                );
+              })}
+              {!(petSnap.rooms ?? []).some((r) => r.isPublic) && (
+                <option value="__add_public__">+ {t("Общая комната")}</option>
+              )}
+            </select>
+          ) : (
+            <span className="pc-title-text">{t("Мини-чат")}</span>
+          )}
           {connected && otherPeers.length > 0 ? (
             <span
               className="pc-title-badge"

@@ -61,55 +61,7 @@ enum PetLinkStatus: Equatable {
     }
 }
 
-enum PetLinkCrypto {
-    static func normalizedCode(_ raw: String) -> String {
-        raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-    }
-
-    static func deriveRoomId(code: String) -> String {
-        let input = Data("dots-petlink-room:\(normalizedCode(code))".utf8)
-        let digest = SHA256.hash(data: input)
-        return digest.map { String(format: "%02x", $0) }.joined()
-    }
-
-    static func deriveKey(code: String) -> SymmetricKey {
-        let input = Data("dots-petlink-key:\(normalizedCode(code))".utf8)
-        let digest = SHA256.hash(data: input)
-        return SymmetricKey(data: Data(digest))
-    }
-
-    static func encrypt(jsonObject: [String: Any], code: String) -> String? {
-        guard let plain = try? JSONSerialization.data(withJSONObject: jsonObject) else { return nil }
-        let key = deriveKey(code: code)
-        guard let sealed = try? AES.GCM.seal(plain, using: key) else { return nil }
-        var combined = Data()
-        combined.append(contentsOf: sealed.nonce)
-        combined.append(sealed.ciphertext)
-        combined.append(sealed.tag)
-        return combined.base64EncodedString()
-    }
-
-    static func decrypt(base64: String, code: String) -> [String: Any]? {
-        guard let raw = Data(base64Encoded: base64), raw.count >= 28 else { return nil }
-        let nonceData = raw.prefix(12)
-        let tagData = raw.suffix(16)
-        let cipherData = raw.dropFirst(12).dropLast(16)
-        guard let nonce = try? AES.GCM.Nonce(data: nonceData),
-              let box = try? AES.GCM.SealedBox(nonce: nonce, ciphertext: cipherData, tag: tagData) else { return nil }
-        let key = deriveKey(code: code)
-        guard let plain = try? AES.GCM.open(box, using: key),
-              let obj = try? JSONSerialization.jsonObject(with: plain) as? [String: Any] else { return nil }
-        return obj
-    }
-
-    static func generateInviteCode() -> String {
-        let alphabet = Array("ABCDEFGHJKLMNPQRSTUVWXYZ23456789")
-        var bytes = [UInt8](repeating: 0, count: 12)
-        _ = SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes)
-        let chars = bytes.map { alphabet[Int($0) % alphabet.count] }
-        return "\(String(chars[0..<4]))-\(String(chars[4..<8]))-\(String(chars[8..<12]))"
-    }
-}
+// PetLinkRoom & PetLinkCrypto live in PetLinkRooms.swift
 
 @MainActor
 final class PetLinkManager: ObservableObject {
@@ -118,9 +70,12 @@ final class PetLinkManager: ObservableObject {
     static let enabledKey = "pet-link-enabled"
     static let serverURLKey = "pet-link-server-url"
     static let roomCodeKey = "pet-link-room-code"
+    static let roomsKey = "pet-link-rooms-v1"
+    static let activeRoomKey = "pet-link-active-room-v1"
     static let e2eeKey = "pet-link-e2ee"
     static let peerIdKey = "pet-link-peer-id"
     static let historyKey = "pet-link-history-v1"
+    static let historyV2Key = "pet-link-history-v2"
     static let statusKey = "pet-link-presence-status"
     static let displayNameKey = "pet-link-display-name"
     static let downloadDirKey = "pet-link-download-dir"
@@ -135,8 +90,24 @@ final class PetLinkManager: ObservableObject {
     @Published var serverURL: String {
         didSet { UserDefaults.standard.set(serverURL, forKey: Self.serverURLKey) }
     }
+    @Published var rooms: [PetLinkRoom] = [] {
+        didSet { saveRooms() }
+    }
+    @Published var activeRoomId: String = "" {
+        didSet { UserDefaults.standard.set(activeRoomId, forKey: Self.activeRoomKey) }
+    }
     @Published var roomCode: String {
-        didSet { UserDefaults.standard.set(roomCode, forKey: Self.roomCodeKey) }
+        didSet {
+            UserDefaults.standard.set(roomCode, forKey: Self.roomCodeKey)
+            guard !isSyncingActiveRoom else { return }
+            updateActiveRoomCredentials(code: roomCode, password: nil)
+        }
+    }
+    @Published var roomPassword: String = "" {
+        didSet {
+            guard !isSyncingActiveRoom else { return }
+            updateActiveRoomCredentials(code: nil, password: roomPassword)
+        }
     }
     @Published var e2eeEnabled: Bool {
         didSet { UserDefaults.standard.set(e2eeEnabled, forKey: Self.e2eeKey) }
@@ -169,9 +140,12 @@ final class PetLinkManager: ObservableObject {
 
     @Published var status: PetLinkStatus = .disabled
     @Published var peers: [PetLinkPeer] = []
+    @Published var peersByRoom: [String: [PetLinkPeer]] = [:]
+    @Published var joinedRoomIds: Set<String> = []
     @Published var lanPeerIds: Set<String> = []
     @Published var selectedTargetPeerId: String? = nil
     @Published var messages: [PetLinkMessage] = []
+    @Published var messagesByRoom: [String: [PetLinkMessage]] = [:]
     @Published var activeTransfers: [ActiveFileTransfer] = []
     var incomingStreams: [String: IncomingFileStream] = [:]
     @Published var myStatus: PetLinkPresenceStatus = .free {
@@ -181,17 +155,22 @@ final class PetLinkManager: ObservableObject {
         }
     }
     @Published var peerStatuses: [String: PetLinkPresenceStatus] = [:]
+    @Published var peerStatusesByRoom: [String: [String: PetLinkPresenceStatus]] = [:]
     @Published var typingPeers: [String: String] = [:]
+    @Published var typingPeersByRoom: [String: [String: String]] = [:]
     @Published var unreadCount: Int = 0
+    @Published var unreadByRoom: [String: Int] = [:]
     @Published var isChatWindowVisible: Bool = false {
         didSet {
-            if isChatWindowVisible { unreadCount = 0 }
+            if isChatWindowVisible { clearUnread(for: activeRoomId) }
         }
     }
 
     private let lanTransport = PetLinkLANTransport()
     private var lanPeersMap: [String: PetLinkLANPeer] = [:]
     private var seenMessageIds: [String] = []
+    private var wireToLocalRoom: [String: String] = [:]
+    private var isSyncingActiveRoom = false
 
     var effectiveDisplayName: String {
         let clean = displayName.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -246,7 +225,8 @@ final class PetLinkManager: ObservableObject {
         self.enabled = d.bool(forKey: Self.enabledKey)
         let savedURL = d.string(forKey: Self.serverURLKey)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         self.serverURL = savedURL.isEmpty ? Self.defaultServerURL : savedURL
-        self.roomCode = d.string(forKey: Self.roomCodeKey) ?? ""
+        let legacyCode = d.string(forKey: Self.roomCodeKey) ?? ""
+        self.roomCode = legacyCode
         self.e2eeEnabled = d.object(forKey: Self.e2eeKey) == nil ? true : d.bool(forKey: Self.e2eeKey)
         self.displayName = d.string(forKey: Self.displayNameKey) ?? ""
         self.downloadDirectory = d.string(forKey: Self.downloadDirKey) ?? ""
@@ -254,7 +234,9 @@ final class PetLinkManager: ObservableObject {
             self.myStatus = st
         }
         self.status = enabled ? .disconnected : .disabled
+        loadRooms(legacyCode: legacyCode)
         loadHistory()
+        syncActiveRoomViews()
         lanTransport.onPeersChanged = { [weak self] map in
             guard let self else { return }
             self.lanPeersMap = map
@@ -266,7 +248,217 @@ final class PetLinkManager: ObservableObject {
         }
     }
 
+    // MARK: - Multi-Room Management
+
+    var activeRoom: PetLinkRoom? {
+        rooms.first(where: { $0.id == activeRoomId }) ?? rooms.first
+    }
+
+    var hasPublicRoom: Bool {
+        rooms.contains(where: { $0.isPublic || PetLinkCrypto.normalizedCode($0.code) == PetLinkCrypto.normalizedCode(PetLinkRoom.publicRoomCode) })
+    }
+
+    var activeConnectedRoomCount: Int {
+        joinedRoomIds.count
+    }
+
+    func wireRoomId(for room: PetLinkRoom) -> String {
+        let clean = room.code.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !clean.isEmpty else { return "" }
+        return e2eeEnabled
+            ? PetLinkCrypto.deriveRoomId(code: clean, password: room.password)
+            : PetLinkCrypto.normalizedCode(clean)
+    }
+
+    func localRoom(forWireId wireId: String) -> PetLinkRoom? {
+        if let localId = wireToLocalRoom[wireId], let room = rooms.first(where: { $0.id == localId }) {
+            return room
+        }
+        for room in rooms {
+            if wireRoomId(for: room) == wireId {
+                wireToLocalRoom[wireId] = room.id
+                return room
+            }
+        }
+        return nil
+    }
+
+    private func rebuildWireRoomMap() {
+        var map: [String: String] = [:]
+        for room in rooms {
+            let wid = wireRoomId(for: room)
+            if !wid.isEmpty { map[wid] = room.id }
+        }
+        wireToLocalRoom = map
+    }
+
+    private func loadRooms(legacyCode: String) {
+        let d = UserDefaults.standard
+        if let data = d.data(forKey: Self.roomsKey),
+           let saved = try? JSONDecoder().decode([PetLinkRoom].self, from: data),
+           !saved.isEmpty {
+            self.rooms = saved
+        } else {
+            let initial = PetLinkRoom(
+                id: "default-room",
+                name: LT("Основная"),
+                code: legacyCode,
+                isPublic: false
+            )
+            self.rooms = [initial]
+        }
+        let savedActive = d.string(forKey: Self.activeRoomKey) ?? ""
+        if rooms.contains(where: { $0.id == savedActive }) {
+            self.activeRoomId = savedActive
+        } else {
+            self.activeRoomId = rooms[0].id
+        }
+        isSyncingActiveRoom = true
+        self.roomCode = activeRoom?.code ?? ""
+        self.roomPassword = activeRoom?.password ?? ""
+        isSyncingActiveRoom = false
+        rebuildWireRoomMap()
+    }
+
+    private func saveRooms() {
+        if let data = try? JSONEncoder().encode(rooms) {
+            UserDefaults.standard.set(data, forKey: Self.roomsKey)
+        }
+        rebuildWireRoomMap()
+    }
+
+    private func syncActiveRoomViews() {
+        let rid = activeRoom?.id ?? ""
+        isSyncingActiveRoom = true
+        roomCode = activeRoom?.code ?? ""
+        roomPassword = activeRoom?.password ?? ""
+        isSyncingActiveRoom = false
+        peers = peersByRoom[rid] ?? []
+        messages = messagesByRoom[rid] ?? []
+        peerStatuses = peerStatusesByRoom[rid] ?? [:]
+        typingPeers = typingPeersByRoom[rid] ?? [:]
+        selectedTargetPeerId = nil
+        pruneSelectedTargetIfOffline()
+    }
+
+    func selectRoom(_ id: String) {
+        guard rooms.contains(where: { $0.id == id }) else { return }
+        guard activeRoomId != id else {
+            clearUnread(for: id)
+            return
+        }
+        activeRoomId = id
+        clearUnread(for: id)
+        syncActiveRoomViews()
+        restartLANForActiveRoom()
+    }
+
+    func addRoom(name: String, code: String, password: String = "", isPublic: Bool = false) {
+        let cleanCode = code.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanName = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let room = PetLinkRoom(
+            id: isPublic ? PetLinkRoom.publicRoomId : UUID().uuidString.lowercased(),
+            name: cleanName.isEmpty ? LT("Комната") : cleanName,
+            code: cleanCode,
+            password: isPublic ? "" : password.trimmingCharacters(in: .whitespacesAndNewlines),
+            isPublic: isPublic
+        )
+        rooms.append(room)
+        activeRoomId = room.id
+        syncActiveRoomViews()
+        if enabled {
+            if isConnected, let task = socketTask, !cleanCode.isEmpty {
+                sendJoin(for: room, on: task)
+                restartLANForActiveRoom()
+            } else {
+                connectIfConfigured()
+            }
+        }
+    }
+
+    func addPublicRoom() {
+        if let existing = rooms.first(where: { $0.isPublic || PetLinkCrypto.normalizedCode($0.code) == PetLinkCrypto.normalizedCode(PetLinkRoom.publicRoomCode) }) {
+            selectRoom(existing.id)
+            return
+        }
+        let pub = PetLinkRoom.makePublicRoom()
+        addRoom(name: pub.name, code: pub.code, isPublic: true)
+    }
+
+    func removeRoom(_ id: String) {
+        guard rooms.count > 1, let idx = rooms.firstIndex(where: { $0.id == id }) else { return }
+        let removed = rooms[idx]
+        let oldWire = wireRoomId(for: removed)
+        rooms.remove(at: idx)
+        if isConnected, let task = socketTask, !oldWire.isEmpty {
+            sendRawJSON(["type": "leave", "room": oldWire], on: task)
+        }
+        joinedRoomIds.remove(id)
+        peersByRoom.removeValue(forKey: id)
+        messagesByRoom.removeValue(forKey: id)
+        unreadByRoom.removeValue(forKey: id)
+        peerStatusesByRoom.removeValue(forKey: id)
+        typingPeersByRoom.removeValue(forKey: id)
+        recomputeTotalUnread()
+        saveHistory()
+        if activeRoomId == id {
+            activeRoomId = rooms[0].id
+            syncActiveRoomViews()
+            restartLANForActiveRoom()
+        }
+    }
+
+    private func updateActiveRoomCredentials(code: String?, password: String?) {
+        guard let idx = rooms.firstIndex(where: { $0.id == activeRoomId }) else { return }
+        let oldWire = wireRoomId(for: rooms[idx])
+        if let code { rooms[idx].code = code }
+        if let password { rooms[idx].password = password.trimmingCharacters(in: .whitespacesAndNewlines) }
+        let newWire = wireRoomId(for: rooms[idx])
+        if isConnected, let task = socketTask, oldWire != newWire {
+            if !oldWire.isEmpty {
+                sendRawJSON(["type": "leave", "room": oldWire], on: task)
+                joinedRoomIds.remove(rooms[idx].id)
+                peersByRoom[rooms[idx].id] = []
+                peers = []
+            }
+            if !newWire.isEmpty {
+                sendJoin(for: rooms[idx], on: task)
+            }
+        }
+        restartLANForActiveRoom()
+    }
+
+    private func restartLANForActiveRoom() {
+        guard enabled, let active = activeRoom else {
+            lanTransport.stop()
+            return
+        }
+        let wid = wireRoomId(for: active)
+        if wid.isEmpty {
+            lanTransport.stop()
+        } else {
+            lanTransport.start(roomTag: wid, peerId: peerId, displayName: effectiveDisplayName)
+        }
+    }
+
+    private func clearUnread(for roomId: String) {
+        if (unreadByRoom[roomId] ?? 0) > 0 {
+            unreadByRoom[roomId] = 0
+            recomputeTotalUnread()
+        }
+    }
+
+    private func incrementUnread(for roomId: String) {
+        unreadByRoom[roomId] = (unreadByRoom[roomId] ?? 0) + 1
+        recomputeTotalUnread()
+    }
+
+    private func recomputeTotalUnread() {
+        unreadCount = unreadByRoom.values.reduce(0, +)
+    }
+
     func markAllRead() {
+        unreadByRoom.removeAll()
         unreadCount = 0
     }
 
@@ -293,21 +485,29 @@ final class PetLinkManager: ObservableObject {
 
     func broadcastMyStatus() {
         guard isConnected else { return }
-        sendEphemeralRelay(["kind": "status", "status": myStatus.rawValue])
+        for room in rooms where !room.code.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            sendEphemeralRelay(["kind": "status", "status": myStatus.rawValue], room: room, targetOverride: nil)
+        }
     }
 
-    var otherPeers: [PetLinkPeer] {
+    func otherPeers(in roomId: String) -> [PetLinkPeer] {
         var result: [PetLinkPeer] = []
         var seen = Set<String>()
-        for p in peers where p.peerId != peerId {
+        for p in (peersByRoom[roomId] ?? []) where p.peerId != peerId {
             result.append(p)
             seen.insert(p.peerId)
         }
-        for (_, lp) in lanPeersMap where lp.peerId != peerId && !seen.contains(lp.peerId) {
-            result.append(PetLinkPeer(peerId: lp.peerId, name: lp.name, skin: "obsidian", eyeColor: "ice", platform: lp.platform))
-            seen.insert(lp.peerId)
+        if roomId == activeRoomId {
+            for (_, lp) in lanPeersMap where lp.peerId != peerId && !seen.contains(lp.peerId) {
+                result.append(PetLinkPeer(peerId: lp.peerId, name: lp.name, skin: "obsidian", eyeColor: "ice", platform: lp.platform))
+                seen.insert(lp.peerId)
+            }
         }
         return result.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+    }
+
+    var otherPeers: [PetLinkPeer] {
+        otherPeers(in: activeRoomId)
     }
 
     var selectedTargetPeer: PetLinkPeer? {
@@ -339,8 +539,8 @@ final class PetLinkManager: ObservableObject {
             disconnect()
             return
         }
-        let cleanRoom = roomCode.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !cleanRoom.isEmpty else {
+        let hasAnyRoom = rooms.contains { !$0.code.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        guard hasAnyRoom else {
             disconnect(keepEnabled: true)
             return
         }
@@ -350,8 +550,8 @@ final class PetLinkManager: ObservableObject {
     func connect() {
         guard enabled else { status = .disabled; return }
         let rawURL = serverURL.trimmingCharacters(in: .whitespacesAndNewlines)
-        let cleanRoom = roomCode.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !cleanRoom.isEmpty else {
+        let configuredRooms = rooms.filter { !$0.code.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        guard !configuredRooms.isEmpty else {
             status = .error(LT("Укажи код комнаты"))
             return
         }
@@ -363,6 +563,8 @@ final class PetLinkManager: ObservableObject {
         }
 
         teardownSocket()
+        joinedRoomIds.removeAll()
+        rebuildWireRoomMap()
         status = .connecting
 
         let cfg = URLSessionConfiguration.default
@@ -373,12 +575,11 @@ final class PetLinkManager: ObservableObject {
         socketTask = task
         task.resume()
 
-        sendJoin()
+        sendJoinAllRooms(on: task)
         startReceiveLoop(task: task)
         startPingLoop(task: task)
 
-        let roomTag = e2eeEnabled ? PetLinkCrypto.deriveRoomId(code: cleanRoom) : PetLinkCrypto.normalizedCode(cleanRoom)
-        lanTransport.start(roomTag: roomTag, peerId: peerId, displayName: effectiveDisplayName)
+        restartLANForActiveRoom()
     }
 
     func disconnect(keepEnabled: Bool = false) {
@@ -387,6 +588,8 @@ final class PetLinkManager: ObservableObject {
         reconnectAttempt = 0
         teardownSocket()
         lanTransport.stop()
+        joinedRoomIds.removeAll()
+        peersByRoom.removeAll()
         peers = []
         selectedTargetPeerId = nil
         status = (enabled && keepEnabled) ? .disconnected : (enabled ? .disconnected : .disabled)
@@ -396,8 +599,15 @@ final class PetLinkManager: ObservableObject {
         profileSyncTask?.cancel()
         profileSyncTask = nil
         lanTransport.updateDisplayName(effectiveDisplayName)
-        guard isConnected else { return }
-        sendJoin()
+        guard isConnected, let task = socketTask else { return }
+        let profile = profileProvider?() ?? (name: CompanionBranding.name(), skin: BotSkin.selected().rawValue, eyeColor: BotEyeColor.selected().rawValue)
+        sendRawJSON([
+            "type": "profile",
+            "name": effectiveDisplayName,
+            "skin": profile.skin,
+            "eyeColor": profile.eyeColor,
+            "platform": "macos"
+        ], on: task)
     }
 
     private func scheduleProfileSync() {
@@ -406,7 +616,7 @@ final class PetLinkManager: ObservableObject {
         profileSyncTask = Task { @MainActor [weak self] in
             try? await Task.sleep(for: .milliseconds(550))
             guard !Task.isCancelled, let self, self.isConnected else { return }
-            self.sendJoin()
+            self.refreshProfileOnServer()
         }
     }
 
@@ -422,7 +632,8 @@ final class PetLinkManager: ObservableObject {
     }
 
     private func scheduleReconnect() {
-        guard enabled, !roomCode.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        let hasAnyRoom = rooms.contains { !$0.code.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        guard enabled, hasAnyRoom else { return }
         reconnectTask?.cancel()
         reconnectAttempt = min(reconnectAttempt + 1, 5)
         let delays: [Double] = [1.5, 3.0, 5.0, 8.0, 12.0]
@@ -434,13 +645,14 @@ final class PetLinkManager: ObservableObject {
         }
     }
 
-    private func sendJoin() {
-        guard let task = socketTask else { return }
+    private func sendJoin(for room: PetLinkRoom, on task: URLSessionWebSocketTask) {
+        let wid = wireRoomId(for: room)
+        guard !wid.isEmpty else { return }
+        wireToLocalRoom[wid] = room.id
         let profile = profileProvider?() ?? (name: CompanionBranding.name(), skin: BotSkin.selected().rawValue, eyeColor: BotEyeColor.selected().rawValue)
-        let roomId = e2eeEnabled ? PetLinkCrypto.deriveRoomId(code: roomCode) : PetLinkCrypto.normalizedCode(roomCode)
         let payload: [String: Any] = [
             "type": "join",
-            "room": roomId,
+            "room": wid,
             "peerId": peerId,
             "name": effectiveDisplayName,
             "skin": profile.skin,
@@ -448,6 +660,12 @@ final class PetLinkManager: ObservableObject {
             "platform": "macos"
         ]
         sendRawJSON(payload, on: task)
+    }
+
+    private func sendJoinAllRooms(on task: URLSessionWebSocketTask) {
+        for room in rooms where !room.code.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            sendJoin(for: room, on: task)
+        }
     }
 
     private func sendRawJSON(_ dict: [String: Any], on task: URLSessionWebSocketTask) {
@@ -458,6 +676,8 @@ final class PetLinkManager: ObservableObject {
                 Task { @MainActor [weak self] in
                     guard let self, self.socketTask === task else { return }
                     self.status = .disconnected
+                    self.joinedRoomIds.removeAll()
+                    self.peersByRoom.removeAll()
                     self.peers = []
                     self.scheduleReconnect()
                 }
@@ -496,6 +716,8 @@ final class PetLinkManager: ObservableObject {
                 } catch {
                     guard let self, self.socketTask === task else { return }
                     self.status = .disconnected
+                    self.joinedRoomIds.removeAll()
+                    self.peersByRoom.removeAll()
                     self.peers = []
                     self.scheduleReconnect()
                     return
@@ -513,11 +735,28 @@ final class PetLinkManager: ObservableObject {
         case "joined":
             reconnectAttempt = 0
             status = .connected
-            broadcastMyStatus()
+            if let wid = json["room"] as? String, let room = localRoom(forWireId: wid) {
+                joinedRoomIds.insert(room.id)
+                sendEphemeralRelay(["kind": "status", "status": myStatus.rawValue], room: room, targetOverride: nil)
+            } else {
+                broadcastMyStatus()
+            }
+        case "left":
+            if let wid = json["room"] as? String, let room = localRoom(forWireId: wid) {
+                joinedRoomIds.remove(room.id)
+                peersByRoom[room.id] = []
+                if room.id == activeRoomId { peers = [] }
+            }
         case "peers":
             if let list = json["peers"] as? [[String: Any]] {
-                let prevIds = Set(peers.map(\.peerId))
-                peers = list.compactMap { item in
+                let targetRoomId: String
+                if let wid = json["room"] as? String, let room = localRoom(forWireId: wid) {
+                    targetRoomId = room.id
+                } else {
+                    targetRoomId = activeRoomId
+                }
+                let prevIds = Set((peersByRoom[targetRoomId] ?? []).map(\.peerId))
+                let parsed: [PetLinkPeer] = list.compactMap { item in
                     guard let pid = item["peerId"] as? String else { return nil }
                     return PetLinkPeer(
                         peerId: pid,
@@ -527,11 +766,16 @@ final class PetLinkManager: ObservableObject {
                         platform: (item["platform"] as? String) ?? "unknown"
                     )
                 }
-                let nextIds = Set(peers.map(\.peerId))
-                if !nextIds.subtracting(prevIds).isEmpty {
-                    broadcastMyStatus()
+                peersByRoom[targetRoomId] = parsed
+                if targetRoomId == activeRoomId {
+                    peers = parsed
+                    pruneSelectedTargetIfOffline()
                 }
-                pruneSelectedTargetIfOffline()
+                let nextIds = Set(parsed.map(\.peerId))
+                if !nextIds.subtracting(prevIds).isEmpty,
+                   let room = rooms.first(where: { $0.id == targetRoomId }) {
+                    sendEphemeralRelay(["kind": "status", "status": myStatus.rawValue], room: room, targetOverride: nil)
+                }
             }
         case "error":
             let code = (json["code"] as? String) ?? "unknown"
@@ -554,22 +798,38 @@ final class PetLinkManager: ObservableObject {
 
     private func handleIncomingRelay(_ envelope: [String: Any], viaLAN: Bool = false) {
         let msgId = (envelope["id"] as? String) ?? UUID().uuidString
-        let fromPeerId = (envelope["fromPeerId"] as? String) ?? ""
-        if fromPeerId == peerId { return }
+        let outerFromPeerId = (envelope["fromPeerId"] as? String) ?? ""
+        if outerFromPeerId == peerId { return }
         if let targetId = envelope["toPeerId"] as? String, !targetId.isEmpty, targetId != peerId {
             return
         }
         let isDirect = (envelope["toPeerId"] as? String) == peerId
-        let fromName = (envelope["fromName"] as? String) ?? LT("Питомец")
-        let fromPlatform = (envelope["fromPlatform"] as? String) ?? "unknown"
+        let outerFromName = (envelope["fromName"] as? String) ?? LT("Питомец")
+        let outerFromPlatform = (envelope["fromPlatform"] as? String) ?? "unknown"
         let at = (envelope["at"] as? TimeInterval) ?? Date().timeIntervalSince1970
         let encrypted = (envelope["encrypted"] as? Bool) ?? false
         let transportTag = viaLAN ? "lan" : "relay"
 
+        // Security fix #1: reject plaintext downgrade when E2EE is enabled
+        if e2eeEnabled && !encrypted {
+            return
+        }
+
+        // Resolve target room from wire room id (or fall back to active room for legacy/LAN)
+        let targetRoom: PetLinkRoom
+        if let wid = envelope["room"] as? String, !wid.isEmpty, let found = localRoom(forWireId: wid) {
+            targetRoom = found
+        } else if let active = activeRoom {
+            targetRoom = active
+        } else {
+            return
+        }
+        let targetRoomId = targetRoom.id
+
         let body: [String: Any]?
         if encrypted {
             if let b64 = envelope["payload"] as? String {
-                body = PetLinkCrypto.decrypt(base64: b64, code: roomCode)
+                body = PetLinkCrypto.decrypt(base64: b64, code: targetRoom.code, password: targetRoom.password)
             } else {
                 body = nil
             }
@@ -578,17 +838,48 @@ final class PetLinkManager: ObservableObject {
         }
 
         guard let body, let kind = body["kind"] as? String else { return }
+
+        // Security fix #3: verify authenticated sender metadata inside AES-GCM payload
+        let fromPeerId: String
+        let fromName: String
+        let fromPlatform: String
+        if encrypted, let innerPeerId = body["_senderPeerId"] as? String, !innerPeerId.isEmpty {
+            if !outerFromPeerId.isEmpty && outerFromPeerId != innerPeerId {
+                return
+            }
+            if innerPeerId == peerId { return }
+            fromPeerId = innerPeerId
+            fromName = (body["_senderName"] as? String)?.isEmpty == false ? (body["_senderName"] as! String) : outerFromName
+            fromPlatform = (body["_senderPlatform"] as? String)?.isEmpty == false ? (body["_senderPlatform"] as! String) : outerFromPlatform
+        } else {
+            fromPeerId = outerFromPeerId
+            fromName = outerFromName
+            fromPlatform = outerFromPlatform
+        }
+
         if kind != "typing" && kind != "status" {
             guard markSeen(id: msgId) else { return }
         }
-        let senderLabel = isDirect ? "\(fromName) · \(LT("лично"))" : fromName
+
+        let isBackgroundRoom = targetRoomId != activeRoomId
+        let shouldMarkUnread = !isChatWindowVisible || isBackgroundRoom
+        let roomTagSuffix = (rooms.count > 1 && isBackgroundRoom) ? " · \(targetRoom.name)" : ""
+        let senderLabel = (isDirect ? "\(fromName) · \(LT("лично"))" : fromName) + roomTagSuffix
+
+        func clearTypingForSender() {
+            guard !fromPeerId.isEmpty else { return }
+            typingPeersByRoom[targetRoomId]?.removeValue(forKey: fromPeerId)
+            if targetRoomId == activeRoomId {
+                typingPeers.removeValue(forKey: fromPeerId)
+            }
+        }
 
         switch kind {
         case "reaction":
             let effect = (body["effect"] as? String) ?? "wink"
             let caption = (body["caption"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
             let display = (caption?.isEmpty == false) ? caption! : reactionTitle(for: effect)
-            if !isChatWindowVisible { unreadCount += 1 }
+            if shouldMarkUnread { incrementUnread(for: targetRoomId) }
             recordMessage(PetLinkMessage(
                 id: msgId,
                 direction: "in",
@@ -604,7 +895,7 @@ final class PetLinkManager: ObservableObject {
                 toName: isDirect ? effectiveDisplayName : nil,
                 imageBase64: nil,
                 transport: transportTag
-            ))
+            ), roomId: targetRoomId)
             onIncomingReaction?(fromPeerId, senderLabel, isDirect, effect, caption?.isEmpty == false ? caption : nil)
 
         case "card":
@@ -614,8 +905,8 @@ final class PetLinkManager: ObservableObject {
             let styleRaw = (body["style"] as? String) ?? "note"
             let style = CardStyle(rawValue: styleRaw) ?? .note
             let speak = body["speak"] as? Bool
-            if !isChatWindowVisible { unreadCount += 1 }
-            if !fromPeerId.isEmpty { typingPeers.removeValue(forKey: fromPeerId) }
+            if shouldMarkUnread { incrementUnread(for: targetRoomId) }
+            clearTypingForSender()
             recordMessage(PetLinkMessage(
                 id: msgId,
                 direction: "in",
@@ -631,14 +922,14 @@ final class PetLinkManager: ObservableObject {
                 toName: isDirect ? effectiveDisplayName : nil,
                 imageBase64: nil,
                 transport: transportTag
-            ))
+            ), roomId: targetRoomId)
             onIncomingCard?(fromPeerId, senderLabel, isDirect, title?.isEmpty == false ? title : nil, text, style, speak)
 
         case "chat":
             let text = (body["text"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             guard !text.isEmpty else { return }
-            if !isChatWindowVisible { unreadCount += 1 }
-            if !fromPeerId.isEmpty { typingPeers.removeValue(forKey: fromPeerId) }
+            if shouldMarkUnread { incrementUnread(for: targetRoomId) }
+            clearTypingForSender()
             recordMessage(PetLinkMessage(
                 id: msgId,
                 direction: "in",
@@ -654,7 +945,7 @@ final class PetLinkManager: ObservableObject {
                 toName: isDirect ? effectiveDisplayName : nil,
                 imageBase64: nil,
                 transport: transportTag
-            ))
+            ), roomId: targetRoomId)
             onIncomingChat?(fromPeerId, senderLabel, isDirect, text)
 
         case "image":
@@ -663,9 +954,11 @@ final class PetLinkManager: ObservableObject {
             let caption = (body["caption"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
             let displayText = (caption?.isEmpty == false) ? caption! : LT("Картинка")
             let imgFileName = "image-\(Int(at)).jpg"
-            let savedURL = saveReceivedFile(data: imgData, fileName: imgFileName)
-            if !isChatWindowVisible { unreadCount += 1 }
-            if !fromPeerId.isEmpty { typingPeers.removeValue(forKey: fromPeerId) }
+            let savedURL = targetRoom.isPublic && Int64(imgData.count) > PetLinkRoom.publicAutoFileLimitBytes
+                ? nil
+                : saveReceivedFile(data: imgData, fileName: imgFileName)
+            if shouldMarkUnread { incrementUnread(for: targetRoomId) }
+            clearTypingForSender()
             recordMessage(PetLinkMessage(
                 id: msgId,
                 direction: "in",
@@ -684,7 +977,7 @@ final class PetLinkManager: ObservableObject {
                 fileName: savedURL?.lastPathComponent,
                 fileSize: imgData.count,
                 savedFilePath: savedURL?.path
-            ))
+            ), roomId: targetRoomId)
             onIncomingImage?(fromPeerId, senderLabel, imgData, caption?.isEmpty == false ? caption : nil, isDirect)
 
         case "file":
@@ -692,9 +985,29 @@ final class PetLinkManager: ObservableObject {
                   let fileData = Data(base64Encoded: b64), !fileData.isEmpty else { return }
             let rawName = (body["fileName"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "file.bin"
             let safeName = Self.sanitizedFileName(rawName)
+            if targetRoom.isPublic && Int64(fileData.count) > PetLinkRoom.publicAutoFileLimitBytes {
+                if shouldMarkUnread { incrementUnread(for: targetRoomId) }
+                recordMessage(PetLinkMessage(
+                    id: msgId,
+                    direction: "in",
+                    kind: "chat",
+                    senderName: fromName,
+                    senderPlatform: fromPlatform,
+                    text: L("Файл «\(safeName)» (\(Self.formatByteCount(fileData.count))) не сохранён: лимит 2 МБ в общей комнате", "File «\(safeName)» (\(Self.formatByteCount(fileData.count))) blocked: 2 MB limit in public room"),
+                    title: nil,
+                    effect: nil,
+                    style: nil,
+                    at: at,
+                    toPeerId: isDirect ? peerId : nil,
+                    toName: isDirect ? effectiveDisplayName : nil,
+                    imageBase64: nil,
+                    transport: transportTag
+                ), roomId: targetRoomId)
+                return
+            }
             guard let savedURL = saveReceivedFile(data: fileData, fileName: safeName) else { return }
-            if !isChatWindowVisible { unreadCount += 1 }
-            if !fromPeerId.isEmpty { typingPeers.removeValue(forKey: fromPeerId) }
+            if shouldMarkUnread { incrementUnread(for: targetRoomId) }
+            clearTypingForSender()
             recordMessage(PetLinkMessage(
                 id: msgId,
                 direction: "in",
@@ -713,7 +1026,7 @@ final class PetLinkManager: ObservableObject {
                 fileName: safeName,
                 fileSize: fileData.count,
                 savedFilePath: savedURL.path
-            ))
+            ), roomId: targetRoomId)
             onIncomingFile?(fromPeerId, senderLabel, safeName, savedURL, fileData.count, isDirect)
 
         case "file_start", "file_chunk", "file_end":
@@ -725,30 +1038,48 @@ final class PetLinkManager: ObservableObject {
                 fromPlatform: fromPlatform,
                 isDirect: isDirect,
                 transportTag: transportTag,
-                at: at
+                at: at,
+                roomId: targetRoomId,
+                isPublicRoom: targetRoom.isPublic
             )
 
         case "typing":
             let active = (body["active"] as? Bool) ?? false
-            let key = fromPeerId.isEmpty ? fromName : fromPeerId
-            peerTypingTimers[key]?.cancel()
+            let peerKey = fromPeerId.isEmpty ? fromName : fromPeerId
+            let timerKey = "\(targetRoomId):\(peerKey)"
+            peerTypingTimers[timerKey]?.cancel()
+            var roomTyping = typingPeersByRoom[targetRoomId] ?? [:]
             if active {
-                typingPeers[key] = fromName
-                peerTypingTimers[key] = Task { @MainActor [weak self] in
+                roomTyping[peerKey] = fromName
+                typingPeersByRoom[targetRoomId] = roomTyping
+                if targetRoomId == activeRoomId { typingPeers = roomTyping }
+                peerTypingTimers[timerKey] = Task { @MainActor [weak self] in
                     try? await Task.sleep(for: .seconds(4.5))
                     guard !Task.isCancelled, let self else { return }
-                    self.typingPeers.removeValue(forKey: key)
+                    self.typingPeersByRoom[targetRoomId]?.removeValue(forKey: peerKey)
+                    if self.activeRoomId == targetRoomId {
+                        self.typingPeers.removeValue(forKey: peerKey)
+                    }
                 }
             } else {
-                typingPeers.removeValue(forKey: key)
+                roomTyping.removeValue(forKey: peerKey)
+                typingPeersByRoom[targetRoomId] = roomTyping
+                if targetRoomId == activeRoomId { typingPeers = roomTyping }
             }
-            onPeerTyping?(fromName, active)
+            if targetRoomId == activeRoomId {
+                onPeerTyping?(fromName, active)
+            }
 
         case "status":
             if let raw = body["status"] as? String,
                let st = PetLinkPresenceStatus(rawValue: raw),
                !fromPeerId.isEmpty {
-                peerStatuses[fromPeerId] = st
+                var map = peerStatusesByRoom[targetRoomId] ?? [:]
+                map[fromPeerId] = st
+                peerStatusesByRoom[targetRoomId] = map
+                if targetRoomId == activeRoomId {
+                    peerStatuses = map
+                }
             }
 
         default:
@@ -756,9 +1087,13 @@ final class PetLinkManager: ObservableObject {
         }
     }
 
-    private func makeEnvelope(id: String, at: TimeInterval, body: [String: Any], toPeerId: String?) -> [String: Any]? {
+    private func makeEnvelope(id: String, at: TimeInterval, body: [String: Any], toPeerId: String?, room: PetLinkRoom? = nil) -> [String: Any]? {
+        guard let targetRoom = room ?? activeRoom else { return nil }
+        let wid = wireRoomId(for: targetRoom)
+        guard !wid.isEmpty else { return nil }
         var envelope: [String: Any] = [
             "type": "relay",
+            "room": wid,
             "id": id,
             "fromPeerId": peerId,
             "fromName": effectiveDisplayName,
@@ -769,22 +1104,26 @@ final class PetLinkManager: ObservableObject {
         if let toPeerId, !toPeerId.isEmpty {
             envelope["toPeerId"] = toPeerId
         }
+        var signedBody = body
+        signedBody["_senderPeerId"] = peerId
+        signedBody["_senderName"] = effectiveDisplayName
+        signedBody["_senderPlatform"] = "macos"
         if e2eeEnabled {
-            guard let enc = PetLinkCrypto.encrypt(jsonObject: body, code: roomCode) else { return nil }
+            guard let enc = PetLinkCrypto.encrypt(jsonObject: signedBody, code: targetRoom.code, password: targetRoom.password) else { return nil }
             envelope["payload"] = enc
         } else {
-            envelope["payload"] = body
+            envelope["payload"] = signedBody
         }
         return envelope
     }
 
-    private func sendEphemeralRelay(_ body: [String: Any]) {
+    private func sendEphemeralRelay(_ body: [String: Any], room: PetLinkRoom? = nil, targetOverride: String? = "__default__") {
         guard canSendNow else { return }
-        let targetId = selectedTargetPeerId
-        guard let envelope = makeEnvelope(id: UUID().uuidString.lowercased(), at: Date().timeIntervalSince1970, body: body, toPeerId: targetId) else { return }
+        let targetId: String? = (targetOverride == "__default__") ? selectedTargetPeerId : targetOverride
+        guard let envelope = makeEnvelope(id: UUID().uuidString.lowercased(), at: Date().timeIntervalSince1970, body: body, toPeerId: targetId, room: room) else { return }
         if let task = socketTask, isConnected {
             sendRawJSON(envelope, on: task)
-        } else {
+        } else if room == nil || room?.id == activeRoomId {
             let lanTargets = targetId.map { [$0] } ?? Array(lanPeerIds)
             for pid in lanTargets where lanTransport.hasPeer(pid) {
                 lanTransport.send(envelope: envelope, toPeerId: pid) { _ in }
@@ -1050,320 +1389,70 @@ final class PetLinkManager: ObservableObject {
         return true
     }
 
-    static func compressImageForTransfer(_ image: NSImage, maxSide: CGFloat, maxBytes: Int) -> Data? {
-        guard let tiff = image.tiffRepresentation, let rep = NSBitmapImageRep(data: tiff) else { return nil }
-        let origW = CGFloat(rep.pixelsWide > 0 ? rep.pixelsWide : Int(image.size.width))
-        let origH = CGFloat(rep.pixelsHigh > 0 ? rep.pixelsHigh : Int(image.size.height))
-        guard origW > 0, origH > 0 else { return nil }
-
-        let scale = min(1.0, maxSide / max(origW, origH))
-        let targetW = max(1, Int((origW * scale).rounded()))
-        let targetH = max(1, Int((origH * scale).rounded()))
-
-        let resizedRep: NSBitmapImageRep
-        if scale < 0.999,
-           let cg = rep.cgImage,
-           let ctx = CGContext(
-            data: nil,
-            width: targetW,
-            height: targetH,
-            bitsPerComponent: 8,
-            bytesPerRow: 0,
-            space: CGColorSpaceCreateDeviceRGB(),
-            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-           ) {
-            ctx.interpolationQuality = .high
-            ctx.draw(cg, in: CGRect(x: 0, y: 0, width: targetW, height: targetH))
-            if let scaledCG = ctx.makeImage() {
-                resizedRep = NSBitmapImageRep(cgImage: scaledCG)
-            } else {
-                resizedRep = rep
-            }
-        } else {
-            resizedRep = rep
-        }
-
-        for q in [0.78, 0.65, 0.52, 0.38] as [CGFloat] {
-            if let data = resizedRep.representation(using: .jpeg, properties: [.compressionFactor: q]),
-               data.count <= maxBytes {
-                return data
-            }
-        }
-        return resizedRep.representation(using: .jpeg, properties: [.compressionFactor: 0.30])
-    }
-
-    nonisolated static func sanitizedFileName(_ raw: String) -> String {
-        let base = URL(fileURLWithPath: raw).lastPathComponent
-        let cleaned = base.replacingOccurrences(of: "/", with: "_")
-            .replacingOccurrences(of: ":", with: "_")
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        if cleaned.isEmpty || cleaned == "." || cleaned == ".." { return "file.bin" }
-        return String(cleaned.prefix(120))
-    }
-
-    func saveReceivedFile(data: Data, fileName: String) -> URL? {
-        let dir = effectiveDownloadDirectoryURL
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        var target = dir.appendingPathComponent(fileName)
-        if FileManager.default.fileExists(atPath: target.path) {
-            let ext = target.pathExtension
-            let stem = target.deletingPathExtension().lastPathComponent
-            let suffix = String(Int(Date().timeIntervalSince1970) % 100000)
-            let alt = ext.isEmpty ? "\(stem)-\(suffix)" : "\(stem)-\(suffix).\(ext)"
-            target = dir.appendingPathComponent(alt)
-        }
-        do {
-            try data.write(to: target, options: .atomic)
-            return target
-        } catch {
-            return nil
-        }
-    }
-
-    nonisolated static func formatByteCount(_ bytes: Int) -> String {
-        if bytes < 1024 { return L("\(bytes) Б", "\(bytes) B") }
-        if bytes < 1024 * 1024 { return String(format: L("%.1f КБ", "%.1f KB"), Double(bytes) / 1024.0) }
-        return String(format: L("%.1f МБ", "%.1f MB"), Double(bytes) / (1024.0 * 1024.0))
-    }
-
     func sendFile(url: URL, toPeerId: String? = nil, completion: @escaping @MainActor (Result<String, Error>) -> Void) {
         streamFile(url: url, toPeerId: toPeerId, completion: completion)
     }
 
     func deleteMessage(id: String) {
-        messages.removeAll { $0.id == id }
+        let rid = activeRoomId
+        messagesByRoom[rid]?.removeAll { $0.id == id }
+        messages = messagesByRoom[rid] ?? []
         saveHistory()
     }
 
     func clearHistory() {
-        messages.removeAll()
-        UserDefaults.standard.removeObject(forKey: Self.historyKey)
+        let rid = activeRoomId
+        messagesByRoom[rid] = []
+        messages = []
+        saveHistory()
     }
 
-    func recordMessage(_ msg: PetLinkMessage) {
-        messages.append(msg)
-        if messages.count > 40 {
-            messages = Array(messages.suffix(40))
+    func recordMessage(_ msg: PetLinkMessage, roomId: String? = nil) {
+        let rid = roomId ?? activeRoomId
+        var list = messagesByRoom[rid] ?? []
+        list.append(msg)
+        if list.count > 40 {
+            list = Array(list.suffix(40))
+        }
+        messagesByRoom[rid] = list
+        if rid == activeRoomId {
+            messages = list
         }
         saveHistory()
     }
 
+    func markIncomingUnread(for roomId: String) {
+        if !isChatWindowVisible || roomId != activeRoomId {
+            incrementUnread(for: roomId)
+        }
+    }
+
     private func saveHistory() {
-        if messages.isEmpty {
-            UserDefaults.standard.removeObject(forKey: Self.historyKey)
-        } else if let data = try? JSONEncoder().encode(messages) {
-            UserDefaults.standard.set(data, forKey: Self.historyKey)
+        let nonEmpty = messagesByRoom.filter { !$0.value.isEmpty }
+        if nonEmpty.isEmpty {
+            UserDefaults.standard.removeObject(forKey: Self.historyV2Key)
+        } else if let data = try? JSONEncoder().encode(nonEmpty) {
+            UserDefaults.standard.set(data, forKey: Self.historyV2Key)
         }
     }
 
     private func loadHistory() {
-        guard let data = UserDefaults.standard.data(forKey: Self.historyKey),
-              let saved = try? JSONDecoder().decode([PetLinkMessage].self, from: data) else { return }
-        messages = Array(saved.suffix(40))
+        let d = UserDefaults.standard
+        if let data = d.data(forKey: Self.historyV2Key),
+           let saved = try? JSONDecoder().decode([String: [PetLinkMessage]].self, from: data) {
+            messagesByRoom = saved.mapValues { Array($0.suffix(40)) }
+            return
+        }
+        if let data = d.data(forKey: Self.historyKey),
+           let saved = try? JSONDecoder().decode([PetLinkMessage].self, from: data),
+           let firstId = rooms.first?.id {
+            messagesByRoom[firstId] = Array(saved.suffix(40))
+            saveHistory()
+        }
     }
 
     private func reactionTitle(for effect: String) -> String {
         Self.reactions.first(where: { $0.effect == effect })?.title ?? effect
     }
 }
-
-// MARK: - Control Center Tab: Настройки связи питомцев
-
-struct PetLinkTabView: View {
-    @ObservedObject var model: ControlCenterModel
-    @ObservedObject private var link = PetLinkManager.shared
-    @State private var confirmClearHistory = false
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            PageHeader(
-                title: LT("Питомцы"),
-                subtitle: LT("Настройка комнаты и подключения; само общение, реакции и карточки — в отдельном окне"),
-                trailing: AnyView(
-                    InfoChip(
-                        symbol: link.isConnected ? "circle.fill" : "circle",
-                        text: link.status.label,
-                        tint: link.status.color
-                    )
-                )
-            )
-
-            SectionCard(title: LT("Подключение к комнате"), subtitle: LT("Без регистрации — общий код комнаты и сквозное шифрование E2EE (AES-256-GCM)")) {
-                VStack(alignment: .leading, spacing: 11) {
-                    SwitchRow(
-                        title: LT("Включить связь питомцев"),
-                        subtitle: LT("Добавляет «Мини-чат питомцев…» в меню по ПКМ на питомце"),
-                        isOn: Binding(get: { link.enabled }, set: { link.enabled = $0 })
-                    )
-
-                    if link.enabled {
-                        Divider().opacity(0.35)
-
-                        HStack(spacing: 8) {
-                            Text(LT("Имя в чате"))
-                                .font(.system(size: 12, weight: .medium))
-                                .foregroundStyle(.secondary)
-                                .frame(width: 92, alignment: .leading)
-                            TextField(L("\(CompanionBranding.name()) (имя питомца)", "\(CompanionBranding.name()) (pet name)"), text: $link.displayName)
-                                .textFieldStyle(.roundedBorder)
-                                .font(.system(size: 12))
-                                .onSubmit { link.refreshProfileOnServer() }
-                        }
-
-                        HStack(spacing: 8) {
-                            Text(LT("URL сервера"))
-                                .font(.system(size: 12, weight: .medium))
-                                .foregroundStyle(.secondary)
-                                .frame(width: 92, alignment: .leading)
-                            TextField(LT("wss://... или ws://127.0.0.1:8787/ws"), text: $link.serverURL)
-                                .textFieldStyle(.roundedBorder)
-                                .font(.system(size: 12, design: .monospaced))
-                        }
-
-                        HStack(spacing: 8) {
-                            Text(LT("Код комнаты"))
-                                .font(.system(size: 12, weight: .medium))
-                                .foregroundStyle(.secondary)
-                                .frame(width: 92, alignment: .leading)
-                            TextField("XXXX-XXXX-XXXX", text: $link.roomCode)
-                                .textFieldStyle(.roundedBorder)
-                                .font(.system(size: 12, design: .monospaced))
-                            PillButton(title: LT("Новый"), symbol: "wand.and.stars", compact: true) {
-                                link.roomCode = PetLinkCrypto.generateInviteCode()
-                                link.connect()
-                            }
-                            if !link.roomCode.isEmpty {
-                                PillButton(title: LT("Копировать"), symbol: "doc.on.doc", compact: true) {
-                                    NSPasteboard.general.clearContents()
-                                    NSPasteboard.general.setString(link.roomCode, forType: .string)
-                                }
-                            }
-                        }
-
-                        SwitchRow(
-                            title: LT("Шифрование E2EE (AES-256-GCM)"),
-                            subtitle: LT("Ключ выводится из кода комнаты — сервер содержимое не видит"),
-                            isOn: Binding(get: { link.e2eeEnabled }, set: { link.e2eeEnabled = $0; if link.isConnected { link.connect() } })
-                        )
-
-                        HStack(spacing: 8) {
-                            Text(LT("Загрузки"))
-                                .font(.system(size: 12, weight: .medium))
-                                .foregroundStyle(.secondary)
-                                .frame(width: 92, alignment: .leading)
-                            Text(link.effectiveDownloadDirectoryURL.path)
-                                .font(.system(size: 11, design: .monospaced))
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
-                                .truncationMode(.middle)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                            PillButton(title: LT("Выбрать…"), symbol: "folder", compact: true) {
-                                let panel = NSOpenPanel()
-                                panel.canChooseFiles = false
-                                panel.canChooseDirectories = true
-                                panel.canCreateDirectories = true
-                                panel.allowsMultipleSelection = false
-                                panel.directoryURL = link.effectiveDownloadDirectoryURL
-                                if panel.runModal() == .OK, let url = panel.url {
-                                    link.downloadDirectory = url.path
-                                }
-                            }
-                            PillButton(title: LT("Открыть"), symbol: "arrow.up.right.square", compact: true) {
-                                let dir = link.effectiveDownloadDirectoryURL
-                                try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-                                NSWorkspace.shared.open(dir)
-                            }
-                        }
-
-                        HStack(spacing: 8) {
-                            if link.isConnected {
-                                PillButton(title: LT("Отключиться"), symbol: "xmark.circle", compact: true) {
-                                    link.disconnect(keepEnabled: true)
-                                }
-                            } else {
-                                PillButton(title: LT("Подключиться"), symbol: "bolt.horizontal.fill", active: true, tint: model.eyeColor.swiftUIColor, compact: true) {
-                                    link.connect()
-                                }
-                            }
-                            Spacer()
-                            Text(L("В комнате: \(link.peers.count)", "In room: \(link.peers.count)"))
-                                .font(.system(size: 11.5))
-                                .foregroundStyle(.secondary)
-                        }
-
-                        if !link.otherPeers.isEmpty {
-                            Divider().opacity(0.35)
-                            HStack(spacing: 6) {
-                                Text(LT("Онлайн:"))
-                                    .font(.system(size: 11.5))
-                                    .foregroundStyle(.secondary)
-                                ForEach(link.otherPeers) { peer in
-                                    InfoChip(
-                                        symbol: peer.platform == "windows" ? "pc" : "laptopcomputer",
-                                        text: "\(peer.name) (\(peer.platform))",
-                                        tint: .green
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-                .font(.system(size: 12.5))
-            }
-
-            if link.enabled {
-                SectionCard(
-                    title: LT("Окно мини-чата"),
-                    subtitle: LT("Отдельное компактное окно для переписки, отправки анимаций и карточек")
-                ) {
-                    HStack(spacing: 12) {
-                        Button {
-                            model.delegate.openPetChatWindow()
-                        } label: {
-                            HStack(spacing: 7) {
-                                Image(systemName: "bubble.left.and.bubble.right.fill")
-                                    .font(.system(size: 12, weight: .semibold))
-                                Text(LT("Открыть мини-чат питомцев"))
-                                    .font(.system(size: 12.5, weight: .semibold))
-                            }
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 8.5)
-                            .background(
-                                RoundedRectangle(cornerRadius: 9.5, style: .continuous)
-                                    .fill(model.eyeColor.swiftUIColor.gradient)
-                            )
-                            .foregroundStyle(.black.opacity(0.88))
-                            .shadow(color: model.eyeColor.swiftUIColor.opacity(0.24), radius: 6, y: 2)
-                        }
-                        .buttonStyle(.plain)
-                        .focusEffectDisabled()
-
-                        Spacer()
-
-                        if !link.messages.isEmpty {
-                            PillButton(title: LT("Очистить историю"), symbol: "trash", compact: true) {
-                                confirmClearHistory = true
-                            }
-                        } else {
-                            Text(LT("Также доступно по ПКМ на питомце"))
-                                .font(.system(size: 11))
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-                    .confirmationDialog(
-                        LT("Очистить историю мини-чата?"),
-                        isPresented: $confirmClearHistory,
-                        titleVisibility: .visible
-                    ) {
-                        Button(LT("Очистить"), role: .destructive) {
-                            link.clearHistory()
-                        }
-                        Button(LT("Отмена"), role: .cancel) {}
-                    } message: {
-                        Text(LT("Все локально сохранённые сообщения будут удалены."))
-                    }
-                }
-            }
-        }
-    }
-}
+// PetLinkTabView lives in PetLinkRooms.swift

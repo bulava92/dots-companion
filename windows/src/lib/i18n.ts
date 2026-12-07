@@ -452,6 +452,38 @@ export const RU_TO_EN: Record<string, string> = {
   "Чат с ИИ": "AI Chat",
   "Мини-чат (Pet Link)": "Mini Chat (Pet Link)",
   "Помодоро (старт/пауза)": "Pomodoro (start/pause)",
+
+  // PetLink Multi-Room & Security
+  "Основная": "Main",
+  "Общая": "General",
+  "Комната": "Room",
+  "Комнаты": "Rooms",
+  "Подключение": "Connection",
+  "Несколько комнат онлайн одновременно, E2EE (AES-256-GCM + PBKDF2) и отдельный мини-чат":
+    "Multiple rooms online at once, E2EE (AES-256-GCM + PBKDF2), and standalone mini-chat",
+  "Используется незашифрованный ws:// для внешнего сервера — лучше wss://":
+    "Unencrypted ws:// is used for a remote server — wss:// is recommended",
+  "Шифрование E2EE (AES-256-GCM + PBKDF2)": "E2EE Encryption (AES-256-GCM + PBKDF2)",
+  "Все комнаты из списка держатся онлайн одновременно; переключение мгновенное":
+    "All saved rooms stay online simultaneously; switching is instant",
+  "Название комнаты": "Room name",
+  "Код": "Code",
+  "Короткий код легко подобрать — лучше 8+ символов или «Код»":
+    "Short code is easy to guess — use 8+ chars or click \"Code\"",
+  "Добавить": "Add",
+  "Добавить комнату": "Add Room",
+  "Общая комната": "Public Room",
+  "Код активной комнаты": "Active room code",
+  "Новый": "New",
+  "Короткий код комнаты легко подобрать — рекомендуется 12 символов":
+    "Short room code is easy to guess — 12 characters recommended",
+  "Общая комната: автоприём файлов ограничен 2 МБ для безопасности":
+    "Public room: auto-receiving files is capped at 2 MB for safety",
+  "публичная": "public",
+  "без кода": "no code",
+  "Удалить комнату": "Delete room",
+  "Переключить комнату": "Switch room",
+  "Пароль (опционально)": "Password (optional)",
 };
 
 export function t(ru: string, en?: string): string {

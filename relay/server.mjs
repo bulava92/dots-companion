@@ -11,12 +11,19 @@
  */
 
 import { createServer } from "node:http";
-import { createHash } from "node:crypto";
+import { createHash, timingSafeEqual } from "node:crypto";
 
 const WS_MAGIC = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
 const MAX_FRAME_BYTES = 2 * 1024 * 1024; // 2 MB frame for 512 KB stream chunks + E2EE
-const MAX_ROOM_PEERS = 16;
+const MAX_ROOM_PEERS = 64;
 const MAX_ROOMS = 2048;
+const MAX_ROOMS_PER_CLIENT = 16;
+const MAX_CONNECTIONS_PER_IP = Number(process.env.MAX_CONNECTIONS_PER_IP || 16);
+const MAX_TOTAL_CONNECTIONS = Number(process.env.MAX_TOTAL_CONNECTIONS || 1024);
+const STREAM_MAX_CHUNKS_5S = 120;
+const STREAM_MAX_BYTES_5S = 64 * 1024 * 1024; // 64 MB per 5s window
+const RELAY_TOKEN = (process.env.RELAY_TOKEN || "").trim();
+const TRUST_PROXY = process.env.TRUST_PROXY === "1";
 
 export function encodeWsFrame(opcode, payloadBuf) {
   const payload = Buffer.isBuffer(payloadBuf) ? payloadBuf : Buffer.from(payloadBuf);
@@ -41,8 +48,9 @@ export function encodeWsFrame(opcode, payloadBuf) {
 }
 
 class WsClient {
-  constructor(socket, onMessage, onClose) {
+  constructor(socket, clientIp, onMessage, onClose) {
     this.socket = socket;
+    this.clientIp = clientIp;
     this.onMessage = onMessage;
     this.onClose = onClose;
     this.buffer = Buffer.alloc(0);
@@ -50,9 +58,10 @@ class WsClient {
     this.fragmentsLen = 0;
     this.closed = false;
     this.alive = true;
-    this.room = null;
+    this.rooms = new Set();
     this.peer = null;
     this.msgTimestamps = [];
+    this.streamWindow = []; // { at, bytes }
 
     socket.on("data", (chunk) => this._onData(chunk));
     socket.on("close", () => this._cleanup());
@@ -204,8 +213,31 @@ function cleanString(v, maxLen, fallback = "") {
   return trimmed.slice(0, maxLen);
 }
 
-export function createRelayServer() {
+function safeTokenEqual(provided, expected) {
+  if (typeof provided !== "string" || !expected) return false;
+  const a = Buffer.from(provided, "utf8");
+  const b = Buffer.from(expected, "utf8");
+  if (a.length !== b.length) return false;
+  return timingSafeEqual(a, b);
+}
+
+function getClientIp(req) {
+  if (TRUST_PROXY) {
+    const xff = req.headers["x-forwarded-for"];
+    if (typeof xff === "string" && xff.trim()) {
+      return xff.split(",")[0].trim();
+    }
+  }
+  return req.socket?.remoteAddress || "unknown";
+}
+
+export function createRelayServer(options = {}) {
+  const relayToken = typeof options.relayToken === "string" ? options.relayToken.trim() : RELAY_TOKEN;
+  const maxPerIp = typeof options.maxConnectionsPerIp === "number" ? options.maxConnectionsPerIp : MAX_CONNECTIONS_PER_IP;
+  const maxTotal = typeof options.maxTotalConnections === "number" ? options.maxTotalConnections : MAX_TOTAL_CONNECTIONS;
   const rooms = new Map(); // roomId -> Set<WsClient>
+  const allClients = new Set(); // Set<WsClient>
+  const ipCounts = new Map(); // ip -> count
 
   function broadcastPeers(roomId) {
     const members = rooms.get(roomId);
@@ -215,14 +247,13 @@ export function createRelayServer() {
       if (c.peer) peers.push(c.peer);
     }
     for (const c of members) {
-      c.sendJson({ type: "peers", peers });
+      c.sendJson({ type: "peers", room: roomId, peers });
     }
   }
 
-  function removeClient(client) {
-    const roomId = client.room;
-    if (!roomId) return;
-    client.room = null;
+  function leaveRoom(client, roomId) {
+    if (!roomId || !client.rooms.has(roomId)) return;
+    client.rooms.delete(roomId);
     const members = rooms.get(roomId);
     if (!members) return;
     members.delete(client);
@@ -230,6 +261,20 @@ export function createRelayServer() {
       rooms.delete(roomId);
     } else {
       broadcastPeers(roomId);
+    }
+  }
+
+  function removeClient(client) {
+    if (allClients.delete(client)) {
+      const count = ipCounts.get(client.clientIp) || 0;
+      if (count <= 1) {
+        ipCounts.delete(client.clientIp);
+      } else {
+        ipCounts.set(client.clientIp, count - 1);
+      }
+    }
+    for (const roomId of Array.from(client.rooms)) {
+      leaveRoom(client, roomId);
     }
   }
 
@@ -248,6 +293,30 @@ export function createRelayServer() {
       return;
     }
 
+    if (msg.type === "profile") {
+      if (!client.peer) return;
+      client.peer = {
+        peerId: client.peer.peerId,
+        name: cleanString(msg.name, 40, client.peer.name),
+        skin: cleanString(msg.skin, 24, client.peer.skin),
+        eyeColor: cleanString(msg.eyeColor, 24, client.peer.eyeColor),
+        platform: cleanString(msg.platform, 24, client.peer.platform),
+      };
+      for (const roomId of client.rooms) {
+        broadcastPeers(roomId);
+      }
+      return;
+    }
+
+    if (msg.type === "leave") {
+      const roomId = cleanString(msg.room, 128);
+      if (roomId && client.rooms.has(roomId)) {
+        leaveRoom(client, roomId);
+        client.sendJson({ type: "left", room: roomId, at: Date.now() / 1000 });
+      }
+      return;
+    }
+
     if (msg.type === "join") {
       const roomId = cleanString(msg.room, 128);
       const peerId = cleanString(msg.peerId, 64);
@@ -256,14 +325,15 @@ export function createRelayServer() {
         return;
       }
 
-      if (client.room && client.room !== roomId) {
-        removeClient(client);
+      if (!client.rooms.has(roomId) && client.rooms.size >= MAX_ROOMS_PER_CLIENT) {
+        client.sendJson({ type: "error", code: "too_many_rooms", room: roomId });
+        return;
       }
 
       let members = rooms.get(roomId);
       if (!members) {
         if (rooms.size >= MAX_ROOMS) {
-          client.sendJson({ type: "error", code: "server_full" });
+          client.sendJson({ type: "error", code: "server_full", room: roomId });
           return;
         }
         members = new Set();
@@ -271,11 +341,11 @@ export function createRelayServer() {
       }
 
       if (!members.has(client) && members.size >= MAX_ROOM_PEERS) {
-        client.sendJson({ type: "error", code: "room_full" });
+        client.sendJson({ type: "error", code: "room_full", room: roomId });
         return;
       }
 
-      client.room = roomId;
+      client.rooms.add(roomId);
       client.peer = {
         peerId,
         name: cleanString(msg.name, 40, "Dots"),
@@ -296,27 +366,40 @@ export function createRelayServer() {
     }
 
     if (msg.type === "relay") {
-      if (!client.room || !client.peer) {
-        client.sendJson({ type: "error", code: "not_joined" });
+      const requestedRoom = cleanString(msg.room, 128);
+      const roomId = requestedRoom || client.rooms.values().next().value || "";
+      if (!roomId || !client.rooms.has(roomId) || !client.peer) {
+        client.sendJson({ type: "error", code: "not_joined", room: roomId || undefined });
         return;
       }
       const now = Date.now();
       const isStream = Boolean(msg.stream);
-      if (!isStream) {
+      if (isStream) {
+        client.streamWindow = client.streamWindow.filter((e) => now - e.at < 5000);
+        const bytes = Buffer.byteLength(rawText, "utf8");
+        let totalBytes = bytes;
+        for (const e of client.streamWindow) totalBytes += e.bytes;
+        if (client.streamWindow.length >= STREAM_MAX_CHUNKS_5S || totalBytes > STREAM_MAX_BYTES_5S) {
+          client.sendJson({ type: "error", code: "rate_limited", room: roomId });
+          return;
+        }
+        client.streamWindow.push({ at: now, bytes });
+      } else {
         client.msgTimestamps = client.msgTimestamps.filter((t) => now - t < 5000);
         if (client.msgTimestamps.length >= 25) {
-          client.sendJson({ type: "error", code: "rate_limited" });
+          client.sendJson({ type: "error", code: "rate_limited", room: roomId });
           return;
         }
         client.msgTimestamps.push(now);
       }
 
-      const members = rooms.get(client.room);
+      const members = rooms.get(roomId);
       if (!members) return;
 
       const toPeerId = cleanString(msg.toPeerId, 64);
       const packet = {
         type: "relay",
+        room: roomId,
         id: cleanString(msg.id, 64, `${now}-${Math.random().toString(16).slice(2, 8)}`),
         fromPeerId: client.peer.peerId,
         fromName: client.peer.name,
@@ -336,19 +419,18 @@ export function createRelayServer() {
         peer.sendJson(packet);
         delivered++;
       }
-      client.sendJson({ type: "ack", id: packet.id, delivered });
+      client.sendJson({ type: "ack", room: roomId, id: packet.id, delivered });
     }
   }
 
   const server = createServer((req, res) => {
     if (req.url === "/health" && req.method === "GET") {
-      let totalPeers = 0;
-      for (const m of rooms.values()) totalPeers += m.size;
       const body = JSON.stringify({
         ok: true,
         service: "dots-pet-link-relay",
         rooms: rooms.size,
-        peers: totalPeers,
+        peers: allClients.size,
+        multiRoom: true,
       });
       res.writeHead(200, {
         "Content-Type": "application/json",
@@ -362,12 +444,43 @@ export function createRelayServer() {
   });
 
   server.on("upgrade", (req, socket) => {
-    const pathname = (req.url || "/").split("?")[0];
+    const rawUrl = req.url || "/";
+    const qIdx = rawUrl.indexOf("?");
+    const pathname = qIdx >= 0 ? rawUrl.slice(0, qIdx) : rawUrl;
     if (pathname !== "/" && pathname !== "/ws") {
       socket.write("HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n");
       socket.destroy();
       return;
     }
+
+    if (relayToken) {
+      const authHeader = req.headers["authorization"];
+      const bearer = typeof authHeader === "string" && authHeader.startsWith("Bearer ")
+        ? authHeader.slice(7).trim()
+        : "";
+      let queryToken = "";
+      if (qIdx >= 0) {
+        try {
+          queryToken = new URLSearchParams(rawUrl.slice(qIdx + 1)).get("token") || "";
+        } catch {
+          queryToken = "";
+        }
+      }
+      if (!safeTokenEqual(bearer, relayToken) && !safeTokenEqual(queryToken, relayToken)) {
+        socket.write("HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n");
+        socket.destroy();
+        return;
+      }
+    }
+
+    const clientIp = getClientIp(req);
+    const ipCurrent = ipCounts.get(clientIp) || 0;
+    if (allClients.size >= maxTotal || ipCurrent >= maxPerIp) {
+      socket.write("HTTP/1.1 429 Too Many Requests\r\nConnection: close\r\n\r\n");
+      socket.destroy();
+      return;
+    }
+
     const key = req.headers["sec-websocket-key"];
     if (!key || typeof key !== "string") {
       socket.write("HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n");
@@ -388,19 +501,19 @@ export function createRelayServer() {
       ].join("\r\n")
     );
     socket.setNoDelay(true);
-    new WsClient(socket, handleMessage, removeClient);
+    const client = new WsClient(socket, clientIp, handleMessage, removeClient);
+    allClients.add(client);
+    ipCounts.set(clientIp, ipCurrent + 1);
   });
 
   const heartbeat = setInterval(() => {
-    for (const members of rooms.values()) {
-      for (const client of members) {
-        if (!client.alive) {
-          client.close(1001);
-          continue;
-        }
-        client.alive = false;
-        client.ping();
+    for (const client of allClients) {
+      if (!client.alive) {
+        client.close(1001);
+        continue;
       }
+      client.alive = false;
+      client.ping();
     }
   }, 25000);
   heartbeat.unref?.();

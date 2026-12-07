@@ -25,6 +25,8 @@ final class IncomingFileStream {
     let fromPlatform: String
     let isDirect: Bool
     let transportTag: String
+    let roomId: String
+    let isPublicRoom: Bool
     var receivedBytes: Int64 = 0
     var expectedSeq: Int = 0
     var pendingChunks: [Int: Data] = [:]
@@ -38,7 +40,9 @@ final class IncomingFileStream {
         fromName: String,
         fromPlatform: String,
         isDirect: Bool,
-        transportTag: String
+        transportTag: String,
+        roomId: String,
+        isPublicRoom: Bool
     ) {
         self.transferId = transferId
         self.fileName = fileName
@@ -49,6 +53,8 @@ final class IncomingFileStream {
         self.fromPlatform = fromPlatform
         self.isDirect = isDirect
         self.transportTag = transportTag
+        self.roomId = roomId
+        self.isPublicRoom = isPublicRoom
     }
 
     func closeAndCleanupOnError() {
@@ -60,6 +66,82 @@ final class IncomingFileStream {
 extension PetLinkManager {
     nonisolated static let streamChunkSize = 512 * 1024 // 512 KB raw per chunk -> ~682 KB base64
 
+    static func compressImageForTransfer(_ image: NSImage, maxSide: CGFloat, maxBytes: Int) -> Data? {
+        guard let tiff = image.tiffRepresentation, let rep = NSBitmapImageRep(data: tiff) else { return nil }
+        let origW = CGFloat(rep.pixelsWide > 0 ? rep.pixelsWide : Int(image.size.width))
+        let origH = CGFloat(rep.pixelsHigh > 0 ? rep.pixelsHigh : Int(image.size.height))
+        guard origW > 0, origH > 0 else { return nil }
+
+        let scale = min(1.0, maxSide / max(origW, origH))
+        let targetW = max(1, Int((origW * scale).rounded()))
+        let targetH = max(1, Int((origH * scale).rounded()))
+
+        let resizedRep: NSBitmapImageRep
+        if scale < 0.999,
+           let cg = rep.cgImage,
+           let ctx = CGContext(
+            data: nil,
+            width: targetW,
+            height: targetH,
+            bitsPerComponent: 8,
+            bytesPerRow: 0,
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+           ) {
+            ctx.interpolationQuality = .high
+            ctx.draw(cg, in: CGRect(x: 0, y: 0, width: targetW, height: targetH))
+            if let scaledCG = ctx.makeImage() {
+                resizedRep = NSBitmapImageRep(cgImage: scaledCG)
+            } else {
+                resizedRep = rep
+            }
+        } else {
+            resizedRep = rep
+        }
+
+        for q in [0.78, 0.65, 0.52, 0.38] as [CGFloat] {
+            if let data = resizedRep.representation(using: .jpeg, properties: [.compressionFactor: q]),
+               data.count <= maxBytes {
+                return data
+            }
+        }
+        return resizedRep.representation(using: .jpeg, properties: [.compressionFactor: 0.30])
+    }
+
+    nonisolated static func sanitizedFileName(_ raw: String) -> String {
+        let base = URL(fileURLWithPath: raw).lastPathComponent
+        let cleaned = base.replacingOccurrences(of: "/", with: "_")
+            .replacingOccurrences(of: ":", with: "_")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        if cleaned.isEmpty || cleaned == "." || cleaned == ".." { return "file.bin" }
+        return String(cleaned.prefix(120))
+    }
+
+    func saveReceivedFile(data: Data, fileName: String) -> URL? {
+        let dir = effectiveDownloadDirectoryURL
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        var target = dir.appendingPathComponent(fileName)
+        if FileManager.default.fileExists(atPath: target.path) {
+            let ext = target.pathExtension
+            let stem = target.deletingPathExtension().lastPathComponent
+            let suffix = String(Int(Date().timeIntervalSince1970) % 100000)
+            let alt = ext.isEmpty ? "\(stem)-\(suffix)" : "\(stem)-\(suffix).\(ext)"
+            target = dir.appendingPathComponent(alt)
+        }
+        do {
+            try data.write(to: target, options: .atomic)
+            return target
+        } catch {
+            return nil
+        }
+    }
+
+    nonisolated static func formatByteCount(_ bytes: Int) -> String {
+        if bytes < 1024 { return L("\(bytes) Б", "\(bytes) B") }
+        if bytes < 1024 * 1024 { return String(format: L("%.1f КБ", "%.1f KB"), Double(bytes) / 1024.0) }
+        return String(format: L("%.1f МБ", "%.1f MB"), Double(bytes) / (1024.0 * 1024.0))
+    }
+
     func handleIncomingFileStream(
         kind: String,
         body: [String: Any],
@@ -68,10 +150,14 @@ extension PetLinkManager {
         fromPlatform: String,
         isDirect: Bool,
         transportTag: String,
-        at: TimeInterval
+        at: TimeInterval,
+        roomId: String,
+        isPublicRoom: Bool
     ) {
         guard let transferId = body["transferId"] as? String, !transferId.isEmpty else { return }
-        let senderLabel = isDirect ? "\(fromName) · \(LT("лично"))" : fromName
+        let roomName = rooms.first(where: { $0.id == roomId })?.name ?? ""
+        let roomSuffix = (rooms.count > 1 && roomId != activeRoomId && !roomName.isEmpty) ? " · \(roomName)" : ""
+        let senderLabel = (isDirect ? "\(fromName) · \(LT("лично"))" : fromName) + roomSuffix
 
         switch kind {
         case "file_start":
@@ -79,6 +165,26 @@ extension PetLinkManager {
             let rawName = (body["fileName"] as? String) ?? "file.bin"
             let safeName = Self.sanitizedFileName(rawName)
             let totalBytes = (body["fileSize"] as? NSNumber)?.int64Value ?? 0
+            if isPublicRoom && totalBytes > PetLinkRoom.publicAutoFileLimitBytes {
+                markIncomingUnread(for: roomId)
+                recordMessage(PetLinkMessage(
+                    id: transferId,
+                    direction: "in",
+                    kind: "chat",
+                    senderName: fromName,
+                    senderPlatform: fromPlatform,
+                    text: L("Файл «\(safeName)» (\(Self.formatByteCount(Int(min(Int64(Int.max), totalBytes))))) не сохранён: лимит 2 МБ в общей комнате", "File «\(safeName)» (\(Self.formatByteCount(Int(min(Int64(Int.max), totalBytes))))) blocked: 2 MB limit in public room"),
+                    title: nil,
+                    effect: nil,
+                    style: nil,
+                    at: at,
+                    toPeerId: isDirect ? peerId : nil,
+                    toName: isDirect ? effectiveDisplayName : nil,
+                    imageBase64: nil,
+                    transport: transportTag
+                ), roomId: roomId)
+                return
+            }
             let dir = effectiveDownloadDirectoryURL
             try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
             let partURL = dir.appendingPathComponent(".\(transferId).part")
@@ -93,7 +199,9 @@ extension PetLinkManager {
                 fromName: fromName,
                 fromPlatform: fromPlatform,
                 isDirect: isDirect,
-                transportTag: transportTag
+                transportTag: transportTag,
+                roomId: roomId,
+                isPublicRoom: isPublicRoom
             )
             upsertTransfer(ActiveFileTransfer(
                 id: transferId,
@@ -110,6 +218,12 @@ extension PetLinkManager {
                   let chunk = Data(base64Encoded: b64) else { return }
             let seq = (body["seq"] as? Int) ?? stream.expectedSeq
             do {
+                if stream.isPublicRoom && stream.receivedBytes + Int64(chunk.count) > PetLinkRoom.publicAutoFileLimitBytes {
+                    stream.closeAndCleanupOnError()
+                    incomingStreams.removeValue(forKey: transferId)
+                    removeTransfer(id: transferId)
+                    return
+                }
                 if seq == stream.expectedSeq {
                     try stream.handle.write(contentsOf: chunk)
                     stream.receivedBytes += Int64(chunk.count)
@@ -155,8 +269,13 @@ extension PetLinkManager {
                 try? FileManager.default.removeItem(at: stream.partURL)
                 return
             }
-            if !isChatWindowVisible { unreadCount += 1 }
-            if !fromPeerId.isEmpty { typingPeers.removeValue(forKey: fromPeerId) }
+            markIncomingUnread(for: stream.roomId)
+            if !fromPeerId.isEmpty {
+                typingPeersByRoom[stream.roomId]?.removeValue(forKey: fromPeerId)
+                if stream.roomId == activeRoomId {
+                    typingPeers.removeValue(forKey: fromPeerId)
+                }
+            }
             let finalSize = Int(min(Int64(Int.max), stream.receivedBytes > 0 ? stream.receivedBytes : stream.totalBytes))
             recordMessage(PetLinkMessage(
                 id: transferId,
@@ -176,7 +295,7 @@ extension PetLinkManager {
                 fileName: finalURL.lastPathComponent,
                 fileSize: finalSize,
                 savedFilePath: finalURL.path
-            ))
+            ), roomId: stream.roomId)
             onIncomingFile?(fromPeerId, senderLabel, finalURL.lastPathComponent, finalURL, finalSize, stream.isDirect)
 
         default:

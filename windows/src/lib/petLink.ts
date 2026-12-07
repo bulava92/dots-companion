@@ -1,5 +1,35 @@
 import type { CardStyle, PetLinkMessage, PetLinkPeer, PetLinkStatus } from "../types/companion";
-import { isEnglishUi, t } from "./i18n";
+import { t } from "./i18n";
+import {
+  CHANNEL_NAME,
+  formatByteCount,
+  PET_LINK_REACTIONS,
+  type ActiveFileTransfer,
+  type PetLinkConfig,
+  type PetLinkHandlers,
+  type PetLinkPresenceStatus,
+  type PetLinkSnapshot,
+} from "./petLinkBridge";
+import {
+  decryptPayload,
+  deriveRoomId,
+  encryptPayload,
+  generateInviteCode,
+  getOrCreatePeerId,
+  isInsecureRemoteURL,
+  isWeakCode,
+  loadRoomHistories,
+  loadSavedRooms,
+  makePublicRoom,
+  normalizeCode,
+  parseMentionTarget,
+  PUBLIC_AUTO_FILE_LIMIT_BYTES,
+  PUBLIC_ROOM_CODE,
+  saveRoomHistories,
+  saveRooms,
+  type PetLinkRoom,
+} from "./petLinkCrypto";
+import { streamSendFilePath, streamSendTextAsFile, type StreamSendContext } from "./petLinkStreams";
 import {
   lanSend,
   lanStart,
@@ -8,210 +38,16 @@ import {
   listenLanIncoming,
   listenLanPeers,
   saveReceivedFile,
-  streamCloseRead,
   streamFinishWrite,
-  streamOpenRead,
   streamOpenWrite,
-  streamReadChunk,
   streamWriteChunk,
 } from "./tauri";
 
-export interface ActiveFileTransfer {
-  id: string;
-  direction: "in" | "out";
-  fileName: string;
-  totalBytes: number;
-  transferredBytes: number;
-  peerName: string;
-}
+export * from "./petLinkBridge";
+export { generateInviteCode, isInsecureRemoteURL, isWeakCode, PUBLIC_ROOM_CODE, type PetLinkRoom };
 
-export function formatByteCount(bytes: number): string {
-  const en = isEnglishUi();
-  if (bytes < 1024) return `${bytes} ${en ? "B" : "Б"}`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} ${en ? "KB" : "КБ"}`;
-  if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} ${en ? "MB" : "МБ"}`;
-  return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} ${en ? "GB" : "ГБ"}`;
-}
-
-export const LONG_PASTE_FILE_THRESHOLD = 1000;
-
-const PEER_ID_KEY = "dots-pet-link-peer-id";
-const HISTORY_KEY = "dots-pet-link-history-v1";
 const STATUS_KEY = "dots-pet-link-presence-status";
-const CHANNEL_NAME = "dots-pet-link-bridge";
 
-export type PetLinkPresenceStatus = "free" | "busy" | "call" | "coffee";
-
-export const PET_LINK_STATUSES: {
-  id: PetLinkPresenceStatus;
-  title: string;
-  shortTitle: string;
-  color: string;
-}[] = [
-  { id: "free", title: "Свободен", shortTitle: "Свободен", color: "#4ade80" },
-  { id: "busy", title: "Занят", shortTitle: "Занят", color: "#fb923c" },
-  { id: "call", title: "На созвоне", shortTitle: "Созвон", color: "#f87171" },
-  { id: "coffee", title: "Ушёл за кофе", shortTitle: "Кофе", color: "#fbbf24" },
-];
-
-export const PET_LINK_REACTIONS: { title: string; effect: string }[] = [
-  { title: "Подмигнуть", effect: "wink" },
-  { title: "Сердечки", effect: "heart" },
-  { title: "Помахать", effect: "wave" },
-  { title: "Попрыгать", effect: "hop" },
-  { title: "Погладить", effect: "pet" },
-  { title: "Сон", effect: "doze" },
-  { title: "Кофе", effect: "coffee" },
-  { title: "Комета", effect: "comet" },
-  { title: "Конфетти", effect: "confetti" },
-];
-
-export function generateInviteCode(): string {
-  const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
-  const bytes = new Uint8Array(12);
-  crypto.getRandomValues(bytes);
-  const chars = Array.from(bytes, (b) => alphabet[b % alphabet.length]).join("");
-  return `${chars.slice(0, 4)}-${chars.slice(4, 8)}-${chars.slice(8, 12)}`;
-}
-
-function normalizeCode(raw: string): string {
-  return raw.trim().toLowerCase();
-}
-
-async function sha256Bytes(text: string): Promise<Uint8Array> {
-  const data = new TextEncoder().encode(text);
-  const buf = await crypto.subtle.digest("SHA-256", data);
-  return new Uint8Array(buf);
-}
-
-async function deriveRoomId(code: string): Promise<string> {
-  const bytes = await sha256Bytes(`dots-petlink-room:${normalizeCode(code)}`);
-  return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
-}
-
-async function deriveCryptoKey(code: string): Promise<CryptoKey> {
-  const bytes = await sha256Bytes(`dots-petlink-key:${normalizeCode(code)}`);
-  return crypto.subtle.importKey("raw", bytes as unknown as BufferSource, { name: "AES-GCM" }, false, [
-    "encrypt",
-    "decrypt",
-  ]);
-}
-
-function bytesToBase64(bytes: Uint8Array): string {
-  let bin = "";
-  for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
-  return btoa(bin);
-}
-
-function base64ToBytes(b64: string): Uint8Array {
-  const bin = atob(b64);
-  const out = new Uint8Array(bin.length);
-  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
-  return out;
-}
-
-async function encryptPayload(code: string, obj: Record<string, unknown>): Promise<string> {
-  const key = await deriveCryptoKey(code);
-  const iv = new Uint8Array(12);
-  crypto.getRandomValues(iv);
-  const plain = new TextEncoder().encode(JSON.stringify(obj));
-  const cipherBuf = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, plain);
-  const cipher = new Uint8Array(cipherBuf);
-  const combined = new Uint8Array(iv.length + cipher.length);
-  combined.set(iv, 0);
-  combined.set(cipher, iv.length);
-  return bytesToBase64(combined);
-}
-
-async function decryptPayload(code: string, b64: string): Promise<Record<string, unknown> | null> {
-  try {
-    const raw = base64ToBytes(b64);
-    if (raw.length < 28) return null;
-    const iv = raw.subarray(0, 12);
-    const cipherWithTag = raw.subarray(12);
-    const key = await deriveCryptoKey(code);
-    const plainBuf = await crypto.subtle.decrypt(
-      { name: "AES-GCM", iv: iv as unknown as BufferSource },
-      key,
-      cipherWithTag as unknown as BufferSource
-    );
-    return JSON.parse(new TextDecoder().decode(plainBuf)) as Record<string, unknown>;
-  } catch {
-    return null;
-  }
-}
-
-export interface PetLinkSnapshot {
-  status: PetLinkStatus;
-  errorText: string | null;
-  peers: PetLinkPeer[];
-  lanPeerIds?: string[];
-  selectedTargetPeerId?: string | null;
-  messages: PetLinkMessage[];
-  activeTransfers?: ActiveFileTransfer[];
-  peerId: string;
-  myStatus?: PetLinkPresenceStatus;
-  peerStatuses?: Record<string, PetLinkPresenceStatus>;
-  typingPeers?: Record<string, string>;
-  unreadCount?: number;
-}
-
-export interface PetLinkConfig {
-  enabled: boolean;
-  serverUrl: string;
-  roomCode: string;
-  e2ee: boolean;
-  name: string;
-  skin: string;
-  eyeColor: string;
-  downloadDir?: string;
-}
-
-export interface PetLinkHandlers {
-  onReaction: (fromPeerId: string, fromName: string, isDirect: boolean, effect: string, caption: string | null) => void;
-  onCard: (fromPeerId: string, fromName: string, isDirect: boolean, title: string | null, text: string, style: CardStyle, speak: boolean | null) => void;
-  onChat: (fromPeerId: string, fromName: string, isDirect: boolean, text: string) => void;
-  onImage?: (fromPeerId: string, fromName: string, base64: string, caption: string | null, isDirect: boolean) => void;
-  onFile?: (fromPeerId: string, fromName: string, fileName: string, savedPath: string | null, fileSize: number, isDirect: boolean) => void;
-  onPeerTyping?: (fromName: string, active: boolean) => void;
-  onUnreadChange?: (count: number) => void;
-}
-
-function getOrCreatePeerId(): string {
-  try {
-    const existing = localStorage.getItem(PEER_ID_KEY);
-    if (existing) return existing;
-    const fresh = crypto.randomUUID().toLowerCase();
-    localStorage.setItem(PEER_ID_KEY, fresh);
-    return fresh;
-  } catch {
-    return crypto.randomUUID().toLowerCase();
-  }
-}
-
-function loadHistory(): PetLinkMessage[] {
-  try {
-    const raw = localStorage.getItem(HISTORY_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed.slice(-40) : [];
-  } catch {
-    return [];
-  }
-}
-
-function saveHistory(list: PetLinkMessage[]): void {
-  try {
-    localStorage.setItem(HISTORY_KEY, JSON.stringify(list.slice(-40)));
-  } catch {
-    // ignore quota errors
-  }
-}
-
-/**
- * Host controller running in OverlayApp (always alive while app runs).
- * Bridges live status, peers, and outgoing actions to ControlCenter via BroadcastChannel.
- */
 export class PetLinkHost {
   readonly peerId = getOrCreatePeerId();
   private ws: WebSocket | null = null;
@@ -219,18 +55,35 @@ export class PetLinkHost {
   private handlers: PetLinkHandlers;
   private status: PetLinkStatus = "disabled";
   private errorText: string | null = null;
+  private rooms: PetLinkRoom[] = [];
+  private activeRoomId = "default-room";
+  private roomsInitialized = false;
+  private wireToLocalRoom = new Map<string, string>();
+  private joinedRoomIds = new Set<string>();
+  private peersByRoom: Record<string, PetLinkPeer[]> = {};
   private peers: PetLinkPeer[] = [];
   private lanPeers: LanPeerInfo[] = [];
   private selectedTargetPeerId: string | null = null;
   private seenIds: string[] = [];
   private unlistenLanPeers: (() => void) | null = null;
   private unlistenLanIncoming: (() => void) | null = null;
-  private messages: PetLinkMessage[] = loadHistory();
+  private messagesByRoom: Record<string, PetLinkMessage[]> = {};
+  private messages: PetLinkMessage[] = [];
   private activeTransfers: ActiveFileTransfer[] = [];
   private streamRxQueue: Promise<void> = Promise.resolve();
   private incomingStreamMeta: Record<
     string,
-    { fileName: string; totalBytes: number; receivedBytes: number; fromName: string; fromPlatform: string; isDirect: boolean; transport: "lan" | "relay" }
+    {
+      fileName: string;
+      totalBytes: number;
+      receivedBytes: number;
+      fromName: string;
+      fromPlatform: string;
+      isDirect: boolean;
+      transport: "lan" | "relay";
+      roomId: string;
+      isPublicRoom: boolean;
+    }
   > = {};
   private myStatus: PetLinkPresenceStatus = (() => {
     try {
@@ -241,11 +94,14 @@ export class PetLinkHost {
     }
     return "free";
   })();
+  private peerStatusesByRoom: Record<string, Record<string, PetLinkPresenceStatus>> = {};
   private peerStatuses: Record<string, PetLinkPresenceStatus> = {};
+  private typingPeersByRoom: Record<string, Record<string, string>> = {};
   private typingPeers: Record<string, string> = {};
   private typingTimers: Record<string, number> = {};
   private lastTypingSentMs = 0;
   private typingStopTimer: number | null = null;
+  private unreadByRoom: Record<string, number> = {};
   private unreadCount = 0;
   private chatWindowActive = false;
   private reconnectTimer: number | null = null;
@@ -255,6 +111,7 @@ export class PetLinkHost {
 
   constructor(handlers: PetLinkHandlers) {
     this.handlers = handlers;
+    this.ensureRoomsLoaded("");
     if (typeof BroadcastChannel !== "undefined") {
       this.channel = new BroadcastChannel(CHANNEL_NAME);
       this.channel.onmessage = (ev) => {
@@ -288,9 +145,20 @@ export class PetLinkHost {
         } else if (msg.cmd === "deleteMessage") {
           this.deleteMessage(String(msg.id ?? ""));
         } else if (msg.cmd === "clearHistory") {
+          this.messagesByRoom[this.activeRoomId] = [];
           this.messages = [];
-          saveHistory([]);
+          saveRoomHistories(this.messagesByRoom);
           this.broadcastState();
+        } else if (msg.cmd === "selectRoom") {
+          this.selectRoom(String(msg.roomId ?? ""));
+        } else if (msg.cmd === "addRoom") {
+          void this.addRoom(String(msg.name ?? ""), String(msg.code ?? ""), Boolean(msg.isPublic), String(msg.password ?? ""));
+        } else if (msg.cmd === "addPublicRoom") {
+          void this.addPublicRoom();
+        } else if (msg.cmd === "removeRoom") {
+          void this.removeRoom(String(msg.roomId ?? ""));
+        } else if (msg.cmd === "updateRoomCode") {
+          void this.updateRoomCode(String(msg.roomId ?? this.activeRoomId), String(msg.code ?? ""), typeof msg.password === "string" ? msg.password : undefined);
         } else if (msg.cmd === "notifyTyping") {
           this.notifyTyping(Boolean(msg.active));
         } else if (msg.cmd === "setMyStatus") {
@@ -364,10 +232,203 @@ export class PetLinkHost {
     this.broadcastState();
   }
 
+  private ensureRoomsLoaded(legacyCode: string) {
+    if (this.roomsInitialized) {
+      if (legacyCode.trim() && this.rooms.length === 1 && !this.rooms[0].code.trim()) {
+        this.rooms[0].code = legacyCode.trim();
+        saveRooms(this.rooms, this.activeRoomId);
+      }
+      return;
+    }
+    const loaded = loadSavedRooms(legacyCode);
+    this.rooms = loaded.rooms;
+    this.activeRoomId = loaded.activeRoomId;
+    this.messagesByRoom = loadRoomHistories(this.activeRoomId);
+    this.roomsInitialized = true;
+    this.syncActiveRoomViews();
+  }
+
+  private getActiveRoom(): PetLinkRoom | null {
+    return this.rooms.find((r) => r.id === this.activeRoomId) ?? this.rooms[0] ?? null;
+  }
+
+  private async wireRoomIdFor(room: PetLinkRoom): Promise<string> {
+    const clean = room.code.trim();
+    if (!clean) return "";
+    const e2ee = this.config?.e2ee ?? true;
+    return e2ee ? deriveRoomId(clean, room.password || "") : normalizeCode(clean);
+  }
+
+  private async resolveLocalRoom(wireId: string): Promise<PetLinkRoom | null> {
+    if (!wireId) return this.getActiveRoom();
+    const mappedId = this.wireToLocalRoom.get(wireId);
+    if (mappedId) {
+      const found = this.rooms.find((r) => r.id === mappedId);
+      if (found) return found;
+    }
+    for (const r of this.rooms) {
+      const wid = await this.wireRoomIdFor(r);
+      if (wid === wireId) {
+        this.wireToLocalRoom.set(wireId, r.id);
+        return r;
+      }
+    }
+    return null;
+  }
+
+  private syncActiveRoomViews() {
+    const rid = this.activeRoomId;
+    this.peers = this.peersByRoom[rid] ?? [];
+    this.messages = this.messagesByRoom[rid] ?? [];
+    this.peerStatuses = this.peerStatusesByRoom[rid] ?? {};
+    this.typingPeers = this.typingPeersByRoom[rid] ?? {};
+    this.selectedTargetPeerId = null;
+    this.pruneSelectedTarget();
+  }
+
+  private recomputeTotalUnread() {
+    let total = 0;
+    for (const v of Object.values(this.unreadByRoom)) total += v;
+    this.unreadCount = total;
+    this.handlers.onUnreadChange?.(total);
+  }
+
+  private clearUnread(roomId: string) {
+    if ((this.unreadByRoom[roomId] ?? 0) > 0) {
+      this.unreadByRoom[roomId] = 0;
+      this.recomputeTotalUnread();
+    }
+  }
+
+  private incrementUnread(roomId: string) {
+    this.unreadByRoom[roomId] = (this.unreadByRoom[roomId] ?? 0) + 1;
+    this.recomputeTotalUnread();
+  }
+
+  private async restartLanForActiveRoom() {
+    const cfg = this.config;
+    const active = this.getActiveRoom();
+    if (!cfg?.enabled || !active || !active.code.trim()) {
+      await lanStop();
+      return;
+    }
+    const tag = await this.wireRoomIdFor(active);
+    if (tag) {
+      await lanStart(tag.slice(0, 16), this.peerId, cfg.name || "Dots");
+    }
+  }
+
+  selectRoom(roomId: string) {
+    if (!this.rooms.some((r) => r.id === roomId)) return;
+    if (this.activeRoomId === roomId) {
+      this.clearUnread(roomId);
+      this.broadcastState();
+      return;
+    }
+    this.activeRoomId = roomId;
+    saveRooms(this.rooms, this.activeRoomId);
+    this.clearUnread(roomId);
+    this.syncActiveRoomViews();
+    void this.restartLanForActiveRoom();
+    this.broadcastState();
+  }
+
+  async addRoom(name: string, code: string, isPublic = false, password = "") {
+    const cleanCode = code.trim();
+    const cleanName = name.trim() || `${t("Комната")} ${this.rooms.length + 1}`;
+    const room: PetLinkRoom = {
+      id: isPublic ? "public-lobby" : crypto.randomUUID().toLowerCase(),
+      name: cleanName,
+      code: cleanCode,
+      password: isPublic ? "" : password.trim(),
+      isPublic,
+    };
+    this.rooms = [...this.rooms, room];
+    this.activeRoomId = room.id;
+    saveRooms(this.rooms, this.activeRoomId);
+    this.syncActiveRoomViews();
+    if (this.config?.enabled) {
+      if (this.status === "connected" && this.ws?.readyState === WebSocket.OPEN && cleanCode) {
+        await this.sendJoinForRoom(room);
+        await this.restartLanForActiveRoom();
+      } else {
+        this.connect();
+      }
+    }
+    this.broadcastState();
+  }
+
+  async addPublicRoom() {
+    const existing = this.rooms.find(
+      (r) => r.isPublic || normalizeCode(r.code) === normalizeCode(PUBLIC_ROOM_CODE)
+    );
+    if (existing) {
+      this.selectRoom(existing.id);
+      return;
+    }
+    const pub = makePublicRoom();
+    await this.addRoom(pub.name, pub.code, true);
+  }
+
+  async removeRoom(roomId: string) {
+    if (this.rooms.length <= 1) return;
+    const target = this.rooms.find((r) => r.id === roomId);
+    if (!target) return;
+    const oldWire = await this.wireRoomIdFor(target);
+    this.rooms = this.rooms.filter((r) => r.id !== roomId);
+    if (this.status === "connected" && this.ws?.readyState === WebSocket.OPEN && oldWire) {
+      this.ws.send(JSON.stringify({ type: "leave", room: oldWire }));
+    }
+    this.joinedRoomIds.delete(roomId);
+    delete this.peersByRoom[roomId];
+    delete this.messagesByRoom[roomId];
+    delete this.unreadByRoom[roomId];
+    delete this.peerStatusesByRoom[roomId];
+    delete this.typingPeersByRoom[roomId];
+    if (this.activeRoomId === roomId) {
+      this.activeRoomId = this.rooms[0].id;
+      this.syncActiveRoomViews();
+      void this.restartLanForActiveRoom();
+    }
+    saveRooms(this.rooms, this.activeRoomId);
+    saveRoomHistories(this.messagesByRoom);
+    this.recomputeTotalUnread();
+    this.broadcastState();
+  }
+
+  async updateRoomCode(roomId: string, newCode: string, newPassword?: string) {
+    const room = this.rooms.find((r) => r.id === roomId);
+    if (!room || room.isPublic) return;
+    const oldWire = await this.wireRoomIdFor(room);
+    room.code = newCode.trim();
+    if (typeof newPassword === "string") room.password = newPassword.trim();
+    const newWire = await this.wireRoomIdFor(room);
+    saveRooms(this.rooms, this.activeRoomId);
+    if (this.status === "connected" && this.ws?.readyState === WebSocket.OPEN && oldWire !== newWire) {
+      if (oldWire) {
+        this.ws.send(JSON.stringify({ type: "leave", room: oldWire }));
+        this.joinedRoomIds.delete(room.id);
+        this.peersByRoom[room.id] = [];
+        if (room.id === this.activeRoomId) this.peers = [];
+      }
+      if (newWire) {
+        await this.sendJoinForRoom(room);
+      }
+    } else if (this.config?.enabled && newWire && this.status !== "connected") {
+      this.connect();
+    }
+    if (room.id === this.activeRoomId) {
+      void this.restartLanForActiveRoom();
+    }
+    this.broadcastState();
+  }
+
   deleteMessage(id: string) {
     if (!id) return;
-    this.messages = this.messages.filter((m) => m.id !== id);
-    saveHistory(this.messages);
+    const rid = this.activeRoomId;
+    this.messagesByRoom[rid] = (this.messagesByRoom[rid] ?? []).filter((m) => m.id !== id);
+    this.messages = this.messagesByRoom[rid];
+    saveRoomHistories(this.messagesByRoom);
     this.broadcastState();
   }
 
@@ -391,6 +452,11 @@ export class PetLinkHost {
       peerStatuses: { ...this.peerStatuses },
       typingPeers: { ...this.typingPeers },
       unreadCount: this.unreadCount,
+      rooms: this.rooms.map((r) => ({ ...r })),
+      activeRoomId: this.activeRoomId,
+      peersByRoom: { ...this.peersByRoom },
+      unreadByRoom: { ...this.unreadByRoom },
+      joinedRoomIds: Array.from(this.joinedRoomIds),
     };
   }
 
@@ -404,19 +470,16 @@ export class PetLinkHost {
 
   setChatWindowActive(active: boolean) {
     this.chatWindowActive = active;
-    if (active && this.unreadCount > 0) {
-      this.unreadCount = 0;
-      this.handlers.onUnreadChange?.(0);
+    if (active) {
+      this.clearUnread(this.activeRoomId);
     }
     this.broadcastState();
   }
 
   markAllRead() {
-    if (this.unreadCount > 0) {
-      this.unreadCount = 0;
-      this.handlers.onUnreadChange?.(0);
-      this.broadcastState();
-    }
+    this.unreadByRoom = {};
+    this.recomputeTotalUnread();
+    this.broadcastState();
   }
 
   setMyStatus(next: PetLinkPresenceStatus) {
@@ -426,7 +489,11 @@ export class PetLinkHost {
     } catch {
       // ignore
     }
-    void this.sendEphemeralRelay({ kind: "status", status: next });
+    for (const room of this.rooms) {
+      if (room.code.trim()) {
+        void this.sendEphemeralRelay({ kind: "status", status: next }, room, null);
+      }
+    }
     this.broadcastState();
   }
 
@@ -460,6 +527,7 @@ export class PetLinkHost {
   applyConfig(next: PetLinkConfig) {
     const prev = this.config;
     this.config = next;
+    this.ensureRoomsLoaded(next.roomCode || "");
 
     if (!next.enabled) {
       this.disconnect(false);
@@ -470,11 +538,12 @@ export class PetLinkHost {
       !prev ||
       prev.enabled !== next.enabled ||
       prev.serverUrl !== next.serverUrl ||
-      prev.roomCode !== next.roomCode ||
       prev.e2ee !== next.e2ee;
 
+    const hasAnyRoom = this.rooms.some((r) => r.code.trim().length > 0);
+
     if (connChanged) {
-      if (next.roomCode.trim()) {
+      if (hasAnyRoom) {
         this.connect();
       } else {
         this.disconnect(true);
@@ -483,7 +552,7 @@ export class PetLinkHost {
       this.status === "connected" &&
       (prev.name !== next.name || prev.skin !== next.skin || prev.eyeColor !== next.eyeColor)
     ) {
-      void this.sendJoin();
+      this.sendProfileUpdate();
     }
   }
 
@@ -495,8 +564,8 @@ export class PetLinkHost {
       return;
     }
     const url = cfg.serverUrl.trim();
-    const room = cfg.roomCode.trim();
-    if (!room) {
+    const configuredRooms = this.rooms.filter((r) => r.code.trim().length > 0);
+    if (configuredRooms.length === 0) {
       this.status = "error";
       this.errorText = t("Укажи код комнаты");
       this.broadcastState();
@@ -510,21 +579,20 @@ export class PetLinkHost {
     }
 
     this.teardownSocket();
+    this.joinedRoomIds.clear();
+    this.wireToLocalRoom.clear();
     this.status = "connecting";
     this.errorText = null;
     this.broadcastState();
 
-    void (async () => {
-      const roomTag = cfg.e2ee ? await deriveRoomId(room) : normalizeCode(room);
-      await lanStart(roomTag.slice(0, 16), this.peerId, cfg.name || "Dots");
-    })();
+    void this.restartLanForActiveRoom();
 
     try {
       const ws = new WebSocket(url);
       this.ws = ws;
       ws.onopen = () => {
         if (this.ws !== ws) return;
-        void this.sendJoin();
+        void this.sendJoinAllRooms();
         this.startPing();
       };
       ws.onmessage = (ev) => {
@@ -534,12 +602,16 @@ export class PetLinkHost {
       ws.onerror = () => {
         if (this.ws !== ws) return;
         this.status = "disconnected";
+        this.joinedRoomIds.clear();
+        this.peersByRoom = {};
         this.peers = [];
         this.broadcastState();
       };
       ws.onclose = () => {
         if (this.ws !== ws) return;
         this.teardownSocket();
+        this.joinedRoomIds.clear();
+        this.peersByRoom = {};
         this.peers = [];
         this.status = cfg.enabled ? "disconnected" : "disabled";
         this.broadcastState();
@@ -561,6 +633,8 @@ export class PetLinkHost {
     this.reconnectAttempt = 0;
     this.teardownSocket();
     void lanStop();
+    this.joinedRoomIds.clear();
+    this.peersByRoom = {};
     this.peers = [];
     this.lanPeers = [];
     this.selectedTargetPeerId = null;
@@ -596,7 +670,7 @@ export class PetLinkHost {
   }
 
   private scheduleReconnect() {
-    if (!this.config?.enabled || !this.config.roomCode.trim()) return;
+    if (!this.config?.enabled || !this.rooms.some((r) => r.code.trim().length > 0)) return;
     if (this.reconnectTimer !== null) window.clearTimeout(this.reconnectTimer);
     this.reconnectAttempt = Math.min(this.reconnectAttempt + 1, 5);
     const delays = [1500, 3000, 5000, 8000, 12000];
@@ -616,15 +690,39 @@ export class PetLinkHost {
     }, 22000);
   }
 
-  private async sendJoin() {
+  private async sendJoinForRoom(room: PetLinkRoom) {
     const cfg = this.config;
     if (!cfg || !this.ws || this.ws.readyState !== WebSocket.OPEN) return;
-    const room = cfg.e2ee ? await deriveRoomId(cfg.roomCode) : normalizeCode(cfg.roomCode);
+    const wireId = await this.wireRoomIdFor(room);
+    if (!wireId) return;
+    this.wireToLocalRoom.set(wireId, room.id);
     this.ws.send(
       JSON.stringify({
         type: "join",
-        room,
+        room: wireId,
         peerId: this.peerId,
+        name: cfg.name || "Dots",
+        skin: cfg.skin,
+        eyeColor: cfg.eyeColor,
+        platform: "windows",
+      })
+    );
+  }
+
+  private async sendJoinAllRooms() {
+    for (const room of this.rooms) {
+      if (room.code.trim()) {
+        await this.sendJoinForRoom(room);
+      }
+    }
+  }
+
+  private sendProfileUpdate() {
+    const cfg = this.config;
+    if (!cfg || !this.ws || this.ws.readyState !== WebSocket.OPEN) return;
+    this.ws.send(
+      JSON.stringify({
+        type: "profile",
         name: cfg.name || "Dots",
         skin: cfg.skin,
         eyeColor: cfg.eyeColor,
@@ -645,13 +743,35 @@ export class PetLinkHost {
       this.reconnectAttempt = 0;
       this.status = "connected";
       this.errorText = null;
-      void this.sendEphemeralRelay({ kind: "status", status: this.myStatus });
+      const wid = typeof msg.room === "string" ? msg.room : "";
+      const room = await this.resolveLocalRoom(wid);
+      if (room) {
+        this.joinedRoomIds.add(room.id);
+        void this.sendEphemeralRelay({ kind: "status", status: this.myStatus }, room, null);
+      }
       this.broadcastState();
+    } else if (msg.type === "left") {
+      const wid = typeof msg.room === "string" ? msg.room : "";
+      const room = await this.resolveLocalRoom(wid);
+      if (room) {
+        this.joinedRoomIds.delete(room.id);
+        this.peersByRoom[room.id] = [];
+        if (room.id === this.activeRoomId) this.peers = [];
+        this.broadcastState();
+      }
     } else if (msg.type === "peers" && Array.isArray(msg.peers)) {
-      const prevIds = new Set(this.peers.map((p) => p.peerId));
-      this.peers = msg.peers as PetLinkPeer[];
-      if (this.peers.some((p) => !prevIds.has(p.peerId))) {
-        void this.sendEphemeralRelay({ kind: "status", status: this.myStatus });
+      const wid = typeof msg.room === "string" ? msg.room : "";
+      const room = (await this.resolveLocalRoom(wid)) ?? this.getActiveRoom();
+      if (!room) return;
+      const prevIds = new Set((this.peersByRoom[room.id] ?? []).map((p) => p.peerId));
+      const nextPeers = msg.peers as PetLinkPeer[];
+      this.peersByRoom[room.id] = nextPeers;
+      if (room.id === this.activeRoomId) {
+        this.peers = nextPeers;
+        this.pruneSelectedTarget();
+      }
+      if (nextPeers.some((p) => !prevIds.has(p.peerId))) {
+        void this.sendEphemeralRelay({ kind: "status", status: this.myStatus }, room, null);
       }
       this.broadcastState();
     } else if (msg.type === "error") {
@@ -674,50 +794,80 @@ export class PetLinkHost {
     const cfg = this.config;
     if (!cfg) return;
     const id = String(env.id ?? crypto.randomUUID());
-    const fromPeerId = String(env.fromPeerId ?? "");
-    if (fromPeerId === this.peerId) return;
+    const outerFromPeerId = String(env.fromPeerId ?? "");
+    if (outerFromPeerId === this.peerId) return;
     const rawToPeer = typeof env.toPeerId === "string" ? env.toPeerId.trim() : "";
     if (rawToPeer && rawToPeer !== this.peerId) return;
     const isDirect = rawToPeer === this.peerId;
-    const fromName = String(env.fromName ?? t("Питомец"));
-    const fromPlatform = String(env.fromPlatform ?? "unknown");
+    const outerFromName = String(env.fromName ?? t("Питомец"));
+    const outerFromPlatform = String(env.fromPlatform ?? "unknown");
     const at = typeof env.at === "number" ? env.at : Date.now() / 1000;
     const encrypted = Boolean(env.encrypted);
     const transport: "lan" | "relay" = viaLan ? "lan" : "relay";
 
+    // Security fix #1: reject plaintext downgrade when E2EE is enabled
+    if (cfg.e2ee && !encrypted) return;
+
+    const wireRoom = typeof env.room === "string" ? env.room : "";
+    const targetRoom = (await this.resolveLocalRoom(wireRoom)) ?? this.getActiveRoom();
+    if (!targetRoom) return;
+    const targetRoomId = targetRoom.id;
+
     const body = encrypted
       ? typeof env.payload === "string"
-        ? await decryptPayload(cfg.roomCode, env.payload)
+        ? await decryptPayload(targetRoom.code, env.payload, targetRoom.password || "")
         : null
       : (env.payload as Record<string, unknown> | null);
 
     if (!body || typeof body.kind !== "string") return;
+
+    // Security fix #3: verify authenticated sender metadata inside AES-GCM payload
+    let fromPeerId = outerFromPeerId;
+    let fromName = outerFromName;
+    let fromPlatform = outerFromPlatform;
+    if (encrypted && typeof body._senderPeerId === "string" && body._senderPeerId) {
+      if (outerFromPeerId && outerFromPeerId !== body._senderPeerId) return;
+      if (body._senderPeerId === this.peerId) return;
+      fromPeerId = body._senderPeerId;
+      if (typeof body._senderName === "string" && body._senderName) fromName = body._senderName;
+      if (typeof body._senderPlatform === "string" && body._senderPlatform) fromPlatform = body._senderPlatform;
+    }
+
     if (body.kind !== "typing" && body.kind !== "status") {
       if (!this.markSeen(id)) return;
     }
-    const senderLabel = isDirect ? `${fromName} · ${t("лично")}` : fromName;
+    const isBackgroundRoom = targetRoomId !== this.activeRoomId;
+    const shouldMarkUnread = !this.chatWindowActive || isBackgroundRoom;
+    const roomSuffix = this.rooms.length > 1 && isBackgroundRoom ? ` · ${targetRoom.name}` : "";
+    const senderLabel = (isDirect ? `${fromName} · ${t("лично")}` : fromName) + roomSuffix;
+
+    const clearTypingForSender = () => {
+      if (!fromPeerId) return;
+      if (this.typingPeersByRoom[targetRoomId]) delete this.typingPeersByRoom[targetRoomId][fromPeerId];
+      if (targetRoomId === this.activeRoomId) delete this.typingPeers[fromPeerId];
+    };
 
     if (body.kind === "reaction") {
       const effect = String(body.effect ?? "wink");
       const caption = typeof body.caption === "string" && body.caption.trim() ? body.caption.trim() : null;
       const reactionMeta = PET_LINK_REACTIONS.find((r) => r.effect === effect);
-      if (!this.chatWindowActive) {
-        this.unreadCount += 1;
-        this.handlers.onUnreadChange?.(this.unreadCount);
-      }
-      this.record({
-        id,
-        direction: "in",
-        kind: "reaction",
-        senderName: fromName,
-        senderPlatform: fromPlatform,
-        text: caption ?? reactionMeta?.title ?? effect,
-        effect,
-        at,
-        toPeerId: isDirect ? this.peerId : null,
-        toName: isDirect ? cfg.name || "Dots" : null,
-        transport,
-      });
+      if (shouldMarkUnread) this.incrementUnread(targetRoomId);
+      this.record(
+        {
+          id,
+          direction: "in",
+          kind: "reaction",
+          senderName: fromName,
+          senderPlatform: fromPlatform,
+          text: caption ?? reactionMeta?.title ?? effect,
+          effect,
+          at,
+          toPeerId: isDirect ? this.peerId : null,
+          toName: isDirect ? cfg.name || "Dots" : null,
+          transport,
+        },
+        targetRoomId
+      );
       this.handlers.onReaction(fromPeerId, senderLabel, isDirect, effect, caption);
     } else if (body.kind === "card") {
       const text = typeof body.text === "string" ? body.text.trim() : "";
@@ -727,132 +877,184 @@ export class PetLinkHost {
         ? body.style
         : "note") as CardStyle;
       const speak = typeof body.speak === "boolean" ? body.speak : null;
-      if (!this.chatWindowActive) {
-        this.unreadCount += 1;
-        this.handlers.onUnreadChange?.(this.unreadCount);
-      }
-      if (fromPeerId) delete this.typingPeers[fromPeerId];
-      this.record({
-        id,
-        direction: "in",
-        kind: "card",
-        senderName: fromName,
-        senderPlatform: fromPlatform,
-        text,
-        title,
-        style,
-        at,
-        toPeerId: isDirect ? this.peerId : null,
-        toName: isDirect ? cfg.name || "Dots" : null,
-        transport,
-      });
+      if (shouldMarkUnread) this.incrementUnread(targetRoomId);
+      clearTypingForSender();
+      this.record(
+        {
+          id,
+          direction: "in",
+          kind: "card",
+          senderName: fromName,
+          senderPlatform: fromPlatform,
+          text,
+          title,
+          style,
+          at,
+          toPeerId: isDirect ? this.peerId : null,
+          toName: isDirect ? cfg.name || "Dots" : null,
+          transport,
+        },
+        targetRoomId
+      );
       this.handlers.onCard(fromPeerId, senderLabel, isDirect, title, text, style, speak);
     } else if (body.kind === "chat") {
       const text = typeof body.text === "string" ? body.text.trim() : "";
       if (!text) return;
-      if (!this.chatWindowActive) {
-        this.unreadCount += 1;
-        this.handlers.onUnreadChange?.(this.unreadCount);
-      }
-      if (fromPeerId) delete this.typingPeers[fromPeerId];
-      this.record({
-        id,
-        direction: "in",
-        kind: "chat",
-        senderName: fromName,
-        senderPlatform: fromPlatform,
-        text,
-        at,
-        toPeerId: isDirect ? this.peerId : null,
-        toName: isDirect ? cfg.name || "Dots" : null,
-        transport,
-      });
+      if (shouldMarkUnread) this.incrementUnread(targetRoomId);
+      clearTypingForSender();
+      this.record(
+        {
+          id,
+          direction: "in",
+          kind: "chat",
+          senderName: fromName,
+          senderPlatform: fromPlatform,
+          text,
+          at,
+          toPeerId: isDirect ? this.peerId : null,
+          toName: isDirect ? cfg.name || "Dots" : null,
+          transport,
+        },
+        targetRoomId
+      );
       this.handlers.onChat(fromPeerId, senderLabel, isDirect, text);
     } else if (body.kind === "image") {
       const b64 = typeof body.imageBase64 === "string" ? body.imageBase64 : "";
       if (!b64) return;
       const caption = typeof body.caption === "string" && body.caption.trim() ? body.caption.trim() : null;
       const imgFileName = `image-${Math.floor(at)}.jpg`;
-      const savedPath = await saveReceivedFile(imgFileName, b64, cfg.downloadDir || null);
-      if (!this.chatWindowActive) {
-        this.unreadCount += 1;
-        this.handlers.onUnreadChange?.(this.unreadCount);
-      }
-      if (fromPeerId) delete this.typingPeers[fromPeerId];
-      this.record({
-        id,
-        direction: "in",
-        kind: "image",
-        senderName: fromName,
-        senderPlatform: fromPlatform,
-        text: caption ?? t("Картинка"),
-        imageBase64: b64,
-        fileName: imgFileName,
-        savedFilePath: savedPath,
-        at,
-        toPeerId: isDirect ? this.peerId : null,
-        toName: isDirect ? cfg.name || "Dots" : null,
-        transport,
-      });
+      const estBytes = Math.floor((b64.length * 3) / 4);
+      const savedPath =
+        targetRoom.isPublic && estBytes > PUBLIC_AUTO_FILE_LIMIT_BYTES
+          ? null
+          : await saveReceivedFile(imgFileName, b64, cfg.downloadDir || null);
+      if (shouldMarkUnread) this.incrementUnread(targetRoomId);
+      clearTypingForSender();
+      this.record(
+        {
+          id,
+          direction: "in",
+          kind: "image",
+          senderName: fromName,
+          senderPlatform: fromPlatform,
+          text: caption ?? t("Картинка"),
+          imageBase64: b64,
+          fileName: imgFileName,
+          savedFilePath: savedPath,
+          at,
+          toPeerId: isDirect ? this.peerId : null,
+          toName: isDirect ? cfg.name || "Dots" : null,
+          transport,
+        },
+        targetRoomId
+      );
       this.handlers.onImage?.(fromPeerId, senderLabel, b64, caption, isDirect);
     } else if (body.kind === "file") {
       const b64 = typeof body.fileBase64 === "string" ? body.fileBase64 : "";
       const fileName = typeof body.fileName === "string" && body.fileName.trim() ? body.fileName.trim() : "file.bin";
       const fileSize = typeof body.fileSize === "number" ? body.fileSize : Math.floor((b64.length * 3) / 4);
       if (!b64) return;
-      const savedPath = await saveReceivedFile(fileName, b64, cfg.downloadDir || null);
-      if (!this.chatWindowActive) {
-        this.unreadCount += 1;
-        this.handlers.onUnreadChange?.(this.unreadCount);
+      if (targetRoom.isPublic && fileSize > PUBLIC_AUTO_FILE_LIMIT_BYTES) {
+        if (shouldMarkUnread) this.incrementUnread(targetRoomId);
+        this.record(
+          {
+            id,
+            direction: "in",
+            kind: "chat",
+            senderName: fromName,
+            senderPlatform: fromPlatform,
+            text: t(
+              `Файл «${fileName}» (${formatByteCount(fileSize)}) не сохранён: лимит 2 МБ в общей комнате`,
+              `File «${fileName}» (${formatByteCount(fileSize)}) blocked: 2 MB limit in public room`
+            ),
+            at,
+            toPeerId: isDirect ? this.peerId : null,
+            toName: isDirect ? cfg.name || "Dots" : null,
+            transport,
+          },
+          targetRoomId
+        );
+        return;
       }
-      if (fromPeerId) delete this.typingPeers[fromPeerId];
-      this.record({
-        id,
-        direction: "in",
-        kind: "file",
-        senderName: fromName,
-        senderPlatform: fromPlatform,
-        text: fileName,
-        fileName,
-        fileSize,
-        savedFilePath: savedPath,
-        at,
-        toPeerId: isDirect ? this.peerId : null,
-        toName: isDirect ? cfg.name || "Dots" : null,
-        transport,
-      });
+      const savedPath = await saveReceivedFile(fileName, b64, cfg.downloadDir || null);
+      if (shouldMarkUnread) this.incrementUnread(targetRoomId);
+      clearTypingForSender();
+      this.record(
+        {
+          id,
+          direction: "in",
+          kind: "file",
+          senderName: fromName,
+          senderPlatform: fromPlatform,
+          text: fileName,
+          fileName,
+          fileSize,
+          savedFilePath: savedPath,
+          at,
+          toPeerId: isDirect ? this.peerId : null,
+          toName: isDirect ? cfg.name || "Dots" : null,
+          transport,
+        },
+        targetRoomId
+      );
       this.handlers.onFile?.(fromPeerId, senderLabel, fileName, savedPath, fileSize, isDirect);
     } else if (body.kind === "file_start" || body.kind === "file_chunk" || body.kind === "file_end") {
       const kind = body.kind;
       const bodyCopy = { ...body };
+      const isPub = Boolean(targetRoom.isPublic);
       this.streamRxQueue = this.streamRxQueue
         .then(() =>
-          this.handleStreamBody(kind, bodyCopy, fromPeerId, fromName, fromPlatform, senderLabel, isDirect, transport, at)
+          this.handleStreamBody(
+            kind,
+            bodyCopy,
+            fromPeerId,
+            fromName,
+            fromPlatform,
+            senderLabel,
+            isDirect,
+            transport,
+            at,
+            targetRoomId,
+            isPub
+          )
         )
         .catch(() => {});
     } else if (body.kind === "typing") {
       const active = Boolean(body.active);
       const key = fromPeerId || fromName;
-      if (this.typingTimers[key]) {
-        window.clearTimeout(this.typingTimers[key]);
-        delete this.typingTimers[key];
+      const timerKey = `${targetRoomId}:${key}`;
+      if (this.typingTimers[timerKey]) {
+        window.clearTimeout(this.typingTimers[timerKey]);
+        delete this.typingTimers[timerKey];
       }
+      if (!this.typingPeersByRoom[targetRoomId]) this.typingPeersByRoom[targetRoomId] = {};
       if (active) {
-        this.typingPeers[key] = fromName;
-        this.typingTimers[key] = window.setTimeout(() => {
-          delete this.typingPeers[key];
-          delete this.typingTimers[key];
+        this.typingPeersByRoom[targetRoomId][key] = fromName;
+        if (targetRoomId === this.activeRoomId) this.typingPeers = { ...this.typingPeersByRoom[targetRoomId] };
+        this.typingTimers[timerKey] = window.setTimeout(() => {
+          if (this.typingPeersByRoom[targetRoomId]) delete this.typingPeersByRoom[targetRoomId][key];
+          if (targetRoomId === this.activeRoomId) {
+            this.typingPeers = { ...(this.typingPeersByRoom[targetRoomId] ?? {}) };
+          }
+          delete this.typingTimers[timerKey];
           this.broadcastState();
         }, 4500);
       } else {
-        delete this.typingPeers[key];
+        delete this.typingPeersByRoom[targetRoomId][key];
+        if (targetRoomId === this.activeRoomId) this.typingPeers = { ...this.typingPeersByRoom[targetRoomId] };
       }
       this.broadcastState();
-      this.handlers.onPeerTyping?.(fromName, active);
+      if (targetRoomId === this.activeRoomId) {
+        this.handlers.onPeerTyping?.(fromName, active);
+      }
     } else if (body.kind === "status") {
       const st = String(body.status ?? "");
       if (fromPeerId && (st === "free" || st === "busy" || st === "call" || st === "coffee")) {
-        this.peerStatuses[fromPeerId] = st;
+        if (!this.peerStatusesByRoom[targetRoomId]) this.peerStatusesByRoom[targetRoomId] = {};
+        this.peerStatusesByRoom[targetRoomId][fromPeerId] = st;
+        if (targetRoomId === this.activeRoomId) {
+          this.peerStatuses = { ...this.peerStatusesByRoom[targetRoomId] };
+        }
         this.broadcastState();
       }
     }
@@ -866,32 +1068,38 @@ export class PetLinkHost {
   }
 
   private parseMentionTarget(text: string): { peer: PetLinkPeer; cleaned: string } | null {
-    if (!text.startsWith("@")) return null;
-    const rest = text.slice(1);
-    const peers = [...this.getOtherPeers()].sort((a, b) => b.name.length - a.name.length);
-    for (const peer of peers) {
-      if (!peer.name) continue;
-      if (rest.toLowerCase().startsWith(peer.name.toLowerCase())) {
-        const after = rest.slice(peer.name.length);
-        if (after.length > 0 && (after[0] === " " || after[0] === "," || after[0] === ":")) {
-          const cleaned = after.replace(/^[\s,:]+/, "").trim();
-          if (cleaned) return { peer, cleaned };
-        }
-      }
-    }
-    return null;
+    const res = parseMentionTarget(text, this.getOtherPeers());
+    if (!res) return null;
+    const full = this.getOtherPeers().find((p) => p.peerId === res.peer.peerId);
+    return full ? { peer: full, cleaned: res.cleaned } : null;
   }
 
   private hasLanPeer(peerId: string): boolean {
     return this.lanPeers.some((p) => p.peerId === peerId);
   }
 
-  private async makeEnvelope(id: string, at: number, body: Record<string, unknown>, toPeerId: string | null) {
+  private async makeEnvelope(
+    id: string,
+    at: number,
+    body: Record<string, unknown>,
+    toPeerId: string | null,
+    roomOverride?: PetLinkRoom | null
+  ) {
     const cfg = this.config;
-    if (!cfg) return null;
-    const payload = cfg.e2ee ? await encryptPayload(cfg.roomCode, body) : body;
+    const room = roomOverride ?? this.getActiveRoom();
+    if (!cfg || !room) return null;
+    const wireRoom = await this.wireRoomIdFor(room);
+    if (!wireRoom) return null;
+    const signedBody: Record<string, unknown> = {
+      ...body,
+      _senderPeerId: this.peerId,
+      _senderName: cfg.name || "Dots",
+      _senderPlatform: "windows",
+    };
+    const payload = cfg.e2ee ? await encryptPayload(room.code, signedBody, room.password || "") : signedBody;
     const env: Record<string, unknown> = {
       type: "relay",
+      room: wireRoom,
       id,
       fromPeerId: this.peerId,
       fromName: cfg.name || "Dots",
@@ -904,9 +1112,14 @@ export class PetLinkHost {
     return env;
   }
 
-  private async sendEphemeralRelay(body: Record<string, unknown>) {
+  private async sendEphemeralRelay(
+    body: Record<string, unknown>,
+    roomOverride?: PetLinkRoom | null,
+    targetOverride?: string | null
+  ) {
     if (!this.canSendNow()) return;
-    const env = await this.makeEnvelope(crypto.randomUUID().toLowerCase(), Date.now() / 1000, body, this.selectedTargetPeerId);
+    const targetId = targetOverride === undefined ? this.selectedTargetPeerId : targetOverride;
+    const env = await this.makeEnvelope(crypto.randomUUID().toLowerCase(), Date.now() / 1000, body, targetId, roomOverride);
     if (!env) return;
     if (this.ws && this.ws.readyState === WebSocket.OPEN) {
       this.ws.send(JSON.stringify(env));
@@ -1068,7 +1281,9 @@ export class PetLinkHost {
     senderLabel: string,
     isDirect: boolean,
     transport: "lan" | "relay",
-    at: number
+    at: number,
+    roomId: string,
+    isPublicRoom: boolean
   ) {
     const cfg = this.config;
     if (!cfg) return;
@@ -1079,6 +1294,28 @@ export class PetLinkHost {
       if (this.incomingStreamMeta[transferId]) return;
       const fileName = typeof body.fileName === "string" && body.fileName.trim() ? body.fileName.trim() : "file.bin";
       const totalBytes = typeof body.fileSize === "number" ? body.fileSize : 0;
+      if (isPublicRoom && totalBytes > PUBLIC_AUTO_FILE_LIMIT_BYTES) {
+        if (!this.chatWindowActive || roomId !== this.activeRoomId) this.incrementUnread(roomId);
+        this.record(
+          {
+            id: transferId,
+            direction: "in",
+            kind: "chat",
+            senderName: fromName,
+            senderPlatform: fromPlatform,
+            text: t(
+              `Файл «${fileName}» (${formatByteCount(totalBytes)}) не сохранён: лимит 2 МБ в общей комнате`,
+              `File «${fileName}» (${formatByteCount(totalBytes)}) blocked: 2 MB limit in public room`
+            ),
+            at,
+            toPeerId: isDirect ? this.peerId : null,
+            toName: isDirect ? cfg.name || "Dots" : null,
+            transport,
+          },
+          roomId
+        );
+        return;
+      }
       try {
         await streamOpenWrite(transferId, fileName, cfg.downloadDir || null);
         this.incomingStreamMeta[transferId] = {
@@ -1089,6 +1326,8 @@ export class PetLinkHost {
           fromPlatform,
           isDirect,
           transport,
+          roomId,
+          isPublicRoom,
         };
         this.upsertTransfer({
           id: transferId,
@@ -1105,6 +1344,12 @@ export class PetLinkHost {
       const b64 = typeof body.data === "string" ? body.data : "";
       const meta = this.incomingStreamMeta[transferId];
       if (!meta || !b64) return;
+      const estChunk = Math.floor((b64.length * 3) / 4);
+      if (meta.isPublicRoom && meta.receivedBytes + estChunk > PUBLIC_AUTO_FILE_LIMIT_BYTES) {
+        delete this.incomingStreamMeta[transferId];
+        this.removeTransfer(transferId);
+        return;
+      }
       try {
         const written = await streamWriteChunk(transferId, b64);
         meta.receivedBytes += written;
@@ -1121,26 +1366,31 @@ export class PetLinkHost {
       try {
         const savedPath = await streamFinishWrite(transferId);
         const finalSize = meta.receivedBytes || meta.totalBytes;
-        if (!this.chatWindowActive) {
-          this.unreadCount += 1;
-          this.handlers.onUnreadChange?.(this.unreadCount);
+        if (!this.chatWindowActive || meta.roomId !== this.activeRoomId) {
+          this.incrementUnread(meta.roomId);
         }
-        if (fromPeerId) delete this.typingPeers[fromPeerId];
-        this.record({
-          id: transferId,
-          direction: "in",
-          kind: "file",
-          senderName: meta.fromName,
-          senderPlatform: meta.fromPlatform,
-          text: meta.fileName,
-          fileName: meta.fileName,
-          fileSize: finalSize,
-          savedFilePath: savedPath,
-          at,
-          toPeerId: meta.isDirect ? this.peerId : null,
-          toName: meta.isDirect ? cfg.name || "Dots" : null,
-          transport: meta.transport,
-        });
+        if (fromPeerId) {
+          if (this.typingPeersByRoom[meta.roomId]) delete this.typingPeersByRoom[meta.roomId][fromPeerId];
+          if (meta.roomId === this.activeRoomId) delete this.typingPeers[fromPeerId];
+        }
+        this.record(
+          {
+            id: transferId,
+            direction: "in",
+            kind: "file",
+            senderName: meta.fromName,
+            senderPlatform: meta.fromPlatform,
+            text: meta.fileName,
+            fileName: meta.fileName,
+            fileSize: finalSize,
+            savedFilePath: savedPath,
+            at,
+            toPeerId: meta.isDirect ? this.peerId : null,
+            toName: meta.isDirect ? cfg.name || "Dots" : null,
+            transport: meta.transport,
+          },
+          meta.roomId
+        );
         this.handlers.onFile?.(fromPeerId, senderLabel, meta.fileName, savedPath, finalSize, meta.isDirect);
       } catch {
         // ignore
@@ -1207,213 +1457,38 @@ export class PetLinkHost {
     return usedLan;
   }
 
+  private getStreamSendContext(): StreamSendContext {
+    return {
+      canSendNow: () => this.canSendNow(),
+      resolveTarget: (o) => this.resolveTarget(o),
+      sendStreamPacket: (b, t) => this.sendStreamPacket(b, t),
+      upsertTransfer: (i) => this.upsertTransfer(i),
+      updateTransferProgress: (id, b) => this.updateTransferProgress(id, b),
+      removeTransfer: (id) => this.removeTransfer(id),
+      record: (m) => this.record(m),
+      getSenderName: () => this.config?.name || "Dots",
+      getPeerId: () => this.peerId,
+      getPeers: () => this.peers,
+      getLanPeers: () => this.lanPeers,
+    };
+  }
+
   async sendFilePath(path: string, toPeerId?: string | null): Promise<{ ok: boolean; fileName?: string; error?: string }> {
-    if (!path || !this.canSendNow()) {
-      return { ok: false, error: t("Нет подключения к Pet Link") };
-    }
-    const target = this.resolveTarget(toPeerId);
-    const transferId = crypto.randomUUID().toLowerCase();
-    const chunkSize = 512 * 1024;
-    let streamId: string | null = null;
-
-    try {
-      const info = await streamOpenRead(path);
-      streamId = info.streamId;
-      const totalChunks = Math.max(1, Math.ceil(info.fileSize / chunkSize));
-      this.upsertTransfer({
-        id: transferId,
-        direction: "out",
-        fileName: info.fileName,
-        totalBytes: info.fileSize,
-        transferredBytes: 0,
-        peerName: target.name ?? t("Все"),
-      });
-
-      const startOk = await this.sendStreamPacket(
-        {
-          kind: "file_start",
-          transferId,
-          fileName: info.fileName,
-          fileSize: info.fileSize,
-          totalChunks,
-        },
-        target.peerId
-      );
-      if (!startOk) throw new Error(t("Обрыв связи при старте передачи"));
-
-      let seq = 0;
-      let sentBytes = 0;
-      while (true) {
-        const b64 = await streamReadChunk(streamId, chunkSize);
-        if (!b64) break;
-        const ok = await this.sendStreamPacket(
-          { kind: "file_chunk", transferId, seq, data: b64 },
-          target.peerId
-        );
-        if (!ok) throw new Error(t(`Обрыв связи на чанке ${seq}`, `Connection dropped at chunk ${seq}`));
-        sentBytes += Math.floor((b64.length * 3) / 4);
-        seq += 1;
-        this.updateTransferProgress(transferId, Math.min(info.fileSize, sentBytes));
-      }
-      streamId = null;
-
-      await this.sendStreamPacket(
-        { kind: "file_end", transferId, fileName: info.fileName, fileSize: info.fileSize },
-        target.peerId
-      );
-
-      this.removeTransfer(transferId);
-      const lanIds = new Set(this.lanPeers.map((p) => p.peerId));
-      const isPureLan = target.peerId
-        ? lanIds.has(target.peerId)
-        : this.lanPeers.length > 0 && this.peers.filter((p) => p.peerId !== this.peerId && !lanIds.has(p.peerId)).length === 0;
-      this.record({
-        id: transferId,
-        direction: "out",
-        kind: "file",
-        senderName: this.config?.name || "Dots",
-        senderPlatform: "windows",
-        text: info.fileName,
-        fileName: info.fileName,
-        fileSize: info.fileSize,
-        savedFilePath: path,
-        at: Date.now() / 1000,
-        toPeerId: target.peerId,
-        toName: target.name,
-        transport: isPureLan ? "lan" : "relay",
-      });
-      return { ok: true, fileName: info.fileName };
-    } catch (e) {
-      if (streamId) await streamCloseRead(streamId);
-      this.removeTransfer(transferId);
-      return { ok: false, error: e instanceof Error ? e.message : String(e) };
-    }
+    return streamSendFilePath(this.getStreamSendContext(), path, toPeerId);
   }
 
   async sendTextAsFile(text: string, toPeerId?: string | null): Promise<{ ok: boolean; fileName?: string; error?: string }> {
-    if (!text || !this.canSendNow()) {
-      return { ok: false, error: t("Нет подключения к Pet Link") };
-    }
-    const target = this.resolveTarget(toPeerId);
-    const transferId = crypto.randomUUID().toLowerCase();
-    const bytes = new TextEncoder().encode(text);
-    const totalBytes = bytes.length;
-    const chunkSize = 512 * 1024;
-    const totalChunks = Math.max(1, Math.ceil(totalBytes / chunkSize));
-    const now = new Date();
-    const pad = (n: number) => String(n).padStart(2, "0");
-    const fileName = `text-${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}.txt`;
-
-    try {
-      this.upsertTransfer({
-        id: transferId,
-        direction: "out",
-        fileName,
-        totalBytes,
-        transferredBytes: 0,
-        peerName: target.name ?? t("Все"),
-      });
-
-      const startOk = await this.sendStreamPacket(
-        {
-          kind: "file_start",
-          transferId,
-          fileName,
-          fileSize: totalBytes,
-          totalChunks,
-        },
-        target.peerId
-      );
-      if (!startOk) throw new Error(t("Обрыв связи при старте передачи"));
-
-      let seq = 0;
-      for (let offset = 0; offset < totalBytes; offset += chunkSize) {
-        const slice = bytes.subarray(offset, Math.min(offset + chunkSize, totalBytes));
-        const b64 = bytesToBase64(slice);
-        const ok = await this.sendStreamPacket(
-          { kind: "file_chunk", transferId, seq, data: b64 },
-          target.peerId
-        );
-        if (!ok) throw new Error(t(`Обрыв связи на чанке ${seq}`, `Connection dropped at chunk ${seq}`));
-        seq += 1;
-        this.updateTransferProgress(transferId, Math.min(totalBytes, offset + slice.length));
-      }
-
-      await this.sendStreamPacket(
-        { kind: "file_end", transferId, fileName, fileSize: totalBytes },
-        target.peerId
-      );
-
-      this.removeTransfer(transferId);
-      const lanIds = new Set(this.lanPeers.map((p) => p.peerId));
-      const isPureLan = target.peerId
-        ? lanIds.has(target.peerId)
-        : this.lanPeers.length > 0 && this.peers.filter((p) => p.peerId !== this.peerId && !lanIds.has(p.peerId)).length === 0;
-      this.record({
-        id: transferId,
-        direction: "out",
-        kind: "file",
-        senderName: this.config?.name || "Dots",
-        senderPlatform: "windows",
-        text: fileName,
-        fileName,
-        fileSize: totalBytes,
-        at: Date.now() / 1000,
-        toPeerId: target.peerId,
-        toName: target.name,
-        transport: isPureLan ? "lan" : "relay",
-      });
-      return { ok: true, fileName };
-    } catch (e) {
-      this.removeTransfer(transferId);
-      return { ok: false, error: e instanceof Error ? e.message : String(e) };
-    }
+    return streamSendTextAsFile(this.getStreamSendContext(), text, toPeerId);
   }
 
-  private record(msg: PetLinkMessage) {
-    this.messages = [...this.messages, msg].slice(-40);
-    saveHistory(this.messages);
+  private record(msg: PetLinkMessage, roomId?: string) {
+    const rid = roomId ?? this.activeRoomId;
+    const next = [...(this.messagesByRoom[rid] ?? []), msg].slice(-40);
+    this.messagesByRoom[rid] = next;
+    if (rid === this.activeRoomId) {
+      this.messages = next;
+    }
+    saveRoomHistories(this.messagesByRoom);
     this.broadcastState();
   }
-}
-
-/**
- * Lightweight client proxy used inside ControlCenter / PetChat / Shelf windows.
- */
-export function createPetLinkBridgeClient(onSnapshot: (snap: PetLinkSnapshot) => void) {
-  const ch = typeof BroadcastChannel !== "undefined" ? new BroadcastChannel(CHANNEL_NAME) : null;
-  if (ch) {
-    ch.onmessage = (ev) => {
-      const data = ev.data as { type?: string; snapshot?: PetLinkSnapshot };
-      if (data?.type === "state" && data.snapshot) {
-        onSnapshot(data.snapshot);
-      }
-    };
-    ch.postMessage({ cmd: "getState" });
-  }
-  return {
-    requestState: () => ch?.postMessage({ cmd: "getState" }),
-    connect: () => ch?.postMessage({ cmd: "connect" }),
-    disconnect: () => ch?.postMessage({ cmd: "disconnect" }),
-    setTargetPeer: (peerId: string | null) => ch?.postMessage({ cmd: "setTargetPeer", peerId }),
-    sendReaction: (effect: string, caption: string | null) =>
-      ch?.postMessage({ cmd: "sendReaction", effect, caption }),
-    sendCard: (title: string | null, text: string, style: CardStyle, speak: boolean) =>
-      ch?.postMessage({ cmd: "sendCard", title, text, style, speak }),
-    sendChat: (text: string, toPeerId?: string | null) =>
-      ch?.postMessage({ cmd: "sendChat", text, toPeerId }),
-    sendImage: (base64: string, caption: string | null = null, toPeerId?: string | null) =>
-      ch?.postMessage({ cmd: "sendImage", base64, caption, toPeerId }),
-    sendFilePath: (path: string, toPeerId?: string | null) =>
-      ch?.postMessage({ cmd: "sendFilePath", path, toPeerId }),
-    sendTextAsFile: (text: string, toPeerId?: string | null) =>
-      ch?.postMessage({ cmd: "sendTextAsFile", text, toPeerId }),
-    deleteMessage: (id: string) => ch?.postMessage({ cmd: "deleteMessage", id }),
-    notifyTyping: (active: boolean) => ch?.postMessage({ cmd: "notifyTyping", active }),
-    setMyStatus: (status: PetLinkPresenceStatus) => ch?.postMessage({ cmd: "setMyStatus", status }),
-    setChatWindowActive: (active: boolean) => ch?.postMessage({ cmd: "setChatWindowActive", active }),
-    markAllRead: () => ch?.postMessage({ cmd: "markAllRead" }),
-    clearHistory: () => ch?.postMessage({ cmd: "clearHistory" }),
-    close: () => ch?.close(),
-  };
 }
