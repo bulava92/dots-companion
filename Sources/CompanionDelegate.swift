@@ -1010,7 +1010,7 @@ import IOKit.ps
         }
         link.onIncomingReaction = { [weak self] fromPeerId, fromName, isDirect, effectRaw, caption in
             guard let self else { return }
-            let chatOpen = self.petChatWindow?.isOpenOnScreen == true
+            let chatOpen = self.petChatWindow?.isOpenOnScreen == true && !PetLinkManager.shared.lastIncomingIsBackgroundRoom
             if !chatOpen {
                 if !self.figure.active { self.revealPet() }
                 if self.isTucked { self.moveDock(tucked: false, animated: true) }
@@ -1036,7 +1036,8 @@ import IOKit.ps
             }
         }
         link.onIncomingCard = { [weak self] fromPeerId, fromName, isDirect, title, text, style, speak in
-            guard let self, !self.shouldSuppressIncomingCards(), self.petChatWindow?.isOpenOnScreen != true else { return }
+            let chatOpen = self?.petChatWindow?.isOpenOnScreen == true && !PetLinkManager.shared.lastIncomingIsBackgroundRoom
+            guard let self, !self.shouldSuppressIncomingCards(), !chatOpen else { return }
             if !self.figure.active { self.revealPet() }
             if self.isTucked { self.moveDock(tucked: false, animated: true) }
             let motion: Effect = (style == .important) ? .confetti : .hop
@@ -1047,7 +1048,8 @@ import IOKit.ps
             self.figure.presentPeerCard(sender: fromName, peerId: fromPeerId, isDirect: isDirect, text: fullText, style: style, speak: speak)
         }
         link.onIncomingChat = { [weak self] fromPeerId, fromName, isDirect, text in
-            guard let self, !self.shouldSuppressIncomingCards(), self.petChatWindow?.isOpenOnScreen != true else { return }
+            let chatOpen = self?.petChatWindow?.isOpenOnScreen == true && !PetLinkManager.shared.lastIncomingIsBackgroundRoom
+            guard let self, !self.shouldSuppressIncomingCards(), !chatOpen else { return }
             if !self.figure.active { self.revealPet() }
             if self.isTucked { self.moveDock(tucked: false, animated: true) }
             self.figure.act(Command(id: UUID(), kind: .hop, text: nil, expiresAt: Date().timeIntervalSince1970 + 15))
@@ -1056,7 +1058,8 @@ import IOKit.ps
             self.figure.presentPeerCard(sender: fromName, peerId: fromPeerId, isDirect: isDirect, text: text, style: .praise, speak: false)
         }
         link.onIncomingImage = { [weak self] fromPeerId, fromName, _, caption, isDirect in
-            guard let self, !self.shouldSuppressIncomingCards(), self.petChatWindow?.isOpenOnScreen != true else { return }
+            let chatOpen = self?.petChatWindow?.isOpenOnScreen == true && !PetLinkManager.shared.lastIncomingIsBackgroundRoom
+            guard let self, !self.shouldSuppressIncomingCards(), !chatOpen else { return }
             if !self.figure.active { self.revealPet() }
             if self.isTucked { self.moveDock(tucked: false, animated: true) }
             self.figure.act(Command(id: UUID(), kind: .hop, text: nil, expiresAt: Date().timeIntervalSince1970 + 15))
@@ -1066,7 +1069,8 @@ import IOKit.ps
             self.figure.presentPeerCard(sender: fromName, peerId: fromPeerId, isDirect: isDirect, text: body, style: .praise, speak: false)
         }
         link.onIncomingFile = { [weak self] fromPeerId, fromName, fileName, _, fileSize, isDirect in
-            guard let self, !self.shouldSuppressIncomingCards(), self.petChatWindow?.isOpenOnScreen != true else { return }
+            let chatOpen = self?.petChatWindow?.isOpenOnScreen == true && !PetLinkManager.shared.lastIncomingIsBackgroundRoom
+            guard let self, !self.shouldSuppressIncomingCards(), !chatOpen else { return }
             if !self.figure.active { self.revealPet() }
             if self.isTucked { self.moveDock(tucked: false, animated: true) }
             self.figure.act(Command(id: UUID(), kind: .hop, text: nil, expiresAt: Date().timeIntervalSince1970 + 15))

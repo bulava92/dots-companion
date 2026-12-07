@@ -30,13 +30,21 @@ final class PetChatWindowController: NSObject, NSWindowDelegate {
 
     var isOpenOnScreen: Bool {
         guard let w = window else { return false }
-        return w.isVisible && !w.isMiniaturized
+        guard w.isVisible, !w.isMiniaturized, w.isOnActiveSpace, w.occlusionState.contains(.visible) else {
+            return false
+        }
+        return (NSApp.isActive && w.isKeyWindow) || w.level == .floating
     }
 
     static let pinKey = "window-pin-pet-chat"
 
     func setPinned(_ pinned: Bool) {
         window?.level = pinned ? .floating : .normal
+        syncChatVisibility()
+    }
+
+    private func syncChatVisibility() {
+        PetLinkManager.shared.isChatWindowVisible = isOpenOnScreen
     }
 
     func show() {
@@ -82,7 +90,15 @@ final class PetChatWindowController: NSObject, NSWindowDelegate {
     }
 
     func windowDidBecomeKey(_ notification: Notification) {
-        PetLinkManager.shared.isChatWindowVisible = true
+        syncChatVisibility()
+    }
+
+    func windowDidResignKey(_ notification: Notification) {
+        syncChatVisibility()
+    }
+
+    func windowDidChangeOcclusionState(_ notification: Notification) {
+        syncChatVisibility()
     }
 
     func windowWillMiniaturize(_ notification: Notification) {
@@ -94,7 +110,7 @@ final class PetChatWindowController: NSObject, NSWindowDelegate {
     }
 
     func windowDidDeminiaturize(_ notification: Notification) {
-        PetLinkManager.shared.isChatWindowVisible = true
+        syncChatVisibility()
     }
 }
 

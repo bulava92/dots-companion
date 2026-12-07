@@ -103,6 +103,7 @@ export class PetLinkHost {
   private typingStopTimer: number | null = null;
   private unreadByRoom: Record<string, number> = {};
   private unreadCount = 0;
+  private lastIncomingBackgroundRoom = false;
   private chatWindowActive = false;
   private reconnectTimer: number | null = null;
   private pingTimer: number | null = null;
@@ -461,7 +462,7 @@ export class PetLinkHost {
   }
 
   isChatWindowActive(): boolean {
-    return this.chatWindowActive;
+    return this.chatWindowActive && !this.lastIncomingBackgroundRoom;
   }
 
   getOtherPeersCount(): number {
@@ -837,6 +838,7 @@ export class PetLinkHost {
       if (!this.markSeen(id)) return;
     }
     const isBackgroundRoom = targetRoomId !== this.activeRoomId;
+    this.lastIncomingBackgroundRoom = isBackgroundRoom;
     const shouldMarkUnread = !this.chatWindowActive || isBackgroundRoom;
     const roomSuffix = this.rooms.length > 1 && isBackgroundRoom ? ` · ${targetRoom.name}` : "";
     const senderLabel = (isDirect ? `${fromName} · ${t("лично")}` : fromName) + roomSuffix;

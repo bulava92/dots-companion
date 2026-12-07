@@ -65,14 +65,17 @@ export const PetChatWindow: React.FC = () => {
     bridgeRef.current = bridge;
     bridge.setChatWindowActive(true);
 
-    const onFocus = () => bridge.setChatWindowActive(true);
+    const onFocus = () => bridge.setChatWindowActive(document.visibilityState === "visible");
     const onBlur = () => bridge.setChatWindowActive(false);
+    const onVisibility = () => bridge.setChatWindowActive(document.visibilityState === "visible" && document.hasFocus());
     window.addEventListener("focus", onFocus);
     window.addEventListener("blur", onBlur);
+    document.addEventListener("visibilitychange", onVisibility);
 
     return () => {
       window.removeEventListener("focus", onFocus);
       window.removeEventListener("blur", onBlur);
+      document.removeEventListener("visibilitychange", onVisibility);
       if (unlisten) unlisten();
       bridge.setChatWindowActive(false);
       bridge.close();

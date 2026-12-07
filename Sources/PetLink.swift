@@ -165,6 +165,7 @@ final class PetLinkManager: ObservableObject {
             if isChatWindowVisible { clearUnread(for: activeRoomId) }
         }
     }
+    private(set) var lastIncomingIsBackgroundRoom: Bool = false
 
     private let lanTransport = PetLinkLANTransport()
     private var lanPeersMap: [String: PetLinkLANPeer] = [:]
@@ -862,6 +863,7 @@ final class PetLinkManager: ObservableObject {
         }
 
         let isBackgroundRoom = targetRoomId != activeRoomId
+        lastIncomingIsBackgroundRoom = isBackgroundRoom
         let shouldMarkUnread = !isChatWindowVisible || isBackgroundRoom
         let roomTagSuffix = (rooms.count > 1 && isBackgroundRoom) ? " · \(targetRoom.name)" : ""
         let senderLabel = (isDirect ? "\(fromName) · \(LT("лично"))" : fromName) + roomTagSuffix
