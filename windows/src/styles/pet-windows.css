@@ -657,6 +657,7 @@
   background: color-mix(in srgb, var(--cc-accent, #bde0ff) 22%, rgba(255, 255, 255, 0.06));
   color: #ffffff;
 }
+.pc-msg-reply,
 .pc-msg-del {
   margin-left: 4px;
   border: none;
@@ -670,9 +671,105 @@
   opacity: 0;
   transition: opacity 0.14s ease, color 0.14s ease;
 }
+.pc-msg:hover .pc-msg-reply,
 .pc-msg:hover .pc-msg-del {
   opacity: 1;
 }
+.pc-msg-reply:hover {
+  color: var(--cc-accent, #bde0ff);
+}
 .pc-msg-del:hover {
   color: #f87171;
+}
+.pc-msg.is-in.is-highlighted,
+.pc-msg.is-out.is-highlighted {
+  border-color: var(--cc-accent, #bde0ff);
+  box-shadow: 0 0 12px color-mix(in srgb, var(--cc-accent, #bde0ff) 45%, transparent);
+}
+.pc-reply-quote {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 1px;
+  width: 100%;
+  margin: 4px 0 5px;
+  padding: 4px 8px;
+  border: none;
+  border-left: 2.5px solid var(--cc-accent, #bde0ff);
+  border-radius: 6px;
+  background: rgba(0, 0, 0, 0.24);
+  text-align: left;
+  cursor: pointer;
+}
+.pc-reply-quote:hover {
+  background: rgba(0, 0, 0, 0.34);
+}
+.pc-reply-quote-sender {
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--cc-accent, #bde0ff);
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pc-reply-quote-text {
+  font-size: 11px;
+  color: rgba(255, 255, 255, 0.74);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.pc-reply-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 14px 6px;
+  padding: 6px 10px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid color-mix(in srgb, var(--cc-accent, #bde0ff) 32%, transparent);
+}
+.pc-reply-bar-accent {
+  width: 2.5px;
+  height: 26px;
+  border-radius: 2px;
+  background: var(--cc-accent, #bde0ff);
+  flex-shrink: 0;
+}
+.pc-reply-bar-body {
+  min-width: 0;
+  flex: 1;
+}
+.pc-reply-bar-sender {
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--cc-accent, #bde0ff);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pc-reply-bar-text {
+  font-size: 11px;
+  color: rgba(255, 255, 255, 0.76);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pc-reply-bar-close {
+  border: none;
+  background: rgba(255, 255, 255, 0.08);
+  color: rgba(255, 255, 255, 0.65);
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  cursor: pointer;
+  font-size: 13px;
+  line-height: 1;
+  flex-shrink: 0;
+}
+.pc-reply-bar-close:hover {
+  background: rgba(255, 255, 255, 0.16);
+  color: #ffffff;
 }

@@ -44,7 +44,7 @@ final class PetChatWindowController: NSObject, NSWindowDelegate {
     }
 
     private func syncChatVisibility() {
-        PetLinkManager.shared.isChatWindowVisible = isOpenOnScreen
+        PetLinkManager.shared.isChatWindowActive = isOpenOnScreen
     }
 
     func show() {
@@ -78,15 +78,18 @@ final class PetChatWindowController: NSObject, NSWindowDelegate {
             window?.deminiaturize(nil)
         }
         window?.makeKeyAndOrderFront(nil)
+        syncChatVisibility()
     }
 
     func hide() {
         window?.orderOut(nil)
         PetLinkManager.shared.isChatWindowVisible = false
+        PetLinkManager.shared.isChatWindowActive = false
     }
 
     func windowWillClose(_ notification: Notification) {
         PetLinkManager.shared.isChatWindowVisible = false
+        PetLinkManager.shared.isChatWindowActive = false
     }
 
     func windowDidBecomeKey(_ notification: Notification) {
@@ -103,13 +106,16 @@ final class PetChatWindowController: NSObject, NSWindowDelegate {
 
     func windowWillMiniaturize(_ notification: Notification) {
         PetLinkManager.shared.isChatWindowVisible = false
+        PetLinkManager.shared.isChatWindowActive = false
     }
 
     func windowDidMiniaturize(_ notification: Notification) {
         PetLinkManager.shared.isChatWindowVisible = false
+        PetLinkManager.shared.isChatWindowActive = false
     }
 
     func windowDidDeminiaturize(_ notification: Notification) {
+        PetLinkManager.shared.isChatWindowVisible = true
         syncChatVisibility()
     }
 }
@@ -161,6 +167,10 @@ struct PetChatWindowView: View {
     @State private var pasteMonitor: Any?
     @State private var pasteToast: String?
     @State private var pasteToastTask: Task<Void, Never>?
+    @State private var replyingTo: PetLinkReplyRef?
+    @State private var hoveredMessageId: String?
+    @State private var highlightedMessageId: String?
+    @State private var highlightTask: Task<Void, Never>?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private static let bottomAnchorId = "pet-chat-bottom-anchor"
@@ -672,6 +682,53 @@ struct PetChatWindowView: View {
                                             Text(Self.timeFmt.string(from: Date(timeIntervalSince1970: msg.at)))
                                                 .font(.system(size: 9.5, design: .monospaced))
                                                 .foregroundStyle(.white.opacity(0.38))
+                                            if hoveredMessageId == msg.id {
+                                                Button {
+                                                    startReply(to: msg)
+                                                } label: {
+                                                    Image(systemName: "arrowshape.turn.up.left.fill")
+                                                        .font(.system(size: 9.5, weight: .semibold))
+                                                        .foregroundStyle(accent.opacity(0.9))
+                                                }
+                                                .buttonStyle(.plain)
+                                                .focusEffectDisabled()
+                                                .help(LT("Ответить"))
+                                            }
+                                        }
+
+                                        if let rText = msg.replyToText, !rText.isEmpty {
+                                            Button {
+                                                if let rId = msg.replyToId, !rId.isEmpty {
+                                                    jumpToMessage(rId, proxy: proxy)
+                                                }
+                                            } label: {
+                                                HStack(spacing: 6) {
+                                                    RoundedRectangle(cornerRadius: 1.5, style: .continuous)
+                                                        .fill(accent)
+                                                        .frame(width: 2.5)
+                                                    VStack(alignment: .leading, spacing: 1.5) {
+                                                        if let rSender = msg.replyToSender, !rSender.isEmpty {
+                                                            Text(rSender)
+                                                                .font(.system(size: 10, weight: .semibold))
+                                                                .foregroundStyle(accent)
+                                                                .lineLimit(1)
+                                                        }
+                                                        Text(rText)
+                                                            .font(.system(size: 11))
+                                                            .foregroundStyle(.white.opacity(0.72))
+                                                            .lineLimit(2)
+                                                            .multilineTextAlignment(.leading)
+                                                    }
+                                                }
+                                                .padding(.horizontal, 7)
+                                                .padding(.vertical, 4.5)
+                                                .background(
+                                                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                                        .fill(Color.black.opacity(0.24))
+                                                )
+                                            }
+                                            .buttonStyle(.plain)
+                                            .focusEffectDisabled()
                                         }
 
                                         if let title = msg.title, !title.isEmpty {
@@ -767,13 +824,28 @@ struct PetChatWindowView: View {
                                     )
                                     .overlay(
                                         shape.strokeBorder(
-                                            isOut ? accent.opacity(0.35) : Color.white.opacity(0.08),
-                                            lineWidth: 1
+                                            highlightedMessageId == msg.id
+                                                ? accent.opacity(0.95)
+                                                : (isOut ? accent.opacity(0.35) : Color.white.opacity(0.08)),
+                                            lineWidth: highlightedMessageId == msg.id ? 1.8 : 1
                                         )
                                     )
+                                    .shadow(color: highlightedMessageId == msg.id ? accent.opacity(0.42) : .clear, radius: 10)
+                                    .onTapGesture(count: 2) {
+                                        startReply(to: msg)
+                                    }
+                                    .onHover { inside in
+                                        hoveredMessageId = inside ? msg.id : (hoveredMessageId == msg.id ? nil : hoveredMessageId)
+                                    }
                                     if !isOut { Spacer(minLength: 42) }
                                 }
                                 .contextMenu {
+                                    Button {
+                                        startReply(to: msg)
+                                    } label: {
+                                        Label(LT("Ответить"), systemImage: "arrowshape.turn.up.left")
+                                    }
+                                    Divider()
                                     if let b64 = msg.imageBase64,
                                        let data = Data(base64Encoded: b64),
                                        let nsImg = NSImage(data: data) {
@@ -833,6 +905,9 @@ struct PetChatWindowView: View {
                 }
                 .onChange(of: link.messages.last?.id) { _, _ in
                     scrollToBottom(proxy, animated: true)
+                }
+                .onChange(of: link.activeRoomId) { _, _ in
+                    replyingTo = nil
                 }
             }
 
@@ -946,6 +1021,27 @@ struct PetChatWindowView: View {
                 .padding(.top, 4)
             }
 
+            if let reply = replyingTo {
+                HStack(spacing: 8) {
+                    RoundedRectangle(cornerRadius: 1.5, style: .continuous).fill(accent).frame(width: 2.5, height: 28)
+                    Image(systemName: "arrowshape.turn.up.left.fill").font(.system(size: 10.5, weight: .semibold)).foregroundStyle(accent)
+                    VStack(alignment: .leading, spacing: 1.5) {
+                        Text(reply.senderName).font(.system(size: 10.5, weight: .semibold)).foregroundStyle(accent).lineLimit(1)
+                        Text(reply.text).font(.system(size: 11)).foregroundStyle(.white.opacity(0.75)).lineLimit(1).truncationMode(.tail)
+                    }
+                    Spacer(minLength: 4)
+                    Button { replyingTo = nil } label: {
+                        Image(systemName: "xmark").font(.system(size: 10, weight: .bold)).foregroundStyle(.white.opacity(0.55))
+                            .padding(5).background(Circle().fill(Color.white.opacity(0.08)))
+                    }
+                    .buttonStyle(.plain).focusEffectDisabled().help(L("Отменить ответ", "Cancel reply"))
+                }
+                .padding(.horizontal, 12).padding(.vertical, 6)
+                .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.white.opacity(0.06))
+                    .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(accent.opacity(0.28), lineWidth: 1)))
+                .padding(.horizontal, 14).padding(.bottom, 5)
+            }
+
             // Isolated capsule composer so typing doesn't re-render messages or header
             PetChatComposerView(
                 accent: accent,
@@ -954,10 +1050,45 @@ struct PetChatWindowView: View {
                 hasMultiplePeers: link.otherPeers.count > 1,
                 onTypingChanged: { link.notifyTyping($0) },
                 onSend: { text in
+                    let activeReply = replyingTo
+                    replyingTo = nil
                     link.notifyTyping(false)
-                    link.sendChat(text: text)
+                    link.sendChat(text: text, replyTo: activeReply)
                 }
             )
+        }
+    }
+
+    private func startReply(to msg: PetLinkMessage) {
+        let preview: String = {
+            if msg.kind == "file", let f = msg.fileName, !f.isEmpty { return "📄 \(f)" }
+            if msg.kind == "image" {
+                let cap = msg.text.trimmingCharacters(in: .whitespacesAndNewlines)
+                return (cap.isEmpty || cap == "Картинка" || cap == "Image") ? "🖼 \(LT("Картинка"))" : "🖼 \(cap)"
+            }
+            let combined = [msg.title, msg.text].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ": ")
+            return String(combined.replacingOccurrences(of: "\n", with: " ").prefix(140))
+        }()
+        guard !preview.isEmpty else { return }
+        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.14)) {
+            replyingTo = PetLinkReplyRef(id: msg.id, senderName: msg.senderName, text: preview)
+        }
+    }
+
+    private func jumpToMessage(_ id: String, proxy: ScrollViewProxy) {
+        withAnimation(.easeInOut(duration: 0.25)) {
+            proxy.scrollTo(id, anchor: .center)
+        }
+        highlightTask?.cancel()
+        withAnimation(.easeOut(duration: 0.15)) {
+            highlightedMessageId = id
+        }
+        highlightTask = Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(1200))
+            guard !Task.isCancelled else { return }
+            withAnimation(.easeOut(duration: 0.35)) {
+                if highlightedMessageId == id { highlightedMessageId = nil }
+            }
         }
     }
 

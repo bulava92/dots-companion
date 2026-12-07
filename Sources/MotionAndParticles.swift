@@ -459,16 +459,19 @@ struct OverlayView: View {
                 .overlay {
                     ZStack {
                         if app.dropTargeted {
-                            let ringColor = app.dropSendMode ? Color.green : app.effectiveEyeColor.swiftUIColor
+                            let ringColor = app.dropSendMode
+                                ? Color(red: 0.22, green: 0.74, blue: 1.0)
+                                : Color(red: 1.0, green: 0.72, blue: 0.24)
                             Circle()
-                                .strokeBorder(ringColor.opacity(0.88), style: StrokeStyle(lineWidth: app.dropSendMode ? 2.8 : 2.2, dash: app.dropSendMode ? [] : [6, 4]))
+                                .strokeBorder(ringColor.opacity(0.92), style: StrokeStyle(lineWidth: app.dropSendMode ? 3.0 : 2.2, dash: app.dropSendMode ? [] : [6, 4]))
                                 .frame(width: app.size * 1.14, height: app.size * 1.14)
-                                .shadow(color: ringColor.opacity(0.70), radius: app.dropSendMode ? 14 : 10)
+                                .shadow(color: ringColor.opacity(0.75), radius: app.dropSendMode ? 14 : 10)
                                 .transition(.scale(scale: 0.82).combined(with: .opacity))
                             if !app.dropBadgeText.isEmpty {
                                 HStack(spacing: 4) {
                                     Image(systemName: app.dropSendMode ? "paperplane.fill" : "tray.and.arrow.down.fill")
                                         .font(.system(size: 9, weight: .bold))
+                                        .foregroundStyle(ringColor)
                                     Text(app.dropBadgeText)
                                         .font(.system(size: 10, weight: .semibold))
                                         .lineLimit(1)
@@ -477,9 +480,13 @@ struct OverlayView: View {
                                 .foregroundStyle(.white)
                                 .padding(.horizontal, 8)
                                 .padding(.vertical, 3.5)
-                                .background(Capsule().fill(Color.black.opacity(0.78)))
-                                .overlay(Capsule().strokeBorder(ringColor.opacity(0.85), lineWidth: 1))
-                                .shadow(color: ringColor.opacity(0.45), radius: 6)
+                                .background(
+                                    Capsule()
+                                        .fill(Color.black.opacity(0.82))
+                                        .overlay(Capsule().fill(ringColor.opacity(0.18)))
+                                )
+                                .overlay(Capsule().strokeBorder(ringColor.opacity(0.92), lineWidth: 1.2))
+                                .shadow(color: ringColor.opacity(0.50), radius: 7)
                                 .offset(y: -(app.size * 0.62 + 12))
                                 .transition(.opacity.combined(with: .scale(scale: 0.88)))
                             }

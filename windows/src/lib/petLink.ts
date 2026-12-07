@@ -1,4 +1,4 @@
-import type { CardStyle, PetLinkMessage, PetLinkPeer, PetLinkStatus } from "../types/companion";
+import type { CardStyle, PetLinkMessage, PetLinkPeer, PetLinkStatus, PetReplyRef } from "../types/companion";
 import { t } from "./i18n";
 import {
   CHANNEL_NAME,
@@ -134,7 +134,7 @@ export class PetLinkHost {
             Boolean(msg.speak)
           );
         } else if (msg.cmd === "sendChat") {
-          void this.sendChat(String(msg.text ?? ""), (msg.toPeerId as string) || null);
+          void this.sendChat(String(msg.text ?? ""), (msg.toPeerId as string) || null, (msg.replyTo as PetReplyRef) || null);
         } else if (msg.cmd === "sendImage") {
           void this.sendImage(String(msg.base64 ?? ""), (msg.caption as string) || null, (msg.toPeerId as string) || null);
         } else if (msg.cmd === "sendFilePath") {
@@ -916,6 +916,7 @@ export class PetLinkHost {
           toPeerId: isDirect ? this.peerId : null,
           toName: isDirect ? cfg.name || "Dots" : null,
           transport,
+          replyToId: typeof body.replyToId === "string" && body.replyToId ? body.replyToId : null, replyToSender: typeof body.replyToSender === "string" && body.replyToSender ? body.replyToSender : null, replyToText: typeof body.replyToText === "string" && body.replyToText ? body.replyToText : null,
         },
         targetRoomId
       );
@@ -1216,7 +1217,7 @@ export class PetLinkHost {
     );
   }
 
-  async sendChat(text: string, toPeerId?: string | null) {
+  async sendChat(text: string, toPeerId?: string | null, replyTo?: PetReplyRef | null) {
     const cleanRaw = text.trim();
     if (!cleanRaw) return;
     let target = this.resolveTarget(toPeerId);
@@ -1229,8 +1230,9 @@ export class PetLinkHost {
       }
     }
     const clipped = effectiveText.slice(0, 16000);
+    const reply = replyTo?.id ? { replyToId: replyTo.id, replyToSender: replyTo.senderName.slice(0, 80), replyToText: replyTo.text.slice(0, 140) } : {};
     await this.sendRelay(
-      { kind: "chat", text: clipped },
+      { kind: "chat", text: clipped, ...reply },
       {
         id: crypto.randomUUID().toLowerCase(),
         direction: "out",
@@ -1241,6 +1243,7 @@ export class PetLinkHost {
         at: Date.now() / 1000,
         toPeerId: target.peerId,
         toName: target.name,
+        ...reply,
       },
       target.peerId
     );

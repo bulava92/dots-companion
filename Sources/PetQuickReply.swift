@@ -210,7 +210,6 @@ final class PetQuickReplyPopupController: NSObject, NSWindowDelegate {
         p.setFrameOrigin(NSPoint(x: x, y: y))
 
         panel = p
-        NSApp.activate(ignoringOtherApps: true)
         p.makeKeyAndOrderFront(nil)
     }
 

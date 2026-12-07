@@ -197,9 +197,10 @@ export const DropRingOverlay: React.FC<{
   accent: string;
   mascotX?: number;
   mascotY?: number;
-}> = ({ size, active, sendMode, badgeText, accent, mascotX = 190, mascotY = 310 }) => {
+}> = ({ size, active, sendMode, badgeText, mascotX = 190, mascotY = 310 }) => {
   if (!active) return null;
-  const ringColor = sendMode ? "#4ade80" : accent;
+  const ringColor = sendMode ? "#38bdf8" : "#fbbf24";
+  const ringTint = sendMode ? "rgba(56,189,248,0.18)" : "rgba(251,191,36,0.18)";
   const ringSize = Math.round(size * 1.12);
   const placeBelow = mascotY - size / 2 < 46;
   const shiftX = mascotX < 76 ? 76 - mascotX : mascotX > 304 ? 304 - mascotX : 0;
@@ -235,9 +236,9 @@ export const DropRingOverlay: React.FC<{
             transform: shiftX !== 0 ? `translateX(${Math.round(shiftX)}px)` : undefined,
             padding: "3px 9px",
             borderRadius: 999,
-            background: "rgba(10,12,18,0.88)",
-            border: `1px solid ${ringColor}`,
-            boxShadow: `0 2px 10px ${ringColor}66`,
+            background: `linear-gradient(${ringTint}, ${ringTint}), rgba(10,12,18,0.88)`,
+            border: `1.2px solid ${ringColor}`,
+            boxShadow: `0 2px 10px ${ringColor}77`,
             color: "#fff",
             fontSize: 10.5,
             fontWeight: 600,

@@ -11,7 +11,7 @@ import {
   PetLinkSnapshot,
 } from "../lib/petLink";
 import { getBootstrap, listenSettingsUpdated, openControlTab, openPathInExplorer } from "../lib/tauri";
-import { AppSettings, CardStyle, EYE_COLORS } from "../types/companion";
+import { AppSettings, CardStyle, EYE_COLORS, PetLinkMessage, PetReplyRef } from "../types/companion";
 import { isEnglishUi, useUiLanguage } from "../lib/i18n";
 import { IconFolder, IconSend, IconSliders, IconTrash } from "./Icons";
 
@@ -35,6 +35,8 @@ export const PetChatWindow: React.FC = () => {
   });
 
   const [chatDraft, setChatDraft] = useState("");
+  const [replyingTo, setReplyingTo] = useState<PetReplyRef | null>(null);
+  const [highlightedMsgId, setHighlightedMsgId] = useState<string | null>(null);
   const [reactionCaption, setReactionCaption] = useState("");
   const [cardTitle, setCardTitle] = useState("");
   const [cardText, setCardText] = useState("");
@@ -43,6 +45,9 @@ export const PetChatWindow: React.FC = () => {
 
   const bridgeRef = useRef<ReturnType<typeof createPetLinkBridgeClient> | null>(null);
   const chatEndRef = useRef<HTMLDivElement | null>(null);
+  const chatInputRef = useRef<HTMLInputElement | null>(null);
+  const msgRefs = useRef<Record<string, HTMLDivElement | null>>({});
+  const highlightTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
     const load = async () => {
@@ -117,11 +122,42 @@ export const PetChatWindow: React.FC = () => {
       ? "#f87171"
       : "rgba(173,180,198,0.65)";
 
+  useEffect(() => {
+    setReplyingTo(null);
+  }, [petSnap.activeRoomId]);
+
+  const startReply = (m: PetLinkMessage) => {
+    let preview = "";
+    if (m.kind === "file" && m.fileName) {
+      preview = `📄 ${m.fileName}`;
+    } else if (m.kind === "image") {
+      const cap = (m.text || "").trim();
+      preview = !cap || cap === "Картинка" || cap === "Image" ? `🖼 ${t("Картинка")}` : `🖼 ${cap}`;
+    } else {
+      preview = (m.title ? `${m.title}: ${m.text}` : m.text).replace(/\s+/g, " ").trim().slice(0, 140);
+    }
+    if (!preview) return;
+    setReplyingTo({ id: m.id, senderName: m.senderName, text: preview });
+    chatInputRef.current?.focus();
+  };
+
+  const jumpToMessage = (id: string) => {
+    const el = msgRefs.current[id];
+    if (el) el.scrollIntoView({ behavior: "smooth", block: "center" });
+    setHighlightedMsgId(id);
+    if (highlightTimerRef.current !== null) window.clearTimeout(highlightTimerRef.current);
+    highlightTimerRef.current = window.setTimeout(() => {
+      setHighlightedMsgId((cur) => (cur === id ? null : cur));
+    }, 1200);
+  };
+
   const submitChat = () => {
     const clean = chatDraft.trim();
     if (!clean || !connected) return;
+    const activeReply = replyingTo;
+    setReplyingTo(null);
     bridgeRef.current?.notifyTyping(false);
-    bridgeRef.current?.sendChat(clean);
+    bridgeRef.current?.sendChat(clean, null, activeReply);
     setChatDraft("");
   };
 
@@ -380,7 +416,9 @@ export const PetChatWindow: React.FC = () => {
               petSnap.messages.slice(-40).map((m) => (
                 <div
                   key={m.id}
-                  className={`pc-msg ${m.direction === "out" ? "is-out" : "is-in"}`}
+                  ref={(el) => { msgRefs.current[m.id] = el; }}
+                  className={`pc-msg ${m.direction === "out" ? "is-out" : "is-in"}${highlightedMsgId === m.id ? " is-highlighted" : ""}`}
+                  onDoubleClick={() => startReply(m)}
                 >
                   <div className="pc-msg-meta">
                     <span className="pc-msg-sender">
@@ -404,6 +442,14 @@ export const PetChatWindow: React.FC = () => {
                     <span className="pc-msg-time">{formatMsgTime(m.at)}</span>
                     <button
                       type="button"
+                      className="pc-msg-reply"
+                      title={t("Ответить", "Reply")}
+                      onClick={() => startReply(m)}
+                    >
+                      ↩
+                    </button>
+                    <button
+                      type="button"
                       className="pc-msg-del"
                       title={t("Удалить сообщение")}
                       onClick={() => bridgeRef.current?.deleteMessage(m.id)}
@@ -411,6 +457,16 @@ export const PetChatWindow: React.FC = () => {
                       ×
                     </button>
                   </div>
+                  {m.replyToText && (
+                    <button
+                      type="button"
+                      className="pc-reply-quote"
+                      onClick={() => { if (m.replyToId) jumpToMessage(m.replyToId); }}
+                    >
+                      {m.replyToSender && <span className="pc-reply-quote-sender">{m.replyToSender}</span>}
+                      <span className="pc-reply-quote-text">{m.replyToText}</span>
+                    </button>
+                  )}
                   {m.imageBase64 && (
                     <div style={{ position: "relative", display: "inline-block", marginTop: 4, marginBottom: 4 }}>
                       <img
@@ -537,9 +593,28 @@ export const PetChatWindow: React.FC = () => {
             ))}
           </div>
 
+          {replyingTo && (
+            <div className="pc-reply-bar">
+              <div className="pc-reply-bar-accent" />
+              <div className="pc-reply-bar-body">
+                <div className="pc-reply-bar-sender">{replyingTo.senderName}</div>
+                <div className="pc-reply-bar-text">{replyingTo.text}</div>
+              </div>
+              <button
+                type="button"
+                className="pc-reply-bar-close"
+                title={t("Отменить ответ", "Cancel reply")}
+                onClick={() => setReplyingTo(null)}
+              >
+                ×
+              </button>
+            </div>
+          )}
+
           <div className="pc-composer">
             <div className="pc-composer-capsule">
               <input
+                ref={chatInputRef}
                 className="pc-composer-input"
                 placeholder={
                   selectedTarget
@@ -568,6 +643,7 @@ export const PetChatWindow: React.FC = () => {
                 }}
                 onKeyDown={(e) => {
                   if (e.key === "Enter") submitChat();
+                  else if (e.key === "Escape" && replyingTo) setReplyingTo(null);
                 }}
               />
               <button

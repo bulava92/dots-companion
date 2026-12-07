@@ -190,6 +190,12 @@ export interface PetLinkPeer {
   platform: string;
 }
 
+export interface PetReplyRef {
+  id: string;
+  senderName: string;
+  text: string;
+}
+
 export interface PetLinkMessage {
   id: string;
   direction: "in" | "out";
@@ -208,6 +214,9 @@ export interface PetLinkMessage {
   fileName?: string | null;
   fileSize?: number | null;
   savedFilePath?: string | null;
+  replyToId?: string | null;
+  replyToSender?: string | null;
+  replyToText?: string | null;
 }
 
 export type PetLinkStatus = "disabled" | "disconnected" | "connecting" | "connected" | "error";

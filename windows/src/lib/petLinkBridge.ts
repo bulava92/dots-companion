@@ -1,4 +1,4 @@
-import type { CardStyle, PetLinkMessage, PetLinkPeer, PetLinkStatus } from "../types/companion";
+import type { CardStyle, PetLinkMessage, PetLinkPeer, PetLinkStatus, PetReplyRef } from "../types/companion";
 import { isEnglishUi } from "./i18n";
 import type { PetLinkRoom } from "./petLinkCrypto";
 
@@ -119,8 +119,8 @@ export function createPetLinkBridgeClient(onSnapshot: (snap: PetLinkSnapshot) =>
       ch?.postMessage({ cmd: "sendReaction", effect, caption }),
     sendCard: (title: string | null, text: string, style: CardStyle, speak: boolean) =>
       ch?.postMessage({ cmd: "sendCard", title, text, style, speak }),
-    sendChat: (text: string, toPeerId?: string | null) =>
-      ch?.postMessage({ cmd: "sendChat", text, toPeerId }),
+    sendChat: (text: string, toPeerId?: string | null, replyTo?: PetReplyRef | null) =>
+      ch?.postMessage({ cmd: "sendChat", text, toPeerId, replyTo }),
     sendImage: (base64: string, caption: string | null = null, toPeerId?: string | null) =>
       ch?.postMessage({ cmd: "sendImage", base64, caption, toPeerId }),
     sendFilePath: (path: string, toPeerId?: string | null) =>

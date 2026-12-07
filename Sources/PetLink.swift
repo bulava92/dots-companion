@@ -14,6 +14,12 @@ struct PetLinkPeer: Codable, Equatable, Identifiable {
     var id: String { peerId }
 }
 
+struct PetLinkReplyRef: Equatable {
+    let id: String
+    let senderName: String
+    let text: String
+}
+
 struct PetLinkMessage: Codable, Equatable, Identifiable {
     let id: String
     let direction: String // "in" | "out"
@@ -32,6 +38,9 @@ struct PetLinkMessage: Codable, Equatable, Identifiable {
     var fileName: String? = nil
     var fileSize: Int? = nil
     var savedFilePath: String? = nil
+    var replyToId: String? = nil
+    var replyToSender: String? = nil
+    var replyToText: String? = nil
 }
 
 enum PetLinkStatus: Equatable {
@@ -160,9 +169,10 @@ final class PetLinkManager: ObservableObject {
     @Published var typingPeersByRoom: [String: [String: String]] = [:]
     @Published var unreadCount: Int = 0
     @Published var unreadByRoom: [String: Int] = [:]
-    @Published var isChatWindowVisible: Bool = false {
+    @Published var isChatWindowVisible: Bool = false
+    @Published var isChatWindowActive: Bool = false {
         didSet {
-            if isChatWindowVisible { clearUnread(for: activeRoomId) }
+            if isChatWindowActive { clearUnread(for: activeRoomId) }
         }
     }
     private(set) var lastIncomingIsBackgroundRoom: Bool = false
@@ -864,7 +874,7 @@ final class PetLinkManager: ObservableObject {
 
         let isBackgroundRoom = targetRoomId != activeRoomId
         lastIncomingIsBackgroundRoom = isBackgroundRoom
-        let shouldMarkUnread = !isChatWindowVisible || isBackgroundRoom
+        let shouldMarkUnread = !isChatWindowActive || isBackgroundRoom
         let roomTagSuffix = (rooms.count > 1 && isBackgroundRoom) ? " · \(targetRoom.name)" : ""
         let senderLabel = (isDirect ? "\(fromName) · \(LT("лично"))" : fromName) + roomTagSuffix
 
@@ -930,6 +940,9 @@ final class PetLinkManager: ObservableObject {
         case "chat":
             let text = (body["text"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             guard !text.isEmpty else { return }
+            let replyToId = (body["replyToId"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let replyToSender = (body["replyToSender"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let replyToText = (body["replyToText"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
             if shouldMarkUnread { incrementUnread(for: targetRoomId) }
             clearTypingForSender()
             recordMessage(PetLinkMessage(
@@ -946,7 +959,10 @@ final class PetLinkManager: ObservableObject {
                 toPeerId: isDirect ? peerId : nil,
                 toName: isDirect ? effectiveDisplayName : nil,
                 imageBase64: nil,
-                transport: transportTag
+                transport: transportTag,
+                replyToId: replyToId?.isEmpty == false ? replyToId : nil,
+                replyToSender: replyToSender?.isEmpty == false ? replyToSender : nil,
+                replyToText: replyToText?.isEmpty == false ? replyToText : nil
             ), roomId: targetRoomId)
             onIncomingChat?(fromPeerId, senderLabel, isDirect, text)
 
@@ -1322,7 +1338,7 @@ final class PetLinkManager: ObservableObject {
         sendRelayBody(body, message: msg, toPeerId: target.peerId)
     }
 
-    func sendChat(text: String, toPeerId: String? = nil) {
+    func sendChat(text: String, toPeerId: String? = nil, replyTo: PetLinkReplyRef? = nil) {
         let cleanText = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !cleanText.isEmpty else { return }
         var effectiveText = cleanText
@@ -1332,7 +1348,15 @@ final class PetLinkManager: ObservableObject {
             effectiveText = mention.cleanedText
         }
         let clipped = String(effectiveText.prefix(16000))
-        let body: [String: Any] = ["kind": "chat", "text": clipped]
+        var body: [String: Any] = ["kind": "chat", "text": clipped]
+        let rId = replyTo?.id
+        let rSender = replyTo.map { String($0.senderName.prefix(80)) }
+        let rText = replyTo.map { String($0.text.prefix(140)) }
+        if let rId, let rSender, let rText {
+            body["replyToId"] = rId
+            body["replyToSender"] = rSender
+            body["replyToText"] = rText
+        }
         let myName = effectiveDisplayName
         let msg = PetLinkMessage(
             id: UUID().uuidString.lowercased(),
@@ -1346,7 +1370,10 @@ final class PetLinkManager: ObservableObject {
             style: nil,
             at: Date().timeIntervalSince1970,
             toPeerId: target.peerId,
-            toName: target.name
+            toName: target.name,
+            replyToId: rId,
+            replyToSender: rSender,
+            replyToText: rText
         )
         sendRelayBody(body, message: msg, toPeerId: target.peerId)
     }
@@ -1424,7 +1451,7 @@ final class PetLinkManager: ObservableObject {
     }
 
     func markIncomingUnread(for roomId: String) {
-        if !isChatWindowVisible || roomId != activeRoomId {
+        if !isChatWindowActive || roomId != activeRoomId {
             incrementUnread(for: roomId)
         }
     }
