@@ -142,6 +142,15 @@ extension CompanionDelegate {
         qtItem.target = self
         menu.addItem(qtItem)
 
+        let clean = CleanModeManager.shared
+        let cleanTitle = clean.isActive
+            ? L("Протирка активна (\(clean.remainingSeconds)с)", "Clean Mode active (\(clean.remainingSeconds)s)")
+            : LT("Протереть клавиатуру (30с)")
+        let cleanItem = NSMenuItem(title: cleanTitle, action: #selector(startCleanModeAction), keyEquivalent: "")
+        cleanItem.target = self
+        cleanItem.isEnabled = !clean.isActive
+        menu.addItem(cleanItem)
+
         if CompanionModulePrefs.dotsEnabled && figure.isWorking {
             let stopWork = NSMenuItem(title: LT("Сбросить статус «В работе»"), action: #selector(resetWorkingStatus), keyEquivalent: "")
             stopWork.target = self
@@ -328,6 +337,7 @@ extension CompanionDelegate {
         else { revealPet() }
     }
     @objc private func openChatAction() { openChat() }
+    @objc private func startCleanModeAction() { CleanModeManager.shared.start(seconds: 30) }
     @objc private func resetWorkingStatus() { figure.stopWorking() }
     @objc func toggleStatusItem() {
         let current = UserDefaults.standard.object(forKey: statusItemEnabledKey) == nil

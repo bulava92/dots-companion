@@ -758,7 +758,17 @@ final class AppLocalization: ObservableObject {
         "3 клика": "3 Clicks",
         "Удерживание": "Long Press",
         "Клик по карточке открывает чат": "Click card to open chat",
-        "Открывает чат с Dots или Мини-чат, в зависимости от карточки": "Opens Dots Chat or Mini-Chat depending on the card"
+        "Открывает чат с Dots или Мини-чат, в зависимости от карточки": "Opens Dots Chat or Mini-Chat depending on the card",
+
+        // CleanMode
+        "Протереть клавиатуру (30с)": "Clean Keyboard (30s)",
+        "Режим протирки": "Clean Mode",
+        "Клавиатура и тачпад заблокированы": "Keyboard & trackpad locked",
+        "Нужен доступ «Универсальный доступ»": "Accessibility permission required",
+        "Включи доступ в Системных настройках и нажми «Протереть клавиатуру» ещё раз": "Enable access in System Settings, then click Clean Keyboard again",
+
+        // PetChat Reactions
+        "Добавить реакцию": "Add Reaction"
     ]
 }
 

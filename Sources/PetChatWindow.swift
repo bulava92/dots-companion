@@ -169,6 +169,7 @@ struct PetChatWindowView: View {
     @State private var pasteToastTask: Task<Void, Never>?
     @State private var replyingTo: PetLinkReplyRef?
     @State private var hoveredMessageId: String?
+    @State private var reactionPickerMessageId: String?
     @State private var highlightedMessageId: String?
     @State private var highlightTask: Task<Void, Never>?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -633,6 +634,7 @@ struct PetChatWindowView: View {
                                 )
                                 HStack {
                                     if isOut { Spacer(minLength: 42) }
+                                    VStack(alignment: isOut ? .trailing : .leading, spacing: 3) {
                                     VStack(alignment: isOut ? .trailing : .leading, spacing: 4) {
                                         HStack(spacing: 5) {
                                             if msg.kind == "reaction" {
@@ -682,7 +684,10 @@ struct PetChatWindowView: View {
                                             Text(Self.timeFmt.string(from: Date(timeIntervalSince1970: msg.at)))
                                                 .font(.system(size: 9.5, design: .monospaced))
                                                 .foregroundStyle(.white.opacity(0.38))
-                                            if hoveredMessageId == msg.id {
+                                            if hoveredMessageId == msg.id || reactionPickerMessageId == msg.id {
+                                                PetChatReactionTriggerButton(messageId: msg.id, currentReactions: msg.reactions, myPeerId: link.peerId, accent: accent, activePickerMessageId: $reactionPickerMessageId) { emoji in
+                                                    link.toggleMessageReaction(messageId: msg.id, emoji: emoji)
+                                                }
                                                 Button {
                                                     startReply(to: msg)
                                                 } label: {
@@ -837,9 +842,22 @@ struct PetChatWindowView: View {
                                     .onHover { inside in
                                         hoveredMessageId = inside ? msg.id : (hoveredMessageId == msg.id ? nil : hoveredMessageId)
                                     }
+                                    if let rx = msg.reactions, !rx.isEmpty {
+                                        PetChatReactionPillsView(reactions: rx, myPeerId: link.peerId, accent: accent, isOut: isOut) { emoji in
+                                            link.toggleMessageReaction(messageId: msg.id, emoji: emoji)
+                                        }
+                                    }
+                                    }
                                     if !isOut { Spacer(minLength: 42) }
                                 }
                                 .contextMenu {
+                                    Menu {
+                                        ForEach(PetLinkManager.quickMessageReactionEmojis, id: \.self) { emoji in
+                                            Button(emoji) { link.toggleMessageReaction(messageId: msg.id, emoji: emoji) }
+                                        }
+                                    } label: {
+                                        Label(LT("Реакция"), systemImage: "face.smiling")
+                                    }
                                     Button {
                                         startReply(to: msg)
                                     } label: {

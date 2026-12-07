@@ -41,6 +41,7 @@ struct PetLinkMessage: Codable, Equatable, Identifiable {
     var replyToId: String? = nil
     var replyToSender: String? = nil
     var replyToText: String? = nil
+    var reactions: [String: [String]]? = nil
 }
 
 enum PetLinkStatus: Equatable {
@@ -1100,6 +1101,9 @@ final class PetLinkManager: ObservableObject {
                 }
             }
 
+        case "msg_reaction":
+            handleIncomingMessageReaction(body: body, fromPeerId: fromPeerId, roomId: targetRoomId)
+
         default:
             break
         }
@@ -1135,7 +1139,7 @@ final class PetLinkManager: ObservableObject {
         return envelope
     }
 
-    private func sendEphemeralRelay(_ body: [String: Any], room: PetLinkRoom? = nil, targetOverride: String? = "__default__") {
+    func sendEphemeralRelay(_ body: [String: Any], room: PetLinkRoom? = nil, targetOverride: String? = "__default__") {
         guard canSendNow else { return }
         let targetId: String? = (targetOverride == "__default__") ? selectedTargetPeerId : targetOverride
         guard let envelope = makeEnvelope(id: UUID().uuidString.lowercased(), at: Date().timeIntervalSince1970, body: body, toPeerId: targetId, room: room) else { return }
@@ -1456,7 +1460,7 @@ final class PetLinkManager: ObservableObject {
         }
     }
 
-    private func saveHistory() {
+    func saveHistory() {
         let nonEmpty = messagesByRoom.filter { !$0.value.isEmpty }
         if nonEmpty.isEmpty {
             UserDefaults.standard.removeObject(forKey: Self.historyV2Key)

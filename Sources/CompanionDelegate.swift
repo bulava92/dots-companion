@@ -1314,6 +1314,7 @@ import IOKit.ps
         hoverPasteHotKey?.disarm()
         hoverPasteHotKey = nil
         healthMonitor.stop()
+        CleanModeManager.shared.stop()
         PetLinkManager.shared.disconnect(keepEnabled: true)
     }
     func handleExtendedCommand(_ command: Command) {

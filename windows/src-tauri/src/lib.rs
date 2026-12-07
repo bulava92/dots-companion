@@ -1,3 +1,4 @@
+mod clean_mode;
 mod pet_extras;
 mod protocol;
 mod settings;
@@ -186,6 +187,11 @@ fn end_drag(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
     }
     let _ = app.emit("companion://edge-state", serde_json::json!({ "edge": edge_out, "tucked": false }));
     Ok(())
+}
+
+#[tauri::command]
+fn start_clean_mode(app: AppHandle, seconds: Option<u32>) -> bool {
+    clean_mode::start_clean_mode(app, seconds.unwrap_or(30))
 }
 
 #[tauri::command]
@@ -559,6 +565,7 @@ pub fn run() {
             updater::download_and_install_update,
             set_edge_dock_state,
             set_window_always_on_top,
+            start_clean_mode,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Dots Companion");

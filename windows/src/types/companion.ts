@@ -217,6 +217,7 @@ export interface PetLinkMessage {
   replyToId?: string | null;
   replyToSender?: string | null;
   replyToText?: string | null;
+  reactions?: Record<string, string[]>;
 }
 
 export type PetLinkStatus = "disabled" | "disconnected" | "connecting" | "connected" | "error";

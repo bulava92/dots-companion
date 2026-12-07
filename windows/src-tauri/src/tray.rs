@@ -75,6 +75,8 @@ pub fn build_companion_menu(app: &AppHandle, state: &InnerState) -> tauri::Resul
         "Быстрый таймер… (Ctrl+Alt+T)".to_string()
     };
     let qt_item = MenuItemBuilder::with_id("quick_timer", qt_label).build(app)?;
+    let clean_kb_item =
+        MenuItemBuilder::with_id("clean_keyboard", "Протереть клавиатуру (30с)").build(app)?;
 
     // Pomodoro submenu
     let pom_title = if state.pomodoro.active {
@@ -296,7 +298,11 @@ pub fn build_companion_menu(app: &AppHandle, state: &InnerState) -> tauri::Resul
         root = root.item(&pet_chat_item);
     }
     let shelf_item = MenuItemBuilder::with_id("open_pet_shelf", "Кармашек…").build(app)?;
-    root = root.item(&shelf_item).item(&vis_item).item(&qt_item);
+    root = root
+        .item(&shelf_item)
+        .item(&vis_item)
+        .item(&qt_item)
+        .item(&clean_kb_item);
 
     if state.settings.dots_enabled && state.is_working {
         let reset_work =
@@ -402,6 +408,9 @@ pub fn handle_menu_action(app: &AppHandle, id: &str) {
         "quick_timer" => {
             set_main_visible(app, &state.inner, true);
             let _ = app.emit("companion://action", serde_json::json!({ "type": "toggleQuickTimer" }));
+        }
+        "clean_keyboard" => {
+            crate::clean_mode::start_clean_mode(app.clone(), 30);
         }
         "reset_working" => {
             if let Ok(mut st) = state.inner.lock() {

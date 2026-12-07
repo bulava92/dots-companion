@@ -9,6 +9,7 @@ import {
   PET_LINK_STATUSES,
   PetLinkPresenceStatus,
   PetLinkSnapshot,
+  QUICK_REACTION_EMOJIS,
 } from "../lib/petLink";
 import { getBootstrap, listenSettingsUpdated, openControlTab, openPathInExplorer } from "../lib/tauri";
 import { AppSettings, CardStyle, EYE_COLORS, PetLinkMessage, PetReplyRef } from "../types/companion";
@@ -37,6 +38,7 @@ export const PetChatWindow: React.FC = () => {
   const [chatDraft, setChatDraft] = useState("");
   const [replyingTo, setReplyingTo] = useState<PetReplyRef | null>(null);
   const [highlightedMsgId, setHighlightedMsgId] = useState<string | null>(null);
+  const [pickerMsgId, setPickerMsgId] = useState<string | null>(null);
   const [reactionCaption, setReactionCaption] = useState("");
   const [cardTitle, setCardTitle] = useState("");
   const [cardText, setCardText] = useState("");
@@ -124,7 +126,22 @@ export const PetChatWindow: React.FC = () => {
 
   useEffect(() => {
     setReplyingTo(null);
+    setPickerMsgId(null);
   }, [petSnap.activeRoomId]);
+
+  useEffect(() => {
+    if (!pickerMsgId) return;
+    const onDocClick = () => setPickerMsgId(null);
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setPickerMsgId(null);
+    };
+    window.addEventListener("click", onDocClick);
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      window.removeEventListener("click", onDocClick);
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [pickerMsgId]);
 
   const startReply = (m: PetLinkMessage) => {
     let preview = "";
@@ -442,6 +459,17 @@ export const PetChatWindow: React.FC = () => {
                     <span className="pc-msg-time">{formatMsgTime(m.at)}</span>
                     <button
                       type="button"
+                      className={`pc-msg-react${pickerMsgId === m.id ? " is-open" : ""}`}
+                      title={t("Реакция", "React")}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setPickerMsgId((cur) => (cur === m.id ? null : m.id));
+                      }}
+                    >
+                      😊
+                    </button>
+                    <button
+                      type="button"
                       className="pc-msg-reply"
                       title={t("Ответить", "Reply")}
                       onClick={() => startReply(m)}
@@ -522,6 +550,69 @@ export const PetChatWindow: React.FC = () => {
                         {m.title ? `${m.title}: ${m.text}` : m.text}
                       </div>
                     )
+                  )}
+                  {pickerMsgId === m.id && (
+                    <div
+                      className="pc-reaction-picker"
+                      role="menu"
+                      aria-label={t("Выбрать реакцию", "Pick a reaction")}
+                      onClick={(e) => e.stopPropagation()}
+                    >
+                      {QUICK_REACTION_EMOJIS.map((emoji) => {
+                        const isMine = Boolean(m.reactions?.[emoji]?.includes(petSnap.peerId));
+                        return (
+                          <button
+                            key={emoji}
+                            type="button"
+                            className={`pc-reaction-pick-btn${isMine ? " is-mine" : ""}`}
+                            title={emoji}
+                            onClick={() => {
+                              bridgeRef.current?.toggleMessageReaction(
+                                m.id,
+                                emoji,
+                                petSnap.activeRoomId
+                              );
+                              setPickerMsgId(null);
+                            }}
+                          >
+                            {emoji}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                  {m.reactions && Object.keys(m.reactions).length > 0 && (
+                    <div className="pc-msg-reactions">
+                      {Object.entries(m.reactions)
+                        .filter(([, peers]) => Array.isArray(peers) && peers.length > 0)
+                        .map(([emoji, peers]) => {
+                          const isMine = peers.includes(petSnap.peerId);
+                          return (
+                            <button
+                              key={emoji}
+                              type="button"
+                              className={`pc-reaction-pill${isMine ? " is-mine" : ""}`}
+                              title={
+                                isMine
+                                  ? t("Убрать реакцию", "Remove reaction")
+                                  : t("Поставить реакцию", "Add reaction")
+                              }
+                              onClick={() =>
+                                bridgeRef.current?.toggleMessageReaction(
+                                  m.id,
+                                  emoji,
+                                  petSnap.activeRoomId
+                                )
+                              }
+                            >
+                              <span className="pc-reaction-emoji">{emoji}</span>
+                              {peers.length > 1 && (
+                                <span className="pc-reaction-count">{peers.length}</span>
+                              )}
+                            </button>
+                          );
+                        })}
+                    </div>
                   )}
                 </div>
               ))

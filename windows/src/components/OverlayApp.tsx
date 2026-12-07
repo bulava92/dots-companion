@@ -29,6 +29,7 @@ import {
 import { playChime, voiceTTS } from "../lib/audio";
 import { t } from "../lib/i18n";
 import { useOverlayDropAndPaste, useOverlayPetLinkHost } from "./OverlayDropAndMute";
+import { CleanModeHud } from "./CleanModeHud";
 import { PetGestureDetector } from "../lib/petDetector";
 import { useCardQueue } from "../lib/cardQueue";
 import { handleNotificationCardClick, pickNextClickReaction, runPetGesture, usePetGestureTracker } from "../lib/gestures";
@@ -1431,6 +1432,7 @@ export const OverlayApp: React.FC = () => {
       />
 
       <PreviewControlCenterButton onOpen={() => void openControlCenter()} />
+      <CleanModeHud />
     </div>
   );
 };

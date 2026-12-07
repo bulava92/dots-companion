@@ -13,7 +13,6 @@ import {
 import {
   decryptPayload,
   deriveRoomId,
-  encryptPayload,
   generateInviteCode,
   getOrCreatePeerId,
   isInsecureRemoteURL,
@@ -29,6 +28,16 @@ import {
   saveRooms,
   type PetLinkRoom,
 } from "./petLinkCrypto";
+import {
+  applyMessageReaction,
+  buildSignedRelayEnvelope,
+  deliverRelayEnvelope,
+  deliverStreamPacket,
+  mergePeersList,
+  QUICK_REACTION_EMOJIS,
+  updateTransferItemProgress,
+  upsertTransferItem,
+} from "./petLinkReactions";
 import { streamSendFilePath, streamSendTextAsFile, type StreamSendContext } from "./petLinkStreams";
 import {
   lanSend,
@@ -44,7 +53,14 @@ import {
 } from "./tauri";
 
 export * from "./petLinkBridge";
-export { generateInviteCode, isInsecureRemoteURL, isWeakCode, PUBLIC_ROOM_CODE, type PetLinkRoom };
+export {
+  generateInviteCode,
+  isInsecureRemoteURL,
+  isWeakCode,
+  PUBLIC_ROOM_CODE,
+  QUICK_REACTION_EMOJIS,
+  type PetLinkRoom,
+};
 
 const STATUS_KEY = "dots-pet-link-presence-status";
 
@@ -145,6 +161,12 @@ export class PetLinkHost {
           this.setTargetPeer((msg.peerId as string) || null);
         } else if (msg.cmd === "deleteMessage") {
           this.deleteMessage(String(msg.id ?? ""));
+        } else if (msg.cmd === "toggleMessageReaction") {
+          void this.toggleMessageReaction(
+            String(msg.messageId ?? ""),
+            String(msg.emoji ?? ""),
+            typeof msg.roomId === "string" ? msg.roomId : undefined
+          );
         } else if (msg.cmd === "clearHistory") {
           this.messagesByRoom[this.activeRoomId] = [];
           this.messages = [];
@@ -196,27 +218,7 @@ export class PetLinkHost {
   }
 
   getMergedPeers(): PetLinkPeer[] {
-    const out: PetLinkPeer[] = [];
-    const seen = new Set<string>();
-    for (const p of this.peers) {
-      if (!seen.has(p.peerId)) {
-        out.push(p);
-        seen.add(p.peerId);
-      }
-    }
-    for (const lp of this.lanPeers) {
-      if (!seen.has(lp.peerId)) {
-        out.push({
-          peerId: lp.peerId,
-          name: lp.name || "Dots",
-          skin: "obsidian",
-          eyeColor: "ice",
-          platform: lp.platform || "macos",
-        });
-        seen.add(lp.peerId);
-      }
-    }
-    return out;
+    return mergePeersList(this.peers, this.lanPeers);
   }
 
   getOtherPeers(): PetLinkPeer[] {
@@ -431,6 +433,34 @@ export class PetLinkHost {
     this.messages = this.messagesByRoom[rid];
     saveRoomHistories(this.messagesByRoom);
     this.broadcastState();
+  }
+
+  async toggleMessageReaction(messageId: string, emoji: string, roomId?: string) {
+    const cleanId = messageId.trim();
+    const cleanEmoji = emoji.trim();
+    if (!cleanId || !cleanEmoji) return;
+    const rid = roomId || this.activeRoomId;
+    const list = this.messagesByRoom[rid] ?? [];
+    const targetMsg = list.find((m) => m.id === cleanId);
+    if (!targetMsg) return;
+    const alreadyMine = Boolean(targetMsg.reactions?.[cleanEmoji]?.includes(this.peerId));
+    const action: "add" | "remove" = alreadyMine ? "remove" : "add";
+    const { next, changed } = applyMessageReaction(list, cleanId, cleanEmoji, this.peerId, action);
+    if (!changed) return;
+    this.messagesByRoom[rid] = next;
+    if (rid === this.activeRoomId) this.messages = next;
+    saveRoomHistories(this.messagesByRoom);
+    this.broadcastState();
+    const room = this.rooms.find((r) => r.id === rid) ?? this.getActiveRoom();
+    if (!room || !this.canSendNow()) return;
+    const body = { kind: "msg_reaction", targetMessageId: cleanId, emoji: cleanEmoji, action };
+    const env = await this.makeEnvelope(crypto.randomUUID().toLowerCase(), Date.now() / 1000, body, null, room);
+    if (!env) return;
+    const envJson = JSON.stringify(env);
+    if (rid === this.activeRoomId) {
+      for (const lp of this.lanPeers) void lanSend(lp.peerId, envJson);
+    }
+    if (this.ws && this.ws.readyState === WebSocket.OPEN) this.ws.send(envJson);
   }
 
   private pruneSelectedTarget() {
@@ -1060,6 +1090,21 @@ export class PetLinkHost {
         }
         this.broadcastState();
       }
+    } else if (body.kind === "msg_reaction") {
+      const targetId = typeof body.targetMessageId === "string" ? body.targetMessageId : "";
+      const emoji = typeof body.emoji === "string" ? body.emoji : "";
+      const action = body.action === "remove" ? "remove" : body.action === "add" ? "add" : null;
+      const actorId = fromPeerId || fromName;
+      if (targetId && emoji && action && actorId) {
+        const list = this.messagesByRoom[targetRoomId] ?? [];
+        const { next, changed } = applyMessageReaction(list, targetId, emoji, actorId, action);
+        if (changed) {
+          this.messagesByRoom[targetRoomId] = next;
+          if (targetRoomId === this.activeRoomId) this.messages = next;
+          saveRoomHistories(this.messagesByRoom);
+          this.broadcastState();
+        }
+      }
     }
   }
 
@@ -1077,10 +1122,6 @@ export class PetLinkHost {
     return full ? { peer: full, cleaned: res.cleaned } : null;
   }
 
-  private hasLanPeer(peerId: string): boolean {
-    return this.lanPeers.some((p) => p.peerId === peerId);
-  }
-
   private async makeEnvelope(
     id: string,
     at: number,
@@ -1093,26 +1134,7 @@ export class PetLinkHost {
     if (!cfg || !room) return null;
     const wireRoom = await this.wireRoomIdFor(room);
     if (!wireRoom) return null;
-    const signedBody: Record<string, unknown> = {
-      ...body,
-      _senderPeerId: this.peerId,
-      _senderName: cfg.name || "Dots",
-      _senderPlatform: "windows",
-    };
-    const payload = cfg.e2ee ? await encryptPayload(room.code, signedBody, room.password || "") : signedBody;
-    const env: Record<string, unknown> = {
-      type: "relay",
-      room: wireRoom,
-      id,
-      fromPeerId: this.peerId,
-      fromName: cfg.name || "Dots",
-      fromPlatform: "windows",
-      at,
-      encrypted: cfg.e2ee,
-      payload,
-    };
-    if (toPeerId) env.toPeerId = toPeerId;
-    return env;
+    return buildSignedRelayEnvelope(cfg, room, wireRoom, this.peerId, id, at, body, toPeerId);
   }
 
   private async sendEphemeralRelay(
@@ -1133,34 +1155,15 @@ export class PetLinkHost {
     if (!this.canSendNow()) return;
     const env = await this.makeEnvelope(message.id, message.at, body, toPeerId);
     if (!env) return;
-    const envJson = JSON.stringify(env);
-
-    if (toPeerId) {
-      if (this.hasLanPeer(toPeerId)) {
-        const ok = await lanSend(toPeerId, envJson);
-        if (ok) {
-          this.record({ ...message, transport: "lan" });
-          return;
-        }
-      }
-      if (this.ws && this.ws.readyState === WebSocket.OPEN) {
-        this.ws.send(envJson);
-        this.record({ ...message, transport: "relay" });
-      }
-      return;
-    }
-
-    let usedLan = false;
-    const lanIds = new Set(this.lanPeers.map((p) => p.peerId));
-    for (const lp of this.lanPeers) {
-      const ok = await lanSend(lp.peerId, envJson);
-      if (ok) usedLan = true;
-    }
-    const nonLanPeers = this.peers.filter((p) => p.peerId !== this.peerId && !lanIds.has(p.peerId));
-    if (this.ws && this.ws.readyState === WebSocket.OPEN && (!usedLan || nonLanPeers.length > 0)) {
-      this.ws.send(envJson);
-    }
-    this.record({ ...message, transport: usedLan && nonLanPeers.length === 0 ? "lan" : "relay" });
+    const transport = await deliverRelayEnvelope(
+      JSON.stringify(env),
+      toPeerId,
+      this.peerId,
+      this.peers,
+      this.lanPeers,
+      this.ws
+    );
+    if (transport) this.record({ ...message, transport });
   }
 
   async sendReaction(effect: string, caption: string | null, toPeerId?: string | null) {
@@ -1404,16 +1407,14 @@ export class PetLinkHost {
   }
 
   private upsertTransfer(item: ActiveFileTransfer) {
-    const idx = this.activeTransfers.findIndex((t) => t.id === item.id);
-    if (idx >= 0) this.activeTransfers[idx] = item;
-    else this.activeTransfers.push(item);
+    this.activeTransfers = upsertTransferItem(this.activeTransfers, item);
     this.broadcastState();
   }
 
   private updateTransferProgress(id: string, bytes: number) {
-    const idx = this.activeTransfers.findIndex((t) => t.id === id);
-    if (idx >= 0) {
-      this.activeTransfers[idx] = { ...this.activeTransfers[idx], transferredBytes: bytes };
+    const next = updateTransferItemProgress(this.activeTransfers, id, bytes);
+    if (next) {
+      this.activeTransfers = next;
       this.broadcastState();
     }
   }
@@ -1428,38 +1429,7 @@ export class PetLinkHost {
     const env = await this.makeEnvelope(crypto.randomUUID().toLowerCase(), Date.now() / 1000, body, toPeerId);
     if (!env) return false;
     env.stream = true;
-    const envJson = JSON.stringify(env);
-
-    if (toPeerId) {
-      if (this.hasLanPeer(toPeerId)) {
-        if (await lanSend(toPeerId, envJson)) return true;
-      }
-      if (this.ws && this.ws.readyState === WebSocket.OPEN) {
-        this.ws.send(envJson);
-        return true;
-      }
-      return false;
-    }
-
-    let usedLan = false;
-    const lanIds = new Set(this.lanPeers.map((p) => p.peerId));
-    for (const lp of this.lanPeers) {
-      if (await lanSend(lp.peerId, envJson)) usedLan = true;
-    }
-    const nonLanPeers = this.peers.filter((p) => p.peerId !== this.peerId && !lanIds.has(p.peerId));
-    if (this.ws && this.ws.readyState === WebSocket.OPEN) {
-      if (!usedLan) {
-        this.ws.send(envJson);
-        return true;
-      }
-      if (nonLanPeers.length > 0) {
-        for (const peer of nonLanPeers) {
-          this.ws.send(JSON.stringify({ ...env, toPeerId: peer.peerId }));
-        }
-        return true;
-      }
-    }
-    return usedLan;
+    return deliverStreamPacket(env, toPeerId, this.peerId, this.peers, this.lanPeers, this.ws);
   }
 
   private getStreamSendContext(): StreamSendContext {
