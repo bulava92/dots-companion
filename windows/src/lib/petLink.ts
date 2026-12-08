@@ -15,6 +15,7 @@ import {
   deriveRoomId,
   generateInviteCode,
   getOrCreatePeerId,
+  hydratePetLinkStorageFromDisk,
   isInsecureRemoteURL,
   isWeakCode,
   loadRoomHistories,
@@ -238,6 +239,12 @@ export class PetLinkHost {
     this.broadcastState();
   }
 
+  private applyLoadedRooms(legacyCode: string) {
+    const loaded = loadSavedRooms(legacyCode);
+    this.rooms = loaded.rooms; this.activeRoomId = loaded.activeRoomId;
+    this.messagesByRoom = loadRoomHistories(this.activeRoomId);
+    this.syncActiveRoomViews();
+  }
   private ensureRoomsLoaded(legacyCode: string) {
     if (this.roomsInitialized) {
       if (legacyCode.trim() && this.rooms.length === 1 && !this.rooms[0].code.trim()) {
@@ -246,12 +253,12 @@ export class PetLinkHost {
       }
       return;
     }
-    const loaded = loadSavedRooms(legacyCode);
-    this.rooms = loaded.rooms;
-    this.activeRoomId = loaded.activeRoomId;
-    this.messagesByRoom = loadRoomHistories(this.activeRoomId);
-    this.roomsInitialized = true;
-    this.syncActiveRoomViews();
+    this.applyLoadedRooms(legacyCode); this.roomsInitialized = true;
+    void hydratePetLinkStorageFromDisk().then((ok) => {
+      if (!ok) return;
+      this.applyLoadedRooms(legacyCode); this.broadcastState();
+      if (this.config?.enabled && this.status === "disconnected") this.connect();
+    });
   }
 
   private getActiveRoom(): PetLinkRoom | null {
@@ -1485,9 +1492,7 @@ export class PetLinkHost {
     const rid = roomId ?? this.activeRoomId;
     const next = [...(this.messagesByRoom[rid] ?? []), msg].slice(-40);
     this.messagesByRoom[rid] = next;
-    if (rid === this.activeRoomId) {
-      this.messages = next;
-    }
+    if (rid === this.activeRoomId) this.messages = next;
     saveRoomHistories(this.messagesByRoom);
     this.broadcastState();
   }

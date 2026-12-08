@@ -15,8 +15,9 @@ use crate::settings::{save_settings, AppSettings, CardSnapshot};
 use crate::tray::{build_companion_menu, handle_menu_action, refresh_tray, setup_tray};
 use crate::window_ctrl::{
     detect_edge_dock, open_control_center, open_control_center_tab, open_pet_chat_window,
-    open_pet_shelf_window, set_main_visible, start_cursor_tracker, sync_main_window_position,
-    AppState, HitRect, MascotLocalPos, PomodoroTraySummary, TrayCustomPet,
+    open_pet_shelf_window, raise_main_above_topmost, set_main_visible, start_cursor_tracker,
+    sync_main_window_position, AppState, HitRect, MascotLocalPos, PomodoroTraySummary,
+    TrayCustomPet,
 };
 use serde::Serialize;
 use std::path::PathBuf;
@@ -210,8 +211,16 @@ fn start_clean_mode(app: AppHandle, seconds: Option<u32>) -> bool {
 }
 
 #[tauri::command]
-fn set_window_always_on_top(window: tauri::WebviewWindow, pinned: bool) -> Result<(), String> {
-    window.set_always_on_top(pinned).map_err(|e| e.to_string())
+fn set_window_always_on_top(
+    app: AppHandle,
+    window: tauri::WebviewWindow,
+    pinned: bool,
+) -> Result<(), String> {
+    window.set_always_on_top(pinned).map_err(|e| e.to_string())?;
+    if pinned {
+        raise_main_above_topmost(&app);
+    }
+    Ok(())
 }
 
 #[tauri::command]
@@ -415,8 +424,104 @@ fn sync_runtime_status(
         inner.runtime_dir.clone()
     };
     write_atomic_json(&runtime_dir, "companion-pomodoro.json", &pomodoro_snapshot);
+    let _ = app.emit("companion://pomodoro-updated", &pomodoro_snapshot);
     refresh_tray(&app, &state.inner);
     Ok(())
+}
+
+static KV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+static KV_TMP_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
+fn sanitize_kv_key(key: &str) -> Option<String> {
+    let trimmed = key.trim();
+    if trimmed.is_empty() || trimmed.len() > 64 {
+        return None;
+    }
+    if trimmed
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '.')
+    {
+        Some(format!("kv-{trimmed}.json"))
+    } else {
+        None
+    }
+}
+
+#[tauri::command]
+fn read_user_kv(state: State<'_, AppState>, key: String) -> Result<Option<String>, String> {
+    let filename = sanitize_kv_key(&key).ok_or_else(|| "invalid kv key".to_string())?;
+    let runtime_dir = state
+        .inner
+        .lock()
+        .map_err(|_| "lock poisoned".to_string())?
+        .runtime_dir
+        .clone();
+    let _kv_guard = KV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let path = runtime_dir.join(filename);
+    match std::fs::read_to_string(&path) {
+        Ok(text) => Ok(Some(text)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
+#[tauri::command]
+fn write_user_kv(state: State<'_, AppState>, key: String, value: String) -> Result<(), String> {
+    let filename = sanitize_kv_key(&key).ok_or_else(|| "invalid kv key".to_string())?;
+    let runtime_dir = state
+        .inner
+        .lock()
+        .map_err(|_| "lock poisoned".to_string())?
+        .runtime_dir
+        .clone();
+    let _kv_guard = KV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let _ = std::fs::create_dir_all(&runtime_dir);
+    let seq = KV_TMP_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let tmp = runtime_dir.join(format!("{filename}.{}.{seq}.tmp", std::process::id()));
+    let target = runtime_dir.join(filename);
+    std::fs::write(&tmp, value.as_bytes()).map_err(|e| e.to_string())?;
+    if std::fs::rename(&tmp, &target).is_err() {
+        // Windows rename fails if target exists; replace under KV_LOCK with fallback write
+        let _ = std::fs::remove_file(&target);
+        if let Err(err) = std::fs::rename(&tmp, &target) {
+            let _ = std::fs::write(&target, value.as_bytes());
+            let _ = std::fs::remove_file(&tmp);
+            if !target.exists() {
+                return Err(err.to_string());
+            }
+        }
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn list_disk_pets(state: State<'_, AppState>) -> Result<Vec<String>, String> {
+    let runtime_dir = state
+        .inner
+        .lock()
+        .map_err(|_| "lock poisoned".to_string())?
+        .runtime_dir
+        .clone();
+    let pets_dir = runtime_dir.join("pets");
+    let Ok(entries) = std::fs::read_dir(&pets_dir) else {
+        return Ok(Vec::new());
+    };
+    let mut out = Vec::new();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.extension().and_then(|e| e.to_str()) != Some("json") {
+            continue;
+        }
+        if let Ok(meta) = std::fs::metadata(&path) {
+            if meta.len() > 262_144 {
+                continue;
+            }
+        }
+        if let Ok(raw) = std::fs::read_to_string(&path) {
+            out.push(raw);
+        }
+    }
+    Ok(out)
 }
 
 #[tauri::command]
@@ -582,6 +687,9 @@ pub fn run() {
             set_edge_dock_state,
             set_window_always_on_top,
             start_clean_mode,
+            read_user_kv,
+            write_user_kv,
+            list_disk_pets,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Dots Companion");

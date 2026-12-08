@@ -1,5 +1,6 @@
 import type { PetLinkMessage } from "../types/companion";
 import { t } from "./i18n";
+import { readUserKv, writeUserKv } from "./tauri";
 
 export interface PetLinkRoom {
   id: string;
@@ -194,13 +195,18 @@ export function loadSavedRooms(legacyCode: string): { rooms: PetLinkRoom[]; acti
   return { rooms, activeRoomId };
 }
 
+let roomsDirty = false;
+let historyDirty = false;
+
 export function saveRooms(rooms: PetLinkRoom[], activeRoomId: string): void {
+  roomsDirty = true;
   try {
     localStorage.setItem(ROOMS_KEY, JSON.stringify(rooms));
     localStorage.setItem(ACTIVE_ROOM_KEY, activeRoomId);
   } catch {
     // ignore
   }
+  void writeUserKv("petlink-rooms", JSON.stringify({ rooms, activeRoomId }));
 }
 
 export function loadRoomHistories(fallbackRoomId: string): Record<string, PetLinkMessage[]> {
@@ -264,13 +270,64 @@ export function getOrCreatePeerId(storageKey = "dots-pet-link-peer-id"): string 
 }
 
 export function saveRoomHistories(map: Record<string, PetLinkMessage[]>): void {
+  historyDirty = true;
+  const compact: Record<string, PetLinkMessage[]> = {};
+  for (const [k, v] of Object.entries(map)) {
+    if (v.length > 0) compact[k] = v.slice(-40);
+  }
+  const serialized = JSON.stringify(compact);
   try {
-    const compact: Record<string, PetLinkMessage[]> = {};
-    for (const [k, v] of Object.entries(map)) {
-      if (v.length > 0) compact[k] = v.slice(-40);
-    }
-    localStorage.setItem(HISTORY_V2_KEY, JSON.stringify(compact));
+    localStorage.setItem(HISTORY_V2_KEY, serialized);
   } catch {
     // ignore
   }
+  void writeUserKv("petlink-history", serialized);
+}
+
+export async function hydratePetLinkStorageFromDisk(): Promise<boolean> {
+  let restored = false;
+  try {
+    const localHistory = localStorage.getItem(HISTORY_V2_KEY);
+    if (!localHistory || localHistory === "{}") {
+      const diskHistory = await readUserKv("petlink-history");
+      const curHistory = localStorage.getItem(HISTORY_V2_KEY);
+      if (!historyDirty && (!curHistory || curHistory === "{}") && diskHistory && diskHistory !== "{}") {
+        localStorage.setItem(HISTORY_V2_KEY, diskHistory);
+        restored = true;
+      }
+    } else {
+      const diskHistory = await readUserKv("petlink-history");
+      if (!diskHistory && !historyDirty) {
+        void writeUserKv("petlink-history", localStorage.getItem(HISTORY_V2_KEY) ?? localHistory);
+      }
+    }
+
+    const localRooms = localStorage.getItem(ROOMS_KEY);
+    if (!localRooms) {
+      const diskRooms = await readUserKv("petlink-rooms");
+      if (!roomsDirty && !localStorage.getItem(ROOMS_KEY) && diskRooms) {
+        const parsed = JSON.parse(diskRooms) as { rooms?: PetLinkRoom[]; activeRoomId?: string };
+        if (Array.isArray(parsed.rooms) && parsed.rooms.length > 0) {
+          localStorage.setItem(ROOMS_KEY, JSON.stringify(parsed.rooms));
+          if (parsed.activeRoomId) localStorage.setItem(ACTIVE_ROOM_KEY, parsed.activeRoomId);
+          restored = true;
+        }
+      }
+    } else {
+      const diskRooms = await readUserKv("petlink-rooms");
+      if (!diskRooms && !roomsDirty) {
+        const curRooms = localStorage.getItem(ROOMS_KEY) ?? localRooms;
+        void writeUserKv(
+          "petlink-rooms",
+          JSON.stringify({
+            rooms: JSON.parse(curRooms),
+            activeRoomId: localStorage.getItem(ACTIVE_ROOM_KEY) ?? "",
+          })
+        );
+      }
+    }
+  } catch {
+    // ignore
+  }
+  return restored;
 }

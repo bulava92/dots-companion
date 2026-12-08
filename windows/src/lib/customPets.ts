@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { isEnglishUi, t } from "./i18n";
+import { listDiskPets, readUserKv, writeUserKv } from "./tauri";
 
 export type CustomBodyShape = "classic" | "round" | "tall" | "chibi" | "pearl";
 export type CustomEarStyle = "classic" | "cat" | "bunny" | "fox" | "bear" | "antenna" | "headphones" | "horns" | "none";
@@ -489,13 +490,17 @@ export function getActiveCustomPet(): CustomPetSpec | null {
   return loadCustomPets().find((p) => p.id === id) ?? null;
 }
 
+let customPetsDirty = false;
+
 export function selectCustomPet(id: string | null): void {
+  customPetsDirty = true;
   try {
     if (id) localStorage.setItem(ACTIVE_KEY, id);
     else localStorage.removeItem(ACTIVE_KEY);
   } catch {
     // ignore
   }
+  void writeUserKv("custom-pets-active", id ?? "");
   notifyAll();
 }
 
@@ -636,6 +641,7 @@ export function sanitizeCustomPet(raw: CustomPetSpec): CustomPetSpec {
 }
 
 export function saveCustomPet(raw: CustomPetSpec, activate = true): CustomPetSpec {
+  customPetsDirty = true;
   const spec = sanitizeCustomPet(raw);
 
   const list = loadCustomPets();
@@ -643,25 +649,86 @@ export function saveCustomPet(raw: CustomPetSpec, activate = true): CustomPetSpe
   if (idx >= 0) list[idx] = spec;
   else list.push(spec);
   list.sort((a, b) => a.name.localeCompare(b.name, "ru"));
+  const serialized = JSON.stringify(list);
   try {
-    localStorage.setItem(LIST_KEY, JSON.stringify(list));
+    localStorage.setItem(LIST_KEY, serialized);
   } catch {
     // ignore
   }
+  void writeUserKv("custom-pets", serialized);
   if (activate) selectCustomPet(spec.id);
   else notifyAll();
   return spec;
 }
 
 export function deleteCustomPet(id: string): void {
+  customPetsDirty = true;
   const next = loadCustomPets().filter((p) => p.id !== id);
+  const serialized = JSON.stringify(next);
   try {
-    localStorage.setItem(LIST_KEY, JSON.stringify(next));
+    localStorage.setItem(LIST_KEY, serialized);
   } catch {
     // ignore
   }
+  void writeUserKv("custom-pets", serialized);
   if (getActiveCustomPetId() === id) selectCustomPet(null);
   else notifyAll();
+}
+
+export async function syncDiskPetsFromRuntimeDir(): Promise<CustomPetSpec[]> {
+  const rawList = await listDiskPets();
+  if (rawList.length === 0) return loadCustomPets();
+  const existing = loadCustomPets();
+  const byId = new Map<string, CustomPetSpec>(existing.map((p) => [p.id, p]));
+  let changed = false;
+  for (const raw of rawList) {
+    const parsed = parseCustomPetFromText(raw);
+    if (!parsed) continue;
+    const prev = byId.get(parsed.id);
+    if (!prev || JSON.stringify(prev) !== JSON.stringify(parsed)) {
+      byId.set(parsed.id, parsed);
+      changed = true;
+    }
+  }
+  if (!changed) return existing;
+  const merged = Array.from(byId.values()).sort((a, b) => a.name.localeCompare(b.name, "ru"));
+  const serialized = JSON.stringify(merged);
+  try {
+    localStorage.setItem(LIST_KEY, serialized);
+  } catch {
+    // ignore
+  }
+  void writeUserKv("custom-pets", serialized);
+  notifyAll();
+  return merged;
+}
+
+if (typeof window !== "undefined") {
+  void (async () => {
+    try {
+      const localList = localStorage.getItem(LIST_KEY);
+      if (!localList || localList === "[]") {
+        const disk = await readUserKv("custom-pets");
+        const curLocal = localStorage.getItem(LIST_KEY);
+        if (!customPetsDirty && (!curLocal || curLocal === "[]") && disk && disk !== "[]") {
+          localStorage.setItem(LIST_KEY, disk);
+          const diskActive = await readUserKv("custom-pets-active");
+          if (!customPetsDirty && diskActive) localStorage.setItem(ACTIVE_KEY, diskActive);
+          notifyAll();
+        }
+      } else {
+        const disk = await readUserKv("custom-pets");
+        if (!disk && !customPetsDirty) {
+          void writeUserKv("custom-pets", localStorage.getItem(LIST_KEY) ?? localList);
+          const localActive = localStorage.getItem(ACTIVE_KEY);
+          if (localActive) void writeUserKv("custom-pets-active", localActive);
+        }
+      }
+      await syncDiskPetsFromRuntimeDir();
+    } catch {
+      // ignore
+    }
+  })();
 }
 
 export function parseCustomPetFromText(raw: string): CustomPetSpec | null {

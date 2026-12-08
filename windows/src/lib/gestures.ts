@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { readUserKv, writeUserKv } from "./tauri";
 
 export type PetGestureAction =
   | "none"
@@ -73,7 +74,10 @@ export function getPetGesturePrefs(): PetGesturePrefs {
   }
 }
 
+let gesturesDirty = false;
+
 export function setPetGesturePrefs(patch: Partial<PetGesturePrefs>): PetGesturePrefs {
+  gesturesDirty = true;
   const next: PetGesturePrefs = {
     ...getPetGesturePrefs(),
     ...patch,
@@ -83,8 +87,37 @@ export function setPetGesturePrefs(patch: Partial<PetGesturePrefs>): PetGestureP
   } catch {
     // ignore storage errors
   }
+  void writeUserKv("petGestures", JSON.stringify(next));
   window.dispatchEvent(new CustomEvent(GESTURES_EVENT, { detail: next }));
   return next;
+}
+
+if (typeof window !== "undefined") {
+  void (async () => {
+    let localRaw: string | null = null;
+    try {
+      localRaw = window.localStorage.getItem(STORAGE_KEY);
+    } catch {
+      localRaw = null;
+    }
+    if (localRaw) {
+      const disk = await readUserKv("petGestures");
+      if (!disk && !gesturesDirty) {
+        const latest = window.localStorage.getItem(STORAGE_KEY) ?? localRaw;
+        void writeUserKv("petGestures", latest);
+      }
+      return;
+    }
+    const disk = await readUserKv("petGestures");
+    if (disk && !gesturesDirty && !window.localStorage.getItem(STORAGE_KEY)) {
+      try {
+        window.localStorage.setItem(STORAGE_KEY, disk);
+      } catch {
+        // ignore
+      }
+      window.dispatchEvent(new CustomEvent(GESTURES_EVENT, { detail: getPetGesturePrefs() }));
+    }
+  })();
 }
 
 export function usePetGestures() {
