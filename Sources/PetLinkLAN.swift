@@ -124,7 +124,7 @@ final class PetLinkLANTransport {
     }
 
     private func startUDPDiscovery(roomTag: String, peerId: String, name: String, tcpPort: UInt16, stopFlag: OnceFlag) {
-        guard !udpRunning else { return }
+        guard !udpRunning, !stopFlag.isClaimed, activeRoomTag == roomTag else { return }
         udpRunning = true
         let beaconObj: [String: Any] = [
             "t": "dots-lan",
@@ -137,7 +137,7 @@ final class PetLinkLANTransport {
         guard let beaconData = try? JSONSerialization.data(withJSONObject: beaconObj) else { return }
 
         DispatchQueue.global(qos: .utility).async { [weak self] in
-            let recvFd = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP)
+            var recvFd = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP)
             if recvFd >= 0 {
                 var yes: Int32 = 1
                 setsockopt(recvFd, SOL_SOCKET, SO_REUSEADDR, &yes, socklen_t(MemoryLayout<Int32>.size))
@@ -154,6 +154,9 @@ final class PetLinkLANTransport {
                 }
                 if bindOk {
                     _ = fcntl(recvFd, F_SETFL, O_NONBLOCK)
+                } else {
+                    Darwin.close(recvFd)
+                    recvFd = -1
                 }
             }
 
@@ -372,7 +375,7 @@ final class PetLinkLANTransport {
                 return
             }
             let rawLen = headerData.withUnsafeBytes { ptr -> UInt32 in
-                ptr.load(as: UInt32.self).bigEndian
+                ptr.loadUnaligned(as: UInt32.self).bigEndian
             }
             let length = Int(rawLen)
             guard length > 0, length <= Self.maxPayloadBytes else {

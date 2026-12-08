@@ -567,11 +567,11 @@ enum Bot3DTextures {
             let barW = totalW / CGFloat(bars * 2 - 1)
             let startX = w / 2 - totalW / 2
             let cols: [CGColor] = [
-                CGColor(red: 0.38, green: 0.96, blue: 0.82, alpha: 1),
-                CGColor(red: 0.40, green: 0.85, blue: 1.0, alpha: 1),
-                CGColor(red: 0.80, green: 0.68, blue: 1.0, alpha: 1),
-                CGColor(red: 1.0, green: 0.44, blue: 0.76, alpha: 1),
-                CGColor(red: 0.38, green: 0.96, blue: 0.82, alpha: 1)
+                CGColor(red: 0.14, green: 0.96, blue: 0.74, alpha: 1),
+                CGColor(red: 0.16, green: 0.78, blue: 1.0, alpha: 1),
+                CGColor(red: 0.64, green: 0.38, blue: 1.0, alpha: 1),
+                CGColor(red: 1.0, green: 0.24, blue: 0.68, alpha: 1),
+                CGColor(red: 0.14, green: 0.96, blue: 0.74, alpha: 1)
             ]
             for i in 0..<bars {
                 let wave = CGFloat(0.24 + 0.76 * abs(sin(t * 7.5 + Double(i) * 0.95)))
@@ -729,7 +729,14 @@ final class Bot3DScene {
                 lookY: 0,
                 sly: (s * 4).rounded() / 4
             )
-        default: return mood
+        case .wink(let v): return .wink((v * 12).rounded() / 12)
+        case .happy(let v): return .happy((v * 12).rounded() / 12)
+        case .sleepy(let v): return .sleepy((v * 12).rounded() / 12)
+        case .heart(let v): return .heart((v * 12).rounded() / 12)
+        case .music(let v): return .music((v * 12).rounded() / 12)
+        case .scan(let v): return .scan((v * 12).rounded() / 12)
+        case .thinking(let v): return .thinking((v * 12).rounded() / 12)
+        case .rainbow(let v): return .rainbow((v * 12).rounded() / 12)
         }
     }
     private func visorCacheKey(_ mood: VisorMood, _ color: BotEyeColor, _ label: String?) -> String? {

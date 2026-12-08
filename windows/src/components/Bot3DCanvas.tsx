@@ -336,7 +336,7 @@ function drawVisorCanvas(
       const totalW = 152;
       const barW = totalW / (bars * 2 - 1);
       const startX = w / 2 - totalW / 2;
-      const cols = ["#61f5d1", "#66d9ff", "#ccadff", "#ff70c2", "#61f5d1"];
+      const cols = ["#24f5bd", "#29c7ff", "#a361ff", "#ff3dad", "#24f5bd"];
       for (let i = 0; i < bars; i++) {
         const wave = 0.24 + 0.76 * Math.abs(Math.sin(t * 7.5 + i * 0.95));
         const bh = 74 * wave;
@@ -1120,7 +1120,9 @@ export const Bot3DCanvas: React.FC<Bot3DCanvasProps> = ({ size, poseRef, customP
       const moodKey =
         pose.mood.type === "neutral"
           ? `n:${Math.round(pose.mood.blink * 10)}:${Math.round(pose.mood.sly * 4)}`
-          : JSON.stringify(pose.mood);
+          : "amount" in pose.mood
+          ? `${pose.mood.type}:${Math.round(pose.mood.amount * 12)}`
+          : `${pose.mood.type}:${Math.round(pose.mood.t * 12)}`;
       const customVisorSig = effectiveCustom
         ? `${effectiveCustom.visor.eyeColor}|${effectiveCustom.visor.eyeGlow}|${effectiveCustom.visor.eyeStyle ?? "led"}|${effectiveCustom.visor.blush ? 1 : 0}`
         : "";
@@ -1162,12 +1164,12 @@ export const Bot3DCanvas: React.FC<Bot3DCanvasProps> = ({ size, poseRef, customP
         } catch {
           // ignore unsupported color space
         }
-        renderer.toneMappingExposure = hdrActive ? 1.0 + 0.14 * hdrInt : 1.0;
+        renderer.toneMappingExposure = hdrActive ? 1.0 + 0.08 * hdrInt : 1.0;
         const lightBoost = 1.0 + 0.45 * hdrInt;
         keyLight.intensity = hdrActive ? 1.35 * lightBoost : 1.35;
         rimRight.intensity = hdrActive ? 1.85 * lightBoost : 1.85;
         rimLeft.intensity = hdrActive ? 1.15 * lightBoost : 1.15;
-        visorEyeMat.color.setScalar(hdrActive ? 1.0 + 0.55 * hdrInt : 1.0);
+        visorEyeMat.color.setScalar(hdrActive ? 1.0 + 0.22 * hdrInt : 1.0);
         emissiveAccentMat.emissiveIntensity = hdrActive ? 1.65 + 1.35 * hdrInt : 1.65;
         renderer.domElement.style.filter = hdrActive
           ? `contrast(${(1.0 + 0.03 * hdrInt).toFixed(2)}) saturate(${(1.0 + 0.12 * hdrInt).toFixed(2)})`

@@ -1,6 +1,11 @@
 import AppKit
 import SwiftUI
 
+extension NSWindow.Level {
+    /// Above pinned `.floating` windows, below `.modalPanel` and system menus.
+    static let petOverlay = NSWindow.Level(rawValue: NSWindow.Level.floating.rawValue + 2)
+}
+
 struct WindowVisualEffect: NSViewRepresentable {
     var material: NSVisualEffectView.Material = .underWindowBackground
     var blendingMode: NSVisualEffectView.BlendingMode = .behindWindow

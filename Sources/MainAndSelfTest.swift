@@ -323,8 +323,8 @@ import IOKit.ps
                     total+(0..<bitmap.pixelsWide).filter{(bitmap.colorAt(x:$0,y:y)?.alphaComponent ?? 0)>0.45}.count
                 }
             }
-            precondition(CompanionDelegate.sizes == [36,66,96,126,156])
-            for (saved,expected) in [(60.0,36.0),(44,36),(36,36),(78,66),(66,66),(103,96),(96,96),(126,126),(156,156),(15,96)] {
+            precondition(CompanionDelegate.sizes == [36,66,96,126,156,192])
+            for (saved,expected) in [(60.0,36.0),(44,36),(36,36),(78,66),(66,66),(103,96),(96,96),(126,126),(156,156),(192,192),(15,96)] {
                 precondition(CompanionDelegate.resolvedSize(saved)==expected)
             }
             // Pomodoro controller, cycle transitions, inbox command, state file, and tucked HUD placement
@@ -631,6 +631,10 @@ import IOKit.ps
             precondition(Command(id: UUID(), kind: .timer, text: nil, expiresAt: nowTS + 15, timer: TimerCommand(action: "start", seconds: 300, label: "Чай")).valid)
             precondition(Command(id: UUID(), kind: .dnd, text: nil, expiresAt: nowTS + 15, dnd: DNDCommand(action: "on", minutes: 30)).valid)
             precondition(Command(id: UUID(), kind: .magsafe, text: nil, expiresAt: nowTS + 15, magsafe: MagSafeCommand(mode: "green", minutes: 10)).valid)
+            precondition(Command(id: UUID(), kind: .petSelect, text: nil, expiresAt: nowTS + 15, pet: PetSelectCommand(id: "cat-1", skin: "obsidian", eyeColor: "mint", random: nil)).valid)
+            precondition(Command(id: UUID(), kind: .shelfAdd, text: nil, expiresAt: nowTS + 15, shelf: ShelfAddCommand(text: "Заметка", url: nil, title: nil)).valid)
+            precondition(Command(id: UUID(), kind: .petlink, text: nil, expiresAt: nowTS + 15, petlink: PetLinkCommand(action: "reaction", text: nil, effect: "heart", title: nil, style: nil, toPeerId: nil)).valid)
+            precondition(Command(id: UUID(), kind: .cleanMode, text: nil, expiresAt: nowTS + 15, cleanMode: CleanModeCommand(seconds: 30)).valid)
 
             print("Native edge, upgrade 57/58/59, and immediate exit checks OK")
             exit(0)

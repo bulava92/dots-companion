@@ -601,6 +601,11 @@ final class PetLinkManager: ObservableObject {
         reconnectAttempt = 0
         teardownSocket()
         lanTransport.stop()
+        for (_, stream) in incomingStreams {
+            stream.closeAndCleanupOnError()
+        }
+        incomingStreams.removeAll()
+        activeTransfers.removeAll()
         joinedRoomIds.removeAll()
         peersByRoom.removeAll()
         peers = []

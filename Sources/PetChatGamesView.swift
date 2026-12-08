@@ -46,6 +46,11 @@ struct PetChatGamesLauncherButton: View {
     }
 }
 
+private struct WheelOptionItem: Identifiable {
+    let id = UUID()
+    var text: String
+}
+
 private struct PetChatGamesLauncherPopover: View {
     let accent: Color
     let onDismiss: () -> Void
@@ -55,10 +60,14 @@ private struct PetChatGamesLauncherPopover: View {
     @Environment(\.colorScheme) private var colorScheme
     @State private var expandWheel = false
     @State private var wheelMode: String = "coin"
-    @State private var wheelOptions: [String] = ["", "", ""]
+    @State private var wheelOptions: [WheelOptionItem] = [
+        WheelOptionItem(text: ""),
+        WheelOptionItem(text: ""),
+        WheelOptionItem(text: "")
+    ]
 
     private var validWheelOptions: [String] {
-        wheelOptions.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+        wheelOptions.map { $0.text.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
     }
 
     var body: some View {
@@ -130,13 +139,23 @@ private struct PetChatGamesLauncherPopover: View {
                             .focusEffectDisabled()
                         } else {
                             VStack(spacing: 5) {
-                                ForEach(wheelOptions.indices, id: \.self) { idx in
+                                ForEach(Array(wheelOptions.enumerated()), id: \.element.id) { idx, item in
                                     HStack(spacing: 5) {
                                         Text("\(idx + 1).")
                                             .font(.system(size: 10.5, design: .monospaced))
                                             .foregroundStyle(.tertiary)
                                             .frame(width: 16, alignment: .trailing)
-                                        TextField(L("Вариант \(idx + 1)", "Option \(idx + 1)"), text: $wheelOptions[idx])
+                                        TextField(
+                                            L("Вариант \(idx + 1)", "Option \(idx + 1)"),
+                                            text: Binding(
+                                                get: { wheelOptions.first(where: { $0.id == item.id })?.text ?? "" },
+                                                set: { newVal in
+                                                    if let i = wheelOptions.firstIndex(where: { $0.id == item.id }) {
+                                                        wheelOptions[i].text = newVal
+                                                    }
+                                                }
+                                            )
+                                        )
                                             .textFieldStyle(.plain)
                                             .font(.system(size: 11.5))
                                             .foregroundStyle(.primary)
@@ -145,7 +164,7 @@ private struct PetChatGamesLauncherPopover: View {
                                             .background(RoundedRectangle(cornerRadius: 7).fill(Color.primary.opacity(0.07)))
                                         if wheelOptions.count > 2 {
                                             Button {
-                                                wheelOptions.remove(at: idx)
+                                                wheelOptions.removeAll { $0.id == item.id }
                                             } label: {
                                                 Image(systemName: "minus.circle.fill")
                                                     .font(.system(size: 12))
@@ -161,7 +180,7 @@ private struct PetChatGamesLauncherPopover: View {
                             HStack(spacing: 6) {
                                 if wheelOptions.count < 6 {
                                     Button {
-                                        wheelOptions.append("")
+                                        wheelOptions.append(WheelOptionItem(text: ""))
                                     } label: {
                                         Label(LT("Добавить"), systemImage: "plus")
                                             .font(.system(size: 11, weight: .medium))
@@ -326,12 +345,14 @@ private struct PetChatTTTCardView: View {
                     .font(.system(size: 11, weight: .bold))
                     .foregroundStyle(accent)
                 Spacer()
-                Text("R\(state.round)")
-                    .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 2)
-                    .background(Capsule().fill(Color.primary.opacity(0.08)))
+                if state.round > 1 {
+                    Text("R\(state.round)")
+                        .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(Capsule().fill(Color.primary.opacity(0.08)))
+                }
             }
 
             HStack(spacing: 6) {
@@ -610,6 +631,7 @@ private struct PetChatWheelCardView: View {
     @State private var rotationDeg: Double = 0
     @State private var isAnimating: Bool = false
     @State private var lastAnimatedSpin: Int = 0
+    @State private var spinAnimTask: Task<Void, Never>?
 
     private static let slicePalette: [Color] = [
         Color(red: 0.35, green: 0.65, blue: 1.0),
@@ -627,12 +649,14 @@ private struct PetChatWheelCardView: View {
                     .font(.system(size: 12, weight: .bold))
                     .foregroundStyle(.primary)
                 Spacer()
-                Text("#\(state.spinCount)")
-                    .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 2)
-                    .background(Capsule().fill(Color.primary.opacity(0.08)))
+                if state.spinCount > 1 {
+                    Text("#\(state.spinCount)")
+                        .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(Capsule().fill(Color.primary.opacity(0.08)))
+                }
             }
 
             if state.wheelMode == "coin" {
@@ -678,6 +702,10 @@ private struct PetChatWheelCardView: View {
             guard newSpin != lastAnimatedSpin else { return }
             lastAnimatedSpin = newSpin
             triggerSpinAnimation()
+        }
+        .onDisappear {
+            spinAnimTask?.cancel()
+            spinAnimTask = nil
         }
     }
 
@@ -805,8 +833,10 @@ private struct PetChatWheelCardView: View {
         withAnimation(.timingCurve(0.14, 0.86, 0.22, 1.0, duration: 1.2)) {
             rotationDeg = finalAngle
         }
-        Task { @MainActor in
+        spinAnimTask?.cancel()
+        spinAnimTask = Task { @MainActor in
             try? await Task.sleep(for: .milliseconds(1220))
+            guard !Task.isCancelled else { return }
             isAnimating = false
         }
     }
@@ -832,12 +862,14 @@ private struct PetChatBattleshipCardView: View {
                     .font(.system(size: 12, weight: .bold))
                     .foregroundStyle(.primary)
                 Spacer()
-                Text("R\(state.round)")
-                    .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 2)
-                    .background(Capsule().fill(Color.primary.opacity(0.08)))
+                if state.round > 1 {
+                    Text("R\(state.round)")
+                        .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(Capsule().fill(Color.primary.opacity(0.08)))
+                }
             }
 
             if state.phase == "setup" {

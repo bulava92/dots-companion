@@ -59,12 +59,23 @@ private final class SharedHDRMetalPipeline {
         float edgeSafe = smoothstep(0.60f, 0.98f, c.a);
         float mask = max(glowMask, specMask * 0.72f) * edgeSafe;
 
+        // Preserve chromaticity under EDR: deepen saturation on bright colored glow so pastels don't wash to white
+        float lum = dot(rgb, float3(0.2126f, 0.7152f, 0.0722f));
+        float chromaBoost = 1.0f + 0.30f * glowMask * smoothstep(0.12f, 0.45f, sat) * edgeSafe;
+        float3 satRgb = max(mix(float3(lum), rgb, chromaBoost), float3(0.0f));
+
         float headroom = max(0.0f, p.maxEDR - 1.0f);
         float t = clamp((p.intensity - 0.5f) / 1.5f, 0.0f, 1.0f);
-        float factor = mix(0.20f, 1.0f, t * t * 0.35f + t * 0.65f);
+        float factor = mix(0.20f, 0.92f, t * t * 0.35f + t * 0.65f);
         float gain = 1.0f + headroom * factor * mask;
 
-        float3 outRgb = rgb * gain;
+        float3 outRgb = satRgb * gain;
+        // Scale uniformly if any channel exceeds current display EDR ceiling to prevent per-channel white clipping
+        float outMax = max(outRgb.r, max(outRgb.g, outRgb.b));
+        float ceiling = max(1.0f, p.maxEDR);
+        if (outMax > ceiling) {
+            outRgb *= (ceiling / outMax);
+        }
         outTex.write(half4(float4(outRgb * c.a, c.a)), gid);
     }
     """
@@ -215,10 +226,9 @@ final class HDRMetalBotView: NSView {
         bot.apply(pose, customPet: effectiveCustom)
 
         let screen = window?.screen ?? NSScreen.main
-        let maxEDR = max(
-            Double(screen?.maximumExtendedDynamicRangeColorComponentValue ?? 1.0),
-            Double(screen?.maximumPotentialExtendedDynamicRangeColorComponentValue ?? 2.0)
-        )
+        // Use the display's actual current EDR headroom (not theoretical potential=16.0), capped for vivid colors
+        let currentEDR = Double(screen?.maximumExtendedDynamicRangeColorComponentValue ?? 1.0)
+        let maxEDR = min(3.5, max(1.0, currentEDR))
         let clampedIntensity = min(2.0, max(0.5, intensity))
 
         let useEDRPass = pipeline.edrPipeline != nil && resolveColorTex != nil
@@ -244,7 +254,7 @@ final class HDRMetalBotView: NSView {
            let srcTex = resolveColorTex,
            let enc = cmd.makeComputeCommandEncoder() {
             var params = EDRParams(
-                maxEDR: Float(max(1.5, maxEDR)),
+                maxEDR: Float(maxEDR),
                 intensity: Float(clampedIntensity),
                 isNight: pose.nightDim ? 1.0 : 0.0
             )

@@ -498,7 +498,7 @@ import IOKit.ps
         let p=FloatingFigure(contentRect:NSRect(x:0,y:0,width:330,height:310),
                              styleMask:[.borderless,.nonactivatingPanel],backing:.buffered,defer:false)
         p.isOpaque=false; p.backgroundColor = .clear; p.hasShadow=false
-        p.ignoresMouseEvents=true; p.hidesOnDeactivate=false; p.level = .floating
+        p.ignoresMouseEvents=true; p.hidesOnDeactivate=false; p.level = .petOverlay
         p.collectionBehavior=[.canJoinAllSpaces,.fullScreenAuxiliary,.ignoresCycle]
         let host=DragHost(rootView:OverlayView(app:figure,regions:{[weak self] r in self?.updateRegions(r)}))
         host.left={ [weak self] e in self?.leftClick(e) }
@@ -584,7 +584,7 @@ import IOKit.ps
             while !Task.isCancelled {
                 try? await Task.sleep(nanoseconds:UInt64.random(in:3_400_000_000...6_600_000_000))
                 guard let self, !Task.isCancelled else { return }
-                if self.panel?.isVisible==true && !self.figure.originalMotionBusy && self.figure.signature==nil && !self.figure.wink && !self.figure.musicVisible {
+                if self.panel?.isVisible==true && !self.screenLocked && !self.isTucked && !self.figure.originalMotionBusy && self.figure.signature==nil && !self.figure.wink && !self.figure.musicVisible {
                     self.figure.blink=true
                     try? await Task.sleep(nanoseconds:110_000_000)
                     self.figure.blink=false
@@ -595,7 +595,7 @@ import IOKit.ps
             while !Task.isCancelled {
                 try? await Task.sleep(nanoseconds:UInt64.random(in:20_000_000_000...36_000_000_000))
                 guard let self,!Task.isCancelled else {return}
-                guard self.panel?.isVisible==true, !self.interacting,
+                guard self.panel?.isVisible==true, !self.screenLocked, !self.isTucked, !self.interacting,
                       !self.figure.isWorking, !self.figure.musicPlaying, !self.figure.musicVisible,
                       self.figure.stillExpression==nil,self.figure.card==nil,
                       !self.figure.wink,!self.figure.burst else {continue}
@@ -783,7 +783,7 @@ import IOKit.ps
         let size=CGSize(width:width,height:max(73,ceil(host.fittingSize.height)))
         let b=bubble ?? FloatingFigure(contentRect:.zero,styleMask:[.borderless,.nonactivatingPanel],backing:.buffered,defer:false)
         b.isOpaque=false;b.backgroundColor = .clear;b.hasShadow=true;b.hidesOnDeactivate=false
-        b.level = .floating;b.collectionBehavior=[.canJoinAllSpaces,.fullScreenAuxiliary,.ignoresCycle]
+        b.level = .petOverlay;b.collectionBehavior=[.canJoinAllSpaces,.fullScreenAuxiliary,.ignoresCycle]
         if let prevHost = b.contentView as? CardHost {
             prevHost.onHoverChanged = nil
             prevHost.trackPointer(nil)
@@ -840,7 +840,7 @@ import IOKit.ps
             w.hasShadow = false
             w.ignoresMouseEvents = true
             w.hidesOnDeactivate = false
-            w.level = .floating
+            w.level = .petOverlay
             w.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
             let host = NSHostingView(rootView: PomodoroHUDView(
                 app: figure,
@@ -1360,7 +1360,7 @@ import IOKit.ps
                 systemUtilities.magSafeSetMode(mode)
             }
         default:
-            break
+            handleModernMCPCommand(command)
         }
     }
 

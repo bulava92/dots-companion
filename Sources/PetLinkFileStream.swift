@@ -218,7 +218,8 @@ extension PetLinkManager {
                   let chunk = Data(base64Encoded: b64) else { return }
             let seq = (body["seq"] as? Int) ?? stream.expectedSeq
             do {
-                if stream.isPublicRoom && stream.receivedBytes + Int64(chunk.count) > PetLinkRoom.publicAutoFileLimitBytes {
+                let pendingBytes = stream.pendingChunks.values.reduce(Int64(0)) { $0 + Int64($1.count) }
+                if stream.isPublicRoom && stream.receivedBytes + pendingBytes + Int64(chunk.count) > PetLinkRoom.publicAutoFileLimitBytes {
                     stream.closeAndCleanupOnError()
                     incomingStreams.removeValue(forKey: transferId)
                     removeTransfer(id: transferId)

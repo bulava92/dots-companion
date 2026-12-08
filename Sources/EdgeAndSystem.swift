@@ -504,7 +504,7 @@ extension CompanionDelegate {
         let rect=dock.tabFrame
         let peek=edgePeekWindow ?? FloatingFigure(contentRect:rect,styleMask:[.borderless,.nonactivatingPanel],backing:.buffered,defer:false)
         peek.isOpaque=false;peek.backgroundColor = .clear;peek.hasShadow=false;peek.hidesOnDeactivate=false
-        peek.ignoresMouseEvents=false;peek.level = .floating
+        peek.ignoresMouseEvents=false;peek.level = .petOverlay
         peek.collectionBehavior=[.canJoinAllSpaces,.fullScreenAuxiliary,.ignoresCycle]
         let reuseExisting = (peek.contentView is PetPeekHost) && edgePeekSide == dock.side && peek.frame.size == rect.size
         if !reuseExisting {
@@ -577,7 +577,7 @@ extension CompanionDelegate {
               !viewport.isEmpty,start != end,let image=currentSkinImage else {settle();return}
         let window=edgeMotionWindow ?? FloatingFigure(contentRect:viewport,styleMask:[.borderless,.nonactivatingPanel],backing:.buffered,defer:false)
         window.isOpaque=false;window.backgroundColor = .clear;window.hasShadow=false
-        window.hidesOnDeactivate=false;window.ignoresMouseEvents=true;window.level = .floating
+        window.hidesOnDeactivate=false;window.ignoresMouseEvents=true;window.level = .petOverlay
         window.collectionBehavior=[.canJoinAllSpaces,.fullScreenAuxiliary,.ignoresCycle]
         let canvas=(window.contentView as? NativeEdgeCanvas) ?? NativeEdgeCanvas(image:image)
         canvas.sprite.sublayers?.first?.contents = image

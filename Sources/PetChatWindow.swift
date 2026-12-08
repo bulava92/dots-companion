@@ -188,6 +188,20 @@ struct PetChatWindowView: View {
         return f
     }()
 
+    private static let imageCache: NSCache<NSString, NSImage> = {
+        let c = NSCache<NSString, NSImage>()
+        c.countLimit = 48
+        return c
+    }()
+
+    private static func cachedImage(id: String, base64: String) -> NSImage? {
+        let key = id as NSString
+        if let hit = imageCache.object(forKey: key) { return hit }
+        guard let data = Data(base64Encoded: base64), let img = NSImage(data: data) else { return nil }
+        imageCache.setObject(img, forKey: key)
+        return img
+    }
+
     private static var styleOptions: [(style: CardStyle, title: String, color: Color)] {
         [
             (.note, LT("Заметка"), Color(red: 0.78, green: 0.66, blue: 1.0)),
@@ -313,6 +327,7 @@ struct PetChatWindowView: View {
                     }
                 }
                 .menuStyle(.borderlessButton)
+                .focusEffectDisabled()
                 .fixedSize()
                 .layoutPriority(2)
                 .help(link.status.label)
@@ -337,6 +352,7 @@ struct PetChatWindowView: View {
                             .foregroundStyle(hoveredStatus ? Color.primary : .secondary)
                     }
                     .menuStyle(.borderlessButton)
+                    .focusEffectDisabled()
                     .fixedSize()
                 }
                 .padding(.horizontal, 6)
@@ -349,11 +365,8 @@ struct PetChatWindowView: View {
                     withAnimation(reduceMotion ? nil : .easeOut(duration: 0.12)) {
                         hoveredStatus = inside
                     }
-                    if inside { NSCursor.pointingHand.push() } else { NSCursor.pop() }
                 }
-                .onDisappear {
-                    if hoveredStatus { hoveredStatus = false; NSCursor.pop() }
-                }
+                .modifier(SafePointingCursorModifier(active: hoveredStatus))
                 .help(LT("Твой статус для собеседника"))
 
                 Menu {
@@ -389,6 +402,7 @@ struct PetChatWindowView: View {
                 }
                 .menuStyle(.borderlessButton)
                 .menuIndicator(.hidden)
+                .focusEffectDisabled()
                 .fixedSize()
                 .help(LT("Действия чата"))
             }
@@ -537,8 +551,8 @@ struct PetChatWindowView: View {
                     withAnimation(reduceMotion ? nil : .easeOut(duration: 0.14)) {
                         hoveredMode = inside ? item : (hoveredMode == item ? nil : hoveredMode)
                     }
-                    if inside { NSCursor.pointingHand.push() } else { NSCursor.pop() }
                 }
+                .modifier(SafePointingCursorModifier(active: hovered))
             }
         }
         .padding(3)
@@ -614,8 +628,18 @@ struct PetChatWindowView: View {
                                     topTrailingRadius: 15,
                                     style: .continuous
                                 )
-                                HStack {
-                                    if isOut { Spacer(minLength: msg.kind == "game" ? 10 : 42) }
+                                HStack(alignment: .top, spacing: 6) {
+                                    if isOut { Spacer(minLength: msg.kind == "game" ? 10 : 32) }
+                                    if isOut && (hoveredMessageId == msg.id || reactionPickerMessageId == msg.id) {
+                                        HStack(spacing: 5) {
+                                            PetChatReactionTriggerButton(messageId: msg.id, currentReactions: msg.reactions, myPeerId: link.peerId, accent: accent, activePickerMessageId: $reactionPickerMessageId) { emoji in
+                                                link.toggleMessageReaction(messageId: msg.id, emoji: emoji)
+                                            }
+                                            Button { startReply(to: msg) } label: {
+                                                Image(systemName: "arrowshape.turn.up.left.fill").font(.system(size: 9.5, weight: .semibold)).foregroundStyle(accent.opacity(0.9))
+                                            }.buttonStyle(.plain).focusEffectDisabled().help(LT("Ответить"))
+                                        }.padding(.horizontal, 6).padding(.vertical, 3.5).background(Capsule().fill(Color(nsColor: .controlBackgroundColor).opacity(0.92))).overlay(Capsule().strokeBorder(Color.primary.opacity(0.1), lineWidth: 0.7)).padding(.top, 4)
+                                    }
                                     VStack(alignment: isOut ? .trailing : .leading, spacing: 3) {
                                     VStack(alignment: isOut ? .trailing : .leading, spacing: 4) {
                                         HStack(spacing: 5) {
@@ -641,6 +665,8 @@ struct PetChatWindowView: View {
                                             Text(isOut ? LT("Ты") : msg.senderName)
                                                 .font(.system(size: 10.5, weight: .semibold))
                                                 .foregroundStyle(isOut ? accent : .secondary)
+                                                .lineLimit(1)
+                                                .truncationMode(.tail)
                                             if let toName = msg.toName, !toName.isEmpty {
                                                 Text(isOut ? "\(LT("лично")) → \(toName)" : LT("лично"))
                                                     .font(.system(size: 9, weight: .semibold))
@@ -649,8 +675,8 @@ struct PetChatWindowView: View {
                                                     .background(Capsule().fill(accent.opacity(0.20)))
                                                     .foregroundStyle(accent)
                                             }
-                                            if msg.kind != "chat" && msg.kind != "image" && msg.kind != "file" {
-                                                Text(msg.kind == "game" ? LT("игра") : (msg.kind == "reaction" ? LT("реакция") : LT("карточка")))
+                                            if msg.kind != "chat" && msg.kind != "image" && msg.kind != "file" && msg.kind != "game" {
+                                                Text(msg.kind == "reaction" ? LT("реакция") : LT("карточка"))
                                                     .font(.system(size: 9, weight: .semibold))
                                                     .padding(.horizontal, 5)
                                                     .padding(.vertical, 1)
@@ -668,21 +694,6 @@ struct PetChatWindowView: View {
                                             Text(Self.timeFmt.string(from: Date(timeIntervalSince1970: msg.at)))
                                                 .font(.system(size: 9.5, design: .monospaced))
                                                 .foregroundStyle(.tertiary)
-                                            if hoveredMessageId == msg.id || reactionPickerMessageId == msg.id {
-                                                PetChatReactionTriggerButton(messageId: msg.id, currentReactions: msg.reactions, myPeerId: link.peerId, accent: accent, activePickerMessageId: $reactionPickerMessageId) { emoji in
-                                                    link.toggleMessageReaction(messageId: msg.id, emoji: emoji)
-                                                }
-                                                Button {
-                                                    startReply(to: msg)
-                                                } label: {
-                                                    Image(systemName: "arrowshape.turn.up.left.fill")
-                                                        .font(.system(size: 9.5, weight: .semibold))
-                                                        .foregroundStyle(accent.opacity(0.9))
-                                                }
-                                                .buttonStyle(.plain)
-                                                .focusEffectDisabled()
-                                                .help(LT("Ответить"))
-                                            }
                                         }
 
                                         if let rText = msg.replyToText, !rText.isEmpty {
@@ -727,8 +738,7 @@ struct PetChatWindowView: View {
                                                 .foregroundStyle(.primary)
                                         }
                                         if let b64 = msg.imageBase64,
-                                           let data = Data(base64Encoded: b64),
-                                           let nsImg = NSImage(data: data) {
+                                           let nsImg = Self.cachedImage(id: msg.id, base64: b64) {
                                             ZStack(alignment: .bottomTrailing) {
                                                 Image(nsImage: nsImg)
                                                     .resizable()
@@ -829,16 +839,27 @@ struct PetChatWindowView: View {
                                     .onTapGesture(count: 2) {
                                         startReply(to: msg)
                                     }
-                                    .onHover { inside in
-                                        hoveredMessageId = inside ? msg.id : (hoveredMessageId == msg.id ? nil : hoveredMessageId)
-                                    }
                                     if let rx = msg.reactions, !rx.isEmpty {
                                         PetChatReactionPillsView(reactions: rx, myPeerId: link.peerId, accent: accent, isOut: isOut) { emoji in
                                             link.toggleMessageReaction(messageId: msg.id, emoji: emoji)
                                         }
                                     }
                                     }
-                                    if !isOut { Spacer(minLength: msg.kind == "game" ? 10 : 42) }
+                                    if !isOut && (hoveredMessageId == msg.id || reactionPickerMessageId == msg.id) {
+                                        HStack(spacing: 5) {
+                                            PetChatReactionTriggerButton(messageId: msg.id, currentReactions: msg.reactions, myPeerId: link.peerId, accent: accent, activePickerMessageId: $reactionPickerMessageId) { emoji in
+                                                link.toggleMessageReaction(messageId: msg.id, emoji: emoji)
+                                            }
+                                            Button { startReply(to: msg) } label: {
+                                                Image(systemName: "arrowshape.turn.up.left.fill").font(.system(size: 9.5, weight: .semibold)).foregroundStyle(accent.opacity(0.9))
+                                            }.buttonStyle(.plain).focusEffectDisabled().help(LT("Ответить"))
+                                        }.padding(.horizontal, 6).padding(.vertical, 3.5).background(Capsule().fill(Color(nsColor: .controlBackgroundColor).opacity(0.92))).overlay(Capsule().strokeBorder(Color.primary.opacity(0.1), lineWidth: 0.7)).padding(.top, 4)
+                                    }
+                                    if !isOut { Spacer(minLength: msg.kind == "game" ? 10 : 32) }
+                                }
+                                .contentShape(Rectangle())
+                                .onHover { inside in
+                                    hoveredMessageId = inside ? msg.id : (hoveredMessageId == msg.id ? nil : hoveredMessageId)
                                 }
                                 .contextMenu {
                                     Menu {
@@ -854,17 +875,19 @@ struct PetChatWindowView: View {
                                         Label(LT("Ответить"), systemImage: "arrowshape.turn.up.left")
                                     }
                                     Divider()
-                                    if let b64 = msg.imageBase64,
-                                       let data = Data(base64Encoded: b64),
-                                       let nsImg = NSImage(data: data) {
+                                    if let b64 = msg.imageBase64 {
                                         Button {
-                                            NSPasteboard.general.clearContents()
-                                            NSPasteboard.general.writeObjects([nsImg])
+                                            if let nsImg = Self.cachedImage(id: msg.id, base64: b64) {
+                                                NSPasteboard.general.clearContents()
+                                                NSPasteboard.general.writeObjects([nsImg])
+                                            }
                                         } label: {
                                             Label(LT("Копировать картинку"), systemImage: "photo.on.rectangle")
                                         }
                                         Button {
-                                            PetShelfStore.shared.addImage(nsImg, title: L("Из чата от \(msg.senderName)", "From chat by \(msg.senderName)"), runOCR: false)
+                                            if let nsImg = Self.cachedImage(id: msg.id, base64: b64) {
+                                                PetShelfStore.shared.addImage(nsImg, title: L("Из чата от \(msg.senderName)", "From chat by \(msg.senderName)"), runOCR: false)
+                                            }
                                         } label: {
                                             Label(LT("Сохранить в кармашек"), systemImage: "tray.and.arrow.down")
                                         }
@@ -1213,8 +1236,8 @@ struct PetChatWindowView: View {
                             withAnimation(reduceMotion ? nil : .easeOut(duration: 0.14)) {
                                 hoveredCardStyle = inside ? opt.style : (hoveredCardStyle == opt.style ? nil : hoveredCardStyle)
                             }
-                            if inside { NSCursor.pointingHand.push() } else { NSCursor.pop() }
                         }
+                        .modifier(SafePointingCursorModifier(active: hovered))
                     }
                     Spacer(minLength: 0)
                 }

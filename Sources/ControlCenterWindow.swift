@@ -341,8 +341,9 @@ final class ControlCenterWindowController: NSObject, NSWindowDelegate, NSToolbar
             win.delegate = self
             window = win
 
-            titleCancellable = model.$selectedTab
-                .merge(with: AppLocalization.shared.$language.map { _ in self.model.selectedTab })
+            let observedModel = self.model
+            titleCancellable = observedModel.$selectedTab
+                .merge(with: AppLocalization.shared.$language.map { _ in observedModel.selectedTab })
                 .receive(on: RunLoop.main)
                 .sink { [weak self] currentTab in
                     self?.window?.title = currentTab.title

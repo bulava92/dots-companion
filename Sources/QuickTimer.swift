@@ -582,7 +582,7 @@ final class QuickTimerManager {
         p.backgroundColor = .clear
         p.hasShadow = true
         p.hidesOnDeactivate = false
-        p.level = .floating
+        p.level = .petOverlay
         p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
         p.onEscape = { [weak self] in self?.closeInput() }
         p.contentView = host
@@ -624,7 +624,7 @@ final class QuickTimerManager {
             w.hasShadow = false
             w.ignoresMouseEvents = true
             w.hidesOnDeactivate = false
-            w.level = .floating
+            w.level = .petOverlay
             w.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
             let host = NSHostingView(rootView: QuickTimerHUDView(app: delegate.figure, timer: controller))
             w.contentView = host

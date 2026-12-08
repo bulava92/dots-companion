@@ -129,6 +129,15 @@ class VoiceTTSService {
     }
   }
 
+  private currentSpeechUrl: string | null = null;
+
+  private revokeCurrentSpeechUrl() {
+    if (this.currentSpeechUrl) {
+      URL.revokeObjectURL(this.currentSpeechUrl);
+      this.currentSpeechUrl = null;
+    }
+  }
+
   stop(): void {
     currentAbort?.abort();
     currentAbort = null;
@@ -136,6 +145,7 @@ class VoiceTTSService {
       currentSpeechAudio.pause();
       currentSpeechAudio = null;
     }
+    this.revokeCurrentSpeechUrl();
     if (typeof window !== "undefined" && "speechSynthesis" in window) {
       window.speechSynthesis.cancel();
     }
@@ -238,20 +248,24 @@ class VoiceTTSService {
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const blob = await res.blob();
       const url = URL.createObjectURL(blob);
+      this.revokeCurrentSpeechUrl();
+      this.currentSpeechUrl = url;
       const audio = new Audio(url);
       currentSpeechAudio = audio;
       this.isLoading = false;
       this.isSpeaking = true;
       this.emit();
       audio.onended = () => {
-        URL.revokeObjectURL(url);
+        if (this.currentSpeechUrl === url) this.revokeCurrentSpeechUrl();
+        else URL.revokeObjectURL(url);
         if (currentSpeechAudio === audio) currentSpeechAudio = null;
         this.activeText = null;
         this.isSpeaking = false;
         this.emit();
       };
       audio.onerror = () => {
-        URL.revokeObjectURL(url);
+        if (this.currentSpeechUrl === url) this.revokeCurrentSpeechUrl();
+        else URL.revokeObjectURL(url);
         this.stop();
       };
       await audio.play();
@@ -301,17 +315,25 @@ class VoiceTTSService {
       const mime = inline.mimeType || "audio/wav";
       const blob = mime.includes("L16") ? wrapPcm16AsWav(raw, 24000) : new Blob([raw], { type: mime });
       const url = URL.createObjectURL(blob);
+      this.revokeCurrentSpeechUrl();
+      this.currentSpeechUrl = url;
       const audio = new Audio(url);
       currentSpeechAudio = audio;
       this.isLoading = false;
       this.isSpeaking = true;
       this.emit();
       audio.onended = () => {
-        URL.revokeObjectURL(url);
+        if (this.currentSpeechUrl === url) this.revokeCurrentSpeechUrl();
+        else URL.revokeObjectURL(url);
         if (currentSpeechAudio === audio) currentSpeechAudio = null;
         this.activeText = null;
         this.isSpeaking = false;
         this.emit();
+      };
+      audio.onerror = () => {
+        if (this.currentSpeechUrl === url) this.revokeCurrentSpeechUrl();
+        else URL.revokeObjectURL(url);
+        this.stop();
       };
       await audio.play();
     } catch {
