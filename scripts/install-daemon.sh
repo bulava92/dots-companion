@@ -3,13 +3,13 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 ROOT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
-DAEMON_BIN_SRC="$ROOT_DIR/Аля.app/Contents/Helpers/dots-companion-daemon"
+DAEMON_BIN_SRC="$ROOT_DIR/Dots Companion.app/Contents/Helpers/dots-companion-daemon"
 DAEMON_DEST="/usr/local/libexec/dots-companion-daemon"
 PLIST_DEST="/Library/LaunchDaemons/guru.shd.alya.daemon.plist"
 
 if [[ ! -x "$DAEMON_BIN_SRC" ]]; then
   echo "Building dots-companion-daemon..."
-  mkdir -p "$ROOT_DIR/Аля.app/Contents/Helpers"
+  mkdir -p "$ROOT_DIR/Dots Companion.app/Contents/Helpers"
   clang -O2 -target arm64-apple-macosx14.0 -c "$ROOT_DIR/Daemon/SMCHelper.c" -o /tmp/dots-smc-helper.o
   swiftc -O -target arm64-apple-macosx14.0 \
     -import-objc-header "$ROOT_DIR/Daemon/SMCHelper.h" \

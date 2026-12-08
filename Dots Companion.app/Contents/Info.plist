@@ -8,8 +8,10 @@
 	<string>Alya.icns</string>
 	<key>CFBundleIdentifier</key>
 	<string>guru.shd.alya.companion</string>
+	<key>CFBundleDisplayName</key>
+	<string>Dots Companion</string>
 	<key>CFBundleName</key>
-	<string>Аля</string>
+	<string>Dots Companion</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>

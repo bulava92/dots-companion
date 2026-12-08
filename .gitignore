@@ -7,9 +7,9 @@
 .build-*
 
 # Собираемые бинарники и подписи
-Аля.app/Contents/MacOS/AlyaCompanion
-Аля.app/Contents/Helpers/
-Аля.app/Contents/_CodeSignature/
+Dots Companion.app/Contents/MacOS/AlyaCompanion
+Dots Companion.app/Contents/Helpers/
+Dots Companion.app/Contents/_CodeSignature/
 
 # Внешние ассеты и временные рендер-харнесы (не публикуются в репо)
 OriginalAvatarResources/

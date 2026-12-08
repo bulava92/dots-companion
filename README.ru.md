@@ -6,9 +6,9 @@
 
 Плавающий 3D-компаньон для **macOS** (`NSPanel`, Apple Silicon `arm64`, macOS 14+, SceneKit + Metal PBR) и **Windows 10/11** (Tauri v2 + Three.js PBR), с нативной **Панелью управления**, встроенной **3D-студией питомца** (кастомные скины `pet.json`), отключаемой интеграцией **Dots / MCP**, кроссплатформенной связью питомцев (**Pet Link / Мини-чат** с E2EE) и опциональными автономными модулями **Lid Awake** и **MagSafe 3 LED** на macOS.
 
-- Бандл macOS: `Аля.app` (`guru.shd.alya.companion`, имя по умолчанию — **Dots**, меняется в настройках)
+- Бандл macOS: `Dots Companion.app` (`guru.shd.alya.companion`, имя по умолчанию — **Dots**, меняется в настройках)
 - Исходники: `Sources/` (24 модуля Swift), `Daemon/` (системный помощник macOS), `windows/` (порт под Windows на Tauri v2 + React + Three.js), `relay/` (лёгкий WebSocket-релей на Node.js), `mcp/` (автономный MCP-сервер на Python 3)
-- Ресурсы маскота: `Аля.app/Contents/Resources/BotAssets/` (~60 KB, 100% оригинальный 3D-маскот, ноль сторонних ассетов)
+- Ресурсы маскота: `Dots Companion.app/Contents/Resources/BotAssets/` (~60 KB, 100% оригинальный 3D-маскот, ноль сторонних ассетов)
 
 ---
 
@@ -34,14 +34,14 @@
 | `Sources/CompanionDelegate.swift` | Жизненный цикл, `FloatingFigure`, иконка в menu bar (`NSStatusItem`), компактное меню, `InboxWatcher`, слежение за курсором с энергосбережением `latencyCritical`, подписки на Apple Music / Spotify. |
 | `Sources/MainAndSelfTest.swift` | Точка входа `@main struct AlyaApp` (с учётом настройки иконки в Dock) и автотесты `--self-test` (300-кадровый бенчмарк 3D-рендера, политики Lid Awake/MagSafe, расписания, Помодоро, DND, хоткеи). |
 | `Daemon/` | Единый привилегированный помощник (`dots-system-daemon.swift` + `SMCHelper.c/h`) на `/var/run/dots-companion.sock` для `pmset disablesleep` и управления диодом MagSafe 3 через AppleSMC `ACLC`. |
-| `scripts/` | `install-daemon.sh`, `uninstall-daemon.sh` и CLI-обёртки `dots-led` / `codex-led` (также вшиваются в `Аля.app/Contents/Helpers/`). |
+| `scripts/` | `install-daemon.sh`, `uninstall-daemon.sh` и CLI-обёртки `dots-led` / `codex-led` (также вшиваются в `Dots Companion.app/Contents/Helpers/`). |
 | `Sources/PetLink.swift`, `Sources/PetChatWindow.swift`, `Sources/PetQuickReply.swift` | Кроссплатформенный клиент **Связи питомцев** (`URLSessionWebSocketTask`, `CryptoKit` AES-256-GCM E2EE), отдельное окно **«Мини-чат питомцев»** (чат, 9 реакций, карточки, статусы, индикатор «печатает…», счётчик непрочитанных) и всплывающая капсула быстрого ответа. |
 | `relay/` | Лёгкий WebSocket-релей на Node.js без зависимостей (`server.mjs`, `test.mjs`, `README.md`) для связи питомцев между macOS и Windows. |
 | `windows/` | Порт под Windows 10/11 (Tauri v2 + Rust + React + Three.js PBR-маскот и 3D-студия, безрамочная Панель управления в стиле macOS, отдельное окно мини-чата, инлайн-быстрый ответ в карточках). |
 | `docs/CUSTOM_PETS.md` | Документация и формат `pet.json` для 3D-студии, генерации скинов через ИИ по подписке и MCP `companion_save_pet`. |
 | `relay.mjs`, `relay-test.mjs` | Локальный Node.js HTTP-прототип релея (`/enqueue` + `/api/companion/v1/poll` с Bearer-токеном и rate-limit) и его 17 автотестов (`node relay-test.mjs`). |
 
-> Бинарник `Аля.app/Contents/MacOS/AlyaCompanion`, `_CodeSignature/` и локальные бэкапы исключены через `.gitignore`.
+> Бинарник `Dots Companion.app/Contents/MacOS/AlyaCompanion`, `_CodeSignature/` и локальные бэкапы исключены через `.gitignore`.
 
 ---
 
@@ -146,15 +146,15 @@ git clone https://github.com/bulava92/dots-companion.git
 cd dots-companion
 
 # 1. Сборка единого системного помощника (вшивается в бандл)
-mkdir -p Аля.app/Contents/Helpers
+mkdir -p "Dots Companion.app/Contents/Helpers"
 clang -O2 -target arm64-apple-macosx14.0 -c Daemon/SMCHelper.c -o /tmp/dots-smc-helper.o
 swiftc -O -target arm64-apple-macosx14.0 \
   -import-objc-header Daemon/SMCHelper.h \
   Daemon/dots-system-daemon.swift /tmp/dots-smc-helper.o \
   -framework IOKit -framework Foundation \
-  -o Аля.app/Contents/Helpers/dots-companion-daemon
+  -o "Dots Companion.app/Contents/Helpers/dots-companion-daemon"
 rm -f /tmp/dots-smc-helper.o
-cp scripts/dots-led scripts/codex-led Аля.app/Contents/Helpers/
+cp scripts/dots-led scripts/codex-led "Dots Companion.app/Contents/Helpers/"
 
 # 2. Сборка и ad-hoc подпись приложения
 swiftc -O -parse-as-library -target arm64-apple-macosx14.0 \
@@ -162,12 +162,12 @@ swiftc -O -parse-as-library -target arm64-apple-macosx14.0 \
   -framework ImageIO -framework ServiceManagement -framework QuartzCore \
   -framework CoreAudio -framework Carbon -framework SceneKit \
   -framework Metal -framework IOKit -framework Network \
-  Sources/*.swift -o Аля.app/Contents/MacOS/AlyaCompanion
+  Sources/*.swift -o "Dots Companion.app/Contents/MacOS/AlyaCompanion"
 
-codesign --force --deep --sign - Аля.app
+codesign --force --deep --sign - "Dots Companion.app"
 
 # 3. Полный self-test
-./Аля.app/Contents/MacOS/AlyaCompanion --self-test
+"./Dots Companion.app/Contents/MacOS/AlyaCompanion" --self-test
 ```
 
 Установка автономного системного помощника и CLI (`dots-companion-daemon`, `dots-led`, `codex-led`) — либо **в один клик** внутри **Панели управления → Lid Awake / MagSafe LED**, либо из терминала:

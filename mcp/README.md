@@ -1,6 +1,6 @@
 # Dots Companion MCP Server
 
-Zero-dependency Python 3 MCP server for controlling **Dots Companion** (macOS `Аля.app` & Windows Tauri app) from any MCP-compatible AI client (Claude Desktop, Cursor, Windsurf, Claude Code, Codex CLI, Antigravity, or remote clients via Streamable HTTP).
+Zero-dependency Python 3 MCP server for controlling **Dots Companion** (macOS `Dots Companion.app` & Windows Tauri app) from any MCP-compatible AI client (Claude Desktop, Cursor, Windsurf, Claude Code, Codex CLI, Antigravity, or remote clients via Streamable HTTP).
 
 ## How it works
 

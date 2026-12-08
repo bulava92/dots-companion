@@ -280,7 +280,8 @@ final class AppUpdater: ObservableObject {
                 let newAppURL: URL = try await Task.detached(priority: .userInitiated) {
                     try Self.runProcess("/usr/bin/ditto", ["-xk", zipURL.path, extractDir.path])
                     let entries = try fm.contentsOfDirectory(at: extractDir, includingPropertiesForKeys: nil)
-                    guard let appBundle = entries.first(where: { $0.lastPathComponent == "Аля.app" })
+                    guard let appBundle = entries.first(where: { $0.lastPathComponent == "Dots Companion.app" })
+                            ?? entries.first(where: { $0.lastPathComponent == "Аля.app" })
                             ?? entries.first(where: { $0.pathExtension == "app" }) else {
                         throw NSError(domain: "AppUpdater", code: 3, userInfo: [NSLocalizedDescriptionKey: LT("В архиве не найден .app бандл")])
                     }
