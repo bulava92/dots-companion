@@ -440,6 +440,10 @@
 .pc-msg-sender {
   font-weight: 600;
   color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
   user-select: text;
   -webkit-user-select: text;
 }
@@ -453,6 +457,8 @@
   border-radius: 999px;
   background: rgba(255, 255, 255, 0.08);
   color: var(--muted);
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .pc-msg-time {

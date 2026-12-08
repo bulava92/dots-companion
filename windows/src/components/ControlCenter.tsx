@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Bot3DCanvas } from "./Bot3DCanvas";
 import { CustomPetSection } from "./CustomPetSection";
+import { PetStudioModal } from "./PetStudioModal";
 import { LanguagePicker } from "./LanguagePicker";
 import { SmartFeaturesCard } from "./SmartFeaturesCard";
 import { PetGesturesCard } from "./PetGesturesCard";
@@ -44,11 +45,15 @@ import {
 } from "../lib/petLink";
 import {
   getActiveCustomPetId,
+  loadCustomPets,
+  saveCustomPet,
   selectCustomPet,
   subscribeCustomPets,
+  type CustomPetSpec,
 } from "../lib/customPets";
 import {
   getBootstrap,
+  listenPomodoroUpdated,
   listenSelectTab,
   listenSettingsUpdated,
   openChat,
@@ -68,6 +73,7 @@ import {
   type CardChime,
   type ChatOpenMode,
   type Effect,
+  type PomodoroStateSnapshot,
   type SignatureMotion,
   type VoiceProvider,
 } from "../types/companion";
@@ -135,6 +141,13 @@ export const ControlCenter: React.FC = () => {
     peerId: "",
   });
   const [activeCustomId, setActiveCustomId] = useState<string | null>(() => getActiveCustomPetId());
+  const [customPetIds, setCustomPetIds] = useState<Set<string>>(() => new Set(loadCustomPets().map((p) => p.id)));
+  const [studioOpen, setStudioOpen] = useState(false);
+  const [studioInitialPet, setStudioInitialPet] = useState<CustomPetSpec | null>(null);
+  const [diagOpen, setDiagOpen] = useState(false);
+  const [diagCopied, setDiagCopied] = useState(false);
+  const [pomodoroSnap, setPomodoroSnap] = useState<PomodoroStateSnapshot | null>(null);
+  const [pomodoroNowMs, setPomodoroNowMs] = useState(() => Date.now());
   const updater = useAppUpdater();
 
   const bridgeRef = useRef<ReturnType<typeof createPetLinkBridgeClient> | null>(null);
@@ -202,33 +215,41 @@ export const ControlCenter: React.FC = () => {
   };
 
   useEffect(() => {
+    let active = true;
     void refresh();
     const unlisteners: Array<() => void> = [];
-    listenSettingsUpdated(() => void refresh())
-      .then((fn) => unlisteners.push(fn))
-      .catch(() => {});
-    listenSelectTab((t) => {
-      if (
-        t === "overview" ||
-        t === "appearance" ||
-        t === "behavior" ||
-        t === "voice" ||
-        t === "pomodoro" ||
-        t === "petlink"
-      ) {
-        setTab(t);
-      }
-    })
-      .then((fn) => unlisteners.push(fn))
-      .catch(() => {});
+    const register = (p: Promise<() => void>) => {
+      p.then((fn) => {
+        if (active) unlisteners.push(fn);
+        else fn();
+      }).catch(() => {});
+    };
+    register(listenSettingsUpdated(() => void refresh()));
+    register(listenPomodoroUpdated((snap) => setPomodoroSnap(snap)));
+    register(
+      listenSelectTab((t) => {
+        if (
+          t === "overview" ||
+          t === "appearance" ||
+          t === "behavior" ||
+          t === "voice" ||
+          t === "pomodoro" ||
+          t === "petlink"
+        ) {
+          setTab(t);
+        }
+      })
+    );
 
     const bridge = createPetLinkBridgeClient((snap) => setPetSnap(snap));
     bridgeRef.current = bridge;
     const unsubPets = subscribeCustomPets(() => {
       setActiveCustomId(getActiveCustomPetId());
+      setCustomPetIds(new Set(loadCustomPets().map((p) => p.id)));
     });
 
     return () => {
+      active = false;
       unsubPets();
       unlisteners.forEach((f) => f());
       bridge.close();
@@ -237,78 +258,101 @@ export const ControlCenter: React.FC = () => {
   }, []);
 
   useEffect(() => {
+    if (tab !== "pomodoro" || !pomodoroSnap?.running || pomodoroSnap.paused) return;
+    setPomodoroNowMs(Date.now());
+    const id = window.setInterval(() => setPomodoroNowMs(Date.now()), 500);
+    return () => window.clearInterval(id);
+  }, [tab, pomodoroSnap?.running, pomodoroSnap?.paused]);
+
+  useEffect(() => {
+    if (!settings) return;
+    miniPoseRef.current = {
+      ...miniPoseRef.current,
+      skin: settings.skin,
+      eyeColor: settings.eyeColor,
+      hdrGlow: !!settings.hdrGlow,
+      hdrIntensity: settings.hdrIntensity ?? 1.0,
+    };
+  }, [settings?.skin, settings?.eyeColor, settings?.hdrGlow, settings?.hdrIntensity]);
+
+  useEffect(() => {
+    if (!settings || tab !== "appearance" || studioOpen) return;
     let raf = 0;
     const tick = (nowMs: number) => {
-      if (settings) {
-        miniPoseRef.current = {
-          ...miniPoseRef.current,
-          skin: settings.skin,
-          eyeColor: settings.eyeColor,
-          hdrGlow: !!settings.hdrGlow, hdrIntensity: settings.hdrIntensity ?? 1.0,
-        };
-
-        const clip = previewClipRef.current;
-        if (clip) {
-          const t = Math.min(1, (nowMs - clip.start) / 1000 / clip.dur);
-          if (t >= 1) {
-            previewClipRef.current = null;
-          } else {
-            const p = SIGNATURE_MOTIONS.has(clip.kind as SignatureMotion)
-              ? sampleSignatureMotion(clip.kind as SignatureMotion, t)
-              : sampleOriginalMotion(clip.kind, t);
-            poseRef.current = {
-              ...p,
-              skin: settings.skin,
-              eyeColor: settings.eyeColor,
-              visorLabel: null,
-              ringAlert: false,
-              scaleZ: (p.scaleX + p.scaleY) * 0.5,
-              workingGlow: 0,
-              nightDim: false,
-              hdrGlow: !!settings.hdrGlow, hdrIntensity: settings.hdrIntensity ?? 1.0,
-            };
-            raf = requestAnimationFrame(tick);
-            return;
-          }
-        }
-
-        const t = nowMs / 1000;
-        const mood: Bot3DPose["mood"] =
-          previewMoodIdx % 3 === 1
-            ? { type: "wink", amount: 1 }
-            : previewMoodIdx % 3 === 2
-            ? { type: "happy", amount: 1 }
-            : { type: "neutral", blink: 0, lookX: Math.sin(t * 0.7) * 0.22, lookY: -0.04, sly: 0.35 };
-
-        poseRef.current = {
-          mood,
-          skin: settings.skin,
-          eyeColor: settings.eyeColor,
-          prop: { type: "none" },
-          visorLabel: null,
-          ringAlert: false,
-          yaw: 10 + Math.sin(t * 0.7) * 7,
-          pitch: -3 + Math.sin(t * 1.1) * 2.5,
-          roll: Math.sin(t * 0.9) * 1.4,
-          scaleX: 1,
-          scaleY: 1,
-          scaleZ: 1,
-          dx: 0,
-          dy: Math.sin(t * 1.6) * 0.014,
-          workingGlow: 0,
-          nightDim: false,
-          hdrGlow: !!settings.hdrGlow, hdrIntensity: settings.hdrIntensity ?? 1.0,
-          earL: 0,
-          earR: 0,
-          armL: 0,
-          armR: 0,
-        };
+      if (document.hidden) {
+        raf = 0;
+        return;
       }
+      const clip = previewClipRef.current;
+      if (clip) {
+        const t = Math.min(1, (nowMs - clip.start) / 1000 / clip.dur);
+        if (t >= 1) {
+          previewClipRef.current = null;
+        } else {
+          const p = SIGNATURE_MOTIONS.has(clip.kind as SignatureMotion)
+            ? sampleSignatureMotion(clip.kind as SignatureMotion, t)
+            : sampleOriginalMotion(clip.kind, t);
+          poseRef.current = {
+            ...p,
+            skin: settings.skin,
+            eyeColor: settings.eyeColor,
+            visorLabel: null,
+            ringAlert: false,
+            scaleZ: (p.scaleX + p.scaleY) * 0.5,
+            workingGlow: 0,
+            nightDim: false,
+            hdrGlow: !!settings.hdrGlow,
+            hdrIntensity: settings.hdrIntensity ?? 1.0,
+          };
+          raf = requestAnimationFrame(tick);
+          return;
+        }
+      }
+
+      const t = nowMs / 1000;
+      const mood: Bot3DPose["mood"] =
+        previewMoodIdx % 3 === 1
+          ? { type: "wink", amount: 1 }
+          : previewMoodIdx % 3 === 2
+          ? { type: "happy", amount: 1 }
+          : { type: "neutral", blink: 0, lookX: Math.sin(t * 0.7) * 0.22, lookY: -0.04, sly: 0.35 };
+
+      poseRef.current = {
+        mood,
+        skin: settings.skin,
+        eyeColor: settings.eyeColor,
+        prop: { type: "none" },
+        visorLabel: null,
+        ringAlert: false,
+        yaw: 10 + Math.sin(t * 0.7) * 7,
+        pitch: -3 + Math.sin(t * 1.1) * 2.5,
+        roll: Math.sin(t * 0.9) * 1.4,
+        scaleX: 1,
+        scaleY: 1,
+        scaleZ: 1,
+        dx: 0,
+        dy: Math.sin(t * 1.6) * 0.014,
+        workingGlow: 0,
+        nightDim: false,
+        hdrGlow: !!settings.hdrGlow,
+        hdrIntensity: settings.hdrIntensity ?? 1.0,
+        earL: 0,
+        earR: 0,
+        armL: 0,
+        armR: 0,
+      };
       raf = requestAnimationFrame(tick);
     };
-    raf = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(raf);
-  }, [settings, previewMoodIdx]);
+    const onVis = () => {
+      if (!document.hidden && !raf) raf = requestAnimationFrame(tick);
+    };
+    document.addEventListener("visibilitychange", onVis);
+    if (!document.hidden) raf = requestAnimationFrame(tick);
+    return () => {
+      document.removeEventListener("visibilitychange", onVis);
+      if (raf) cancelAnimationFrame(raf);
+    };
+  }, [settings, previewMoodIdx, tab, studioOpen]);
 
   const patchSettings = async (patch: Partial<AppSettings>) => {
     if (!settings) return;
@@ -684,7 +728,7 @@ export const ControlCenter: React.FC = () => {
                 onClick={() => setPreviewMoodIdx((n) => n + 1)}
               >
                 <div className="cc-preview-halo" />
-                <Bot3DCanvas size={108} poseRef={poseRef} />
+                {!studioOpen && <Bot3DCanvas size={108} poseRef={poseRef} />}
               </div>
               <div className="cc-hero-controls">
                 <div>
@@ -769,7 +813,13 @@ export const ControlCenter: React.FC = () => {
               </div>
             </section>
 
-            <CustomPetSection activeCustomId={activeCustomId} />
+            <CustomPetSection
+              activeCustomId={activeCustomId}
+              onOpenStudio={(pet) => {
+                setStudioInitialPet(pet);
+                setStudioOpen(true);
+              }}
+            />
 
             <section className="cc-card">
               <h2 className="cc-card-title">{t("Имя и отображение")}</h2>
@@ -957,6 +1007,19 @@ export const ControlCenter: React.FC = () => {
                 </div>
               </div>
               <div className="cc-divider" />
+              <div className="cc-row-between" style={{ marginBottom: 8 }}>
+                <span className="cc-field-label">{t("Диагностика приложения", "App diagnostics")}</span>
+                <button
+                  type="button"
+                  className="cc-pill-btn"
+                  onClick={() => {
+                    setDiagCopied(false);
+                    setDiagOpen(true);
+                  }}
+                >
+                  {t("Открыть отчёт", "Open report")}
+                </button>
+              </div>
               <UpdateSystemRow
                 currentVersion={updater.currentVersion}
                 state={updater.state}
@@ -1127,31 +1190,62 @@ export const ControlCenter: React.FC = () => {
             </header>
 
             <section className="cc-card">
-              <div className="cc-pom-hero">
-                <div className="cc-pom-ring">
-                  <svg width="108" height="108" viewBox="0 0 108 108">
-                    <circle cx="54" cy="54" r="46" fill="none" stroke="rgba(255,255,255,0.09)" strokeWidth="7" />
-                    <circle
-                      cx="54"
-                      cy="54"
-                      r="46"
-                      fill="none"
-                      stroke={accentMeta.accent}
-                      strokeWidth="7"
-                      strokeLinecap="round"
-                      strokeDasharray={2 * Math.PI * 46}
-                      strokeDashoffset={2 * Math.PI * 46 * 0.25}
-                      transform="rotate(-90 54 54)"
-                      style={{ filter: `drop-shadow(0 0 6px ${accentMeta.glow})` }}
-                    />
-                  </svg>
-                  <div className="cc-pom-ring-text">
-                    <div className="cc-pom-clock">
-                      {String(settings.pomodoro.workMinutes).padStart(2, "0")}:00
+              {(() => {
+                const pomActive = Boolean(pomodoroSnap && pomodoroSnap.phase !== "idle");
+                const pomTotalSec = Math.max(
+                  1,
+                  pomActive
+                    ? (pomodoroSnap!.phase === "work"
+                        ? pomodoroSnap!.workMinutes
+                        : pomodoroSnap!.phase === "long_break"
+                        ? pomodoroSnap!.longBreakMinutes
+                        : pomodoroSnap!.breakMinutes) * 60
+                    : settings.pomodoro.workMinutes * 60
+                );
+                const pomRemSec = pomActive
+                  ? pomodoroSnap!.running && !pomodoroSnap!.paused && pomodoroSnap!.endsAt
+                    ? Math.max(0, Math.ceil(pomodoroSnap!.endsAt - pomodoroNowMs / 1000))
+                    : Math.max(0, Math.round(pomodoroSnap!.remainingSeconds))
+                  : pomTotalSec;
+                const pomRatio = pomActive ? Math.max(0, Math.min(1, pomRemSec / pomTotalSec)) : 0.75;
+                const pomMins = String(Math.floor(pomRemSec / 60)).padStart(2, "0");
+                const pomSecs = String(pomRemSec % 60).padStart(2, "0");
+                const pomPhaseLabel = !pomActive
+                  ? t("Фокус")
+                  : pomodoroSnap!.paused
+                  ? t("Пауза", "Paused")
+                  : pomodoroSnap!.phase === "work"
+                  ? t("Фокус")
+                  : pomodoroSnap!.phase === "long_break"
+                  ? t("Отдых")
+                  : t("Перерыв");
+                const circ = 2 * Math.PI * 46;
+                return (
+                  <div className="cc-pom-hero">
+                    <div className="cc-pom-ring">
+                      <svg width="108" height="108" viewBox="0 0 108 108">
+                        <circle cx="54" cy="54" r="46" fill="none" stroke="rgba(255,255,255,0.09)" strokeWidth="7" />
+                        <circle
+                          cx="54"
+                          cy="54"
+                          r="46"
+                          fill="none"
+                          stroke={accentMeta.accent}
+                          strokeWidth="7"
+                          strokeLinecap="round"
+                          strokeDasharray={circ}
+                          strokeDashoffset={circ * (1 - pomRatio)}
+                          transform="rotate(-90 54 54)"
+                          style={{ filter: `drop-shadow(0 0 6px ${accentMeta.glow})`, transition: "stroke-dashoffset 0.35s linear" }}
+                        />
+                      </svg>
+                      <div className="cc-pom-ring-text">
+                        <div className="cc-pom-clock">
+                          {pomMins}:{pomSecs}
+                        </div>
+                        <div className="cc-pom-phase">{pomPhaseLabel}</div>
+                      </div>
                     </div>
-                    <div className="cc-pom-phase">{t("Фокус")}</div>
-                  </div>
-                </div>
 
                 <div className="cc-pom-actions">
                   <div className="cc-pill-row">
@@ -1185,7 +1279,9 @@ export const ControlCenter: React.FC = () => {
                     onChange={(v) => void patchPomodoro({ showTimer: v })}
                   />
                 </div>
-              </div>
+                  </div>
+                );
+              })()}
             </section>
 
             <section className="cc-card">
@@ -1312,6 +1408,72 @@ export const ControlCenter: React.FC = () => {
           />
         )}
       </main>
+
+      {studioOpen && (
+        <PetStudioModal
+          initialPet={studioInitialPet}
+          existingIds={customPetIds}
+          onSave={(spec) => {
+            saveCustomPet(spec, true);
+            setStudioOpen(false);
+          }}
+          onClose={() => setStudioOpen(false)}
+        />
+      )}
+
+      {diagOpen && (() => {
+        const diagText = [
+          `Dots Companion v${updater.currentVersion}`,
+          `Platform: ${navigator.userAgent}`,
+          `Runtime dir: ${runtimeDir || "(default)"}`,
+          `Autostart: ${autostartOn ? "enabled" : "disabled"}`,
+          `Hotkeys: ${settings.hotKeysEnabled ? "enabled" : "disabled"}`,
+          `Skin: ${settings.skin} | Eyes: ${settings.eyeColor} | Size: ${settings.size}pt`,
+          `Custom pet: ${activeCustomId || "none"} (saved: ${customPetIds.size})`,
+          `Dots / MCP: ${settings.dotsEnabled ? `on (${settings.chatOpenMode})` : "off"}`,
+          `PetLink: ${settings.petLinkEnabled ? `${petSnap.status} (${petSnap.peers.length} peers)` : "disabled"}`,
+          `Voice TTS: ${settings.voiceEnabled ? settings.voiceProvider : "off"}`,
+          `Pomodoro: ${pomodoroSnap ? `${pomodoroSnap.phase} (${pomodoroSnap.currentPeriod}/${pomodoroSnap.totalPeriods})` : "idle"}`,
+        ].join("\n");
+        return (
+          <div
+            className="cps-modal-backdrop"
+            role="dialog"
+            aria-modal="true"
+            aria-label={t("Диагностика", "Diagnostics")}
+            onClick={(e) => {
+              if (e.target === e.currentTarget) setDiagOpen(false);
+            }}
+          >
+            <div className="cps-modal cps-modal--compact">
+              <div className="cps-modal-head">
+                <div className="cps-modal-title-wrap">
+                  <h2 className="cps-modal-title">{t("Диагностика", "Diagnostics")}</h2>
+                  <p className="cps-modal-sub">{t("Состояние приложения и окружения Windows", "Windows app & runtime state")}</p>
+                </div>
+                <button type="button" className="cc-pill-btn" onClick={() => setDiagOpen(false)}>
+                  {t("Закрыть", "Close")}
+                </button>
+              </div>
+              <pre className="cc-diag-pre">{diagText}</pre>
+              <div className="cps-modal-foot">
+                <span className="cc-muted" style={{ fontSize: 11.5 }}>
+                  {diagCopied ? t("Отчёт скопирован!", "Report copied!") : ""}
+                </span>
+                <div className="cps-modal-foot-right">
+                  <button
+                    type="button"
+                    className="cc-pill-btn is-accent"
+                    onClick={() => void navigator.clipboard?.writeText(diagText).then(() => setDiagCopied(true))}
+                  >
+                    {t("Скопировать", "Copy")}
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 };

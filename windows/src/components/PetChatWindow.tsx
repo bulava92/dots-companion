@@ -16,7 +16,7 @@ import { isEnglishUi, useUiLanguage } from "../lib/i18n";
 import { IconFolder, IconSend, IconSliders, IconTrash } from "./Icons";
 import { PetChatGameCard, PetGameLauncher } from "./PetChatGames";
 
-type ChatMode = "chat" | "reactions" | "card";
+type ChatMode = "chat" | "card";
 
 function formatMsgTime(sec: number): string {
   const d = new Date(sec * 1000);
@@ -41,6 +41,7 @@ export const PetChatWindow: React.FC = () => {
   const [pickerMsgId, setPickerMsgId] = useState<string | null>(null);
   const [headerMenuOpen, setHeaderMenuOpen] = useState(false);
   const [gameLauncherOpen, setGameLauncherOpen] = useState(false);
+  const [reactionsOpen, setReactionsOpen] = useState(false);
   const [reactionCaption, setReactionCaption] = useState("");
   const [cardTitle, setCardTitle] = useState("");
   const [cardText, setCardText] = useState("");
@@ -62,11 +63,13 @@ export const PetChatWindow: React.FC = () => {
         // ignore in browser preview
       }
     };
+    let active = true;
     void load();
     let unlisten: (() => void) | null = null;
     listenSettingsUpdated(() => void load())
       .then((fn) => {
-        unlisten = fn;
+        if (active) unlisten = fn;
+        else fn();
       })
       .catch(() => {});
 
@@ -82,6 +85,11 @@ export const PetChatWindow: React.FC = () => {
     document.addEventListener("visibilitychange", onVisibility);
 
     return () => {
+      active = false;
+      if (highlightTimerRef.current !== null) {
+        window.clearTimeout(highlightTimerRef.current);
+        highlightTimerRef.current = null;
+      }
       window.removeEventListener("focus", onFocus);
       window.removeEventListener("blur", onBlur);
       document.removeEventListener("visibilitychange", onVisibility);
@@ -391,7 +399,6 @@ export const PetChatWindow: React.FC = () => {
           {(
             [
               ["chat", t("Чат")],
-              ["reactions", t("Реакции")],
               ["card", t("Карточка")],
             ] as [ChatMode, string][]
           ).map(([id, label]) => (
@@ -434,11 +441,9 @@ export const PetChatWindow: React.FC = () => {
                         {m.direction === "out" ? `${t("лично")} → ${m.toName}` : t("лично")}
                       </span>
                     )}
-                    {m.kind !== "chat" && m.kind !== "image" && m.kind !== "file" && (
+                    {m.kind !== "chat" && m.kind !== "image" && m.kind !== "file" && m.kind !== "game" && (
                       <span className="pc-msg-kind">
-                        {m.kind === "game"
-                          ? t("игра")
-                          : m.kind === "reaction"
+                        {m.kind === "reaction"
                           ? t("реакция")
                           : t("карточка")}
                       </span>
@@ -678,7 +683,7 @@ export const PetChatWindow: React.FC = () => {
           )}
 
           <div className="pc-quick-reactions">
-            {PET_LINK_REACTIONS.slice(0, 6).map((r) => (
+            {PET_LINK_REACTIONS.slice(0, 5).map((r) => (
               <button
                 key={r.effect}
                 type="button"
@@ -689,6 +694,16 @@ export const PetChatWindow: React.FC = () => {
                 {t(r.title)}
               </button>
             ))}
+            <button
+              type="button"
+              className={`pc-quick-chip ${reactionsOpen ? "is-active" : ""}`}
+              onClick={() => {
+                setGameLauncherOpen(false);
+                setReactionsOpen((v) => !v);
+              }}
+            >
+              {t("Все реакции", "All reactions")}
+            </button>
           </div>
 
           {replyingTo && (
@@ -710,6 +725,49 @@ export const PetChatWindow: React.FC = () => {
           )}
 
           <div className="pc-composer">
+            {reactionsOpen && (
+              <div className="pc-reactions-popover" role="dialog" aria-label={t("Реакции")}>
+                <div className="pc-reactions-popover-head">
+                  <span className="pc-reactions-popover-title">
+                    {t("Анимация у другого питомца")}
+                  </span>
+                  <button
+                    type="button"
+                    className="pc-reply-bar-close"
+                    aria-label={t("Закрыть", "Close")}
+                    onClick={() => setReactionsOpen(false)}
+                  >
+                    ×
+                  </button>
+                </div>
+                <input
+                  className="cc-input"
+                  placeholder={t("Короткая подпись (необязательно)")}
+                  value={reactionCaption}
+                  onChange={(e) => setReactionCaption(e.target.value)}
+                />
+                <div className="pc-reactions-grid">
+                  {PET_LINK_REACTIONS.map((r) => (
+                    <button
+                      key={r.effect}
+                      type="button"
+                      className="pc-reaction-tile"
+                      disabled={!connected}
+                      onClick={() => {
+                        bridgeRef.current?.sendReaction(
+                          r.effect,
+                          reactionCaption.trim() || null
+                        );
+                        setReactionCaption("");
+                        setReactionsOpen(false);
+                      }}
+                    >
+                      <span className="pc-reaction-title">{t(r.title)}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
             {gameLauncherOpen && (
               <PetGameLauncher
                 myPeerId={petSnap.peerId}
@@ -728,7 +786,10 @@ export const PetChatWindow: React.FC = () => {
                 disabled={!connected}
                 title={t("Мини-игры")}
                 aria-label={t("Мини-игры")}
-                onClick={() => setGameLauncherOpen((v) => !v)}
+                onClick={() => {
+                  setReactionsOpen(false);
+                  setGameLauncherOpen((v) => !v);
+                }}
               >
                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                   <rect x="2" y="6" width="20" height="12" rx="6" />
@@ -783,41 +844,6 @@ export const PetChatWindow: React.FC = () => {
               </div>
             </div>
           </div>
-        </div>
-      )}
-
-      {mode === "reactions" && (
-        <div className="pc-scroll-pane">
-          <section className="cc-card">
-            <h2 className="cc-card-title">{t("Анимация у другого питомца")}</h2>
-            <p className="cc-card-sub">{t("Сразу проиграется на экране собеседника")}</p>
-            <input
-              className="cc-input"
-              placeholder={t("Короткая подпись (необязательно)")}
-              value={reactionCaption}
-              onChange={(e) => setReactionCaption(e.target.value)}
-              style={{ marginTop: 10, marginBottom: 10 }}
-            />
-            <div className="pc-reactions-grid">
-              {PET_LINK_REACTIONS.map((r) => (
-                <button
-                  key={r.effect}
-                  type="button"
-                  className="pc-reaction-tile"
-                  disabled={!connected}
-                  onClick={() => {
-                    bridgeRef.current?.sendReaction(
-                      r.effect,
-                      reactionCaption.trim() || null
-                    );
-                    setReactionCaption("");
-                  }}
-                >
-                  <span className="pc-reaction-title">{t(r.title)}</span>
-                </button>
-              ))}
-            </div>
-          </section>
         </div>
       )}
 

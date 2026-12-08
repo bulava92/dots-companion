@@ -111,6 +111,42 @@ export async function setAutostart(enabled: boolean): Promise<boolean> {
   return invoke<boolean>("set_autostart", { enabled });
 }
 
+export async function readUserKv(key: string): Promise<string | null> {
+  if (!isTauriEnv()) return null;
+  try {
+    return await invoke<string | null>("read_user_kv", { key });
+  } catch {
+    return null;
+  }
+}
+
+export async function writeUserKv(key: string, value: string): Promise<void> {
+  if (!isTauriEnv()) return;
+  try {
+    await invoke("write_user_kv", { key, value });
+  } catch {
+    // non-fatal
+  }
+}
+
+export async function listDiskPets(): Promise<string[]> {
+  if (!isTauriEnv()) return [];
+  try {
+    return await invoke<string[]>("list_disk_pets");
+  } catch {
+    return [];
+  }
+}
+
+export async function startCleanMode(seconds = 30): Promise<boolean> {
+  if (!isTauriEnv()) return false;
+  try {
+    return await invoke<boolean>("start_clean_mode", { seconds });
+  } catch {
+    return false;
+  }
+}
+
 export async function triggerAction(action: Record<string, unknown>): Promise<void> {
   if (!isTauriEnv()) return;
   await invoke("trigger_action", { action });
@@ -147,6 +183,14 @@ export function listenSettingsUpdated(handler: () => void): Promise<UnlistenFn> 
 
 export function listenSelectTab(handler: (tab: string) => void): Promise<UnlistenFn> {
   return listen<string>("companion://select-tab", (e) => handler(e.payload));
+}
+
+export function listenPomodoroUpdated(
+  handler: (snap: PomodoroStateSnapshot) => void
+): Promise<UnlistenFn> {
+  return listen<PomodoroStateSnapshot>("companion://pomodoro-updated", (e) =>
+    handler(e.payload)
+  );
 }
 
 export async function openPetShelf(): Promise<void> {

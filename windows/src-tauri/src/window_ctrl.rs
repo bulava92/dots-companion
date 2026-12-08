@@ -272,9 +272,10 @@ fn apply_native_dark_titlebar(win: &tauri::WebviewWindow, caption_rgb: (u8, u8, 
     let Ok(raw_hwnd) = win.hwnd() else {
         return;
     };
+    let is_light = matches!(win.theme(), Ok(tauri::Theme::Light));
     let hwnd = HWND(raw_hwnd.0 as *mut c_void);
-    let dark_mode: i32 = 1;
-    let (r, g, b) = caption_rgb;
+    let dark_mode: i32 = if is_light { 0 } else { 1 };
+    let (r, g, b) = if is_light { (244, 246, 250) } else { caption_rgb };
     let caption_color: u32 = (r as u32) | ((g as u32) << 8) | ((b as u32) << 16);
 
     unsafe {
@@ -295,6 +296,40 @@ fn apply_native_dark_titlebar(win: &tauri::WebviewWindow, caption_rgb: (u8, u8, 
 
 #[cfg(not(windows))]
 fn apply_native_dark_titlebar(_win: &tauri::WebviewWindow, _caption_rgb: (u8, u8, u8)) {}
+
+#[cfg(windows)]
+pub fn raise_main_above_topmost(app: &AppHandle) {
+    use std::ffi::c_void;
+    use windows::Win32::Foundation::HWND;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        SetWindowPos, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+    };
+
+    let Some(main) = app.get_webview_window("main") else {
+        return;
+    };
+    if !main.is_visible().unwrap_or(false) {
+        return;
+    }
+    let Ok(raw_hwnd) = main.hwnd() else {
+        return;
+    };
+    let hwnd = HWND(raw_hwnd.0 as *mut c_void);
+    unsafe {
+        let _ = SetWindowPos(
+            hwnd,
+            Some(HWND_TOPMOST),
+            0,
+            0,
+            0,
+            0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+        );
+    }
+}
+
+#[cfg(not(windows))]
+pub fn raise_main_above_topmost(_app: &AppHandle) {}
 
 pub fn open_control_center(app: &AppHandle) {
     open_control_center_tab(app, None);
@@ -342,6 +377,15 @@ pub fn open_control_center_tab(app: &AppHandle, tab: Option<&str>) {
         .build()
         {
             apply_native_dark_titlebar(&win, (21, 20, 23));
+            let win_clone = win.clone();
+            let app_clone = handle.clone();
+            win.on_window_event(move |event| {
+                if let tauri::WindowEvent::Focused(true) = event {
+                    if win_clone.is_always_on_top().unwrap_or(false) {
+                        raise_main_above_topmost(&app_clone);
+                    }
+                }
+            });
         }
     });
 }
@@ -378,11 +422,18 @@ pub fn open_pet_chat_window(app: &AppHandle) {
         {
             apply_native_dark_titlebar(&win, (22, 21, 23));
             let win_clone = win.clone();
-            win.on_window_event(move |event| {
-                if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+            let app_clone = handle.clone();
+            win.on_window_event(move |event| match event {
+                tauri::WindowEvent::CloseRequested { api, .. } => {
                     api.prevent_close();
                     let _ = win_clone.hide();
                 }
+                tauri::WindowEvent::Focused(true) => {
+                    if win_clone.is_always_on_top().unwrap_or(false) {
+                        raise_main_above_topmost(&app_clone);
+                    }
+                }
+                _ => {}
             });
         }
     });
@@ -420,11 +471,18 @@ pub fn open_pet_shelf_window(app: &AppHandle) {
         {
             apply_native_dark_titlebar(&win, (22, 21, 23));
             let win_clone = win.clone();
-            win.on_window_event(move |event| {
-                if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+            let app_clone = handle.clone();
+            win.on_window_event(move |event| match event {
+                tauri::WindowEvent::CloseRequested { api, .. } => {
                     api.prevent_close();
                     let _ = win_clone.hide();
                 }
+                tauri::WindowEvent::Focused(true) => {
+                    if win_clone.is_always_on_top().unwrap_or(false) {
+                        raise_main_above_topmost(&app_clone);
+                    }
+                }
+                _ => {}
             });
         }
     });
