@@ -254,6 +254,19 @@ enum CustomPartShape: String, Codable, CaseIterable, Identifiable {
     case crescent
 
     var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .sphere: return LT("Сфера")
+        case .capsule: return LT("Капсула")
+        case .cylinder: return LT("Цилиндр")
+        case .cone: return LT("Конус")
+        case .torus: return LT("Кольцо")
+        case .box: return LT("Куб")
+        case .star: return LT("Звезда")
+        case .heart: return LT("Сердце")
+        case .crescent: return LT("Полумесяц")
+        }
+    }
 
     init(from decoder: Decoder) throws {
         let raw = (try? decoder.singleValueContainer().decode(String.self)) ?? "sphere"
@@ -264,12 +277,22 @@ enum CustomPartShape: String, Codable, CaseIterable, Identifiable {
 enum CustomPartAttach: String, Codable, CaseIterable, Identifiable {
     case head
     case body
+    case back
     case leftArm
     case rightArm
-    case back
     case orbit
 
     var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .head: return LT("Голова")
+        case .body: return LT("Корпус")
+        case .back: return LT("Спина")
+        case .leftArm: return LT("Левая рука")
+        case .rightArm: return LT("Правая рука")
+        case .orbit: return LT("Орбита")
+        }
+    }
 
     init(from decoder: Decoder) throws {
         let raw = (try? decoder.singleValueContainer().decode(String.self)) ?? "body"
@@ -285,6 +308,15 @@ enum CustomPartAnim: String, Codable, CaseIterable, Identifiable {
     case pulse
 
     var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .none: return LT("Нет")
+        case .float: return LT("Парение")
+        case .sway: return LT("Покачивание")
+        case .spin: return LT("Вращение")
+        case .pulse: return LT("Пульс")
+        }
+    }
 
     init(from decoder: Decoder) throws {
         let raw = (try? decoder.singleValueContainer().decode(String.self)) ?? "none"
@@ -304,6 +336,11 @@ struct CustomPetPart: Codable, Equatable {
     var opacity: Double = 1.0
     var emissive: Bool = false
     var anim: CustomPartAnim = .none
+    var mirror: Bool = false
+
+    static func normalizeAngle(_ r: Double) -> Double {
+        abs(r) > 6.3 ? r * .pi / 180.0 : r
+    }
 
     init(
         shape: CustomPartShape = .sphere,
@@ -316,7 +353,8 @@ struct CustomPetPart: Codable, Equatable {
         roughness: Double = 0.35,
         opacity: Double = 1.0,
         emissive: Bool = false,
-        anim: CustomPartAnim = .none
+        anim: CustomPartAnim = .none,
+        mirror: Bool = false
     ) {
         self.shape = shape
         self.attach = attach
@@ -329,6 +367,7 @@ struct CustomPetPart: Codable, Equatable {
         self.opacity = opacity
         self.emissive = emissive
         self.anim = anim
+        self.mirror = mirror
     }
 
     init(from decoder: Decoder) throws {
@@ -336,7 +375,8 @@ struct CustomPetPart: Codable, Equatable {
         shape = (try? c.decode(CustomPartShape.self, forKey: .shape)) ?? .sphere
         attach = (try? c.decode(CustomPartAttach.self, forKey: .attach)) ?? .body
         pos = (try? c.decode([Double].self, forKey: .pos)) ?? [0, 0, 0]
-        rot = (try? c.decode([Double].self, forKey: .rot)) ?? [0, 0, 0]
+        let rawRot = (try? c.decode([Double].self, forKey: .rot)) ?? [0, 0, 0]
+        rot = rawRot.map(Self.normalizeAngle)
         scale = (try? c.decode([Double].self, forKey: .scale)) ?? [0.2, 0.2, 0.2]
         color = (try? c.decode(String.self, forKey: .color)) ?? "#ffffff"
         metalness = (try? c.decode(Double.self, forKey: .metalness)) ?? 0.2
@@ -344,6 +384,7 @@ struct CustomPetPart: Codable, Equatable {
         opacity = (try? c.decode(Double.self, forKey: .opacity)) ?? 1.0
         emissive = (try? c.decode(Bool.self, forKey: .emissive)) ?? false
         anim = (try? c.decode(CustomPartAnim.self, forKey: .anim)) ?? .none
+        mirror = (try? c.decode(Bool.self, forKey: .mirror)) ?? false
     }
 }
 
@@ -516,7 +557,7 @@ struct CustomPetSpec: Codable, Identifiable, Equatable {
         let outSig = outfit.map { "\($0.style.rawValue):\($0.color):\($0.accentColor):\(Int($0.opacity * 100)):\($0.pin.rawValue)" } ?? ""
         let armSig = arms?.style.rawValue ?? CustomArmStyle.classic.rawValue
         let partsSig = (parts ?? []).map { p in
-            "\(p.shape.rawValue):\(p.attach.rawValue):\(p.pos.map { Int($0 * 100) }):\(p.rot.map { Int($0 * 100) }):\(p.scale.map { Int($0 * 100) }):\(p.color):\(Int(p.metalness * 100)):\(Int(p.roughness * 100)):\(Int(p.opacity * 100)):\(p.emissive):\(p.anim.rawValue)"
+            "\(p.shape.rawValue):\(p.attach.rawValue):\(p.pos.map { Int($0 * 100) }):\(p.rot.map { Int($0 * 100) }):\(p.scale.map { Int($0 * 100) }):\(p.color):\(Int(p.metalness * 100)):\(Int(p.roughness * 100)):\(Int(p.opacity * 100)):\(p.emissive):\(p.anim.rawValue):\(p.mirror)"
         }.joined(separator: ";")
         return "\(id)|\(body.shape.rawValue)|\(body.color)|\(body.trimColor)|\(Int(body.metalness*100))|\(Int(body.roughness*100))|\(Int(body.opacity*100))|\(Int(body.iridescence*100))|\(Int(body.clearcoat*100))|\(Int(body.sheen*100))|\(body.sheenColor ?? "")|\(ears.style.rawValue)|\(Int(ears.scale*100))|\(ears.innerColor ?? "")|\(visor.eyeColor)|\(visor.eyeGlow)|\(visor.eyeStyle.rawValue)|\(visor.blush)|\(accSig)|\(fhSig)|\(outSig)|\(armSig)|\(partsSig)"
     }
@@ -755,9 +796,9 @@ final class CustomPetStore: ObservableObject {
         NotificationCenter.default.post(name: .customPetDidChange, object: nil)
     }
 
-    func save(_ rawSpec: CustomPetSpec, activate: Bool = true) {
+    private static func sanitize(_ rawSpec: CustomPetSpec) -> CustomPetSpec {
         var spec = rawSpec
-        spec.id = Self.sanitizeId(spec.id.isEmpty ? spec.name : spec.id)
+        spec.id = sanitizeId(spec.id.isEmpty ? spec.name : spec.id)
         spec.name = spec.name.trimmingCharacters(in: .whitespacesAndNewlines)
         if spec.name.isEmpty { spec.name = LT("Мой питомец") }
         spec.body.metalness = max(0, min(1, spec.body.metalness))
@@ -781,9 +822,9 @@ final class CustomPetStore: ObservableObject {
                 let pz = p.pos.count > 2 ? p.pos[2] : 0
                 q.pos = [max(-2, min(2, px)), max(-2, min(2, py)), max(-2, min(2, pz))]
 
-                let rx = p.rot.count > 0 ? p.rot[0] : 0
-                let ry = p.rot.count > 1 ? p.rot[1] : 0
-                let rz = p.rot.count > 2 ? p.rot[2] : 0
+                let rx = CustomPetPart.normalizeAngle(p.rot.count > 0 ? p.rot[0] : 0)
+                let ry = CustomPetPart.normalizeAngle(p.rot.count > 1 ? p.rot[1] : 0)
+                let rz = CustomPetPart.normalizeAngle(p.rot.count > 2 ? p.rot[2] : 0)
                 q.rot = [rx, ry, rz]
 
                 let sx = p.scale.count > 0 ? p.scale[0] : 0.2
@@ -798,6 +839,11 @@ final class CustomPetStore: ObservableObject {
             }
             spec.parts = clamped.isEmpty ? nil : clamped
         }
+        return spec
+    }
+
+    func save(_ rawSpec: CustomPetSpec, activate: Bool = true) {
+        let spec = Self.sanitize(rawSpec)
 
         let dir = Self.petsDirectory
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
@@ -828,16 +874,32 @@ final class CustomPetStore: ObservableObject {
         }
     }
 
-    func importFromJSONString(_ raw: String, activate: Bool = true) -> Result<CustomPetSpec, Error> {
+    func parseDraftFromJSONString(_ raw: String) -> Result<CustomPetSpec, Error> {
         let cleaned = Self.extractJSONObject(from: raw)
-        guard let data = cleaned.data(using: .utf8) else {
+        guard let data = cleaned.data(using: .utf8),
+              let rawObj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              !rawObj.isEmpty
+        else {
             return .failure(NSError(domain: "CustomPetStore", code: 1, userInfo: [NSLocalizedDescriptionKey: LT("Пустой или некорректный текст")]))
+        }
+        let knownKeys: Set<String> = ["name", "body", "ears", "visor", "accessory", "accessories", "forehead", "outfit", "arms", "parts"]
+        guard !knownKeys.isDisjoint(with: rawObj.keys) else {
+            return .failure(NSError(domain: "CustomPetStore", code: 2, userInfo: [NSLocalizedDescriptionKey: LT("Некорректный JSON")]))
         }
         do {
             let decoded = try JSONDecoder().decode(CustomPetSpec.self, from: data)
-            save(decoded, activate: activate)
-            return .success(decoded)
+            return .success(Self.sanitize(decoded))
         } catch {
+            return .failure(error)
+        }
+    }
+
+    func importFromJSONString(_ raw: String, activate: Bool = true) -> Result<CustomPetSpec, Error> {
+        switch parseDraftFromJSONString(raw) {
+        case .success(let spec):
+            save(spec, activate: activate)
+            return .success(spec)
+        case .failure(let error):
             return .failure(error)
         }
     }
@@ -916,10 +978,28 @@ final class CustomPetStore: ObservableObject {
               "roughness": 0.35,
               "opacity": 1.0,
               "emissive": false,
-              "anim": "none | float | sway | spin | pulse"
+              "anim": "none | float | sway | spin | pulse",
+              "mirror": false
             }
           ]
         }
+
+        Система координат и якоря для parts:
+        - Оси: +X вправо, +Y вверх, +Z вперёд (к зрителю). rot в РАДИАНАХ (0.78 ≈ 45°, 1.57 ≈ 90°, 3.14 ≈ 180°).
+        - Габариты тела: X ∈ [-0.85, +0.85], Y ∈ [-0.94, +0.96], Z ∈ [-0.70, +0.70].
+        - Якоря (attach):
+          • head: макушка (0, ~0.92, 0) — шапки, бантики, рожки, пучки волос (Y: -0.2..+0.4, |X|: 0.35..0.75).
+          • body: центр тела (0, 0, 0) — акценты на груди и боках (|X| >= 0.85 по бокам, Y <= -0.25 на груди/животе).
+          • back: центр спины (0, 0.06, -0.70) — хвосты, рюкзаки, плащи, крылья (Z <= 0, напр. [0, -0.35, -0.25] для хвоста).
+          • leftArm / rightArm: шарниры рук (X ≈ ±0.84) — предметы в руках, браслеты (pos рядом с [0, -0.2, 0.15]).
+          • orbit: вращающееся кольцо вокруг (0, 0, 0) — парящие звёзды/луны/сердечки на радиусе 1.05..1.35 (напр. [1.15, 0.25, 0]).
+        - НЕ ПЕРЕКРЫВАЙ визор/лицо: избегай деталей в body с Z > 0.55, |X| < 0.56, Y ∈ [-0.15, +0.48].
+        - Используй "mirror": true для симметричных пар (серёжки, пучки волос, парные бантики, крылья, рожки) — задавай только сторону +X (или leftArm), движок сам отзеркалит пару.
+        - Примеры parts:
+          {"shape":"heart","attach":"head","pos":[0.58,-0.14,0.12],"rot":[0,0,0.35],"scale":[0.22,0.22,0.22],"color":"#ff7be5","anim":"sway","mirror":true}
+          {"shape":"capsule","attach":"back","pos":[0,-0.35,-0.22],"rot":[0.95,0,0],"scale":[0.22,0.55,0.22],"color":"#c299e6","anim":"sway"}
+          {"shape":"star","attach":"orbit","pos":[1.15,0.25,0],"rot":[0,0,0],"scale":[0.24,0.24,0.24],"color":"#ffe08a","emissive":true,"anim":"pulse"}
+
         Опциональные поля (accessories, forehead, outfit, arms, parts, sheenColor, innerColor) можно опускать, если они не нужны. Максимум 24 элемента в parts.
         Опиши образ питомца ниже:
         """, """
@@ -979,10 +1059,28 @@ final class CustomPetStore: ObservableObject {
               "roughness": 0.35,
               "opacity": 1.0,
               "emissive": false,
-              "anim": "none | float | sway | spin | pulse"
+              "anim": "none | float | sway | spin | pulse",
+              "mirror": false
             }
           ]
         }
+
+        Coordinate system & anchors for parts:
+        - Axes: +X right, +Y up, +Z front (toward viewer). rot is in RADIANS (0.78 ≈ 45°, 1.57 ≈ 90°, 3.14 ≈ 180°).
+        - Body bounds: X ∈ [-0.85, +0.85], Y ∈ [-0.94, +0.96], Z ∈ [-0.70, +0.70].
+        - Anchors (attach):
+          • head: top of head (0, ~0.92, 0) — hats, ribbons, horns, hair buns (Y: -0.2..+0.4, |X|: 0.35..0.75).
+          • body: body center (0, 0, 0) — chest/side accents (|X| >= 0.85 for sides, Y <= -0.25 for chest/belly).
+          • back: rear center (0, 0.06, -0.70) — tails, backpacks, capes, wings (Z <= 0, e.g. [0, -0.35, -0.25] for tail).
+          • leftArm / rightArm: arm pivots at X ≈ ±0.84 — held items, bracelets (pos near [0, -0.2, 0.15]).
+          • orbit: continuously rotating ring around (0, 0, 0) — floating stars/moons/hearts at radius 1.05..1.35 (e.g. [1.15, 0.25, 0]).
+        - DO NOT OCCLUDE visor/face zone: avoid placing parts in body space with Z > 0.55, |X| < 0.56, Y ∈ [-0.15, +0.48].
+        - Use "mirror": true for symmetrical pairs (earrings, hair buns, twin bows, wings, horns) — define only the +X side (or leftArm) and the engine mirrors the twin automatically.
+        - Compact examples:
+          {"shape":"heart","attach":"head","pos":[0.58,-0.14,0.12],"rot":[0,0,0.35],"scale":[0.22,0.22,0.22],"color":"#ff7be5","anim":"sway","mirror":true}
+          {"shape":"capsule","attach":"back","pos":[0,-0.35,-0.22],"rot":[0.95,0,0],"scale":[0.22,0.55,0.22],"color":"#c299e6","anim":"sway"}
+          {"shape":"star","attach":"orbit","pos":[1.15,0.25,0],"rot":[0,0,0],"scale":[0.24,0.24,0.24],"color":"#ffe08a","emissive":true,"anim":"pulse"}
+
         Optional fields (accessories, forehead, outfit, arms, parts, sheenColor, innerColor) may be omitted when unused. Max 24 items in parts.
         Describe your pet concept below:
         """)

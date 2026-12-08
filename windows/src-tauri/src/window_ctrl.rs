@@ -51,6 +51,12 @@ pub struct PomodoroTraySummary {
     pub total_periods: u32,
 }
 
+#[derive(Debug, Clone, Deserialize)]
+pub struct TrayCustomPet {
+    pub id: String,
+    pub name: String,
+}
+
 pub struct InnerState {
     pub runtime_dir: PathBuf,
     pub settings: AppSettings,
@@ -70,6 +76,8 @@ pub struct InnerState {
     pub working_status: Option<String>,
     pub docked_edge: Option<String>,
     pub tucked: bool,
+    pub custom_pets: Vec<TrayCustomPet>,
+    pub active_custom_pet_id: Option<String>,
 }
 
 pub struct AppState {
@@ -112,6 +120,8 @@ impl AppState {
                 working_status: None,
                 docked_edge: None,
                 tucked: false,
+                custom_pets: Vec::new(),
+                active_custom_pet_id: None,
             })),
             seen_ids: Arc::new(Mutex::new(seen)),
             pending_commands: Arc::new(Mutex::new(Vec::new())),

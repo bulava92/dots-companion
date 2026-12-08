@@ -1199,3 +1199,148 @@
 .pg-btn-ghost { border: 1px solid rgba(255, 255, 255, 0.14); background: rgba(255, 255, 255, 0.07); color: #f3f6ff; }
 .pg-btn-ghost:hover:not(:disabled) { background: rgba(255, 255, 255, 0.14); }
 .pg-btn-primary:disabled, .pg-btn-ghost:disabled { opacity: 0.45; cursor: not-allowed; }
+
+/* ---------- Custom Pet Studio & 3D Parts Editor (.cps-*) ---------- */
+.cps-preview-stage {
+  display: flex; flex-direction: column; align-items: center; gap: 6px;
+  padding: 12px 10px 10px; margin-top: 8px; border-radius: 14px;
+  background: radial-gradient(
+    circle at 50% 42%,
+    color-mix(in srgb, var(--cps-glow, #b870ff) 22%, transparent),
+    #0e1019 72%
+  );
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  cursor: grab; user-select: none;
+}
+.cps-preview-stage:active { cursor: grabbing; }
+
+.cps-preview-controls {
+  display: flex; flex-wrap: wrap; justify-content: center; gap: 5px;
+}
+.cps-preview-pill { font-size: 10.5px; padding: 2px 8px; }
+
+.cps-studio-json-bar {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 8px;
+}
+.cps-studio-json-msg {
+  font-size: 11px; color: #86efac; font-weight: 500;
+}
+.cps-studio-json-msg.is-error { color: #fca5a5; }
+
+.cps-parts-panel {
+  margin-top: 10px; padding: 10px; border-radius: 12px;
+  background: rgba(255, 255, 255, 0.035);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  display: flex; flex-direction: column; gap: 8px;
+}
+.cps-parts-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+}
+.cps-parts-title { font-size: 11.5px; font-weight: 600; color: rgba(255, 255, 255, 0.9); }
+.cps-parts-count {
+  font-size: 10.5px; font-variant-numeric: tabular-nums;
+  padding: 1px 7px; border-radius: 999px;
+  background: rgba(255, 255, 255, 0.07); color: rgba(215, 224, 242, 0.78);
+}
+
+.cps-parts-presets { display: flex; flex-wrap: wrap; gap: 5px; }
+.cps-preset-btn {
+  padding: 3px 8px; border-radius: 999px; font-size: 10.5px; font-weight: 500;
+  border: 1px solid rgba(255, 255, 255, 0.11); background: rgba(255, 255, 255, 0.055);
+  color: rgba(240, 244, 255, 0.88); cursor: pointer;
+  transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+.cps-preset-btn:hover {
+  background: color-mix(in srgb, var(--cc-accent, #bde0ff) 18%, rgba(255, 255, 255, 0.08));
+  border-color: color-mix(in srgb, var(--cc-accent, #bde0ff) 48%, transparent);
+  color: #ffffff;
+}
+
+.cps-parts-list {
+  display: flex; flex-direction: column; gap: 4px;
+  max-height: 168px; overflow-y: auto; padding-right: 2px;
+  scrollbar-width: thin; scrollbar-color: rgba(255, 255, 255, 0.16) transparent;
+}
+.cps-part-row {
+  display: flex; align-items: center; gap: 7px; padding: 5px 8px; border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.07); background: rgba(255, 255, 255, 0.035);
+  cursor: pointer; transition: background 0.13s ease, border-color 0.13s ease;
+}
+.cps-part-row:hover { background: rgba(255, 255, 255, 0.075); }
+.cps-part-row.is-selected {
+  background: color-mix(in srgb, var(--cc-accent, #bde0ff) 16%, rgba(255, 255, 255, 0.06));
+  border-color: color-mix(in srgb, var(--cc-accent, #bde0ff) 52%, transparent);
+}
+.cps-part-idx {
+  font-size: 10px; font-weight: 600; color: rgba(190, 200, 220, 0.6);
+  font-variant-numeric: tabular-nums; min-width: 18px;
+}
+.cps-part-swatch {
+  width: 12px; height: 12px; border-radius: 50%; flex-shrink: 0;
+  border: 1px solid rgba(255, 255, 255, 0.32);
+}
+.cps-part-label { font-size: 11.5px; font-weight: 600; color: rgba(255, 255, 255, 0.92); }
+.cps-part-meta { font-size: 10.5px; color: rgba(196, 206, 226, 0.68); }
+.cps-part-mirror {
+  font-size: 11px; padding: 0 5px; border-radius: 999px;
+  background: color-mix(in srgb, var(--cc-accent, #bde0ff) 20%, transparent);
+  color: var(--cc-accent, #bde0ff);
+}
+.cps-part-actions { margin-left: auto; display: inline-flex; align-items: center; gap: 3px; }
+.cps-part-icon-btn {
+  width: 20px; height: 20px; padding: 0; border-radius: 6px;
+  border: 1px solid transparent; background: rgba(255, 255, 255, 0.06);
+  color: rgba(230, 236, 248, 0.78); font-size: 11px; line-height: 1;
+  display: inline-flex; align-items: center; justify-content: center; cursor: pointer;
+}
+.cps-part-icon-btn:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.14); color: #ffffff;
+}
+.cps-part-icon-btn.is-danger:hover {
+  background: rgba(248, 113, 113, 0.22); color: #fecaca;
+}
+.cps-part-icon-btn:disabled { opacity: 0.35; cursor: not-allowed; }
+.cps-parts-empty { font-size: 11px; color: rgba(196, 206, 226, 0.62); padding: 2px 0; }
+
+.cps-inspector {
+  padding: 9px; border-radius: 10px;
+  background: rgba(10, 12, 20, 0.52);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  display: flex; flex-direction: column; gap: 8px;
+}
+.cps-insp-row { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+.cps-insp-field { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.cps-insp-label { font-size: 10px; color: rgba(196, 206, 226, 0.72); }
+
+.cps-insp-toggles {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 12px;
+}
+.cps-insp-check, .cps-insp-color {
+  display: inline-flex; align-items: center; gap: 5px;
+  font-size: 11px; color: rgba(235, 240, 252, 0.88); cursor: pointer;
+}
+.cps-insp-color { margin-left: auto; }
+
+.cps-insp-section { display: flex; flex-direction: column; gap: 4px; }
+.cps-insp-section-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
+}
+.cps-insp-section-title {
+  font-size: 10.5px; font-weight: 600; color: rgba(215, 224, 242, 0.78);
+}
+.cps-insp-uniform {
+  display: inline-flex; align-items: center; gap: 6px;
+  font-size: 10px; color: rgba(196, 206, 226, 0.78);
+}
+.cps-insp-uniform input[type="range"] { width: 88px; }
+
+.cps-insp-grid-3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.cps-insp-slider {
+  display: flex; flex-direction: column; gap: 2px;
+  font-size: 10.5px; color: rgba(215, 224, 242, 0.82); min-width: 0;
+}
+.cps-insp-slider input[type="range"] { width: 100%; }
+.cps-insp-slider-head { display: flex; align-items: center; justify-content: space-between; gap: 4px; }
+.cps-insp-val {
+  font-size: 10px; font-variant-numeric: tabular-nums; color: rgba(190, 204, 232, 0.72);
+}

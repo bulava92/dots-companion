@@ -603,63 +603,77 @@ enum Bot3DCustomPartsV2 {
             }
             geo.materials = [mat]
 
-            let wrapper = SCNNode()
             let px = CGFloat(max(-2, min(2, p.pos.count > 0 ? p.pos[0] : 0)))
             let py = CGFloat(max(-2, min(2, p.pos.count > 1 ? p.pos[1] : 0)))
             let pz = CGFloat(max(-2, min(2, p.pos.count > 2 ? p.pos[2] : 0)))
-            wrapper.position = SCNVector3(px, py, pz)
 
-            let rx = CGFloat(p.rot.count > 0 ? p.rot[0] : 0)
-            let ry = CGFloat(p.rot.count > 1 ? p.rot[1] : 0)
-            let rz = CGFloat(p.rot.count > 2 ? p.rot[2] : 0)
-            wrapper.eulerAngles = SCNVector3(rx, ry, rz)
+            let rawRx = p.rot.count > 0 ? p.rot[0] : 0
+            let rawRy = p.rot.count > 1 ? p.rot[1] : 0
+            let rawRz = p.rot.count > 2 ? p.rot[2] : 0
+            let rx = CGFloat(CustomPetPart.normalizeAngle(rawRx))
+            let ry = CGFloat(CustomPetPart.normalizeAngle(rawRy))
+            let rz = CGFloat(CustomPetPart.normalizeAngle(rawRz))
 
             let sx = CGFloat(max(0.02, min(2.0, p.scale.count > 0 ? p.scale[0] : 0.2)))
             let sy = CGFloat(max(0.02, min(2.0, p.scale.count > 1 ? p.scale[1] : 0.2)))
             let sz = CGFloat(max(0.02, min(2.0, p.scale.count > 2 ? p.scale[2] : 0.2)))
 
-            let meshNode = SCNNode(geometry: geo)
-            meshNode.scale = SCNVector3(sx, sy, sz)
-            wrapper.addChildNode(meshNode)
+            let attachInstance: (Bool) -> Void = { isMirrored in
+                let wrapper = SCNNode()
+                wrapper.position = SCNVector3(isMirrored ? -px : px, py, pz)
+                wrapper.eulerAngles = SCNVector3(rx, isMirrored ? -ry : ry, isMirrored ? -rz : rz)
 
-            switch p.anim {
-            case .none:
-                break
-            case .float:
-                let up = SCNAction.moveBy(x: 0, y: 0.055, z: 0, duration: 1.35)
-                up.timingMode = .easeInEaseOut
-                let down = up.reversed()
-                meshNode.runAction(SCNAction.repeatForever(SCNAction.sequence([up, down])))
-            case .sway:
-                let a = SCNAction.rotateBy(x: 0, y: 0, z: 0.16, duration: 1.25)
-                a.timingMode = .easeInEaseOut
-                let b = SCNAction.rotateBy(x: 0, y: 0, z: -0.32, duration: 2.5)
-                b.timingMode = .easeInEaseOut
-                let c = SCNAction.rotateBy(x: 0, y: 0, z: 0.16, duration: 1.25)
-                c.timingMode = .easeInEaseOut
-                meshNode.runAction(SCNAction.repeatForever(SCNAction.sequence([a, b, c])))
-            case .spin:
-                meshNode.runAction(SCNAction.repeatForever(SCNAction.rotateBy(x: 0, y: CGFloat.pi * 2.0, z: 0, duration: 3.6)))
-            case .pulse:
-                let grow = SCNAction.scale(by: 1.14, duration: 1.05)
-                grow.timingMode = .easeInEaseOut
-                let shrink = grow.reversed()
-                meshNode.runAction(SCNAction.repeatForever(SCNAction.sequence([grow, shrink])))
+                let meshNode = SCNNode(geometry: geo)
+                meshNode.scale = SCNVector3(sx, sy, sz)
+                wrapper.addChildNode(meshNode)
+
+                switch p.anim {
+                case .none:
+                    break
+                case .float:
+                    let up = SCNAction.moveBy(x: 0, y: 0.055, z: 0, duration: 1.35)
+                    up.timingMode = .easeInEaseOut
+                    let down = up.reversed()
+                    meshNode.runAction(SCNAction.repeatForever(SCNAction.sequence([up, down])))
+                case .sway:
+                    let dir: CGFloat = isMirrored ? -1.0 : 1.0
+                    let a = SCNAction.rotateBy(x: 0, y: 0, z: 0.16 * dir, duration: 1.25)
+                    a.timingMode = .easeInEaseOut
+                    let b = SCNAction.rotateBy(x: 0, y: 0, z: -0.32 * dir, duration: 2.5)
+                    b.timingMode = .easeInEaseOut
+                    let c = SCNAction.rotateBy(x: 0, y: 0, z: 0.16 * dir, duration: 1.25)
+                    c.timingMode = .easeInEaseOut
+                    meshNode.runAction(SCNAction.repeatForever(SCNAction.sequence([a, b, c])))
+                case .spin:
+                    meshNode.runAction(SCNAction.repeatForever(SCNAction.rotateBy(x: 0, y: CGFloat.pi * 2.0, z: 0, duration: 3.6)))
+                case .pulse:
+                    let grow = SCNAction.scale(by: 1.14, duration: 1.05)
+                    grow.timingMode = .easeInEaseOut
+                    let shrink = grow.reversed()
+                    meshNode.runAction(SCNAction.repeatForever(SCNAction.sequence([grow, shrink])))
+                }
+
+                let targetAnchor: SCNNode
+                switch p.attach {
+                case .head:
+                    targetAnchor = headAnchor
+                case .body:
+                    targetAnchor = bodyRoot
+                case .leftArm:
+                    targetAnchor = isMirrored ? rightArm : leftArm
+                case .rightArm:
+                    targetAnchor = isMirrored ? leftArm : rightArm
+                case .back:
+                    targetAnchor = backAnchor
+                case .orbit:
+                    targetAnchor = orbitAnchor
+                }
+                targetAnchor.addChildNode(wrapper)
             }
 
-            switch p.attach {
-            case .head:
-                headAnchor.addChildNode(wrapper)
-            case .body:
-                bodyRoot.addChildNode(wrapper)
-            case .leftArm:
-                leftArm.addChildNode(wrapper)
-            case .rightArm:
-                rightArm.addChildNode(wrapper)
-            case .back:
-                backAnchor.addChildNode(wrapper)
-            case .orbit:
-                orbitAnchor.addChildNode(wrapper)
+            attachInstance(false)
+            if p.mirror {
+                attachInstance(true)
             }
         }
     }

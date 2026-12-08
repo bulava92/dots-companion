@@ -27,6 +27,7 @@ export interface AnimatedCustomPart {
   baseRot: THREE.Euler;
   baseScale: THREE.Vector3;
   phase: number;
+  swayDir?: number;
 }
 
 export interface CustomPartAnchors {
@@ -709,6 +710,11 @@ function createPartGeometry(shape: CustomPartShape): THREE.BufferGeometry {
   }
 }
 
+function normalizePartAngle(r: number): number {
+  if (!Number.isFinite(r)) return 0;
+  return Math.abs(r) > 6.3 ? (r * Math.PI) / 180 : r;
+}
+
 export function buildCustomParts(
   parts: CustomPetPart[] | undefined,
   metrics: BotBodyMetrics,
@@ -723,7 +729,7 @@ export function buildCustomParts(
 
   anchors.head.position.set(0, metrics.topY, 0);
   anchors.body.position.set(0, 0, 0);
-  anchors.back.position.set(0, 0, metrics.backAccentZ);
+  anchors.back.position.set(0, 0.06, metrics.backAccentZ);
   anchors.orbit.position.set(0, 0, 0);
 
   if (!parts || parts.length === 0) return [];
@@ -756,15 +762,19 @@ export function buildCustomParts(
           })
     );
 
-    const mesh = new THREE.Mesh(geo, mat);
     const pos = part.pos ?? [0, 0, 0];
-    const rot = part.rot ?? [0, 0, 0];
+    const rawRot = part.rot ?? [0, 0, 0];
+    const rx = normalizePartAngle(rawRot[0]);
+    const ry = normalizePartAngle(rawRot[1]);
+    const rz = normalizePartAngle(rawRot[2]);
     const scl = part.scale ?? [0.22, 0.22, 0.22];
-    mesh.position.set(pos[0], pos[1], pos[2]);
-    mesh.rotation.set(rot[0], rot[1], rot[2]);
-    mesh.scale.set(scl[0], scl[1], scl[2]);
-
     const attach: CustomPartAttach = part.attach ?? "body";
+    const phase = idx * 0.85;
+
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.position.set(pos[0], pos[1], pos[2]);
+    mesh.rotation.set(rx, ry, rz);
+    mesh.scale.set(scl[0], scl[1], scl[2]);
     anchors[attach].add(mesh);
 
     if (part.anim && part.anim !== "none") {
@@ -774,8 +784,31 @@ export function buildCustomParts(
         basePos: mesh.position.clone(),
         baseRot: mesh.rotation.clone(),
         baseScale: mesh.scale.clone(),
-        phase: idx * 0.85,
+        phase,
+        swayDir: 1,
       });
+    }
+
+    if (part.mirror === true) {
+      const twinAttach: CustomPartAttach =
+        attach === "leftArm" ? "rightArm" : attach === "rightArm" ? "leftArm" : attach;
+      const twinMesh = new THREE.Mesh(geo.clone(), ownMat(mat.clone()));
+      twinMesh.position.set(-pos[0], pos[1], pos[2]);
+      twinMesh.rotation.set(rx, -ry, -rz);
+      twinMesh.scale.set(scl[0], scl[1], scl[2]);
+      anchors[twinAttach].add(twinMesh);
+
+      if (part.anim && part.anim !== "none") {
+        animated.push({
+          obj: twinMesh,
+          anim: part.anim,
+          basePos: twinMesh.position.clone(),
+          baseRot: twinMesh.rotation.clone(),
+          baseScale: twinMesh.scale.clone(),
+          phase,
+          swayDir: -1,
+        });
+      }
     }
   });
 
@@ -788,7 +821,8 @@ export function animateCustomParts(animatedParts: AnimatedCustomPart[], timeSec:
     if (anim === "float") {
       obj.position.y = basePos.y + Math.sin(timeSec * 2.2 + phase) * 0.055;
     } else if (anim === "sway") {
-      obj.rotation.z = baseRot.z + Math.sin(timeSec * 2.0 + phase) * 0.16;
+      const dir = item.swayDir ?? 1;
+      obj.rotation.z = baseRot.z + Math.sin(timeSec * 2.0 + phase) * 0.16 * dir;
     } else if (anim === "spin") {
       obj.rotation.y = baseRot.y + timeSec * 1.4;
     } else if (anim === "pulse") {

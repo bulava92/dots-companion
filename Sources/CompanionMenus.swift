@@ -118,6 +118,10 @@ extension CompanionDelegate {
         shelfItem.target = self
         menu.addItem(shelfItem)
 
+        if let customPetsItem = customPetsMenuItem() {
+            menu.addItem(customPetsItem)
+        }
+
         let displayName = CompanionBranding.name()
         let toggleVis = NSMenuItem(
             title: figure.active ? L("Спрятать \(displayName)", "Hide \(displayName)") : L("Показать \(displayName)", "Show \(displayName)"),
@@ -389,15 +393,49 @@ extension CompanionDelegate {
         UserDefaults.standard.set(next, forKey: musicReactionEnabledKey)
         if !next { figure.setMusicPlaying(false) }
     }
+    func customPetsMenuItem() -> NSMenuItem? {
+        let store = CustomPetStore.shared
+        guard !store.pets.isEmpty else { return nil }
+        let activeId = store.activePetId
+        let title = activeId != nil
+            ? "\(LT("Свои питомцы")) (\(store.pets.count))"
+            : LT("Свои питомцы")
+        let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+        let menu = NSMenu(title: LT("Свои питомцы"))
+        for pet in store.pets {
+            let entry = NSMenuItem(title: "✦ \(pet.name)", action: #selector(selectCustomPetFromMenu(_:)), keyEquivalent: "")
+            entry.representedObject = pet.id
+            entry.target = self
+            entry.state = pet.id == activeId ? .on : .off
+            menu.addItem(entry)
+        }
+        menu.addItem(.separator())
+        let standard = NSMenuItem(title: LT("Базовый скин"), action: #selector(selectStandardSkinFromMenu), keyEquivalent: "")
+        standard.target = self
+        standard.state = activeId == nil ? .on : .off
+        menu.addItem(standard)
+        item.submenu = menu
+        return item
+    }
+    @objc private func selectCustomPetFromMenu(_ sender: NSMenuItem) {
+        guard let id = sender.representedObject as? String else { return }
+        CustomPetStore.shared.select(id: id)
+        PetLinkManager.shared.refreshProfileOnServer()
+    }
+    @objc private func selectStandardSkinFromMenu() {
+        CustomPetStore.shared.select(id: nil)
+        PetLinkManager.shared.refreshProfileOnServer()
+    }
     func appearanceMenuItem(defaults: UserDefaults = .standard) -> NSMenuItem {
         let item = NSMenuItem(title: LT("Внешность"), action: nil, keyEquivalent: "")
         let menu = NSMenu(title: LT("Внешность"))
+        let activeCustomId = CustomPetStore.shared.activePetId
         let pickedSkin = BotSkin.selected(in: defaults)
         for skin in BotSkin.allCases {
             let entry = NSMenuItem(title: skin.title, action: #selector(selectSkin(_:)), keyEquivalent: "")
             entry.representedObject = skin.rawValue
             entry.target = self
-            entry.state = skin == pickedSkin ? .on : .off
+            entry.state = (activeCustomId == nil && skin == pickedSkin) ? .on : .off
             menu.addItem(entry)
         }
         menu.addItem(.separator())
@@ -414,8 +452,10 @@ extension CompanionDelegate {
     }
     @objc private func selectSkin(_ sender: NSMenuItem) {
         guard let raw = sender.representedObject as? String, let skin = BotSkin(rawValue: raw) else { return }
+        CustomPetStore.shared.select(id: nil)
         UserDefaults.standard.set(skin.rawValue, forKey: BotSkin.key)
         figure.skin = skin
+        PetLinkManager.shared.refreshProfileOnServer()
     }
     @objc private func selectEyeColor(_ sender: NSMenuItem) {
         guard let raw = sender.representedObject as? String, let color = BotEyeColor(rawValue: raw) else { return }

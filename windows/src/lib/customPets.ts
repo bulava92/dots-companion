@@ -1,3 +1,4 @@
+import { invoke } from "@tauri-apps/api/core";
 import { isEnglishUi, t } from "./i18n";
 
 export type CustomBodyShape = "classic" | "round" | "tall" | "chibi" | "pearl";
@@ -50,6 +51,7 @@ export interface CustomPetPart {
   roughness?: number;
   opacity?: number;
   emissive?: boolean;
+  mirror?: boolean;
   anim?: CustomPartAnim;
 }
 
@@ -139,6 +141,18 @@ function clampVec3(
     clampNum(raw[1], min, max, fallback[1]),
     clampNum(raw[2], min, max, fallback[2]),
   ];
+}
+
+function normalizeAngle(val: unknown): number {
+  const n = Number(val);
+  if (!Number.isFinite(n)) return 0;
+  const rad = Math.abs(n) > 6.3 ? (n * Math.PI) / 180 : n;
+  return Math.max(-Math.PI * 2, Math.min(Math.PI * 2, rad));
+}
+
+function normalizeRotVec3(raw: unknown): [number, number, number] | undefined {
+  if (!Array.isArray(raw) || raw.length < 3) return undefined;
+  return [normalizeAngle(raw[0]), normalizeAngle(raw[1]), normalizeAngle(raw[2])];
 }
 
 export function getEffectiveAccessories(spec: CustomPetSpec | null | undefined): CustomAccessoryStyle[] {
@@ -298,19 +312,35 @@ export const AI_PET_PROMPT = `Сгенерируй скин питомца дл�
     {
       "shape": "sphere | capsule | cylinder | cone | torus | box | star | heart | crescent",
       "attach": "head | body | leftArm | rightArm | back | orbit",
-      "pos": [0, 0.9, 0],
+      "pos": [0.58, -0.14, 0.12],
       "rot": [0, 0, 0],
-      "scale": [0.15, 0.15, 0.15],
+      "scale": [0.22, 0.22, 0.22],
       "color": "#RRGGBB",
       "metalness": 0.2,
       "roughness": 0.3,
       "opacity": 1.0,
       "emissive": false,
+      "mirror": false,
       "anim": "none | float | sway | spin | pulse"
     }
   ]
 }
-Поля accessories, forehead, outfit, arms, parts и перламутровые параметры body опциональны (parts — до 24 деталей).
+Система координат и якоря для parts (до 24 деталей):
+- Оси: +X вправо, +Y вверх, +Z вперёд (к зрителю). rot в РАДИАНАХ (0.78 ≈ 45°, 1.57 ≈ 90°, 3.14 ≈ 180°).
+- Габариты корпуса: X ∈ [-0.85, +0.85], Y ∈ [-0.94, +0.96], Z ∈ [-0.70, +0.70].
+- Якоря (attach):
+  • head — макушка (0, ~0.92, 0): шляпы, ленты, рожки, пучки волос (Y: -0.2..+0.4, |X|: 0.35..0.75).
+  • body — центр корпуса (0, 0, 0): акценты по бокам (|X| >= 0.85) и на груди/животе (Y <= -0.25).
+  • back — центр спины (0, 0.06, -0.70): хвосты, рюкзаки, плащи, крылья (Z <= 0, например [0, -0.35, -0.25] для хвоста).
+  • leftArm / rightArm — плечи рук на X ≈ ±0.84: предметы в руке, браслеты (pos рядом с [0, -0.2, 0.15]).
+  • orbit — вращающееся кольцо вокруг (0, 0, 0): парящие звёзды/луны/сердца на радиусе 1.05..1.35 (например [1.15, 0.25, 0]).
+- НЕ перекрывай визор/лицо: избегай деталей в пространстве body при Z > 0.55, |X| < 0.56, Y ∈ [-0.15, +0.48].
+- Для симметричных пар (серьги, пучки, бантики, крылья, рога) ставь "mirror": true — опиши только сторону +X (или leftArm), движок сам отзеркалит пару.
+Примеры parts:
+- Парные пучки: {"shape":"sphere","attach":"head","pos":[0.56,-0.12,0.08],"scale":[0.24,0.24,0.24],"color":"#ff8ec6","mirror":true,"anim":"sway"}
+- Хвостик сзади: {"shape":"capsule","attach":"back","pos":[0,-0.35,-0.25],"rot":[0.95,0,0],"scale":[0.22,0.55,0.22],"color":"#e9d6ff","anim":"sway"}
+- Орбитальная звезда: {"shape":"star","attach":"orbit","pos":[1.15,0.25,0],"scale":[0.24,0.24,0.24],"color":"#ffe28a","emissive":true,"anim":"pulse"}
+Поля accessories, forehead, outfit, arms, parts и перламутровые параметры body опциональны.
 Опиши образ питомца ниже:`;
 
 const AI_PET_PROMPT_EN = `Generate a pet skin for Dots Companion strictly as a JSON object (no extra text, only the JSON object) following this v2 schema:
@@ -361,19 +391,35 @@ const AI_PET_PROMPT_EN = `Generate a pet skin for Dots Companion strictly as a J
     {
       "shape": "sphere | capsule | cylinder | cone | torus | box | star | heart | crescent",
       "attach": "head | body | leftArm | rightArm | back | orbit",
-      "pos": [0, 0.9, 0],
+      "pos": [0.58, -0.14, 0.12],
       "rot": [0, 0, 0],
-      "scale": [0.15, 0.15, 0.15],
+      "scale": [0.22, 0.22, 0.22],
       "color": "#RRGGBB",
       "metalness": 0.2,
       "roughness": 0.3,
       "opacity": 1.0,
       "emissive": false,
+      "mirror": false,
       "anim": "none | float | sway | spin | pulse"
     }
   ]
 }
-Fields accessories, forehead, outfit, arms, parts, and iridescent body parameters are optional (up to 24 custom parts).
+Coordinate system & anchor guide for parts (up to 24 custom parts):
+- Axes: +X right, +Y up, +Z front (toward viewer). rot is in RADIANS (0.78 ≈ 45°, 1.57 ≈ 90°, 3.14 ≈ 180°).
+- Body bounds: X ∈ [-0.85, +0.85], Y ∈ [-0.94, +0.96], Z ∈ [-0.70, +0.70].
+- Anchors (attach):
+  • head — top of head (0, ~0.92, 0): hats, ribbons, horns, hair buns (Y: -0.2..+0.4, |X|: 0.35..0.75).
+  • body — body center (0, 0, 0): chest/side accents (|X| >= 0.85 for sides, Y <= -0.25 for chest/belly).
+  • back — rear center (0, 0.06, -0.70): tails, backpacks, capes, wings (Z <= 0, e.g. [0, -0.35, -0.25] for a tail).
+  • leftArm / rightArm — arm pivots at X ≈ ±0.84: held items, bracelets (pos near [0, -0.2, 0.15]).
+  • orbit — continuously rotating ring around (0, 0, 0): floating stars/moons/hearts at radius 1.05..1.35 (e.g. [1.15, 0.25, 0]).
+- DO NOT OCCLUDE visor/face zone: avoid placing parts in body space with Z > 0.55, |X| < 0.56, Y ∈ [-0.15, +0.48].
+- Use "mirror": true for symmetrical pairs (earrings, hair buns, twin bows, wings, horns) — define only the +X side (or leftArm) and the engine mirrors the twin automatically.
+Placement examples:
+- Twin hair buns: {"shape":"sphere","attach":"head","pos":[0.56,-0.12,0.08],"scale":[0.24,0.24,0.24],"color":"#ff8ec6","mirror":true,"anim":"sway"}
+- Rear tail: {"shape":"capsule","attach":"back","pos":[0,-0.35,-0.25],"rot":[0.95,0,0],"scale":[0.22,0.55,0.22],"color":"#e9d6ff","anim":"sway"}
+- Orbiting star: {"shape":"star","attach":"orbit","pos":[1.15,0.25,0],"scale":[0.24,0.24,0.24],"color":"#ffe28a","emissive":true,"anim":"pulse"}
+Fields accessories, forehead, outfit, arms, parts, and iridescent body parameters are optional.
 Describe the pet look below:`;
 
 export function getAiPetPrompt(): string {
@@ -396,9 +442,17 @@ function ensureChannel() {
   }
 }
 
+export function syncCustomPetsToTray(): void {
+  if (typeof window === "undefined" || !("__TAURI_INTERNALS__" in window)) return;
+  const pets = loadCustomPets().map((p) => ({ id: p.id, name: p.name }));
+  const activeId = getActiveCustomPetId();
+  void invoke("sync_custom_pets_tray", { pets, activeId }).catch(() => {});
+}
+
 function notifyAll() {
   ensureChannel();
   syncChannel?.postMessage({ type: "changed", at: Date.now() });
+  syncCustomPetsToTray();
   listeners.forEach((fn) => fn());
 }
 
@@ -445,39 +499,45 @@ export function selectCustomPet(id: string | null): void {
   notifyAll();
 }
 
+function sanitizePart(item: unknown): CustomPetPart | null {
+  if (!item || typeof item !== "object") return null;
+  const p = item as Partial<CustomPetPart>;
+  const shape = VALID_PART_SHAPES.includes(p.shape as CustomPartShape)
+    ? (p.shape as CustomPartShape)
+    : "sphere";
+  const part: CustomPetPart = { shape };
+  if (p.attach && VALID_PART_ATTACH.includes(p.attach)) part.attach = p.attach;
+  const pos = clampVec3(p.pos, -2, 2, [0, 0, 0]);
+  if (pos) part.pos = pos;
+  const rot = normalizeRotVec3(p.rot);
+  if (rot) part.rot = rot;
+  const scale = clampVec3(p.scale, 0.02, 2.0, [0.2, 0.2, 0.2]);
+  if (scale) part.scale = scale;
+  const col = optionalHex(p.color);
+  if (col) part.color = col;
+  const met = optionalClamp(p.metalness, 0, 1);
+  if (met !== undefined) part.metalness = met;
+  const rgh = optionalClamp(p.roughness, 0.05, 1);
+  if (rgh !== undefined) part.roughness = rgh;
+  const op = optionalClamp(p.opacity, 0.1, 1.0);
+  if (op !== undefined) part.opacity = op;
+  if (typeof p.emissive === "boolean") part.emissive = p.emissive;
+  if (p.mirror) part.mirror = true;
+  if (p.anim && VALID_PART_ANIM.includes(p.anim)) part.anim = p.anim;
+  return part;
+}
+
 function sanitizeParts(rawParts: unknown): CustomPetPart[] | undefined {
   if (!Array.isArray(rawParts) || rawParts.length === 0) return undefined;
   const result: CustomPetPart[] = [];
   for (const item of rawParts.slice(0, 24)) {
-    if (!item || typeof item !== "object") continue;
-    const p = item as Partial<CustomPetPart>;
-    const shape = VALID_PART_SHAPES.includes(p.shape as CustomPartShape)
-      ? (p.shape as CustomPartShape)
-      : "sphere";
-    const part: CustomPetPart = { shape };
-    if (p.attach && VALID_PART_ATTACH.includes(p.attach)) part.attach = p.attach;
-    const pos = clampVec3(p.pos, -2, 2, [0, 0, 0]);
-    if (pos) part.pos = pos;
-    const rot = clampVec3(p.rot, -Math.PI * 2, Math.PI * 2, [0, 0, 0]);
-    if (rot) part.rot = rot;
-    const scale = clampVec3(p.scale, 0.02, 2.0, [0.2, 0.2, 0.2]);
-    if (scale) part.scale = scale;
-    const col = optionalHex(p.color);
-    if (col) part.color = col;
-    const met = optionalClamp(p.metalness, 0, 1);
-    if (met !== undefined) part.metalness = met;
-    const rgh = optionalClamp(p.roughness, 0.05, 1);
-    if (rgh !== undefined) part.roughness = rgh;
-    const op = optionalClamp(p.opacity, 0.1, 1.0);
-    if (op !== undefined) part.opacity = op;
-    if (typeof p.emissive === "boolean") part.emissive = p.emissive;
-    if (p.anim && VALID_PART_ANIM.includes(p.anim)) part.anim = p.anim;
-    result.push(part);
+    const part = sanitizePart(item);
+    if (part) result.push(part);
   }
   return result.length > 0 ? result : undefined;
 }
 
-export function saveCustomPet(raw: CustomPetSpec, activate = true): CustomPetSpec {
+export function sanitizeCustomPet(raw: CustomPetSpec): CustomPetSpec {
   const cleanId =
     (raw.id || raw.name || "pet")
       .toLowerCase()
@@ -572,6 +632,12 @@ export function saveCustomPet(raw: CustomPetSpec, activate = true): CustomPetSpe
   const parts = sanitizeParts(raw.parts);
   if (parts) spec.parts = parts;
 
+  return spec;
+}
+
+export function saveCustomPet(raw: CustomPetSpec, activate = true): CustomPetSpec {
+  const spec = sanitizeCustomPet(raw);
+
   const list = loadCustomPets();
   const idx = list.findIndex((p) => p.id === spec.id);
   if (idx >= 0) list[idx] = spec;
@@ -598,17 +664,24 @@ export function deleteCustomPet(id: string): void {
   else notifyAll();
 }
 
-export function importCustomPetFromText(raw: string): CustomPetSpec | null {
+export function parseCustomPetFromText(raw: string): CustomPetSpec | null {
   const s = raw.indexOf("{");
   const e = raw.lastIndexOf("}");
   if (s < 0 || e <= s) return null;
   try {
-    const parsed = JSON.parse(raw.slice(s, e + 1)) as CustomPetSpec;
-    if (!parsed || typeof parsed !== "object") return null;
-    return saveCustomPet(parsed, true);
+    const parsed = JSON.parse(raw.slice(s, e + 1)) as Partial<CustomPetSpec>;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
+    if (!parsed.body && !parsed.ears && !parsed.visor && !parsed.name && !parsed.parts) return null;
+    return sanitizeCustomPet(parsed as CustomPetSpec);
   } catch {
     return null;
   }
+}
+
+export function importCustomPetFromText(raw: string): CustomPetSpec | null {
+  const spec = parseCustomPetFromText(raw);
+  if (!spec) return null;
+  return saveCustomPet(spec, true);
 }
 
 export function customPetSignature(spec: CustomPetSpec | null): string {
@@ -629,7 +702,7 @@ export function customPetSignature(spec: CustomPetSpec | null): string {
               p.scale ?? []
             ).join("/")},${p.color ?? ""},${p.metalness ?? ""},${p.roughness ?? ""},${p.opacity ?? ""},${
               p.emissive ? 1 : 0
-            },${p.anim ?? "none"}`
+            },${p.mirror ? 1 : 0},${p.anim ?? "none"}`
         )
         .join(";")
     : "";

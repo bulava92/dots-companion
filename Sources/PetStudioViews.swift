@@ -5,6 +5,7 @@ private enum StudioTab: String, CaseIterable, Identifiable {
     case form
     case material
     case eyes
+    case parts
 
     var id: String { rawValue }
     var title: String {
@@ -12,6 +13,7 @@ private enum StudioTab: String, CaseIterable, Identifiable {
         case .form: return LT("Силуэт")
         case .material: return LT("Материал")
         case .eyes: return LT("Глаза")
+        case .parts: return LT("Детали")
         }
     }
 }
@@ -41,6 +43,8 @@ struct PetStudioSheetView: View {
     @State private var dragStartPitch: Double = -5
     @State private var moodIdx: Int = 0
     @State private var copiedJSON = false
+    @State private var pasteFeedback: (text: String, isError: Bool)? = nil
+    @State private var pasteToken = UUID()
 
     private static var finishPresets: [(title: String, metal: Double, rough: Double, opacity: Double, irid: Double, coat: Double, sheen: Double)] {
         [
@@ -380,12 +384,21 @@ struct PetStudioSheetView: View {
 
                     ScrollView {
                         VStack(alignment: .leading, spacing: 14) {
-                            if studioTab == .form {
+                            switch studioTab {
+                            case .form:
                                 formTabContent
-                            } else if studioTab == .material {
+                            case .material:
                                 materialTabContent
-                            } else {
+                            case .eyes:
                                 eyesTabContent
+                            case .parts:
+                                PetStudioPartsEditorView(
+                                    parts: Binding(
+                                        get: { draft.parts ?? [] },
+                                        set: { draft.parts = $0.isEmpty ? nil : $0 }
+                                    ),
+                                    eyeColor: eyeColor
+                                )
                             }
                         }
                         .padding(16)
@@ -408,6 +421,29 @@ struct PetStudioSheetView: View {
                         copiedJSON = true
                         DispatchQueue.main.asyncAfter(deadline: .now() + 1.8) { copiedJSON = false }
                     }
+                }
+                PillButton(title: LT("Вставить JSON"), symbol: "doc.on.clipboard", compact: true) {
+                    let raw = NSPasteboard.general.string(forType: .string) ?? ""
+                    let token = UUID()
+                    pasteToken = token
+                    switch CustomPetStore.shared.parseDraftFromJSONString(raw) {
+                    case .success(let parsed):
+                        applySpec(parsed, asNewTemplate: false)
+                        pasteFeedback = (LT("JSON вставлен!"), false)
+                    case .failure:
+                        pasteFeedback = (LT("Некорректный JSON"), true)
+                    }
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 2.2) {
+                        if pasteToken == token {
+                            pasteFeedback = nil
+                        }
+                    }
+                }
+                if let fb = pasteFeedback {
+                    Text(fb.text)
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(fb.isError ? Color.red.opacity(0.9) : eyeColor)
+                        .lineLimit(1)
                 }
                 Spacer()
                 Button(LT("Сохранить и применить")) {

@@ -6,6 +6,7 @@ import {
   getEffectiveAccessories,
   importCustomPetFromText,
   loadCustomPets,
+  parseCustomPetFromText,
   saveCustomPet,
   selectCustomPet,
   subscribeCustomPets,
@@ -18,7 +19,8 @@ import {
 } from "../lib/customPets";
 import { useUiLanguage } from "../lib/i18n";
 import { Bot3DCanvas } from "./Bot3DCanvas";
-import type { Bot3DPose } from "../types/companion";
+import { CustomPetPartsEditor } from "./CustomPetPartsEditor";
+import type { Bot3DPose, VisorMood } from "../types/companion";
 
 interface CustomPetSectionProps {
   activeCustomId: string | null;
@@ -69,19 +71,51 @@ const CAMERA_ANGLES: [number, string][] = [
   [180, "Сзади"],
 ];
 
+type PreviewMoodId = "neutral" | "happy" | "wink" | "heart" | "sleepy";
+
+const PREVIEW_MOODS: { id: PreviewMoodId; label: string; mood: VisorMood }[] = [
+  {
+    id: "neutral",
+    label: "Обычный",
+    mood: { type: "neutral", blink: 0, lookX: 0.1, lookY: -0.04, sly: 0.25 },
+  },
+  { id: "happy", label: "Радость", mood: { type: "happy", amount: 1 } },
+  { id: "wink", label: "Подмиг", mood: { type: "wink", amount: 1 } },
+  { id: "heart", label: "Сердца", mood: { type: "heart", amount: 1 } },
+  { id: "sleepy", label: "Сон", mood: { type: "sleepy", amount: 1 } },
+];
+
 export const CustomPetSection: React.FC<CustomPetSectionProps> = ({ activeCustomId }) => {
   const { t } = useUiLanguage();
   const [customPets, setCustomPets] = useState<CustomPetSpec[]>(() => loadCustomPets());
   const [promptCopied, setPromptCopied] = useState(false);
   const [petImportMsg, setPetImportMsg] = useState<string | null>(null);
+  const [studioJsonMsg, setStudioJsonMsg] = useState<{ text: string; isError?: boolean } | null>(null);
   const [studioDraft, setStudioDraft] = useState<CustomPetSpec | null>(null);
   const [editingExistingId, setEditingExistingId] = useState<string | null>(null);
   const [yaw, setYaw] = useState(22);
   const [pitch, setPitch] = useState(-5);
+  const [previewMoodId, setPreviewMoodId] = useState<PreviewMoodId>("neutral");
   const dragRef = useRef<{ x: number; y: number; yaw: number; pitch: number } | null>(null);
+  const jsonMsgTimerRef = useRef<number | null>(null);
+
+  const flashStudioJsonMsg = (text: string, isError = false) => {
+    setStudioJsonMsg({ text, isError });
+    if (jsonMsgTimerRef.current !== null) window.clearTimeout(jsonMsgTimerRef.current);
+    jsonMsgTimerRef.current = window.setTimeout(() => {
+      setStudioJsonMsg(null);
+      jsonMsgTimerRef.current = null;
+    }, 2400);
+  };
+
+  useEffect(() => {
+    return () => {
+      if (jsonMsgTimerRef.current !== null) window.clearTimeout(jsonMsgTimerRef.current);
+    };
+  }, []);
 
   const previewPoseRef = useRef<Bot3DPose>({
-    mood: { type: "neutral", blink: 0, lookX: 0.1, lookY: -0.04, sly: 0.25 },
+    mood: PREVIEW_MOODS[0].mood,
     skin: "obsidian",
     eyeColor: "ice",
     prop: { type: "none" },
@@ -105,6 +139,8 @@ export const CustomPetSection: React.FC<CustomPetSectionProps> = ({ activeCustom
 
   previewPoseRef.current.yaw = yaw;
   previewPoseRef.current.pitch = pitch;
+  const activePreviewMood = PREVIEW_MOODS.find((m) => m.id === previewMoodId) ?? PREVIEW_MOODS[0];
+  previewPoseRef.current.mood = activePreviewMood.mood;
 
   useEffect(() => {
     return subscribeCustomPets(() => {
@@ -129,6 +165,8 @@ export const CustomPetSection: React.FC<CustomPetSectionProps> = ({ activeCustom
           onClick={() => {
             setYaw(22);
             setPitch(-5);
+            setPreviewMoodId("neutral");
+            setStudioJsonMsg(null);
             const active = customPets.find((p) => p.id === activeCustomId) ?? null;
             setEditingExistingId(active?.id ?? null);
             setStudioDraft(active ?? { ...CUSTOM_PET_PRESETS[0], id: `${CUSTOM_PET_PRESETS[0].id}-${Math.floor(100 + Math.random() * 900)}` });
@@ -235,18 +273,8 @@ export const CustomPetSection: React.FC<CustomPetSectionProps> = ({ activeCustom
 
           {/* Interactive 360° 3D Turntable Preview */}
           <div
-            style={{
-              display: "flex",
-              flexDirection: "column",
-              alignItems: "center",
-              padding: "10px 8px 8px",
-              marginTop: 8,
-              borderRadius: 14,
-              background: `radial-gradient(circle at 50% 45%, ${studioDraft.visor.eyeGlow}33, #0e1019 72%)`,
-              border: "1px solid rgba(255,255,255,0.08)",
-              cursor: "grab",
-              userSelect: "none",
-            }}
+            className="cps-preview-stage"
+            style={{ "--cps-glow": studioDraft.visor.eyeGlow } as React.CSSProperties}
             onPointerDown={(e) => {
               (e.currentTarget as HTMLDivElement).setPointerCapture(e.pointerId);
               dragRef.current = { x: e.clientX, y: e.clientY, yaw, pitch };
@@ -262,14 +290,14 @@ export const CustomPetSection: React.FC<CustomPetSectionProps> = ({ activeCustom
               dragRef.current = null;
             }}
           >
-            <Bot3DCanvas size={120} poseRef={previewPoseRef} customPetOverride={studioDraft} />
-            <div style={{ display: "flex", gap: 5, marginTop: 4 }}>
+            <Bot3DCanvas size={220} poseRef={previewPoseRef} customPetOverride={studioDraft} />
+            <div className="cps-preview-controls">
               {CAMERA_ANGLES.map(([deg, label]) => (
                 <button
                   key={deg}
                   type="button"
-                  className="cc-pill-btn"
-                  style={{ fontSize: 10.5, padding: "2px 8px" }}
+                  className="cc-pill-btn cps-preview-pill"
+                  onPointerDown={(e) => e.stopPropagation()}
                   onClick={(e) => {
                     e.stopPropagation();
                     setYaw(deg);
@@ -280,6 +308,66 @@ export const CustomPetSection: React.FC<CustomPetSectionProps> = ({ activeCustom
                 </button>
               ))}
             </div>
+            <div className="cps-preview-controls">
+              {PREVIEW_MOODS.map((m) => (
+                <button
+                  key={m.id}
+                  type="button"
+                  className={`cc-pill-btn cps-preview-pill ${previewMoodId === m.id ? "is-accent" : ""}`}
+                  onPointerDown={(e) => e.stopPropagation()}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setPreviewMoodId(m.id);
+                    previewPoseRef.current.mood = m.mood;
+                  }}
+                >
+                  {t(m.label)}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="cps-studio-json-bar">
+            <button
+              type="button"
+              className="cc-pill-btn cps-preview-pill"
+              onClick={() => {
+                void navigator.clipboard
+                  ?.writeText(JSON.stringify(studioDraft, null, 2))
+                  .then(() => flashStudioJsonMsg(t("JSON скопирован!")))
+                  .catch(() => flashStudioJsonMsg(t("Некорректный JSON"), true));
+              }}
+            >
+              {t("Скопировать JSON")}
+            </button>
+            <button
+              type="button"
+              className="cc-pill-btn cps-preview-pill"
+              onClick={() => {
+                void navigator.clipboard
+                  ?.readText()
+                  .then((txt) => {
+                    const parsed = parseCustomPetFromText(txt || "");
+                    if (!parsed) {
+                      flashStudioJsonMsg(t("Некорректный JSON"), true);
+                      return;
+                    }
+                    setStudioDraft(parsed);
+                    if (editingExistingId && parsed.id !== editingExistingId) {
+                      setEditingExistingId(null);
+                    }
+                    flashStudioJsonMsg(t("JSON вставлен!"));
+                  })
+                  .catch(() => flashStudioJsonMsg(t("Некорректный JSON"), true));
+              }}
+            >
+              {t("Вставить JSON")}
+            </button>
+            {studioJsonMsg && (
+              <span className={`cps-studio-json-msg ${studioJsonMsg.isError ? "is-error" : ""}`}>
+                {studioJsonMsg.text}
+              </span>
+            )}
           </div>
 
           <div className="cc-inline-field" style={{ marginTop: 10 }}>
@@ -519,11 +607,15 @@ export const CustomPetSection: React.FC<CustomPetSectionProps> = ({ activeCustom
               </>
             )}
           </div>
-          {studioDraft.parts && studioDraft.parts.length > 0 && (
-            <div className="cc-muted" style={{ marginTop: 6, fontSize: 11 }}>
-              {t(`3D-детали (из JSON): ${studioDraft.parts.length}`, `Custom 3D parts (from JSON): ${studioDraft.parts.length}`)}
-            </div>
-          )}
+          <CustomPetPartsEditor
+            parts={studioDraft.parts ?? []}
+            onChange={(nextParts) =>
+              setStudioDraft({
+                ...studioDraft,
+                parts: nextParts.length > 0 ? nextParts : undefined,
+              })
+            }
+          />
           <div className="cc-row-between" style={{ flexWrap: "wrap", gap: 6, marginTop: 6 }}>
             <div style={{ display: "flex", flexWrap: "wrap", gap: 5 }}>
               {FINISH_PRESETS.map((fin) => (

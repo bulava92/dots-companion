@@ -259,9 +259,19 @@ pub fn build_companion_menu(app: &AppHandle, state: &InnerState) -> tauri::Resul
 
     // Appearance submenu
     let mut app_sub = SubmenuBuilder::new(app, "Внешность");
+    if !state.custom_pets.is_empty() {
+        for pet in &state.custom_pets {
+            let checked = state.active_custom_pet_id.as_deref() == Some(pet.id.as_str());
+            let item = CheckMenuItemBuilder::with_id(format!("cpet_{}", pet.id), format!("✦ {}", pet.name))
+                .checked(checked)
+                .build(app)?;
+            app_sub = app_sub.item(&item);
+        }
+        app_sub = app_sub.separator();
+    }
     for (id, title) in SKINS {
         let item = CheckMenuItemBuilder::with_id(format!("skin_{id}"), *title)
-            .checked(state.settings.skin == *id)
+            .checked(state.active_custom_pet_id.is_none() && state.settings.skin == *id)
             .build(app)?;
         app_sub = app_sub.item(&item);
     }
@@ -485,11 +495,19 @@ pub fn handle_menu_action(app: &AppHandle, id: &str) {
             if let Some(effect) = id.strip_prefix("anim_") {
                 set_main_visible(app, &state.inner, true);
                 let _ = app.emit("companion://action", serde_json::json!({ "type": "animate", "effect": effect }));
+            } else if let Some(pet_id) = id.strip_prefix("cpet_") {
+                if let Ok(mut st) = state.inner.lock() {
+                    st.active_custom_pet_id = Some(pet_id.to_string());
+                }
+                let _ = app.emit("companion://action", serde_json::json!({ "type": "selectCustomPet", "id": pet_id }));
+                refresh_tray(app, &state.inner);
             } else if let Some(skin) = id.strip_prefix("skin_") {
                 if let Ok(mut st) = state.inner.lock() {
+                    st.active_custom_pet_id = None;
                     st.settings.skin = skin.to_string();
                     save_settings(&st.runtime_dir, &st.settings);
                 }
+                let _ = app.emit("companion://action", serde_json::json!({ "type": "selectCustomPet", "id": serde_json::Value::Null }));
                 let _ = app.emit("companion://settings-updated", ());
                 refresh_tray(app, &state.inner);
             } else if let Some(eye) = id.strip_prefix("eye_") {

@@ -16,7 +16,7 @@ use crate::tray::{build_companion_menu, handle_menu_action, refresh_tray, setup_
 use crate::window_ctrl::{
     detect_edge_dock, open_control_center, open_control_center_tab, open_pet_chat_window,
     open_pet_shelf_window, set_main_visible, start_cursor_tracker, sync_main_window_position,
-    AppState, HitRect, MascotLocalPos, PomodoroTraySummary,
+    AppState, HitRect, MascotLocalPos, PomodoroTraySummary, TrayCustomPet,
 };
 use serde::Serialize;
 use std::path::PathBuf;
@@ -50,6 +50,21 @@ fn sync_hotkeys(app: &AppHandle, enabled: bool) {
             }
         }
     }
+}
+
+#[tauri::command]
+fn sync_custom_pets_tray(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    pets: Vec<TrayCustomPet>,
+    active_id: Option<String>,
+) -> Result<(), String> {
+    if let Ok(mut inner) = state.inner.lock() {
+        inner.custom_pets = pets;
+        inner.active_custom_pet_id = active_id;
+    }
+    refresh_tray(&app, &state.inner);
+    Ok(())
 }
 
 #[tauri::command]
@@ -539,6 +554,7 @@ pub fn run() {
             record_card_history,
             write_displayed_receipt,
             sync_runtime_status,
+            sync_custom_pets_tray,
             set_autostart,
             trigger_action,
             mark_seen_ids,

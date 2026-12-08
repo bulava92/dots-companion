@@ -27,6 +27,7 @@ import {
   stepOverlaySprings,
 } from "../lib/animations";
 import { playChime, voiceTTS } from "../lib/audio";
+import { selectCustomPet, syncCustomPetsToTray } from "../lib/customPets";
 import { t } from "../lib/i18n";
 import { useOverlayDropAndPaste, useOverlayPetLinkHost } from "./OverlayDropAndMute";
 import { CleanModeHud } from "./CleanModeHud";
@@ -745,6 +746,7 @@ export const OverlayApp: React.FC = () => {
         if (!active) return;
         setSettings(boot.settings);
         setMascotPos(boot.mascotPos);
+        syncCustomPetsToTray();
       } catch {
         // Standalone browser preview fallback
       }
@@ -755,6 +757,7 @@ export const OverlayApp: React.FC = () => {
         if (!active) return;
         setSettings(boot.settings);
         setMascotPos(boot.mascotPos);
+        syncCustomPetsToTray();
         const pending = await drainPendingCommands();
         if (pending.length) {
           const ids: string[] = [];
@@ -864,6 +867,8 @@ export const OverlayApp: React.FC = () => {
               recordHistory: false,
             });
           }
+        } else if (type === "selectCustomPet") {
+          selectCustomPet(typeof action.id === "string" ? action.id : null);
         } else if (type === "animate" && typeof action.effect === "string") {
           const eff = action.effect as Effect;
           void executeCommand({
