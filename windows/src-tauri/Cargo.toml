@@ -1,6 +1,6 @@
 [package]
 name = "dots-companion"
-version = "0.5.12"
+version = "0.5.13"
 description = "Dots Companion desktop mascot for Windows"
 authors = ["SHD"]
 edition = "2021"
