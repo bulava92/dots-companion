@@ -27,7 +27,9 @@ import {
   stepOverlaySprings,
 } from "../lib/animations";
 import { playChime, voiceTTS } from "../lib/audio";
-import { selectCustomPet, syncCustomPetsToTray } from "../lib/customPets";
+import { saveCustomPet, selectCustomPet, syncCustomPetsToTray, syncDiskPetsFromRuntimeDir } from "../lib/customPets";
+import { generateRandomCustomPet } from "../lib/customPetRandomizer";
+import { addShelfText, addShelfUrl } from "../lib/petShelf";
 import { t } from "../lib/i18n";
 import { useOverlayDropAndPaste, useOverlayPetLinkHost } from "./OverlayDropAndMute";
 import { CleanModeHud } from "./CleanModeHud";
@@ -56,6 +58,7 @@ import {
   setInputFocusable,
   setMascotVisible,
   showContextMenu,
+  startCleanMode,
   syncRuntimeStatus,
   toggleSystemMicMute,
   updateSettings,
@@ -641,6 +644,35 @@ export const OverlayApp: React.FC = () => {
         else if (p.action === "pause") setPomodoro((s) => (s.phase !== "idle" ? { ...s, paused: true } : s));
         else if (p.action === "resume") setPomodoro((s) => (s.phase !== "idle" ? { ...s, paused: false } : s));
         else if (p.action === "skip") advancePomodoroPhase();
+      } else if (cmd.kind === "pet_select" && cmd.pet) {
+        const p = cmd.pet;
+        if (p.random) {
+          saveCustomPet(generateRandomCustomPet(null), true);
+        } else if (typeof p.id === "string") {
+          await syncDiskPetsFromRuntimeDir();
+          selectCustomPet(p.id.trim() || null);
+        }
+        const patch: Partial<AppSettings> = {};
+        if (p.skin === "obsidian" || p.skin === "ceramic" || p.skin === "copper" || p.skin === "smoked") patch.skin = p.skin;
+        if (p.eyeColor && EYE_COLORS.some((e) => e.id === p.eyeColor)) patch.eyeColor = p.eyeColor as BotEyeColor;
+        if (Object.keys(patch).length > 0) {
+          const nextCfg = { ...cfg, ...patch };
+          setSettings(nextCfg);
+          cfg = await updateSettings(nextCfg);
+        }
+      } else if (cmd.kind === "shelf_add" && cmd.shelf) {
+        if (cmd.shelf.url) addShelfUrl(cmd.shelf.url);
+        else if (cmd.shelf.text) addShelfText(cmd.shelf.text);
+      } else if (cmd.kind === "petlink" && cmd.petlink) {
+        const host = petLinkHostRef.current;
+        const pl = cmd.petlink;
+        if (host) {
+          if (pl.action === "message" && pl.text) void host.sendChat(pl.text, pl.toPeerId ?? null);
+          else if (pl.action === "reaction") void host.sendReaction(pl.effect || "heart", pl.text ?? null, pl.toPeerId ?? null);
+          else if (pl.action === "card" && pl.text) void host.sendCard(pl.title ?? null, pl.text, (pl.style as "note" | "praise" | "reminder" | "important" | "result") || "note", false, pl.toPeerId ?? null);
+        }
+      } else if (cmd.kind === "clean_mode") {
+        void startCleanMode(cmd.cleanMode?.seconds ?? 30);
       } else if (cmd.kind === "card") {
         if (cmd.style === "result") stopWorking();
         if (isDndActive(cfg)) {

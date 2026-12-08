@@ -31,7 +31,11 @@ export type Effect =
   | "speak"
   | "timer"
   | "dnd"
-  | "magsafe";
+  | "magsafe"
+  | "pet_select"
+  | "shelf_add"
+  | "petlink"
+  | "clean_mode";
 
 export type CardStyle = "note" | "praise" | "reminder" | "important" | "result";
 export type BotSkin = "obsidian" | "ceramic" | "copper" | "smoked";
@@ -153,6 +157,10 @@ export interface Command {
   timer?: TimerCommand | null;
   dnd?: DndCommand | null;
   speak?: boolean | null;
+  pet?: { id?: string | null; skin?: string | null; eyeColor?: string | null; random?: boolean | null } | null;
+  shelf?: { text?: string | null; url?: string | null; title?: string | null } | null;
+  petlink?: { action: string; text?: string | null; effect?: string | null; title?: string | null; style?: string | null; toPeerId?: string | null } | null;
+  cleanMode?: { seconds?: number | null } | null;
 }
 
 export interface IncomingInboxItem {

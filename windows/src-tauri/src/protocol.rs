@@ -43,6 +43,10 @@ pub enum Effect {
     Timer,
     Dnd,
     Magsafe,
+    PetSelect,
+    ShelfAdd,
+    Petlink,
+    CleanMode,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -178,6 +182,40 @@ pub struct MagSafeCommand {
     pub minutes: Option<u32>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct PetSelectCommand {
+    pub id: Option<String>,
+    pub skin: Option<String>,
+    pub eye_color: Option<String>,
+    pub random: Option<bool>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ShelfAddCommand {
+    pub text: Option<String>,
+    pub url: Option<String>,
+    pub title: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct PetLinkCommand {
+    pub action: String,
+    pub text: Option<String>,
+    pub effect: Option<String>,
+    pub title: Option<String>,
+    pub style: Option<String>,
+    pub to_peer_id: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct CleanModeCommand {
+    pub seconds: Option<u32>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Command {
@@ -193,6 +231,10 @@ pub struct Command {
     pub dnd: Option<DndCommand>,
     pub magsafe: Option<MagSafeCommand>,
     pub speak: Option<bool>,
+    pub pet: Option<PetSelectCommand>,
+    pub shelf: Option<ShelfAddCommand>,
+    pub petlink: Option<PetLinkCommand>,
+    pub clean_mode: Option<CleanModeCommand>,
 }
 
 pub fn valid_download_name(name: &str) -> bool {
@@ -211,10 +253,15 @@ impl Command {
         if ttl <= 0.0 || ttl > 120.0 {
             return false;
         }
+        let no_modern = self.pet.is_none()
+            && self.shelf.is_none()
+            && self.petlink.is_none()
+            && self.clean_mode.is_none();
         let no_ext = self.instructions.is_none()
             && self.timer.is_none()
             && self.dnd.is_none()
-            && self.magsafe.is_none();
+            && self.magsafe.is_none()
+            && no_modern;
 
         match self.kind {
             Effect::Card => {
@@ -298,6 +345,26 @@ impl Command {
                     && self.speak.is_none()
             }
             Effect::Magsafe => true,
+            Effect::PetSelect => {
+                self.pet.as_ref().map(|p| {
+                    p.id.is_some() || p.skin.is_some() || p.eye_color.is_some() || p.random.is_some()
+                }).unwrap_or(false)
+            }
+            Effect::ShelfAdd => {
+                self.shelf.as_ref().map(|s| {
+                    let has_text = s.text.as_ref().map(|t| !t.trim().is_empty() && t.chars().count() <= 1000).unwrap_or(false);
+                    let has_url = s.url.as_ref().map(|u| (u.starts_with("http://") || u.starts_with("https://")) && u.len() <= 1000).unwrap_or(false);
+                    has_text || has_url
+                }).unwrap_or(false)
+            }
+            Effect::Petlink => {
+                self.petlink.as_ref().map(|pl| {
+                    matches!(pl.action.as_str(), "message" | "reaction" | "card")
+                }).unwrap_or(false)
+            }
+            Effect::CleanMode => {
+                self.clean_mode.as_ref().and_then(|c| c.seconds).map(|s| (10..=120).contains(&s)).unwrap_or(true)
+            }
             _ => {
                 self.text.is_none()
                     && self.style.is_none()

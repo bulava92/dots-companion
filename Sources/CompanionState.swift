@@ -31,7 +31,66 @@ enum CompanionBranding {
     }
 }
 
-enum Effect: String, Codable, CaseIterable { case card, wink, confetti, show, hide, inspect, typing, painting, thinking, wave, nod, hop, bow, doubleBlink = "double_blink", tilt, eyeSmile = "eye_smile", pirouette, backflip, skillet, comet, doze, heart, music, coffee, working, idle, pomodoro, speak, timer, dnd, magsafe }
+enum Effect: String, Codable, CaseIterable { case card, wink, confetti, show, hide, inspect, typing, painting, thinking, wave, nod, hop, bow, doubleBlink = "double_blink", tilt, eyeSmile = "eye_smile", pirouette, backflip, skillet, comet, doze, heart, music, coffee, working, idle, pomodoro, speak, timer, dnd, magsafe, petSelect = "pet_select", shelfAdd = "shelf_add", petlink, cleanMode = "clean_mode" }
+
+struct PetSelectCommand: Codable, Equatable {
+    let id: String?
+    let skin: String?
+    let eyeColor: String?
+    let random: Bool?
+
+    var valid: Bool {
+        if id == nil && skin == nil && eyeColor == nil && random == nil { return false }
+        if let id, id.count > 64 { return false }
+        if let skin, BotSkin(rawValue: skin) == nil { return false }
+        if let eyeColor, BotEyeColor(rawValue: eyeColor) == nil { return false }
+        return true
+    }
+}
+
+struct ShelfAddCommand: Codable, Equatable {
+    let text: String?
+    let url: String?
+    let title: String?
+
+    var valid: Bool {
+        let hasText = text?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
+        let hasURL = url.map { ($0.hasPrefix("http://") || $0.hasPrefix("https://")) && $0.count <= 1000 } ?? false
+        if !hasText && !hasURL { return false }
+        if let text, text.count > 1000 { return false }
+        if let title, title.count > 120 { return false }
+        return true
+    }
+}
+
+struct PetLinkCommand: Codable, Equatable {
+    let action: String
+    let text: String?
+    let effect: String?
+    let title: String?
+    let style: String?
+    let toPeerId: String?
+
+    var valid: Bool {
+        guard ["message", "reaction", "card"].contains(action) else { return false }
+        if action == "message" || action == "card" {
+            guard let t = text?.trimmingCharacters(in: .whitespacesAndNewlines), !t.isEmpty, t.count <= 400 else { return false }
+        } else if let t = text, t.count > 240 {
+            return false
+        }
+        if let title, title.count > 80 { return false }
+        if let toPeerId, toPeerId.count > 64 { return false }
+        return true
+    }
+}
+
+struct CleanModeCommand: Codable, Equatable {
+    let seconds: Int?
+    var valid: Bool {
+        if let s = seconds { return (10...120).contains(s) }
+        return true
+    }
+}
 
 struct TimerCommand: Codable, Equatable {
     let action: String
@@ -108,13 +167,18 @@ struct Command: Codable {
     let dnd: DNDCommand?
     let magsafe: MagSafeCommand?
     let speak: Bool?
-    init(id:UUID,kind:Effect,text:String?,expiresAt:TimeInterval,style:CardStyle?=nil,filename:String?=nil,pomodoro:PomodoroCommand?=nil,instructions:String?=nil,timer:TimerCommand?=nil,dnd:DNDCommand?=nil,magsafe:MagSafeCommand?=nil,speak:Bool?=nil) {
-        self.id=id;self.kind=kind;self.text=text;self.expiresAt=expiresAt;self.style=style;self.filename=filename;self.pomodoro=pomodoro;self.instructions=instructions;self.timer=timer;self.dnd=dnd;self.magsafe=magsafe;self.speak=speak
+    let pet: PetSelectCommand?
+    let shelf: ShelfAddCommand?
+    let petlink: PetLinkCommand?
+    let cleanMode: CleanModeCommand?
+    init(id:UUID,kind:Effect,text:String?,expiresAt:TimeInterval,style:CardStyle?=nil,filename:String?=nil,pomodoro:PomodoroCommand?=nil,instructions:String?=nil,timer:TimerCommand?=nil,dnd:DNDCommand?=nil,magsafe:MagSafeCommand?=nil,speak:Bool?=nil,pet:PetSelectCommand?=nil,shelf:ShelfAddCommand?=nil,petlink:PetLinkCommand?=nil,cleanMode:CleanModeCommand?=nil) {
+        self.id=id;self.kind=kind;self.text=text;self.expiresAt=expiresAt;self.style=style;self.filename=filename;self.pomodoro=pomodoro;self.instructions=instructions;self.timer=timer;self.dnd=dnd;self.magsafe=magsafe;self.speak=speak;self.pet=pet;self.shelf=shelf;self.petlink=petlink;self.cleanMode=cleanMode
     }
     var valid: Bool {
         let ttl = expiresAt - Date().timeIntervalSince1970
         guard ttl > 0, ttl <= 120 else { return false }
-        let noExt = instructions == nil && timer == nil && dnd == nil && magsafe == nil
+        let noModern = pet == nil && shelf == nil && petlink == nil && cleanMode == nil
+        let noExt = instructions == nil && timer == nil && dnd == nil && magsafe == nil && noModern
         if kind == .card {
             return (text?.isEmpty == false) && (text?.count ?? 0) <= 240 &&
                    (filename.map {style == .result && validDownloadName($0)} ?? true) &&
@@ -130,16 +194,28 @@ struct Command: Codable {
         if kind == .speak {
             let textOK = (text?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false) && (text?.count ?? 0) <= 400
             let instrOK = instructions.map { $0.count <= 240 } ?? true
-            return textOK && instrOK && style == nil && filename == nil && pomodoro == nil && timer == nil && dnd == nil && magsafe == nil && speak == nil
+            return textOK && instrOK && style == nil && filename == nil && pomodoro == nil && timer == nil && dnd == nil && magsafe == nil && noModern && speak == nil
         }
         if kind == .timer {
-            return (timer?.valid == true) && text == nil && style == nil && filename == nil && pomodoro == nil && instructions == nil && dnd == nil && magsafe == nil && speak == nil
+            return (timer?.valid == true) && text == nil && style == nil && filename == nil && pomodoro == nil && instructions == nil && dnd == nil && magsafe == nil && noModern && speak == nil
         }
         if kind == .dnd {
-            return (dnd?.valid == true) && text == nil && style == nil && filename == nil && pomodoro == nil && instructions == nil && timer == nil && magsafe == nil && speak == nil
+            return (dnd?.valid == true) && text == nil && style == nil && filename == nil && pomodoro == nil && instructions == nil && timer == nil && magsafe == nil && noModern && speak == nil
         }
         if kind == .magsafe {
-            return (magsafe?.valid == true) && text == nil && style == nil && filename == nil && pomodoro == nil && instructions == nil && timer == nil && dnd == nil && speak == nil
+            return (magsafe?.valid == true) && text == nil && style == nil && filename == nil && pomodoro == nil && instructions == nil && timer == nil && dnd == nil && noModern && speak == nil
+        }
+        if kind == .petSelect {
+            return (pet?.valid == true) && text == nil && style == nil && filename == nil && pomodoro == nil && instructions == nil && timer == nil && dnd == nil && magsafe == nil && shelf == nil && petlink == nil && cleanMode == nil && speak == nil
+        }
+        if kind == .shelfAdd {
+            return (shelf?.valid == true) && text == nil && style == nil && filename == nil && pomodoro == nil && instructions == nil && timer == nil && dnd == nil && magsafe == nil && pet == nil && petlink == nil && cleanMode == nil && speak == nil
+        }
+        if kind == .petlink {
+            return (petlink?.valid == true) && text == nil && style == nil && filename == nil && pomodoro == nil && instructions == nil && timer == nil && dnd == nil && magsafe == nil && pet == nil && shelf == nil && cleanMode == nil && speak == nil
+        }
+        if kind == .cleanMode {
+            return (cleanMode?.valid ?? true) && text == nil && style == nil && filename == nil && pomodoro == nil && instructions == nil && timer == nil && dnd == nil && magsafe == nil && pet == nil && shelf == nil && petlink == nil && speak == nil
         }
         return text == nil && style == nil && filename == nil && pomodoro == nil && noExt && speak == nil
     }
@@ -451,7 +527,7 @@ struct QueuedCard {
             if let cfg = command.pomodoro { pomodoro.apply(cfg) }
             return
         }
-        if command.kind == .speak || command.kind == .timer || command.kind == .dnd || command.kind == .magsafe {
+        if command.kind == .speak || command.kind == .timer || command.kind == .dnd || command.kind == .magsafe || command.kind == .petSelect || command.kind == .shelfAdd || command.kind == .petlink || command.kind == .cleanMode {
             onExtendedCommand?(command)
             return
         }
@@ -498,7 +574,7 @@ struct QueuedCard {
         case .confetti:
             burst = true
             if !originalMotionBusy { _ = playOriginal(.hop) }
-        case .show, .hide, .inspect, .typing, .painting, .thinking, .wave, .nod, .hop, .bow, .doubleBlink, .tilt, .eyeSmile, .pirouette, .backflip, .skillet, .comet, .doze, .heart, .music, .coffee, .working, .idle, .pomodoro, .speak, .timer, .dnd, .magsafe: break
+        case .show, .hide, .inspect, .typing, .painting, .thinking, .wave, .nod, .hop, .bow, .doubleBlink, .tilt, .eyeSmile, .pirouette, .backflip, .skillet, .comet, .doze, .heart, .music, .coffee, .working, .idle, .pomodoro, .speak, .timer, .dnd, .magsafe, .petSelect, .shelfAdd, .petlink, .cleanMode: break
         }
         Task { @MainActor in
             let millis: UInt64 = command.kind == .wink ? 550 : 1750
@@ -508,7 +584,7 @@ struct QueuedCard {
             case .wink: break
             case .card: break
             case .confetti: burst = false
-            case .show, .hide, .inspect, .typing, .painting, .thinking, .wave, .nod, .hop, .bow, .doubleBlink, .tilt, .eyeSmile, .pirouette, .backflip, .skillet, .comet, .doze, .heart, .music, .coffee, .working, .idle, .pomodoro, .speak, .timer, .dnd, .magsafe: break
+            case .show, .hide, .inspect, .typing, .painting, .thinking, .wave, .nod, .hop, .bow, .doubleBlink, .tilt, .eyeSmile, .pirouette, .backflip, .skillet, .comet, .doze, .heart, .music, .coffee, .working, .idle, .pomodoro, .speak, .timer, .dnd, .magsafe, .petSelect, .shelfAdd, .petlink, .cleanMode: break
             }
         }
     }
@@ -821,6 +897,59 @@ struct QueuedCard {
             }
         } onCancel: {
             for watcher in watchers { watcher.stop() }
+        }
+    }
+}
+
+@MainActor
+extension CompanionDelegate {
+    func handleModernMCPCommand(_ command: Command) {
+        switch command.kind {
+        case .petSelect:
+            guard let p = command.pet else { return }
+            if p.random == true {
+                let spec = CustomPetSpec.random()
+                CustomPetStore.shared.save(spec, activate: true)
+            } else if let id = p.id {
+                CustomPetStore.shared.reload()
+                CustomPetStore.shared.select(id: id.isEmpty ? nil : id)
+            }
+            if let s = p.skin, let skin = BotSkin(rawValue: s) {
+                UserDefaults.standard.set(skin.rawValue, forKey: BotSkin.key)
+                figure.skin = skin
+            }
+            if let e = p.eyeColor, let ec = BotEyeColor(rawValue: e) {
+                UserDefaults.standard.set(ec.rawValue, forKey: BotEyeColor.key)
+                figure.eyeColor = ec
+            }
+        case .shelfAdd:
+            guard let s = command.shelf else { return }
+            if let u = s.url, let url = URL(string: u) {
+                _ = PetShelfStore.shared.addURL(url)
+            } else if let txt = s.text {
+                _ = PetShelfStore.shared.addText(txt)
+            }
+        case .petlink:
+            guard let pl = command.petlink else { return }
+            switch pl.action {
+            case "message":
+                if let txt = pl.text {
+                    PetLinkManager.shared.sendChat(text: txt, toPeerId: pl.toPeerId)
+                }
+            case "reaction":
+                PetLinkManager.shared.sendReaction(effect: pl.effect ?? "heart", caption: pl.text, toPeerId: pl.toPeerId)
+            case "card":
+                if let txt = pl.text {
+                    let st = pl.style.flatMap(CardStyle.init(rawValue:)) ?? .note
+                    PetLinkManager.shared.sendCard(title: pl.title, text: txt, style: st, speak: false, toPeerId: pl.toPeerId)
+                }
+            default:
+                break
+            }
+        case .cleanMode:
+            CleanModeManager.shared.start(seconds: command.cleanMode?.seconds ?? 30)
+        default:
+            break
         }
     }
 }

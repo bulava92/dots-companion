@@ -12,7 +12,7 @@ The server validates tool calls and writes atomic `0600` JSON commands into:
 
 Dots Companion on macOS watches both `~/.config/dots-companion/companion-inbox.json` and `~/Developer/AlyaGateway/.runtime/companion-inbox.json` (legacy gateway path) automatically.
 
-## Available Tools (13 on macOS / 12 on Windows)
+## Available Tools (18 on macOS / 17 on Windows)
 
 | Tool | Purpose |
 | --- | --- |
@@ -26,8 +26,13 @@ Dots Companion on macOS watches both `~/.config/dots-companion/companion-inbox.j
 | `companion_timer` | Quick countdown timer (`action`, `seconds?`, `label?`) |
 | `companion_dnd` | Toggle Do Not Disturb (`action`, `minutes?`) |
 | `companion_magsafe` | Set MagSafe 3 LED mode (`mode`, `minutes?`) — **macOS only** (omitted on Windows and returns `isError: true`) |
-| `companion_save_pet` | Save a custom `pet.json` skin (`id`, `name`, `accessory?`, `body`, `ears`, `visor`) into `<runtime_dir>/pets/<id>.json` |
-| `companion_status` | Read last delivery receipt and Pomodoro state (read-only) |
+| `companion_save_pet` | Save a v2 custom `pet.json` skin (PBR, `accessories`, `forehead`, `outfit`, `arms`, `parts` with `mirror`/animations) into `<runtime_dir>/pets/<id>.json` and optionally activate it immediately |
+| `companion_list_pets` | List saved custom pets (`id`, `name`, `partsCount`) |
+| `companion_select_pet` | Switch active custom pet (`id`), reset to stock (`""`), generate a random pet (`random: true`), or change stock `skin`/`eyeColor` |
+| `companion_shelf` | Save a text note (`text`) or link (`url`) with optional `title` into Pocket (Shelf) |
+| `companion_petlink` | Send a mini-chat message (`message`), reaction (`reaction`), or card (`card`) via PetLink |
+| `companion_clean_mode` | Start screen-cleaning lock mode (`seconds?` 10..120, default 30) |
+| `companion_status` | Read last delivery receipt, Pomodoro state, and saved custom pets (read-only) |
 
 ## Quick Setup (stdio)
 

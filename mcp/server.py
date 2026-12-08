@@ -27,7 +27,7 @@ import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 SERVER_NAME = "dots-companion"
-SERVER_VERSION = "0.5.6"
+SERVER_VERSION = "0.5.15"
 SUPPORTED_PROTOCOLS = ("2025-03-26", "2024-11-05")
 
 def default_runtime_dir() -> Path:
@@ -56,6 +56,10 @@ BASE_OPS = {
     "companion_timer": "timer",
     "companion_dnd": "dnd",
     "companion_magsafe": "magsafe",
+    "companion_select_pet": "pet_select",
+    "companion_shelf": "shelf_add",
+    "companion_petlink": "petlink",
+    "companion_clean_mode": "clean_mode",
 }
 
 def active_ops() -> dict[str, str]:
@@ -81,6 +85,10 @@ POMODORO_ACTIONS = ("start", "stop", "pause", "resume", "skip", "config")
 TIMER_ACTIONS = ("start", "stop", "pause", "resume")
 DND_ACTIONS = ("on", "off")
 MAGSAFE_MODES = ("system", "off", "green", "orange", "flash", "blink-slow", "blink-fast", "blink-off")
+PET_ACCESSORIES = ("none", "halo", "crown", "bow", "glasses", "sprout", "tiara", "wings")
+PET_SKINS = ("obsidian", "ceramic", "copper", "smoked")
+PET_EYE_COLORS = ("ice", "mint", "lavender", "amber", "rose", "coral")
+PETLINK_ACTIONS = ("message", "reaction", "card")
 
 
 def _bad_text(s: object, limit: int, allow_newlines: bool = True) -> bool:
@@ -107,6 +115,10 @@ def tool_schemas() -> list[dict]:
         "timer": "Start, pause, resume, or stop a quick countdown timer HUD on the user's desktop.",
         "dnd": "Enable or disable the companion's Do Not Disturb mode (optionally for N minutes; omit minutes for until-cancelled).",
         "magsafe": "Set the MacBook MagSafe 3 LED mode (macOS only; system, off, green, orange, flash, blink-slow, blink-fast, blink-off), optionally as a temporary override for N minutes.",
+        "pet_select": "Switch active custom pet by id (or empty string for stock), generate a random custom pet, or change stock skin/eyeColor.",
+        "shelf_add": "Save a text note or URL link into the companion's Pocket (Shelf).",
+        "petlink": "Send a mini-chat text message, animated reaction, or card to peers in the active PetLink room.",
+        "clean_mode": "Start screen-cleaning lock overlay mode for 10..120 seconds (default 30).",
     }
     tools: list[dict] = []
     for name, kind in active_ops().items():
@@ -178,6 +190,36 @@ def tool_schemas() -> list[dict]:
                 "description": "Optional temporary duration in minutes; omit for persistent mode.",
             }
             required.append("mode")
+        elif kind == "pet_select":
+            fields["id"] = {
+                "type": "string",
+                "description": "Custom pet id to activate, or empty string \"\" to reset back to stock skin.",
+            }
+            fields["skin"] = {"type": "string", "enum": list(PET_SKINS)}
+            fields["eyeColor"] = {"type": "string", "enum": list(PET_EYE_COLORS)}
+            fields["random"] = {
+                "type": "boolean",
+                "description": "Generate and immediately activate a random custom pet.",
+            }
+        elif kind == "shelf_add":
+            fields["text"] = {"type": "string", "minLength": 1, "maxLength": 1000, "description": "Text note to save in Pocket."}
+            fields["url"] = {"type": "string", "minLength": 4, "maxLength": 1000, "description": "HTTP(S) link to save in Pocket."}
+            fields["title"] = {"type": "string", "maxLength": 120, "description": "Optional title for the saved item."}
+        elif kind == "petlink":
+            fields["action"] = {"type": "string", "enum": list(PETLINK_ACTIONS)}
+            fields["text"] = {"type": "string", "minLength": 1, "maxLength": 400, "description": "Message text, reaction caption, or card body."}
+            fields["effect"] = {"type": "string", "enum": list(MOTIONS), "description": "Animation effect for action='reaction'."}
+            fields["title"] = {"type": "string", "maxLength": 80, "description": "Optional card title for action='card'."}
+            fields["style"] = {"type": "string", "enum": list(STYLES), "description": "Card style for action='card'."}
+            fields["toPeerId"] = {"type": "string", "maxLength": 64, "description": "Optional direct recipient peerId."}
+            required.append("action")
+        elif kind == "clean_mode":
+            fields["seconds"] = {
+                "type": "integer",
+                "minimum": 10,
+                "maximum": 120,
+                "description": "Screen cleaning lock duration in seconds (default 30).",
+            }
         tools.append({
             "name": name,
             "description": descriptions[kind] + " The result confirms queueing, not display.",
@@ -211,17 +253,59 @@ def tool_schemas() -> list[dict]:
         },
     })
     tools.append({
+        "name": "companion_list_pets",
+        "description": "List saved custom pets from the companion runtime directory (id, name, 3D parts count).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {},
+            "additionalProperties": False,
+        },
+        "annotations": {
+            "readOnlyHint": True,
+            "destructiveHint": False,
+            "openWorldHint": False,
+            "idempotentHint": True,
+        },
+    })
+    tools.append({
         "name": "companion_save_pet",
-        "description": "Save a custom pet skin JSON (<runtime_dir>/pets/<id>.json) for Dots Companion so the user can switch or generate custom pets via any AI subscription.",
+        "description": "Save a v2 custom pet skin JSON (<runtime_dir>/pets/<id>.json) with full PBR, forehead mark, outfit, arms, and 3D parts (mirror/animations), and optionally activate it immediately.",
         "inputSchema": {
             "type": "object",
             "properties": {
                 "id": {"type": "string", "description": "Slug id (latin letters, digits, - or _)"},
                 "name": {"type": "string", "description": "Display name of the custom pet"},
-                "accessory": {"type": "string", "enum": ["none", "halo", "crown", "bow", "glasses", "sprout"], "description": "Optional head/face accessory"},
-                "body": {"type": "object", "description": "{shape: classic|round|tall|chibi, color, trimColor, metalness, roughness, opacity}"},
-                "ears": {"type": "object", "description": "{style: classic|cat|bunny|fox|bear|antenna|headphones|horns|none, scale}"},
-                "visor": {"type": "object", "description": "{eyeColor, eyeGlow, eyeStyle: led|cat|dots|star, blush}"},
+                "accessory": {"type": "string", "enum": list(PET_ACCESSORIES), "description": "Primary head/face accessory"},
+                "accessories": {
+                    "type": "array",
+                    "items": {"type": "string", "enum": [a for a in PET_ACCESSORIES if a != "none"]},
+                    "description": "Multiple simultaneous accessories (halo, crown, bow, glasses, sprout, tiara, wings)",
+                },
+                "body": {
+                    "type": "object",
+                    "description": "{shape: classic|round|tall|chibi|pearl, color, trimColor, metalness, roughness, opacity, iridescence?, clearcoat?, sheen?, sheenColor?}",
+                },
+                "ears": {
+                    "type": "object",
+                    "description": "{style: classic|cat|bunny|fox|bear|antenna|headphones|horns|none, scale, innerColor?}",
+                },
+                "visor": {
+                    "type": "object",
+                    "description": "{eyeColor, eyeGlow, eyeStyle: led|cat|dots|star, blush}",
+                },
+                "forehead": {"type": "object", "description": "Optional {style: none|crescent|star|gem|heart, color?, glow?}"},
+                "outfit": {"type": "object", "description": "Optional {style: none|chiffon_scarf|bow_tie|collar|brooch, color?, accentColor?, opacity?, pin?: none|star|heart|moon}"},
+                "arms": {"type": "object", "description": "Optional {style: classic|glow_pods|paws}"},
+                "parts": {
+                    "type": "array",
+                    "maxItems": 24,
+                    "items": {"type": "object"},
+                    "description": "Optional up to 24 custom 3D parts: {shape, attach, pos:[x,y,z], rot:[rx,ry,rz], scale:[sx,sy,sz], color, metalness?, roughness?, opacity?, emissive?, mirror?, anim?: none|float|sway|spin|pulse}",
+                },
+                "activate": {
+                    "type": "boolean",
+                    "description": "Immediately reload and activate this pet in the running app (default true).",
+                },
             },
             "required": ["id", "name", "body", "ears", "visor"],
             "additionalProperties": False,
@@ -371,6 +455,99 @@ def validate_command(name: str, args: dict | None) -> dict:
             payload["minutes"] = args["minutes"]
         return {"id": ident, "kind": "magsafe", "magsafe": payload}
 
+    if kind == "pet_select":
+        allowed = {"id", "skin", "eyeColor", "random"}
+        if not clean_keys or not clean_keys <= allowed:
+            raise ValueError("companion_select_pet requires at least one of id, skin, eyeColor, random")
+        payload: dict = {}
+        if "id" in args:
+            if type(args["id"]) is not str or len(args["id"]) > 64:
+                raise ValueError("id must be a string up to 64 chars")
+            payload["id"] = args["id"].strip()
+        if "skin" in args:
+            if args["skin"] not in PET_SKINS:
+                raise ValueError(f"skin must be one of {', '.join(PET_SKINS)}")
+            payload["skin"] = args["skin"]
+        if "eyeColor" in args:
+            if args["eyeColor"] not in PET_EYE_COLORS:
+                raise ValueError(f"eyeColor must be one of {', '.join(PET_EYE_COLORS)}")
+            payload["eyeColor"] = args["eyeColor"]
+        if "random" in args:
+            if type(args["random"]) is not bool:
+                raise ValueError("random must be a boolean")
+            payload["random"] = args["random"]
+        return {"id": ident, "kind": "pet_select", "pet": payload}
+
+    if kind == "shelf_add":
+        allowed = {"text", "url", "title"}
+        if not clean_keys or not clean_keys <= allowed:
+            raise ValueError("companion_shelf accepts text, url, and optional title")
+        if "text" not in args and "url" not in args:
+            raise ValueError("companion_shelf requires text or url")
+        payload = {}
+        if "text" in args:
+            if type(args["text"]) is not str or not args["text"].strip() or len(args["text"]) > 1000:
+                raise ValueError("text must be a non-empty string up to 1000 chars")
+            payload["text"] = args["text"].strip()
+        if "url" in args:
+            u = args["url"]
+            if type(u) is not str or len(u) > 1000 or not (u.startswith("http://") or u.startswith("https://")):
+                raise ValueError("url must start with http:// or https://")
+            payload["url"] = u.strip()
+        if "title" in args:
+            if type(args["title"]) is not str or len(args["title"]) > 120:
+                raise ValueError("title must be a string up to 120 chars")
+            if args["title"].strip():
+                payload["title"] = args["title"].strip()
+        return {"id": ident, "kind": "shelf_add", "shelf": payload}
+
+    if kind == "petlink":
+        allowed = {"action", "text", "effect", "title", "style", "toPeerId"}
+        if "action" not in clean_keys or not clean_keys <= allowed:
+            raise ValueError("Invalid arguments for companion_petlink")
+        action = args["action"]
+        if action not in PETLINK_ACTIONS:
+            raise ValueError(f"action must be one of {', '.join(PETLINK_ACTIONS)}")
+        payload = {"action": action}
+        if action in ("message", "card"):
+            txt = args.get("text")
+            if type(txt) is not str or not txt.strip() or len(txt) > 400:
+                raise ValueError("text is required (1..400 chars) for message/card")
+            payload["text"] = txt.strip()
+        elif "text" in args:
+            if type(args["text"]) is not str or len(args["text"]) > 240:
+                raise ValueError("caption text must be up to 240 chars")
+            if args["text"].strip():
+                payload["text"] = args["text"].strip()
+        if action == "reaction":
+            eff = args.get("effect", "heart")
+            if eff not in MOTIONS:
+                raise ValueError("Invalid reaction effect")
+            payload["effect"] = eff
+        if "title" in args:
+            if type(args["title"]) is not str or len(args["title"]) > 80:
+                raise ValueError("title must be up to 80 chars")
+            if args["title"].strip():
+                payload["title"] = args["title"].strip()
+        if "style" in args:
+            if args["style"] not in STYLES:
+                raise ValueError("Invalid card style")
+            payload["style"] = args["style"]
+        if "toPeerId" in args:
+            if type(args["toPeerId"]) is not str or len(args["toPeerId"]) > 64:
+                raise ValueError("toPeerId must be up to 64 chars")
+            if args["toPeerId"].strip():
+                payload["toPeerId"] = args["toPeerId"].strip()
+        return {"id": ident, "kind": "petlink", "petlink": payload}
+
+    if kind == "clean_mode":
+        if not clean_keys <= {"seconds"}:
+            raise ValueError("companion_clean_mode accepts only optional seconds")
+        sec = args.get("seconds", 30)
+        if not _valid_int(sec, 10, 120):
+            raise ValueError("seconds must be an integer in 10..120")
+        return {"id": ident, "kind": "clean_mode", "cleanMode": {"seconds": sec}}
+
     if clean_keys:
         raise ValueError(f"Unexpected arguments for {name}")
     return {"id": ident, "kind": kind}
@@ -437,6 +614,39 @@ class CompanionMailbox:
             self._sent[cmd["id"]] = now
             return {"status": "queued", "duplicate": False, "id": cmd["id"]}
 
+    def list_pets(self) -> list[dict]:
+        by_id: dict[str, dict] = {}
+        kv_file = self.home / "kv-custom-pets.json"
+        if kv_file.is_file():
+            try:
+                arr = json.loads(kv_file.read_text(encoding="utf-8"))
+                if isinstance(arr, list):
+                    for item in arr:
+                        if isinstance(item, dict) and isinstance(item.get("id"), str):
+                            by_id[item["id"]] = {
+                                "id": item["id"],
+                                "name": str(item.get("name") or item["id"]),
+                                "partsCount": len(item.get("parts") or []) if isinstance(item.get("parts"), list) else 0,
+                            }
+            except (OSError, ValueError):
+                pass
+        pets_dir = self.home / "pets"
+        if pets_dir.is_dir():
+            for p in sorted(pets_dir.glob("*.json")):
+                try:
+                    if p.stat().st_size > 262144:
+                        continue
+                    item = json.loads(p.read_text(encoding="utf-8"))
+                    if isinstance(item, dict) and isinstance(item.get("id"), str):
+                        by_id[item["id"]] = {
+                            "id": item["id"],
+                            "name": str(item.get("name") or item["id"]),
+                            "partsCount": len(item.get("parts") or []) if isinstance(item.get("parts"), list) else 0,
+                        }
+                except (OSError, ValueError):
+                    continue
+        return sorted(by_id.values(), key=lambda x: x["name"].lower())
+
     def read_status(self) -> dict:
         def _read_json(file_path: Path):
             try:
@@ -450,10 +660,13 @@ class CompanionMailbox:
         pomodoro = _read_json(self.home / "companion-pomodoro.json")
         if pomodoro is None and self.home != LEGACY_GATEWAY_DIR:
             pomodoro = _read_json(LEGACY_GATEWAY_DIR / "companion-pomodoro.json")
+        pets = self.list_pets()
         return {
             "runtimeDir": str(self.home),
             "lastDisplayed": receipt,
             "pomodoro": pomodoro,
+            "petsCount": len(pets),
+            "pets": pets,
         }
 
 
@@ -511,6 +724,11 @@ class MCPDispatcher:
                 if args not in (None, {}):
                     return self._tool_result(req_id, {"error": "companion_status takes no arguments"}, is_error=True)
                 return self._tool_result(req_id, self.mailbox.read_status(), is_error=False)
+            if name == "companion_list_pets":
+                if args not in (None, {}):
+                    return self._tool_result(req_id, {"error": "companion_list_pets takes no arguments"}, is_error=True)
+                pets = self.mailbox.list_pets()
+                return self._tool_result(req_id, {"count": len(pets), "pets": pets}, is_error=False)
             if name == "companion_save_pet":
                 if not isinstance(args, dict):
                     return self._tool_result(req_id, {"error": "Arguments must be an object"}, is_error=True)
@@ -521,10 +739,17 @@ class MCPDispatcher:
                 pets_dir = self.mailbox.home / "pets"
                 pets_dir.mkdir(parents=True, exist_ok=True)
                 pet_path = pets_dir / f"{clean_id}.json"
-                acc = str(args.get("accessory", "none")).strip().lower()
-                if acc not in ("none", "halo", "crown", "bow", "glasses", "sprout"):
-                    acc = "none"
-                pet_doc = {
+                raw_accs = args.get("accessories")
+                acc_list: list[str] = []
+                if isinstance(raw_accs, list):
+                    for a in raw_accs:
+                        s = str(a).strip().lower()
+                        if s in PET_ACCESSORIES and s != "none" and s not in acc_list:
+                            acc_list.append(s)
+                acc = str(args.get("accessory", acc_list[0] if acc_list else "none")).strip().lower()
+                if acc not in PET_ACCESSORIES:
+                    acc = acc_list[0] if acc_list else "none"
+                pet_doc: dict = {
                     "id": clean_id,
                     "name": str(args.get("name", clean_id)).strip()[:40] or clean_id,
                     "accessory": acc,
@@ -532,8 +757,26 @@ class MCPDispatcher:
                     "ears": args.get("ears") if isinstance(args.get("ears"), dict) else {},
                     "visor": args.get("visor") if isinstance(args.get("visor"), dict) else {},
                 }
+                if acc_list:
+                    pet_doc["accessories"] = acc_list
+                if isinstance(args.get("forehead"), dict):
+                    pet_doc["forehead"] = args["forehead"]
+                if isinstance(args.get("outfit"), dict):
+                    pet_doc["outfit"] = args["outfit"]
+                if isinstance(args.get("arms"), dict):
+                    pet_doc["arms"] = args["arms"]
+                if isinstance(args.get("parts"), list):
+                    pet_doc["parts"] = [p for p in args["parts"] if isinstance(p, dict)][:24]
                 pet_path.write_text(json.dumps(pet_doc, ensure_ascii=False, indent=2), encoding="utf-8")
-                return self._tool_result(req_id, {"status": "saved", "id": clean_id, "path": str(pet_path)}, is_error=False)
+                activate = args.get("activate", True) is not False
+                queued = None
+                if activate:
+                    queued = self.mailbox.enqueue({"id": str(uuid.uuid4()), "kind": "pet_select", "pet": {"id": clean_id}})
+                return self._tool_result(
+                    req_id,
+                    {"status": "saved", "id": clean_id, "path": str(pet_path), "activated": activate, "queue": queued},
+                    is_error=False,
+                )
             if name == "companion_magsafe" and os.name == "nt":
                 return self._tool_result(
                     req_id,
