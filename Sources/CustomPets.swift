@@ -654,51 +654,7 @@ struct CustomPetSpec: Codable, Identifiable, Equatable {
     }
 
     static func random() -> CustomPetSpec {
-        let palettes: [(String, String, String, String)] = [
-            ("#171926", "#66f2cc", "#9efae6", "#3de0c2"),
-            ("#1d1629", "#c77dff", "#e0b3ff", "#9d4edd"),
-            ("#f0e6ef", "#ff758f", "#ff8fab", "#ff4d6d"),
-            ("#141b24", "#ffb703", "#ffd166", "#fb8500"),
-            ("#18221e", "#80ed99", "#c7f9cc", "#57cc99"),
-            ("#211a1e", "#f72585", "#ff70a6", "#b5179e"),
-            ("#f7f4fc", "#c299e6", "#e6c2ff", "#b870ff")
-        ]
-        let pal = palettes.randomElement()!
-        let names = AppLocalization.isEnglishNow
-            ? ["Neo Cat", "Star Bot", "Moon Fox", "Pixel", "Misty", "Sparky", "Cyber Chibi", "Aurora"]
-            : ["Нео-кот", "Звёздный бот", "Лунный лис", "Пиксель", "Мисти", "Спарки", "Кибер-чиби", "Аврора"]
-        let shape = CustomBodyShape.allCases.randomElement()!
-        let isPearl = shape == .pearl
-        return CustomPetSpec(
-            id: "custom-\(Int.random(in: 1000...9999))",
-            name: names.randomElement()!,
-            body: CustomPetBody(
-                shape: shape,
-                color: pal.0,
-                trimColor: pal.1,
-                metalness: isPearl ? Double.random(in: 0.04...0.14) : Double.random(in: 0.1...0.75),
-                roughness: Double.random(in: 0.16...0.55),
-                opacity: Int.random(in: 0..<4) == 0 ? Double.random(in: 0.55...0.82) : 1.0,
-                iridescence: isPearl ? Double.random(in: 0.65...0.95) : (Int.random(in: 0..<4) == 0 ? Double.random(in: 0.3...0.7) : 0.0),
-                clearcoat: isPearl ? Double.random(in: 0.6...0.9) : 0.0,
-                sheen: isPearl ? Double.random(in: 0.3...0.55) : 0.0,
-                sheenColor: isPearl ? pal.2 : nil
-            ),
-            ears: CustomPetEars(
-                style: CustomEarStyle.allCases.filter { $0 != .none }.randomElement()!,
-                scale: Double.random(in: 0.9...1.3)
-            ),
-            visor: CustomPetVisor(
-                eyeColor: pal.2,
-                eyeGlow: pal.3,
-                eyeStyle: CustomEyeStyle.allCases.randomElement()!,
-                blush: Bool.random()
-            ),
-            accessory: CustomAccessoryStyle.allCases.randomElement()!,
-            forehead: Int.random(in: 0..<3) == 0 ? CustomPetForehead(style: CustomForeheadStyle.allCases.filter { $0 != .none }.randomElement()!, color: pal.1, glow: Bool.random()) : nil,
-            outfit: Int.random(in: 0..<3) == 0 ? CustomPetOutfit(style: CustomOutfitStyle.allCases.filter { $0 != .none }.randomElement()!, color: pal.1, accentColor: pal.2, opacity: 0.85, pin: CustomPinStyle.allCases.randomElement()!) : nil,
-            arms: CustomPetArms(style: CustomArmStyle.allCases.randomElement()!)
-        )
+        CustomPetRandomizer.generate()
     }
 }
 

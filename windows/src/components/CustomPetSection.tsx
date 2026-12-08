@@ -18,6 +18,7 @@ import {
   type CustomPetSpec,
 } from "../lib/customPets";
 import { useUiLanguage } from "../lib/i18n";
+import { generateRandomCustomPet } from "../lib/customPetRandomizer";
 import { Bot3DCanvas } from "./Bot3DCanvas";
 import { CustomPetPartsEditor } from "./CustomPetPartsEditor";
 import type { Bot3DPose, VisorMood } from "../types/companion";
@@ -252,6 +253,13 @@ export const CustomPetSection: React.FC<CustomPetSectionProps> = ({ activeCustom
           <div className="cc-row-between" style={{ flexWrap: "wrap", gap: 6 }}>
             <strong style={{ fontSize: 12.5 }}>{t("3D-студия питомца")}</strong>
             <div style={{ display: "flex", flexWrap: "wrap", gap: 5 }}>
+              <button
+                type="button"
+                className="cc-pill-btn is-active"
+                onClick={() => setStudioDraft(generateRandomCustomPet(editingExistingId))}
+              >
+                🎲 {t("Случайный")}
+              </button>
               {CUSTOM_PET_PRESETS.map((pr) => (
                 <button
                   key={pr.id}

@@ -613,6 +613,7 @@ export const RU_TO_EN: Record<string, string> = {
   "Ждём выбор соперника…": "Waiting for opponent…",
   "Расстановка": "Setup",
   "Победа! ⚓": "Victory! ⚓",
+  "Случайный": "Random",
   "Твой залп!": "Your shot!",
   "Ход соперника…": "Opponent's turn…",
   "Мой флот (3, 2, 2, 1)": "My fleet (3, 2, 2, 1)",
