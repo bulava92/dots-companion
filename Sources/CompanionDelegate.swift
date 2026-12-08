@@ -432,6 +432,9 @@ import IOKit.ps
 
         let appItem = NSMenuItem()
         let appMenu = NSMenu()
+        let updItem = appMenu.addItem(withTitle: LT("Проверить обновления…"), action: #selector(checkForUpdatesAction), keyEquivalent: "")
+        updItem.target = self
+        appMenu.addItem(.separator())
         appMenu.addItem(withTitle: LT("Закрыть окно"), action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
         appMenu.addItem(.separator())
         appMenu.addItem(withTitle: LT("Выйти"), action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")

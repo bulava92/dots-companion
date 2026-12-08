@@ -392,3 +392,42 @@ final class PetLinkLANTransport {
         }
     }
 }
+
+extension PetLinkManager {
+    func sendEphemeralRelay(_ body: [String: Any], room: PetLinkRoom? = nil, targetOverride: String? = "__default__") {
+        guard canSendNow else { return }
+        let targetId: String? = (targetOverride == "__default__") ? selectedTargetPeerId : targetOverride
+        guard let envelope = makeEnvelope(id: UUID().uuidString.lowercased(), at: Date().timeIntervalSince1970, body: body, toPeerId: targetId, room: room) else { return }
+        if room == nil || room?.id == activeRoomId {
+            if let tid = targetId, !tid.isEmpty, lanTransport.hasPeer(tid) {
+                lanTransport.send(envelope: envelope, toPeerId: tid) { [weak self] ok in
+                    if !ok, let self, let task = self.socketTask, self.isConnected {
+                        self.sendRawJSON(envelope, on: task)
+                    }
+                }
+                return
+            }
+            if targetId == nil && !lanPeerIds.isEmpty {
+                var usedLAN = false
+                for pid in Array(lanPeerIds) where lanTransport.hasPeer(pid) {
+                    usedLAN = true
+                    lanTransport.send(envelope: envelope, toPeerId: pid) { [weak self] ok in
+                        if !ok, let self, let task = self.socketTask, self.isConnected {
+                            var fallbackEnv = envelope
+                            fallbackEnv["toPeerId"] = pid
+                            self.sendRawJSON(fallbackEnv, on: task)
+                        }
+                    }
+                }
+                let hasNonLan = otherPeers.contains { !lanPeerIds.contains($0.peerId) }
+                if let task = socketTask, isConnected, (!usedLAN || hasNonLan) {
+                    sendRawJSON(envelope, on: task)
+                }
+                return
+            }
+        }
+        if let task = socketTask, isConnected {
+            sendRawJSON(envelope, on: task)
+        }
+    }
+}

@@ -30,10 +30,10 @@ export const PET_LINK_STATUSES: {
   shortTitle: string;
   color: string;
 }[] = [
-  { id: "free", title: "Свободен", shortTitle: "Свободен", color: "#4ade80" },
-  { id: "busy", title: "Занят", shortTitle: "Занят", color: "#fb923c" },
+  { id: "free", title: "На связи", shortTitle: "На связи", color: "#4ade80" },
+  { id: "busy", title: "В делах", shortTitle: "В делах", color: "#fb923c" },
   { id: "call", title: "На созвоне", shortTitle: "Созвон", color: "#f87171" },
-  { id: "coffee", title: "Ушёл за кофе", shortTitle: "Кофе", color: "#fbbf24" },
+  { id: "coffee", title: "На кофе", shortTitle: "Кофе", color: "#fbbf24" },
 ];
 
 export const PET_LINK_REACTIONS: { title: string; effect: string }[] = [

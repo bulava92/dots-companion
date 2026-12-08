@@ -40,19 +40,19 @@ struct PetChatReactionPillsView: View {
                             if item.peers.count > 1 {
                                 Text("\(item.peers.count)")
                                     .font(.system(size: 10, weight: .semibold, design: .monospaced))
-                                    .foregroundStyle(reactedByMe ? accent : .white.opacity(0.75))
+                                    .foregroundStyle(reactedByMe ? accent : .secondary)
                             }
                         }
                         .padding(.horizontal, 6.5)
                         .padding(.vertical, 2.5)
                         .background(
                             Capsule()
-                                .fill(reactedByMe ? accent.opacity(0.24) : Color.white.opacity(0.08))
+                                .fill(reactedByMe ? accent.opacity(0.22) : Color.primary.opacity(0.075))
                         )
                         .overlay(
                             Capsule()
                                 .strokeBorder(
-                                    reactedByMe ? accent.opacity(0.72) : Color.white.opacity(0.14),
+                                    reactedByMe ? accent.opacity(0.68) : Color.primary.opacity(0.14),
                                     lineWidth: 0.9
                                 )
                         )
@@ -88,8 +88,8 @@ struct PetChatReactionPickerPopover: View {
                             Circle()
                                 .fill(
                                     isSelected
-                                        ? accent.opacity(0.28)
-                                        : (isHovered ? Color.white.opacity(0.14) : Color.clear)
+                                        ? accent.opacity(0.26)
+                                        : (isHovered ? Color.primary.opacity(0.12) : Color.clear)
                                 )
                         )
                         .overlay(

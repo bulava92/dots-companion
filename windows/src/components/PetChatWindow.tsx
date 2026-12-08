@@ -1,5 +1,4 @@
 import React, { useEffect, useRef, useState } from "react";
-import { getCurrentWindow } from "@tauri-apps/api/window";
 import { WindowPinButton } from "./WindowPinButton";
 import {
   createPetLinkBridgeClient,
@@ -40,6 +39,7 @@ export const PetChatWindow: React.FC = () => {
   const [replyingTo, setReplyingTo] = useState<PetReplyRef | null>(null);
   const [highlightedMsgId, setHighlightedMsgId] = useState<string | null>(null);
   const [pickerMsgId, setPickerMsgId] = useState<string | null>(null);
+  const [headerMenuOpen, setHeaderMenuOpen] = useState(false);
   const [gameLauncherOpen, setGameLauncherOpen] = useState(false);
   const [reactionCaption, setReactionCaption] = useState("");
   const [cardTitle, setCardTitle] = useState("");
@@ -190,57 +190,13 @@ export const PetChatWindow: React.FC = () => {
     setCardText("");
   };
 
-  const handleClose = () => {
-    try {
-      void getCurrentWindow().hide();
-    } catch {
-      window.close();
-    }
-  };
-
-  const handleMinimize = () => {
-    try {
-      void getCurrentWindow().minimize();
-    } catch {
-      // ignore
-    }
-  };
-
-  const handleToggleMax = () => {
-    try {
-      void getCurrentWindow().toggleMaximize();
-    } catch {
-      // ignore
-    }
-  };
-
   return (
     <div
       className="pc-shell"
       style={{ ["--cc-accent" as string]: accent }}
     >
-      <div className="cc-titlebar" data-tauri-drag-region>
-        <div className="cc-traffic-lights">
-          <button
-            type="button"
-            className="cc-tl cc-tl-close"
-            onClick={handleClose}
-            aria-label={t("Закрыть")}
-          />
-          <button
-            type="button"
-            className="cc-tl cc-tl-min"
-            onClick={handleMinimize}
-            aria-label={t("Свернуть")}
-          />
-          <button
-            type="button"
-            className="cc-tl cc-tl-max"
-            onClick={handleToggleMax}
-            aria-label={t("Развернуть")}
-          />
-        </div>
-        <div className="pc-title-inline" title={statusLabel} data-tauri-drag-region>
+      <div className="pc-toolbar">
+        <div className="pc-title-inline" title={statusLabel}>
           {(petSnap.rooms?.length ?? 0) > 0 ? (
             <select
               className="pc-status-select"
@@ -276,17 +232,9 @@ export const PetChatWindow: React.FC = () => {
           ) : (
             <span className="pc-title-text">{t("Мини-чат")}</span>
           )}
-          {connected && otherPeers.length > 0 ? (
-            <span
-              className="pc-title-badge"
-              style={{ color: accent, background: `${accent}20` }}
-            >
-              {otherPeers.length}
-              {lanPeerSet.size > 0 ? " LAN" : ""}
-            </span>
-          ) : !connected ? (
+          {!connected && (
             <span className="pc-status-dot" style={{ background: statusColor }} />
-          ) : null}
+          )}
         </div>
         <div className="pc-header-right">
           <select
@@ -304,41 +252,80 @@ export const PetChatWindow: React.FC = () => {
             ))}
           </select>
           <div className="pc-header-actions">
-            {petSnap.messages.length > 0 && (
+            <WindowPinButton storageKey="dots-pin-petchat" accent={accent} />
+            <div className="pc-more-wrap">
               <button
                 type="button"
-                className="pc-icon-btn pc-icon-danger"
-                title={t("Очистить историю чата")}
-                onClick={() => bridgeRef.current?.clearHistory()}
+                className="pc-icon-btn"
+                title={t("Действия чата")}
+                onClick={() => setHeaderMenuOpen((v) => !v)}
               >
-                <IconTrash size={11} />
+                ⋯
               </button>
-            )}
-            <WindowPinButton storageKey="dots-pin-petchat" accent={accent} />
-            <button
-              type="button"
-              className="pc-icon-btn"
-              title={t("Настройки комнаты и сервера")}
-              onClick={() => void openControlTab("petlink")}
-            >
-              <IconSliders size={11} />
-            </button>
+              {headerMenuOpen && (
+                <div className="pc-more-menu" onMouseLeave={() => setHeaderMenuOpen(false)}>
+                  <button
+                    type="button"
+                    className="pc-more-item"
+                    onClick={() => {
+                      setHeaderMenuOpen(false);
+                      void openControlTab("petlink");
+                    }}
+                  >
+                    <IconSliders size={12} />
+                    <span>{t("Настройки…")}</span>
+                  </button>
+                  {petSnap.messages.length > 0 && (
+                    <button
+                      type="button"
+                      className="pc-more-item is-danger"
+                      onClick={() => {
+                        setHeaderMenuOpen(false);
+                        bridgeRef.current?.clearHistory();
+                      }}
+                    >
+                      <IconTrash size={12} />
+                      <span>{t("Очистить историю чата")}</span>
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
           </div>
         </div>
       </div>
 
-      {otherPeers.length > 0 && (
+      {otherPeers.length === 1 && (() => {
+        const peer = otherPeers[0];
+        const stId = petSnap.peerStatuses?.[peer.peerId] ?? "free";
+        const stMeta =
+          PET_LINK_STATUSES.find((s) => s.id === stId) ?? PET_LINK_STATUSES[0];
+        const isLan = lanPeerSet.has(peer.peerId);
+        return (
+          <div className="pc-peer-single">
+            <span className="pc-peer-dot" style={{ background: stMeta.color }} />
+            <span className="pc-peer-single-name">{peer.name}</span>
+            <span className="pc-peer-single-sep">·</span>
+            <span className="pc-peer-single-status">{t(stMeta.shortTitle)}</span>
+            {isLan && (
+              <span className="pc-peer-lan" title={t("Напрямую по локальной сети (LAN P2P)")}>
+                ⚡
+              </span>
+            )}
+          </div>
+        );
+      })()}
+
+      {otherPeers.length > 1 && (
         <div className="pc-peers-bar">
-          {otherPeers.length > 1 && (
-            <button
-              type="button"
-              className={`pc-peer-chip pc-peer-btn ${!selectedTarget ? "is-selected" : ""}`}
-              onClick={() => bridgeRef.current?.setTargetPeer(null)}
-              title={t("Отправлять всем в комнате")}
-            >
-              {t("Все")}
-            </button>
-          )}
+          <button
+            type="button"
+            className={`pc-peer-chip pc-peer-btn ${!selectedTarget ? "is-selected" : ""}`}
+            onClick={() => bridgeRef.current?.setTargetPeer(null)}
+            title={t("Отправлять всем в комнате")}
+          >
+            {t("Все")} ({otherPeers.length})
+          </button>
           {otherPeers.map((peer) => {
             const stId = petSnap.peerStatuses?.[peer.peerId] ?? "free";
             const stMeta =
@@ -353,7 +340,6 @@ export const PetChatWindow: React.FC = () => {
                 key={peer.peerId}
                 type="button"
                 className={`pc-peer-chip pc-peer-btn ${isSelected ? "is-selected" : ""}`}
-                style={{ borderColor: isSelected ? accent : `${stMeta.color}44` }}
                 onClick={() => bridgeRef.current?.setTargetPeer(isSelected ? null : peer.peerId)}
                 title={
                   isSelected
@@ -366,10 +352,8 @@ export const PetChatWindow: React.FC = () => {
               >
                 <span className="pc-peer-dot" style={{ background: stMeta.color }} />
                 {label}
-                {isLan && <span style={{ color: "#4ade80", fontWeight: 700, fontSize: 10 }}>⚡</span>}
-                <span className="pc-peer-plat" style={{ color: stMeta.color }}>
-                  {t(stMeta.shortTitle)}
-                </span>
+                {isLan && <span className="pc-peer-lan">⚡</span>}
+                <span className="pc-peer-plat">{t(stMeta.shortTitle)}</span>
               </button>
             );
           })}

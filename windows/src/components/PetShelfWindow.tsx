@@ -1,5 +1,4 @@
 import React, { useEffect, useRef, useState } from "react";
-import { getCurrentWindow } from "@tauri-apps/api/window";
 import { WindowPinButton } from "./WindowPinButton";
 import { createPetLinkBridgeClient, PetLinkSnapshot } from "../lib/petLink";
 import {
@@ -96,33 +95,12 @@ export const PetShelfWindow: React.FC = () => {
     window.setTimeout(() => setSentId((cur) => (cur === item.id ? null : cur)), 1500);
   };
 
-  const handleClose = () => {
-    try {
-      void getCurrentWindow().hide();
-    } catch {
-      window.close();
-    }
-  };
-
-  const handleMinimize = () => {
-    try {
-      void getCurrentWindow().minimize();
-    } catch {
-      // ignore
-    }
-  };
-
   return (
     <div className="pc-shell" style={{ ["--cc-accent" as string]: accent }}>
-      <div className="cc-titlebar" data-tauri-drag-region>
-        <div className="cc-traffic-lights">
-          <button type="button" className="cc-tl cc-tl-close" onClick={handleClose} aria-label={t("Закрыть")} />
-          <button type="button" className="cc-tl cc-tl-min" onClick={handleMinimize} aria-label={t("Свернуть")} />
-        </div>
+      <div className="pc-toolbar">
         <div
           className="pc-title-center"
           title={t("Дроп на питомца (быстро — сюда, удержать 0.85с — в чат) или Ctrl+V при наведении")}
-          data-tauri-drag-region
         >
           <span>{t("Кармашек")}</span>
           <span

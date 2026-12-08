@@ -57,15 +57,14 @@ const SIGNATURE_ANIMATIONS: &[(&str, &str)] = &[
 
 pub fn build_companion_menu(app: &AppHandle, state: &InnerState) -> tauri::Result<Menu<Wry>> {
     let now = unix_now();
-    let display_name = state.settings.display_name();
     let autostart_on = app.autolaunch().is_enabled().unwrap_or(false);
 
     let control_item = MenuItemBuilder::with_id("open_control", "Панель управления…").build(app)?;
     let chat_item = MenuItemBuilder::with_id("open_chat", "Открыть чат с Dots").build(app)?;
     let vis_label = if state.settings.visible {
-        format!("Спрятать {display_name}")
+        "Спрятать питомца"
     } else {
-        format!("Показать {display_name}")
+        "Показать питомца"
     };
     let vis_item = MenuItemBuilder::with_id("toggle_visibility", vis_label).build(app)?;
 
@@ -311,6 +310,7 @@ pub fn build_companion_menu(app: &AppHandle, state: &InnerState) -> tauri::Resul
     root = root
         .item(&shelf_item)
         .item(&vis_item)
+        .separator()
         .item(&qt_item)
         .item(&clean_kb_item);
 

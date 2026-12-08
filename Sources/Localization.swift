@@ -119,6 +119,7 @@ final class AppLocalization: ObservableObject {
         "В архиве не найден .app бандл": "No .app bundle found in archive",
         "Повреждённый архив обновления": "Corrupted update archive",
         "Проверка…": "Checking…",
+        "Актуально": "Up to date",
         "Установка…": "Installing…",
         "Установлена последняя версия. Нажми, чтобы проверить снова.": "You're up to date. Click to check again.",
         "Проверить обновления": "Check for updates",
@@ -250,6 +251,10 @@ final class AppLocalization: ObservableObject {
         "Яркость HDR": "HDR Intensity",
         "Поверх всех окон": "Always on Top",
         "Открепить окно": "Unpin Window",
+        "Закрепить поверх окон": "Pin Above Windows",
+        "Настройки…": "Settings…",
+        "Действия чата": "Chat actions",
+        "Напрямую по локальной сети (LAN P2P)": "Direct over local network (LAN P2P)",
         "На XDR-экранах глаза, акценты и блики металла светятся ярче белого; ночью приглушается": "On XDR displays, eyes, accents, and metallic highlights glow brighter than white; dimmed at night",
         "Конструктор и свои питомцы": "Pet Studio & Custom Pets",
         "Создай своего питомца вручную или вставь JSON из ChatGPT / Claude / Gemini по подписке": "Build your own pet manually or paste JSON from ChatGPT / Claude / Gemini",
@@ -506,6 +511,8 @@ final class AppLocalization: ObservableObject {
         "Приложение": "App",
         "Сайт (браузер)": "Web (Browser)",
         "Показать фигурку": "Show pet",
+        "Спрятать питомца": "Hide pet",
+        "Показать питомца": "Show pet",
 
         // MotionAndParticles
         "Блин в полёте": "Flying Pancake",
@@ -639,6 +646,9 @@ final class AppLocalization: ObservableObject {
         "Пароль (опционально)": "Password (optional)",
 
         // PetQuickReply
+        "На связи": "Available",
+        "В делах": "Busy",
+        "На кофе": "Coffee break",
         "Свободен": "Available",
         "Занят": "Busy",
         "На созвоне": "In a Call",
@@ -840,7 +850,6 @@ final class AppLocalization: ObservableObject {
         "Ничья!": "Draw!",
         "Ещё раунд": "Next Round",
         "Выбрано": "Picked",
-        "Выбрал(а)": "Picked",
         "Думает…": "Thinking…",
         "Летит…": "Flipping…",
         "Крутится…": "Spinning…",

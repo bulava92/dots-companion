@@ -9,6 +9,7 @@ struct PetChatGamesLauncherButton: View {
     @State private var showPopover = false
     @State private var hovered = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
         Button {
@@ -16,15 +17,15 @@ struct PetChatGamesLauncherButton: View {
         } label: {
             Image(systemName: "gamecontroller")
                 .font(.system(size: 14, weight: .medium))
-                .foregroundStyle(isConnected ? (hovered || showPopover ? accent : .white.opacity(0.74)) : .white.opacity(0.28))
+                .foregroundStyle(isConnected ? (hovered || showPopover ? accent : Color.secondary) : Color(nsColor: .tertiaryLabelColor))
                 .frame(width: 36, height: 36)
                 .background(
                     Circle()
-                        .fill((hovered || showPopover) && isConnected ? accent.opacity(0.14) : Color.white.opacity(0.065))
+                        .fill((hovered || showPopover) && isConnected ? accent.opacity(0.14) : Color(nsColor: .controlBackgroundColor).opacity(colorScheme == .dark ? 0.65 : 0.78))
                 )
                 .overlay(
                     Circle()
-                        .strokeBorder((hovered || showPopover) && isConnected ? accent.opacity(0.55) : Color.white.opacity(0.11), lineWidth: 1)
+                        .strokeBorder((hovered || showPopover) && isConnected ? accent.opacity(0.55) : Color.primary.opacity(0.12), lineWidth: 1)
                 )
         }
         .buttonStyle(.plain)
@@ -51,6 +52,7 @@ private struct PetChatGamesLauncherPopover: View {
 
     @ObservedObject private var link = PetLinkManager.shared
     @ObservedObject private var loc = AppLocalization.shared
+    @Environment(\.colorScheme) private var colorScheme
     @State private var expandWheel = false
     @State private var wheelMode: String = "coin"
     @State private var wheelOptions: [String] = ["", "", ""]
@@ -67,7 +69,7 @@ private struct PetChatGamesLauncherPopover: View {
                     .foregroundStyle(accent)
                 Text(LT("Мини-игры"))
                     .font(.system(size: 12.5, weight: .semibold))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(.primary)
                 Spacer()
             }
             .padding(.bottom, 2)
@@ -119,7 +121,7 @@ private struct PetChatGamesLauncherPopover: View {
                                     Text(LT("Подбросить монетку"))
                                         .font(.system(size: 11.5, weight: .semibold))
                                 }
-                                .foregroundStyle(Color.black.opacity(0.88))
+                                .foregroundStyle(colorScheme == .dark ? Color.black.opacity(0.88) : Color.white)
                                 .frame(maxWidth: .infinity)
                                 .padding(.vertical, 7)
                                 .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(accent))
@@ -132,22 +134,22 @@ private struct PetChatGamesLauncherPopover: View {
                                     HStack(spacing: 5) {
                                         Text("\(idx + 1).")
                                             .font(.system(size: 10.5, design: .monospaced))
-                                            .foregroundStyle(.white.opacity(0.45))
+                                            .foregroundStyle(.tertiary)
                                             .frame(width: 16, alignment: .trailing)
                                         TextField(L("Вариант \(idx + 1)", "Option \(idx + 1)"), text: $wheelOptions[idx])
                                             .textFieldStyle(.plain)
                                             .font(.system(size: 11.5))
-                                            .foregroundStyle(.white)
+                                            .foregroundStyle(.primary)
                                             .padding(.horizontal, 7)
                                             .padding(.vertical, 5)
-                                            .background(RoundedRectangle(cornerRadius: 7).fill(Color.white.opacity(0.08)))
+                                            .background(RoundedRectangle(cornerRadius: 7).fill(Color.primary.opacity(0.07)))
                                         if wheelOptions.count > 2 {
                                             Button {
                                                 wheelOptions.remove(at: idx)
                                             } label: {
                                                 Image(systemName: "minus.circle.fill")
                                                     .font(.system(size: 12))
-                                                    .foregroundStyle(.white.opacity(0.42))
+                                                    .foregroundStyle(.tertiary)
                                             }
                                             .buttonStyle(.plain)
                                             .focusEffectDisabled()
@@ -163,10 +165,10 @@ private struct PetChatGamesLauncherPopover: View {
                                     } label: {
                                         Label(LT("Добавить"), systemImage: "plus")
                                             .font(.system(size: 11, weight: .medium))
-                                            .foregroundStyle(.white.opacity(0.8))
+                                            .foregroundStyle(.primary)
                                             .padding(.horizontal, 8)
                                             .padding(.vertical, 5)
-                                            .background(RoundedRectangle(cornerRadius: 7).fill(Color.white.opacity(0.08)))
+                                            .background(RoundedRectangle(cornerRadius: 7).fill(Color.primary.opacity(0.07)))
                                     }
                                     .buttonStyle(.plain)
                                     .focusEffectDisabled()
@@ -178,12 +180,12 @@ private struct PetChatGamesLauncherPopover: View {
                                 } label: {
                                     Text(LT("Крутить колесо"))
                                         .font(.system(size: 11.5, weight: .semibold))
-                                        .foregroundStyle(validWheelOptions.count >= 2 ? Color.black.opacity(0.88) : .white.opacity(0.35))
+                                        .foregroundStyle(validWheelOptions.count >= 2 ? (colorScheme == .dark ? Color.black.opacity(0.88) : Color.white) : Color(nsColor: .tertiaryLabelColor))
                                         .padding(.horizontal, 10)
                                         .padding(.vertical, 6)
                                         .background(
                                             RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                                .fill(validWheelOptions.count >= 2 ? accent : Color.white.opacity(0.08))
+                                                .fill(validWheelOptions.count >= 2 ? accent : Color.primary.opacity(0.08))
                                         )
                                 }
                                 .buttonStyle(.plain)
@@ -193,7 +195,7 @@ private struct PetChatGamesLauncherPopover: View {
                         }
                     }
                     .padding(8)
-                    .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Color.white.opacity(0.05)))
+                    .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Color.primary.opacity(0.05)))
                 }
             }
 
@@ -208,7 +210,6 @@ private struct PetChatGamesLauncherPopover: View {
         }
         .padding(12)
         .frame(width: 268)
-        .background(Color(red: 0.10, green: 0.11, blue: 0.14))
     }
 
     private func gameRow(
@@ -228,20 +229,20 @@ private struct PetChatGamesLauncherPopover: View {
                 VStack(alignment: .leading, spacing: 1.5) {
                     Text(title)
                         .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(.white)
+                        .foregroundStyle(.primary)
                     Text(subtitle)
                         .font(.system(size: 10))
-                        .foregroundStyle(.white.opacity(0.55))
+                        .foregroundStyle(.secondary)
                 }
                 Spacer(minLength: 4)
                 Image(systemName: trailingChevron ?? "chevron.right")
                     .font(.system(size: 10, weight: .semibold))
-                    .foregroundStyle(.white.opacity(0.35))
+                    .foregroundStyle(.tertiary)
             }
             .padding(.horizontal, 8)
             .padding(.vertical, 7)
-            .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.white.opacity(0.06)))
-            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Color.white.opacity(0.08), lineWidth: 0.8))
+            .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.primary.opacity(0.06)))
+            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Color.primary.opacity(0.09), lineWidth: 0.8))
         }
         .buttonStyle(.plain)
         .focusEffectDisabled()
@@ -258,10 +259,10 @@ private struct PetChatGamesLauncherPopover: View {
                 Text(title)
                     .font(.system(size: 11, weight: .semibold))
             }
-            .foregroundStyle(active ? accent : .white.opacity(0.7))
+            .foregroundStyle(active ? accent : .secondary)
             .frame(maxWidth: .infinity)
             .padding(.vertical, 5)
-            .background(RoundedRectangle(cornerRadius: 7).fill(active ? accent.opacity(0.20) : Color.white.opacity(0.06)))
+            .background(RoundedRectangle(cornerRadius: 7).fill(active ? accent.opacity(0.18) : Color.primary.opacity(0.06)))
             .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(active ? accent.opacity(0.6) : Color.clear, lineWidth: 0.9))
         }
         .buttonStyle(.plain)
@@ -320,24 +321,24 @@ private struct PetChatTTTCardView: View {
             HStack(spacing: 6) {
                 Text(LT("Крестики-нолики"))
                     .font(.system(size: 12, weight: .bold))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(.primary)
                 Text("∞")
                     .font(.system(size: 11, weight: .bold))
                     .foregroundStyle(accent)
                 Spacer()
                 Text("R\(state.round)")
                     .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
-                    .foregroundStyle(.white.opacity(0.6))
+                    .foregroundStyle(.secondary)
                     .padding(.horizontal, 6)
                     .padding(.vertical, 2)
-                    .background(Capsule().fill(Color.white.opacity(0.08)))
+                    .background(Capsule().fill(Color.primary.opacity(0.08)))
             }
 
             HStack(spacing: 6) {
                 playerBadge(symbol: "X", name: state.xName, color: accent, active: state.status == "playing" && state.turn == "X")
                 Text("vs")
                     .font(.system(size: 9.5, weight: .semibold))
-                    .foregroundStyle(.white.opacity(0.35))
+                    .foregroundStyle(.tertiary)
                 playerBadge(symbol: "O", name: state.oName ?? LT("ждём…"), color: oColor, active: state.status == "playing" && state.turn == "O")
             }
 
@@ -355,8 +356,8 @@ private struct PetChatTTTCardView: View {
                             RoundedRectangle(cornerRadius: 10, style: .continuous)
                                 .fill(
                                     isWin
-                                        ? (mark == "X" ? accent.opacity(0.26) : oColor.opacity(0.26))
-                                        : Color.white.opacity(tappable ? 0.09 : 0.055)
+                                        ? (mark == "X" ? accent.opacity(0.24) : oColor.opacity(0.24))
+                                        : Color.primary.opacity(tappable ? 0.085 : 0.05)
                                 )
                             if isFading {
                                 RoundedRectangle(cornerRadius: 10, style: .continuous)
@@ -367,7 +368,7 @@ private struct PetChatTTTCardView: View {
                             } else {
                                 RoundedRectangle(cornerRadius: 10, style: .continuous)
                                     .strokeBorder(
-                                        isWin ? (mark == "X" ? accent : oColor) : Color.white.opacity(0.10),
+                                        isWin ? (mark == "X" ? accent : oColor) : Color.primary.opacity(0.11),
                                         lineWidth: isWin ? 1.6 : 0.9
                                     )
                             }
@@ -393,11 +394,11 @@ private struct PetChatTTTCardView: View {
             HStack(spacing: 8) {
                 if state.status == "finished" {
                     let iWon = state.winnerPeerId == link.peerId
-                    Text(iWon ? LT("Победа! 🏆") : L("Победил(а): \(state.winnerName ?? "")", "Winner: \(state.winnerName ?? "")"))
+                    Text(iWon ? LT("Победа! 🏆") : L("Победа: \(state.winnerName ?? "")", "Winner: \(state.winnerName ?? "")"))
                         .font(.system(size: 11.5, weight: .semibold))
-                        .foregroundStyle(iWon ? accent : .white.opacity(0.9))
+                        .foregroundStyle(iWon ? accent : .primary)
                     Spacer()
-                    gameActionButton(LT("Реванш"), accent: accent) {
+                    GameActionButton(title: LT("Реванш"), accent: accent) {
                         link.sendTTTRematch(gameId: gameId)
                     }
                 } else {
@@ -408,17 +409,17 @@ private struct PetChatTTTCardView: View {
                     }()
                     Text(turnLabel)
                         .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(canPlay ? accent : .white.opacity(0.65))
+                        .foregroundStyle(canPlay ? accent : .secondary)
                     Spacer()
                     if fadingIdx != nil {
                         Text(LT("Старая фишка исчезнет"))
                             .font(.system(size: 9.5))
-                            .foregroundStyle(.white.opacity(0.45))
+                            .foregroundStyle(.tertiary)
                     }
                 }
             }
         }
-        .frame(minWidth: 216)
+        .frame(minWidth: 204, maxWidth: 270)
     }
 
     private func playerBadge(symbol: String, name: String, color: Color, active: Bool) -> some View {
@@ -428,12 +429,12 @@ private struct PetChatTTTCardView: View {
                 .foregroundStyle(color)
             Text(name)
                 .font(.system(size: 10.5, weight: .medium))
-                .foregroundStyle(.white.opacity(active ? 0.96 : 0.65))
+                .foregroundStyle(active ? .primary : .secondary)
                 .lineLimit(1)
         }
         .padding(.horizontal, 7)
         .padding(.vertical, 3)
-        .background(Capsule().fill(active ? color.opacity(0.18) : Color.white.opacity(0.06)))
+        .background(Capsule().fill(active ? color.opacity(0.18) : Color.primary.opacity(0.06)))
         .overlay(Capsule().strokeBorder(active ? color.opacity(0.65) : Color.clear, lineWidth: 0.9))
     }
 }
@@ -460,7 +461,7 @@ private struct PetChatRPSCardView: View {
             HStack(spacing: 6) {
                 Text(LT("Камень-ножницы-бумага"))
                     .font(.system(size: 12, weight: .bold))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(.primary)
                 Spacer()
                 Text("\(state.p1Score) : \(state.p2Score)")
                     .font(.system(size: 10.5, weight: .bold, design: .monospaced))
@@ -496,12 +497,12 @@ private struct PetChatRPSCardView: View {
                                     .font(.system(size: 19))
                                 Text(LT(item.label))
                                     .font(.system(size: 9.5, weight: .semibold))
-                                    .foregroundStyle(.white.opacity(0.85))
+                                    .foregroundStyle(.primary)
                             }
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 7)
-                            .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Color.white.opacity(0.08)))
-                            .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(Color.white.opacity(0.12), lineWidth: 0.9))
+                            .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Color.primary.opacity(0.075)))
+                            .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.9))
                         }
                         .buttonStyle(.plain)
                         .focusEffectDisabled()
@@ -510,26 +511,26 @@ private struct PetChatRPSCardView: View {
             } else if state.status == "playing" {
                 Text(LT("Ждём выбор соперника…"))
                     .font(.system(size: 10.5))
-                    .foregroundStyle(.white.opacity(0.58))
+                    .foregroundStyle(.secondary)
             } else {
                 HStack(spacing: 8) {
                     let resultText: String = {
                         if state.winnerPeerId == "draw" { return LT("Ничья!") }
                         if state.winnerPeerId == link.peerId { return LT("Победа! 🏆") }
                         let winner = (state.winnerPeerId == state.p1PeerId) ? state.p1Name : (state.p2Name ?? "")
-                        return L("Победил(а): \(winner)", "Winner: \(winner)")
+                        return L("Победа: \(winner)", "Winner: \(winner)")
                     }()
                     Text(resultText)
                         .font(.system(size: 11.5, weight: .semibold))
-                        .foregroundStyle(state.winnerPeerId == link.peerId ? accent : .white.opacity(0.9))
+                        .foregroundStyle(state.winnerPeerId == link.peerId ? accent : .primary)
                     Spacer()
-                    gameActionButton(LT("Ещё раунд"), accent: accent) {
+                    GameActionButton(title: LT("Ещё раунд"), accent: accent) {
                         link.sendRPSRematch(gameId: gameId)
                     }
                 }
             }
         }
-        .frame(minWidth: 232)
+        .frame(minWidth: 212, maxWidth: 270)
     }
 
     private func rpsSlot(name: String, isMe: Bool, choice: String?, isWinner: Bool) -> some View {
@@ -537,14 +538,14 @@ private struct PetChatRPSCardView: View {
         return VStack(spacing: 4) {
             Text(name)
                 .font(.system(size: 10, weight: .semibold))
-                .foregroundStyle(.white.opacity(0.7))
+                .foregroundStyle(.secondary)
                 .lineLimit(1)
             if revealed, let c = choice {
                 Text(Self.emoji(for: c))
                     .font(.system(size: 24))
                 Text(Self.localizedName(for: c))
                     .font(.system(size: 9.5, weight: .medium))
-                    .foregroundStyle(.white.opacity(0.75))
+                    .foregroundStyle(.secondary)
             } else if let c = choice {
                 if isMe {
                     Text(Self.emoji(for: c))
@@ -556,24 +557,24 @@ private struct PetChatRPSCardView: View {
                     Text("✓")
                         .font(.system(size: 18, weight: .bold))
                         .foregroundStyle(.green)
-                    Text(LT("Выбрал(а)"))
+                    Text(LT("Выбрано"))
                         .font(.system(size: 9.5, weight: .semibold))
                         .foregroundStyle(.green.opacity(0.9))
                 }
             } else {
                 Text("···")
                     .font(.system(size: 18, weight: .bold))
-                    .foregroundStyle(.white.opacity(0.3))
+                    .foregroundStyle(.tertiary)
                 Text(LT("Думает…"))
                     .font(.system(size: 9.5))
-                    .foregroundStyle(.white.opacity(0.45))
+                    .foregroundStyle(.tertiary)
             }
         }
         .frame(maxWidth: .infinity)
         .padding(.vertical, 8)
         .padding(.horizontal, 6)
-        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(isWinner ? accent.opacity(0.18) : Color.white.opacity(0.055)))
-        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(isWinner ? accent.opacity(0.7) : Color.white.opacity(0.09), lineWidth: isWinner ? 1.3 : 0.8))
+        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(isWinner ? accent.opacity(0.18) : Color.primary.opacity(0.055)))
+        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(isWinner ? accent.opacity(0.7) : Color.primary.opacity(0.10), lineWidth: isWinner ? 1.3 : 0.8))
     }
 
     private static func emoji(for choice: String) -> String {
@@ -624,14 +625,14 @@ private struct PetChatWheelCardView: View {
             HStack(spacing: 6) {
                 Text(state.wheelMode == "coin" ? LT("Монетка") : LT("Колесо выбора"))
                     .font(.system(size: 12, weight: .bold))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(.primary)
                 Spacer()
                 Text("#\(state.spinCount)")
                     .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
-                    .foregroundStyle(.white.opacity(0.55))
+                    .foregroundStyle(.secondary)
                     .padding(.horizontal, 6)
                     .padding(.vertical, 2)
-                    .background(Capsule().fill(Color.white.opacity(0.08)))
+                    .background(Capsule().fill(Color.primary.opacity(0.08)))
             }
 
             if state.wheelMode == "coin" {
@@ -644,7 +645,7 @@ private struct PetChatWheelCardView: View {
                 if isAnimating {
                     Text(state.wheelMode == "coin" ? LT("Летит…") : LT("Крутится…"))
                         .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(.white.opacity(0.6))
+                        .foregroundStyle(.secondary)
                 } else {
                     Text("🎯 \(localizedWinnerLabel)")
                         .font(.system(size: 12, weight: .bold))
@@ -652,8 +653,8 @@ private struct PetChatWheelCardView: View {
                         .lineLimit(1)
                 }
                 Spacer()
-                gameActionButton(
-                    state.wheelMode == "coin" ? LT("Бросить ещё") : LT("Крутить ещё"),
+                GameActionButton(
+                    title: state.wheelMode == "coin" ? LT("Бросить ещё") : LT("Крутить ещё"),
                     accent: accent
                 ) {
                     link.sendWheelSpin(gameId: gameId)
@@ -661,7 +662,7 @@ private struct PetChatWheelCardView: View {
                 .disabled(isAnimating)
             }
         }
-        .frame(minWidth: 224)
+        .frame(minWidth: 208, maxWidth: 270)
         .onAppear {
             if lastAnimatedSpin == 0 {
                 let isFresh = abs(Date().timeIntervalSince1970 - msgAt) < 5.0
@@ -755,8 +756,8 @@ private struct PetChatWheelCardView: View {
                 // Top pointer triangle
                 Image(systemName: "arrowtriangle.down.fill")
                     .font(.system(size: 12))
-                    .foregroundStyle(.white)
-                    .shadow(color: .black.opacity(0.5), radius: 2)
+                    .foregroundStyle(.primary)
+                    .shadow(color: .black.opacity(0.25), radius: 2)
             }
             .frame(maxWidth: .infinity)
 
@@ -770,7 +771,7 @@ private struct PetChatWheelCardView: View {
                             .frame(width: 7, height: 7)
                         Text("\(i + 1). \(state.options[i])")
                             .font(.system(size: 10.5, weight: isWinner ? .bold : .regular))
-                            .foregroundStyle(isWinner ? accent : .white.opacity(0.76))
+                            .foregroundStyle(isWinner ? accent : .secondary)
                             .lineLimit(1)
                     }
                 }
@@ -787,6 +788,7 @@ private struct PetChatWheelCardView: View {
     }
 
     private func triggerSpinAnimation() {
+        PetGameSounds.spin()
         if reduceMotion {
             rotationDeg = targetLandingAngle(for: state.winnerIndex, count: state.options.count)
             isAnimating = false
@@ -828,14 +830,14 @@ private struct PetChatBattleshipCardView: View {
             HStack(spacing: 6) {
                 Text(LT("Морской бой 6×6"))
                     .font(.system(size: 12, weight: .bold))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(.primary)
                 Spacer()
                 Text("R\(state.round)")
                     .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
-                    .foregroundStyle(.white.opacity(0.6))
+                    .foregroundStyle(.secondary)
                     .padding(.horizontal, 6)
                     .padding(.vertical, 2)
-                    .background(Capsule().fill(Color.white.opacity(0.08)))
+                    .background(Capsule().fill(Color.primary.opacity(0.08)))
             }
 
             if state.phase == "setup" {
@@ -847,7 +849,7 @@ private struct PetChatBattleshipCardView: View {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(LT("Твоя расстановка"))
                         .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(.white.opacity(0.6))
+                        .foregroundStyle(.secondary)
                     myBoardGrid(cellSize: 24)
                 }
                 .frame(maxWidth: .infinity, alignment: .center)
@@ -859,22 +861,22 @@ private struct PetChatBattleshipCardView: View {
                         } label: {
                             Label(LT("Перемешать"), systemImage: "shuffle")
                                 .font(.system(size: 11, weight: .semibold))
-                                .foregroundStyle(.white.opacity(0.88))
+                                .foregroundStyle(.primary)
                                 .padding(.horizontal, 9)
                                 .padding(.vertical, 5)
-                                .background(RoundedRectangle(cornerRadius: 8).fill(Color.white.opacity(0.10)))
+                                .background(RoundedRectangle(cornerRadius: 8).fill(Color.primary.opacity(0.09)))
                         }
                         .buttonStyle(.plain)
                         .focusEffectDisabled()
 
                         Spacer()
-                        gameActionButton(LT("Готов!"), accent: accent) {
+                        GameActionButton(title: LT("Готов!"), accent: accent) {
                             link.sendBattleshipReady(gameId: gameId)
                         }
                     } else {
                         Text(LT("Ждём соперника…"))
                             .font(.system(size: 11, weight: .medium))
-                            .foregroundStyle(.white.opacity(0.65))
+                            .foregroundStyle(.secondary)
                     }
                 }
             } else {
@@ -882,13 +884,13 @@ private struct PetChatBattleshipCardView: View {
                     VStack(spacing: 4) {
                         Text(LT("Поле соперника"))
                             .font(.system(size: 9.5, weight: .semibold))
-                            .foregroundStyle(isMyTurn ? accent : .white.opacity(0.6))
+                            .foregroundStyle(isMyTurn ? accent : .secondary)
                         enemyBoardGrid(cellSize: 19, canShoot: isMyTurn)
                     }
                     VStack(spacing: 4) {
                         Text(LT("Твой флот"))
                             .font(.system(size: 9.5, weight: .semibold))
-                            .foregroundStyle(.white.opacity(0.6))
+                            .foregroundStyle(.secondary)
                         myBoardGrid(cellSize: 19)
                     }
                 }
@@ -896,41 +898,41 @@ private struct PetChatBattleshipCardView: View {
                 HStack(spacing: 8) {
                     if state.phase == "finished" {
                         let iWon = state.winnerPeerId == myId
-                        Text(iWon ? LT("Победа! 🏆") : L("Победил(а): \(state.winnerName ?? "")", "Winner: \(state.winnerName ?? "")"))
+                        Text(iWon ? LT("Победа! 🏆") : L("Победа: \(state.winnerName ?? "")", "Winner: \(state.winnerName ?? "")"))
                             .font(.system(size: 11.5, weight: .semibold))
-                            .foregroundStyle(iWon ? accent : .white.opacity(0.9))
+                            .foregroundStyle(iWon ? accent : .primary)
                         Spacer()
-                        gameActionButton(LT("Реванш"), accent: accent) {
+                        GameActionButton(title: LT("Реванш"), accent: accent) {
                             link.sendBattleshipRematch(gameId: gameId)
                         }
                     } else {
                         Text(isMyTurn ? LT("Твой выстрел!") : LT("Ход соперника…"))
                             .font(.system(size: 11, weight: .semibold))
-                            .foregroundStyle(isMyTurn ? accent : .white.opacity(0.62))
+                            .foregroundStyle(isMyTurn ? accent : .secondary)
                         Spacer()
                         Text("\(state.enemyHits.count)/8")
                             .font(.system(size: 10, weight: .bold, design: .monospaced))
-                            .foregroundStyle(.white.opacity(0.55))
+                            .foregroundStyle(.secondary)
                     }
                 }
             }
         }
-        .frame(minWidth: 266)
+        .frame(minWidth: 232, maxWidth: 290)
     }
 
     private func readyPill(name: String, ready: Bool) -> some View {
         HStack(spacing: 4) {
             Circle()
-                .fill(ready ? Color.green : Color.white.opacity(0.28))
+                .fill(ready ? Color.green : Color.primary.opacity(0.28))
                 .frame(width: 6, height: 6)
             Text(name)
                 .font(.system(size: 10, weight: .medium))
-                .foregroundStyle(.white.opacity(0.8))
+                .foregroundStyle(.primary.opacity(0.84))
                 .lineLimit(1)
         }
         .padding(.horizontal, 7)
         .padding(.vertical, 3)
-        .background(Capsule().fill(ready ? Color.green.opacity(0.15) : Color.white.opacity(0.06)))
+        .background(Capsule().fill(ready ? Color.green.opacity(0.15) : Color.primary.opacity(0.06)))
     }
 
     private func myBoardGrid(cellSize: CGFloat) -> some View {
@@ -950,11 +952,11 @@ private struct PetChatBattleshipCardView: View {
                         .fill(
                             isHit
                                 ? Color.red.opacity(0.62)
-                                : (isShip ? accent.opacity(0.45) : Color.white.opacity(0.06))
+                                : (isShip ? accent.opacity(0.42) : Color.primary.opacity(0.065))
                         )
                         .overlay(
                             RoundedRectangle(cornerRadius: 4, style: .continuous)
-                                .strokeBorder(isShip ? accent.opacity(0.7) : Color.white.opacity(0.08), lineWidth: 0.7)
+                                .strokeBorder(isShip ? accent.opacity(0.7) : Color.primary.opacity(0.10), lineWidth: 0.7)
                         )
                     if isHit {
                         Image(systemName: "xmark")
@@ -962,7 +964,7 @@ private struct PetChatBattleshipCardView: View {
                             .foregroundStyle(.white)
                     } else if isMiss {
                         Circle()
-                            .fill(Color.white.opacity(0.45))
+                            .fill(Color.primary.opacity(0.40))
                             .frame(width: 4, height: 4)
                     }
                 }
@@ -1000,14 +1002,14 @@ private struct PetChatBattleshipCardView: View {
                                         ? Color.orange.opacity(0.65)
                                         : (isRevealed
                                             ? accent.opacity(0.28)
-                                            : Color.white.opacity(tappable ? 0.10 : 0.055)))
+                                            : Color.primary.opacity(tappable ? 0.10 : 0.055)))
                             )
                             .overlay(
                                 RoundedRectangle(cornerRadius: 4, style: .continuous)
                                     .strokeBorder(
                                         isPending
                                             ? accent
-                                            : (isSunk ? Color.red : (isRevealed ? accent.opacity(0.65) : Color.white.opacity(0.09))),
+                                            : (isSunk ? Color.red : (isRevealed ? accent.opacity(0.65) : Color.primary.opacity(0.10))),
                                         lineWidth: isPending ? 1.2 : 0.7
                                     )
                             )
@@ -1017,7 +1019,7 @@ private struct PetChatBattleshipCardView: View {
                                 .foregroundStyle(.white)
                         } else if isMiss {
                             Circle()
-                                .fill(Color.white.opacity(0.45))
+                                .fill(Color.primary.opacity(0.40))
                                 .frame(width: 4, height: 4)
                         }
                     }
@@ -1033,15 +1035,22 @@ private struct PetChatBattleshipCardView: View {
 
 // MARK: - Shared Action Button
 
-private func gameActionButton(_ title: String, accent: Color, action: @escaping () -> Void) -> some View {
-    Button(action: action) {
-        Text(title)
-            .font(.system(size: 11, weight: .semibold))
-            .foregroundStyle(Color.black.opacity(0.88))
-            .padding(.horizontal, 10)
-            .padding(.vertical, 5)
-            .background(Capsule().fill(accent))
+private struct GameActionButton: View {
+    let title: String
+    let accent: Color
+    let action: () -> Void
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        Button(action: action) {
+            Text(title)
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(colorScheme == .dark ? Color.black.opacity(0.88) : Color.white)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 5)
+                .background(Capsule().fill(accent))
+        }
+        .buttonStyle(.plain)
+        .focusEffectDisabled()
     }
-    .buttonStyle(.plain)
-    .focusEffectDisabled()
 }

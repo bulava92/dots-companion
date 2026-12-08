@@ -24,12 +24,12 @@ export const UpdateVersionTrigger: React.FC<UpdateVersionTriggerProps> = ({
         onClick={onShowBanner}
         title={t(`Доступно обновление v${state.release.version}`, `Update v${state.release.version} available`)}
       >
-        ↑ {t(`Доступна v${state.release.version}`, `v${state.release.version} available`)}
+        ↑ v{state.release.version}
       </button>
     );
   }
   if (state.kind === "checking") {
-    return <div className="cc-brand-sub">{t("Проверка обновлений…")}</div>;
+    return <div className="cc-brand-sub">{t("Проверка…")}</div>;
   }
   if (state.kind === "installing") {
     return <div className="cc-brand-sub is-accent">{t(`Загрузка v${state.release.version}…`, `Downloading v${state.release.version}…`)}</div>;
@@ -42,7 +42,7 @@ export const UpdateVersionTrigger: React.FC<UpdateVersionTriggerProps> = ({
         onClick={onCheck}
         title={t("Установлена последняя версия. Нажми, чтобы проверить снова.")}
       >
-        {t(`v${currentVersion} · Актуально`, `v${currentVersion} · Up to date`)}
+        v{currentVersion} · {t("Актуально ✓")}
       </button>
     );
   }
@@ -53,8 +53,173 @@ export const UpdateVersionTrigger: React.FC<UpdateVersionTriggerProps> = ({
       onClick={onCheck}
       title={t("Проверить обновления")}
     >
-      Companion v{currentVersion} ↻
+      v{currentVersion}
     </button>
+  );
+};
+
+interface UpdateSidebarButtonProps {
+  currentVersion: string;
+  state: UpdateState;
+  dismissed: boolean;
+  onCheck: () => void;
+  onInstall: (release: UpdateRelease) => void;
+  onShowBanner: () => void;
+}
+
+export const UpdateSidebarButton: React.FC<UpdateSidebarButtonProps> = ({
+  currentVersion,
+  state,
+  dismissed,
+  onCheck,
+  onInstall,
+  onShowBanner,
+}) => {
+  const { t } = useUiLanguage();
+
+  if (state.kind === "available") {
+    return (
+      <button
+        type="button"
+        className="cc-update-sidebar-btn is-available"
+        onClick={() => {
+          if (dismissed) onShowBanner();
+          else onInstall(state.release);
+        }}
+        title={t(`Доступно обновление v${state.release.version}`, `Update v${state.release.version} available`)}
+      >
+        <span className="cc-update-sidebar-label">
+          {t(`Обновить до v${state.release.version} ↑`, `Update to v${state.release.version} ↑`)}
+        </span>
+      </button>
+    );
+  }
+
+  if (state.kind === "checking") {
+    return (
+      <button type="button" className="cc-update-sidebar-btn is-busy" disabled>
+        <span className="cc-update-sidebar-label">{t("Проверка…")}</span>
+        <span className="cc-update-sidebar-ver">v{currentVersion}</span>
+      </button>
+    );
+  }
+
+  if (state.kind === "installing") {
+    return (
+      <button type="button" className="cc-update-sidebar-btn is-available" disabled>
+        <span className="cc-update-sidebar-label">
+          {t(`Загрузка v${state.release.version}…`, `Downloading v${state.release.version}…`)}
+        </span>
+      </button>
+    );
+  }
+
+  if (state.kind === "upToDate") {
+    return (
+      <button
+        type="button"
+        className="cc-update-sidebar-btn is-ok"
+        onClick={onCheck}
+        title={t("Установлена последняя версия. Нажми, чтобы проверить снова.")}
+      >
+        <span className="cc-update-sidebar-label">{t("Актуально ✓")}</span>
+        <span className="cc-update-sidebar-ver">v{currentVersion}</span>
+      </button>
+    );
+  }
+
+  if (state.kind === "error") {
+    return (
+      <button
+        type="button"
+        className="cc-update-sidebar-btn is-error"
+        onClick={onCheck}
+        title={state.message}
+      >
+        <span className="cc-update-sidebar-label">{t("Ошибка ↻")}</span>
+        <span className="cc-update-sidebar-ver">v{currentVersion}</span>
+      </button>
+    );
+  }
+
+  return (
+    <button
+      type="button"
+      className="cc-update-sidebar-btn"
+      onClick={onCheck}
+      title={t("Проверить обновления")}
+    >
+      <span className="cc-update-sidebar-label">{t("Обновления ↻")}</span>
+      <span className="cc-update-sidebar-ver">v{currentVersion}</span>
+    </button>
+  );
+};
+
+interface UpdateSystemRowProps {
+  currentVersion: string;
+  state: UpdateState;
+  onCheck: () => void;
+  onInstall: (release: UpdateRelease) => void;
+}
+
+export const UpdateSystemRow: React.FC<UpdateSystemRowProps> = ({
+  currentVersion,
+  state,
+  onCheck,
+  onInstall,
+}) => {
+  const { t } = useUiLanguage();
+
+  const subtitle =
+    state.kind === "available"
+      ? t(
+          `v${currentVersion} · Доступна версия v${state.release.version}`,
+          `v${currentVersion} · Version v${state.release.version} available`,
+        )
+      : state.kind === "upToDate"
+      ? `v${currentVersion} · ${t("Установлена актуальная версия")}`
+      : state.kind === "error"
+      ? state.message
+      : t(`Текущая версия: v${currentVersion}`, `Current version: v${currentVersion}`);
+
+  const btnClass =
+    state.kind === "available"
+      ? "cc-pill-btn is-accent"
+      : state.kind === "error"
+      ? "cc-pill-btn is-warn"
+      : "cc-pill-btn";
+
+  const btnLabel =
+    state.kind === "checking"
+      ? t("Проверка…")
+      : state.kind === "installing"
+      ? t(`Загрузка v${state.release.version}…`, `Downloading v${state.release.version}…`)
+      : state.kind === "available"
+      ? t(`Обновить до v${state.release.version} ↑`, `Update to v${state.release.version} ↑`)
+      : state.kind === "upToDate"
+      ? t("Актуально ✓")
+      : state.kind === "error"
+      ? t("Ошибка — повторить")
+      : t("Проверить обновления");
+
+  return (
+    <div className="cc-row-between cc-update-sys-row">
+      <div className="cc-update-sys-meta">
+        <span className="cc-switch-label">{t("Обновления приложения")}</span>
+        <span className="cc-switch-sub">{subtitle}</span>
+      </div>
+      <button
+        type="button"
+        className={btnClass}
+        disabled={state.kind === "checking" || state.kind === "installing"}
+        onClick={() => {
+          if (state.kind === "available") onInstall(state.release);
+          else onCheck();
+        }}
+      >
+        {btnLabel}
+      </button>
+    </div>
   );
 };
 

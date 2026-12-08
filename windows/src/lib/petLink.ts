@@ -1151,9 +1151,7 @@ export class PetLinkHost {
     const targetId = targetOverride === undefined ? this.selectedTargetPeerId : targetOverride;
     const env = await this.makeEnvelope(crypto.randomUUID().toLowerCase(), Date.now() / 1000, body, targetId, roomOverride);
     if (!env) return;
-    if (this.ws && this.ws.readyState === WebSocket.OPEN) {
-      this.ws.send(JSON.stringify(env));
-    }
+    await deliverRelayEnvelope(JSON.stringify(env), targetId, this.peerId, this.peers, this.lanPeers, this.ws);
   }
 
   private async sendRelay(body: Record<string, unknown>, message: PetLinkMessage, toPeerId: string | null) {

@@ -580,17 +580,17 @@ final class PetShelfWindowController: NSObject, NSWindowDelegate {
             hosting.sizingOptions = []
             let win = NSWindow(
                 contentRect: NSRect(x: 0, y: 0, width: 430, height: 500),
-                styleMask: [.titled, .closable, .resizable, .fullSizeContentView],
+                styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
                 backing: .buffered,
                 defer: false
             )
-            win.title = LT("Кармашек")
-            win.titleVisibility = .hidden
-            win.titlebarAppearsTransparent = true
-            win.isMovableByWindowBackground = true
-            win.isReleasedWhenClosed = false
-            win.minSize = NSSize(width: 400, height: 380)
-            win.level = UserDefaults.standard.bool(forKey: Self.pinKey) ? .floating : .normal
+            configureNativeTranslucentWindow(
+                win,
+                title: LT("Кармашек"),
+                minSize: NSSize(width: 390, height: 380),
+                maxSize: NSSize(width: 640, height: 840),
+                pinKey: Self.pinKey
+            )
             win.contentViewController = hosting
             win.center()
             win.delegate = self
@@ -619,8 +619,9 @@ struct PetShelfWindowView: View {
     @State private var copiedId: String?
     @State private var sentId: String?
     @State private var ocrBusyId: String?
+    @Environment(\.colorScheme) private var colorScheme
 
-    private var accent: Color { BotEyeColor.selected().swiftUIColor }
+    private var accent: Color { BotEyeColor.selected().uiAccent(for: colorScheme) }
     private static let timeFmt: DateFormatter = {
         let f = DateFormatter()
         f.dateFormat = "HH:mm"
@@ -629,40 +630,21 @@ struct PetShelfWindowView: View {
 
     var body: some View {
         ZStack {
-            LinearGradient(
-                colors: [
-                    Color(red: 0.085, green: 0.082, blue: 0.092),
-                    Color(red: 0.068, green: 0.066, blue: 0.075),
-                ],
-                startPoint: .top,
-                endPoint: .bottom
+            NativeWindowBackground(
+                material: .underWindowBackground,
+                tintOpacity: 0.42,
+                accent: BotEyeColor.selected().swiftUIColor
             )
-
-            RadialGradient(
-                colors: [accent.opacity(0.14), .clear],
-                center: .topTrailing,
-                startRadius: 10,
-                endRadius: 340
-            )
-            .allowsHitTesting(false)
-
-            RadialGradient(
-                colors: [accent.opacity(0.06), .clear],
-                center: .bottomLeading,
-                startRadius: 20,
-                endRadius: 280
-            )
-            .allowsHitTesting(false)
 
             VStack(spacing: 0) {
                 HStack(spacing: 6) {
-                    Spacer().frame(width: 60)
+                    Spacer().frame(width: 68)
                     Text(LT("Кармашек"))
                         .font(.system(size: 12.5, weight: .semibold))
-                        .foregroundStyle(.white.opacity(0.92))
+                        .foregroundStyle(.primary)
                     Text("\(store.items.count)/\(PetShelfStore.maxItems)")
                         .font(.system(size: 10, weight: .medium, design: .monospaced))
-                        .foregroundStyle(accent.opacity(0.92))
+                        .foregroundStyle(accent)
                         .padding(.horizontal, 5.5)
                         .padding(.vertical, 1)
                         .background(Capsule().fill(accent.opacity(0.14)))
@@ -671,8 +653,8 @@ struct PetShelfWindowView: View {
                         if !store.items.isEmpty {
                             WindowHeaderIconButton(
                                 systemName: "trash",
-                                tint: Color(red: 1.0, green: 0.46, blue: 0.46),
-                                styleDark: true,
+                                tint: Color(red: 0.92, green: 0.34, blue: 0.34),
+                                styleDark: false,
                                 helpText: LT("Очистить кармашек")
                             ) {
                                 store.clear()
@@ -681,30 +663,29 @@ struct PetShelfWindowView: View {
                         WindowPinButton(
                             storageKey: PetShelfWindowController.pinKey,
                             accent: accent,
-                            styleDark: true,
+                            styleDark: false,
                             onToggle: onTogglePin
                         )
                     }
                 }
                 .help(LT("Дроп на питомца или ⌘V при наведении"))
                 .padding(.horizontal, 12)
-                .frame(height: 34)
-                .background(Color.white.opacity(0.02))
+                .frame(height: 36)
                 .overlay(alignment: .bottom) {
-                    Rectangle().fill(Color.white.opacity(0.06)).frame(height: 1)
+                    Rectangle().fill(Color(nsColor: .separatorColor).opacity(0.55)).frame(height: 1)
                 }
 
                 if store.items.isEmpty {
                     VStack(spacing: 10) {
                         Image(systemName: "hand.draw.fill")
                             .font(.system(size: 28))
-                            .foregroundStyle(accent.opacity(0.75))
+                            .foregroundStyle(accent.opacity(0.78))
                         Text(LT("Кармашек пуст"))
                             .font(.system(size: 14, weight: .semibold))
-                            .foregroundStyle(.white)
+                            .foregroundStyle(.primary)
                         Text(LT("Перетащи картинку, файл, ссылку или текст прямо на питомца — или наведи курсор на него и нажми ⌘V."))
                             .font(.system(size: 11.5))
-                            .foregroundStyle(.white.opacity(0.58))
+                            .foregroundStyle(.secondary)
                             .multilineTextAlignment(.center)
                             .frame(maxWidth: 270)
                     }
@@ -722,7 +703,7 @@ struct PetShelfWindowView: View {
             }
         }
         .ignoresSafeArea(.container, edges: .top)
-        .preferredColorScheme(.dark)
+        .tint(accent)
     }
 
     private func shelfRow(_ item: PetShelfItem) -> some View {
@@ -734,7 +715,7 @@ struct PetShelfWindowView: View {
                         .aspectRatio(contentMode: .fill)
                         .frame(width: 52, height: 52)
                         .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(Color.white.opacity(0.14), lineWidth: 1))
+                        .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(Color.primary.opacity(0.14), lineWidth: 1))
                 } else {
                     let icon: String = {
                         switch item.kind {
@@ -763,29 +744,29 @@ struct PetShelfWindowView: View {
                     HStack(spacing: 6) {
                         Text(item.title)
                             .font(.system(size: 12.5, weight: .semibold))
-                            .foregroundStyle(.white)
+                            .foregroundStyle(.primary)
                             .lineLimit(1)
                             .truncationMode(.middle)
                         Spacer(minLength: 4)
                         Text(Self.timeFmt.string(from: Date(timeIntervalSince1970: item.createdAt)))
                             .font(.system(size: 10, design: .monospaced))
-                            .foregroundStyle(.white.opacity(0.42))
+                            .foregroundStyle(.tertiary)
                             .fixedSize()
                     }
                     if let ocr = item.ocrText, !ocr.isEmpty {
                         Text(ocr)
                             .font(.system(size: 11))
-                            .foregroundStyle(.white.opacity(0.76))
+                            .foregroundStyle(.secondary)
                             .lineLimit(2)
                     } else if let text = item.text, !text.isEmpty {
                         Text(text)
                             .font(.system(size: 11))
-                            .foregroundStyle(.white.opacity(0.72))
+                            .foregroundStyle(.secondary)
                             .lineLimit(2)
                     } else if item.kind == .image {
                         Text(LT("Изображение · нажми OCR, чтобы вытащить текст"))
                             .font(.system(size: 10.5))
-                            .foregroundStyle(.white.opacity(0.42))
+                            .foregroundStyle(.tertiary)
                             .lineLimit(1)
                     }
                 }
@@ -835,7 +816,7 @@ struct PetShelfWindowView: View {
                 if item.kind == .url || item.kind == .file || item.kind == .image {
                     ShelfIconButton(
                         symbol: "arrow.up.right.square",
-                        tint: .white.opacity(0.82),
+                        tint: .secondary,
                         size: 24,
                         iconSize: 11,
                         help: LT("Открыть")
@@ -846,7 +827,7 @@ struct PetShelfWindowView: View {
 
                 ShelfIconButton(
                     symbol: "xmark",
-                    tint: Color(red: 1.0, green: 0.52, blue: 0.52),
+                    tint: Color(red: 0.92, green: 0.36, blue: 0.36),
                     size: 24,
                     iconSize: 10,
                     help: LT("Удалить")
@@ -856,8 +837,14 @@ struct PetShelfWindowView: View {
             }
         }
         .padding(11)
-        .background(RoundedRectangle(cornerRadius: 13, style: .continuous).fill(Color.white.opacity(0.055)))
-        .overlay(RoundedRectangle(cornerRadius: 13, style: .continuous).strokeBorder(Color.white.opacity(0.09), lineWidth: 1))
+        .background(
+            RoundedRectangle(cornerRadius: 13, style: .continuous)
+                .fill(Color(nsColor: .controlBackgroundColor).opacity(colorScheme == .dark ? 0.62 : 0.78))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 13, style: .continuous)
+                .strokeBorder(Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.08), lineWidth: 1)
+        )
     }
 
     private func shelfChip(title: String, symbol: String, tint: Color, action: @escaping () -> Void) -> some View {
@@ -879,6 +866,7 @@ private struct ShelfActionChip: View {
     let action: () -> Void
     @State private var hovered = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
         Button(action: action) {
@@ -890,12 +878,12 @@ private struct ShelfActionChip: View {
                     .lineLimit(1)
             }
             .fixedSize(horizontal: true, vertical: true)
-            .foregroundStyle(hovered ? .white : tint)
+            .foregroundStyle(hovered && colorScheme == .dark ? .white : tint)
             .padding(.horizontal, 9)
             .padding(.vertical, 5)
-            .background(Capsule().fill(tint.opacity(hovered ? 0.30 : 0.14)))
-            .overlay(Capsule().strokeBorder(tint.opacity(hovered ? 0.80 : 0.30), lineWidth: 0.9))
-            .shadow(color: hovered ? tint.opacity(0.40) : .clear, radius: 5)
+            .background(Capsule().fill(tint.opacity(hovered ? 0.24 : 0.13)))
+            .overlay(Capsule().strokeBorder(tint.opacity(hovered ? 0.68 : 0.28), lineWidth: 0.9))
+            .shadow(color: hovered ? tint.opacity(0.25) : .clear, radius: 4)
             .scaleEffect(hovered && !reduceMotion ? 1.04 : 1.0)
             .contentShape(Capsule())
         }
@@ -922,22 +910,23 @@ private struct ShelfIconButton: View {
     let action: () -> Void
     @State private var hovered = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
         Button(action: action) {
             Image(systemName: symbol)
                 .font(.system(size: iconSize, weight: .semibold))
-                .foregroundStyle(hovered ? .white : tint)
+                .foregroundStyle(hovered ? (colorScheme == .dark ? .white : .primary) : tint)
                 .frame(width: size, height: size)
                 .background(
                     Circle()
-                        .fill(hovered ? tint.opacity(0.28) : Color.white.opacity(0.07))
+                        .fill(hovered ? tint.opacity(0.22) : Color.primary.opacity(0.065))
                 )
                 .overlay(
                     Circle()
-                        .strokeBorder(hovered ? tint.opacity(0.75) : Color.white.opacity(0.10), lineWidth: 0.9)
+                        .strokeBorder(hovered ? tint.opacity(0.65) : Color.primary.opacity(0.10), lineWidth: 0.9)
                 )
-                .shadow(color: hovered ? tint.opacity(0.38) : .clear, radius: 4)
+                .shadow(color: hovered ? tint.opacity(0.25) : .clear, radius: 4)
                 .scaleEffect(hovered && !reduceMotion ? 1.07 : 1.0)
                 .contentShape(Circle())
         }

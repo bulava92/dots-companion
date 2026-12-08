@@ -99,11 +99,11 @@ export const RU_TO_EN: Record<string, string> = {
   "Комета": "Comet",
 
   // Pet statuses
-  "Свободен": "Available",
-  "Занят": "Busy",
+  "На связи": "Available",
+  "В делах": "Busy",
   "На созвоне": "In a Call",
   "Созвон": "Call",
-  "Ушёл за кофе": "Coffee Break",
+  "На кофе": "Coffee break",
 
   // Built-in custom pets
   "Лунная принцесса": "Moon Princess",
@@ -351,6 +351,8 @@ export const RU_TO_EN: Record<string, string> = {
   "Запускать при входе в Windows": "Launch at Windows Startup",
   "Глобальные горячие клавиши": "Global Hotkeys",
   "Показать / спрятать": "Show / Hide",
+  "Спрятать питомца": "Hide pet",
+  "Показать питомца": "Show pet",
 
   // Smart Features Card
   "Умные реакции и парковка": "Smart Reactions & Docking",
@@ -448,6 +450,11 @@ export const RU_TO_EN: Record<string, string> = {
 
   // Update Banner
   "Проверка обновлений…": "Checking for updates…",
+  "Проверка…": "Checking…",
+  "Актуально ✓": "Up to date ✓",
+  "Ошибка — повторить": "Error — retry",
+  "Обновления приложения": "App Updates",
+  "Установлена актуальная версия": "Latest version installed",
   "Установлена последняя версия. Нажми, чтобы проверить снова.":
     "You're on the latest version. Click to check again.",
   "Проверить обновления": "Check for Updates",
@@ -597,8 +604,8 @@ export const RU_TO_EN: Record<string, string> = {
   "соперника": "opponent",
   "Твой ход": "Your turn",
   "Ход": "Turn:",
-  "Ты победил(а)! 🎉": "You won! 🎉",
-  "Победил(а)": "Winner:",
+  "Победа! 🎉": "You won! 🎉",
+  "Победа:": "Winner:",
   "Ничья! 🤝": "Draw! 🤝",
   "Реванш": "Rematch",
   "Ещё раунд": "Next round",
@@ -606,7 +613,7 @@ export const RU_TO_EN: Record<string, string> = {
   "Ножницы": "Scissors",
   "Бумага": "Paper",
   "Выбрано ✓": "Picked ✓",
-  "Выбрал(а) ✓": "Picked ✓",
+  "Готово ✓": "Picked ✓",
   "Твой выбор": "Your pick",
   "Думает…": "Thinking…",
   "Сделай тайный выбор": "Make a secret pick",
@@ -614,13 +621,18 @@ export const RU_TO_EN: Record<string, string> = {
   "Расстановка": "Setup",
   "Победа! ⚓": "Victory! ⚓",
   "Случайный": "Random",
+  "Действия чата": "Chat actions",
+  "Настройки…": "Settings…",
+  "Напрямую по локальной сети (LAN P2P)": "Direct over local network (LAN P2P)",
+  "Обновления ↻": "Updates ↻",
+  "Ошибка ↻": "Error ↻",
   "Твой залп!": "Your shot!",
   "Ход соперника…": "Opponent's turn…",
   "Мой флот (3, 2, 2, 1)": "My fleet (3, 2, 2, 1)",
   "Поле соперника": "Enemy sea",
   "Мой флот": "My fleet",
   "Перемешать": "Shuffle",
-  "Готов(а)": "Ready",
+  "Готово": "Ready",
   "Ждём готовности соперника…": "Waiting for opponent to be ready…",
   "Попадание даёт доп. ход": "Hit grants an extra turn",
   "Ожидание выстрела соперника…": "Waiting for opponent's shot…",

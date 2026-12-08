@@ -179,7 +179,7 @@ final class PetLinkManager: ObservableObject {
     }
     private(set) var lastIncomingIsBackgroundRoom: Bool = false
 
-    private let lanTransport = PetLinkLANTransport()
+    let lanTransport = PetLinkLANTransport()
     private var lanPeersMap: [String: PetLinkLANPeer] = [:]
     private var seenMessageIds: [String] = []
     private var wireToLocalRoom: [String: String] = [:]
@@ -202,7 +202,7 @@ final class PetLinkManager: ObservableObject {
     var profileProvider: (() -> (name: String, skin: String, eyeColor: String))?
 
     private var session: URLSession?
-    private var socketTask: URLSessionWebSocketTask?
+    var socketTask: URLSessionWebSocketTask?
     private var receiveTask: Task<Void, Never>?
     private var reconnectTask: Task<Void, Never>?
     private var pingTask: Task<Void, Never>?
@@ -681,7 +681,7 @@ final class PetLinkManager: ObservableObject {
         }
     }
 
-    private func sendRawJSON(_ dict: [String: Any], on task: URLSessionWebSocketTask) {
+    func sendRawJSON(_ dict: [String: Any], on task: URLSessionWebSocketTask) {
         guard let data = try? JSONSerialization.data(withJSONObject: dict),
               let text = String(data: data, encoding: .utf8) else { return }
         task.send(.string(text)) { [weak self] err in
@@ -1113,7 +1113,7 @@ final class PetLinkManager: ObservableObject {
         }
     }
 
-    private func makeEnvelope(id: String, at: TimeInterval, body: [String: Any], toPeerId: String?, room: PetLinkRoom? = nil) -> [String: Any]? {
+    func makeEnvelope(id: String, at: TimeInterval, body: [String: Any], toPeerId: String?, room: PetLinkRoom? = nil) -> [String: Any]? {
         guard let targetRoom = room ?? activeRoom else { return nil }
         let wid = wireRoomId(for: targetRoom)
         guard !wid.isEmpty else { return nil }
@@ -1141,20 +1141,6 @@ final class PetLinkManager: ObservableObject {
             envelope["payload"] = signedBody
         }
         return envelope
-    }
-
-    func sendEphemeralRelay(_ body: [String: Any], room: PetLinkRoom? = nil, targetOverride: String? = "__default__") {
-        guard canSendNow else { return }
-        let targetId: String? = (targetOverride == "__default__") ? selectedTargetPeerId : targetOverride
-        guard let envelope = makeEnvelope(id: UUID().uuidString.lowercased(), at: Date().timeIntervalSince1970, body: body, toPeerId: targetId, room: room) else { return }
-        if let task = socketTask, isConnected {
-            sendRawJSON(envelope, on: task)
-        } else if room == nil || room?.id == activeRoomId {
-            let lanTargets = targetId.map { [$0] } ?? Array(lanPeerIds)
-            for pid in lanTargets where lanTransport.hasPeer(pid) {
-                lanTransport.send(envelope: envelope, toPeerId: pid) { _ in }
-            }
-        }
     }
 
     private func sendRelayBody(_ body: [String: Any], message: PetLinkMessage, toPeerId: String?) {

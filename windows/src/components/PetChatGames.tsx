@@ -8,6 +8,7 @@ import {
   type WheelGameState,
 } from "../lib/petChatGames";
 import { useUiLanguage } from "../lib/i18n";
+import { playGameSound } from "../lib/gameSounds";
 
 export interface PetGameLauncherProps {
   myPeerId: string;
@@ -338,12 +339,24 @@ const TttGameCard: React.FC<{
       : -1;
 
   const winSet = useMemo(() => new Set(state.winLine ?? []), [state.winLine]);
+  const prevTttRef = useRef({ status: state.status, board: state.cells.join("") });
+
+  useEffect(() => {
+    const prev = prevTttRef.current;
+    const board = state.cells.join("");
+    if (state.status === "finished" && prev.status !== "finished") {
+      playGameSound(state.winnerPeerId === myPeerId ? "win" : "lose");
+    } else if (state.status === "playing" && board !== prev.board && isMyTurn) {
+      playGameSound("move");
+    }
+    prevTttRef.current = { status: state.status, board };
+  }, [state.status, state.cells, state.winnerPeerId, myPeerId, isMyTurn]);
 
   const statusText =
     state.status === "finished"
       ? state.winnerPeerId === myPeerId
-        ? t("Ты победил(а)! 🎉")
-        : `${t("Победил(а)")} ${state.winnerName || state.winnerSymbol}!`
+        ? t("Победа! 🎉")
+        : `${t("Победа:")} ${state.winnerName || state.winnerSymbol}!`
       : isMyTurn
       ? `${t("Твой ход")} (${state.turn})`
       : state.turn === "X"
@@ -382,14 +395,15 @@ const TttGameCard: React.FC<{
                 isWin ? " is-win" : ""
               }${isFading ? " is-fading" : ""}`}
               disabled={!clickable}
-              onClick={() =>
+              onClick={() => {
+                playGameSound("move");
                 onSend({
                   action: "move",
                   cell: idx,
                   playerPeerId: myPeerId,
                   playerName: myName,
-                })
-              }
+                });
+              }}
             >
               {val}
             </button>
@@ -443,6 +457,16 @@ const RpsGameCard: React.FC<{
   const canBeP2 = !state.p2PeerId && !iAmP1;
   const myChoice = iAmP1 ? state.p1Choice : iAmP2 ? state.p2Choice : null;
   const canPick = connected && state.status === "playing" && !myChoice && (iAmP1 || iAmP2 || canBeP2);
+  const prevRpsStatusRef = useRef(state.status);
+
+  useEffect(() => {
+    if (state.status === "finished" && prevRpsStatusRef.current !== "finished") {
+      if (state.winnerPeerId === "draw") playGameSound("draw");
+      else if (state.winnerPeerId === myPeerId) playGameSound("win");
+      else playGameSound("lose");
+    }
+    prevRpsStatusRef.current = state.status;
+  }, [state.status, state.winnerPeerId, myPeerId]);
 
   const renderSlotChoice = (isMe: boolean, choice?: RpsChoice | null) => {
     if (state.status === "finished" && choice) {
@@ -462,7 +486,7 @@ const RpsGameCard: React.FC<{
       );
     }
     if (!isMe && choice) {
-      return <span className="pg-rps-hidden">🔒 {t("Выбрал(а) ✓")}</span>;
+      return <span className="pg-rps-hidden">🔒 {t("Готово ✓")}</span>;
     }
     return <span className="pg-rps-wait">{isMe ? t("Твой выбор") : t("Думает…")}</span>;
   };
@@ -475,8 +499,8 @@ const RpsGameCard: React.FC<{
       : state.winnerPeerId === "draw"
       ? t("Ничья! 🤝")
       : state.winnerPeerId === myPeerId
-      ? t("Ты победил(а)! 🎉")
-      : `${t("Победил(а)")} ${
+      ? t("Победа! 🎉")
+      : `${t("Победа:")} ${
           state.winnerPeerId === state.p1PeerId ? state.p1Name : state.p2Name || t("Соперник")
         }!`;
 
@@ -519,15 +543,16 @@ const RpsGameCard: React.FC<{
               type="button"
               className={`pg-rps-btn${myChoice === choice ? " is-picked" : ""}`}
               disabled={!canPick}
-              onClick={() =>
+              onClick={() => {
+                playGameSound("move");
                 onSend({
                   action: "pick",
                   playerPeerId: myPeerId,
                   playerName: myName,
                   choice,
                   round: state.round,
-                })
-              }
+                });
+              }}
             >
               <span className="pg-rps-btn-emoji">{RPS_META[choice].emoji}</span>
               <span>{t(RPS_META[choice].label)}</span>
@@ -595,6 +620,7 @@ const WheelGameCard: React.FC<{
   useEffect(() => {
     if (state.spinCount === prevSpinRef.current) return;
     prevSpinRef.current = state.spinCount;
+    playGameSound("move");
     const n = Math.max(2, state.options.length);
     const slice = 360 / n;
     const targetMod = (360 - (state.winnerIndex * slice + slice / 2) + 360) % 360;
@@ -603,7 +629,10 @@ const WheelGameCard: React.FC<{
       return base + 1080 + targetMod;
     });
     setSpinning(true);
-    const timer = window.setTimeout(() => setSpinning(false), 1200);
+    const timer = window.setTimeout(() => {
+      setSpinning(false);
+      playGameSound("win");
+    }, 1200);
     return () => window.clearTimeout(timer);
   }, [state.spinCount, state.winnerIndex, state.options.length]);
 
@@ -737,6 +766,44 @@ const BattleshipGameCard: React.FC<{
   const enemyMissSet = useMemo(() => new Set(state.enemyMisses), [state.enemyMisses]);
   const enemySunkSet = useMemo(() => new Set(state.enemySunkCells), [state.enemySunkCells]);
   const enemyRevealSet = useMemo(() => new Set(state.enemyRevealedShips ?? []), [state.enemyRevealedShips]);
+  const prevBsRef = useRef({
+    phase: state.phase,
+    eHit: state.enemyHits.length,
+    eMiss: state.enemyMisses.length,
+    eSunk: state.enemySunkCells.length,
+    iHit: state.incomingHits.length,
+    iMiss: state.incomingMisses.length,
+  });
+
+  useEffect(() => {
+    const prev = prevBsRef.current;
+    if (state.phase === "finished" && prev.phase !== "finished") {
+      playGameSound(state.winnerPeerId === myPeerId ? "win" : "lose");
+    } else if (state.enemySunkCells.length > prev.eSunk) {
+      playGameSound("sunk");
+    } else if (state.enemyHits.length > prev.eHit || state.incomingHits.length > prev.iHit) {
+      playGameSound("hit");
+    } else if (state.enemyMisses.length > prev.eMiss || state.incomingMisses.length > prev.iMiss) {
+      playGameSound("miss");
+    }
+    prevBsRef.current = {
+      phase: state.phase,
+      eHit: state.enemyHits.length,
+      eMiss: state.enemyMisses.length,
+      eSunk: state.enemySunkCells.length,
+      iHit: state.incomingHits.length,
+      iMiss: state.incomingMisses.length,
+    };
+  }, [
+    state.phase,
+    state.winnerPeerId,
+    myPeerId,
+    state.enemyHits.length,
+    state.enemyMisses.length,
+    state.enemySunkCells.length,
+    state.incomingHits.length,
+    state.incomingMisses.length,
+  ]);
 
   const phaseLabel =
     state.phase === "setup"
@@ -744,7 +811,7 @@ const BattleshipGameCard: React.FC<{
       : state.phase === "finished"
       ? state.winnerPeerId === myPeerId
         ? t("Победа! ⚓")
-        : `${t("Победил(а)")} ${state.winnerName || t("Соперник")}`
+        : `${t("Победа:")} ${state.winnerName || t("Соперник")}`
       : isMyTurn
       ? t("Твой залп!")
       : t("Ход соперника…");
@@ -785,7 +852,10 @@ const BattleshipGameCard: React.FC<{
                 <button
                   type="button"
                   className="pg-btn-ghost pg-btn-sm"
-                  onClick={() => onSend({ action: "local_shuffle" })}
+                  onClick={() => {
+                    playGameSound("move");
+                    onSend({ action: "local_shuffle" });
+                  }}
                 >
                   🔀 {t("Перемешать")}
                 </button>
@@ -801,7 +871,7 @@ const BattleshipGameCard: React.FC<{
                     })
                   }
                 >
-                  ✓ {t("Готов(а)")}
+                  ✓ {t("Готово")}
                 </button>
               </>
             ) : (
@@ -844,14 +914,15 @@ const BattleshipGameCard: React.FC<{
                           : ""
                       }${isPending ? " is-pending" : ""}`}
                       disabled={!canFire}
-                      onClick={() =>
+                      onClick={() => {
+                        playGameSound("move");
                         onSend({
                           action: "fire",
                           cell,
                           playerPeerId: myPeerId,
                           playerName: myName,
-                        })
-                      }
+                        });
+                      }}
                     >
                       {isSunk ? "✕" : isHit ? "●" : isMiss ? "·" : ""}
                     </button>

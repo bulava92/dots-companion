@@ -122,8 +122,17 @@ extension PetLinkManager {
         guard ttt.applyMove(cell: cell, playerPeerId: peerId, playerName: myName) else { return }
         gs.ttt = ttt
         updateGameState(gs, at: idx, roomId: rid)
-        if !wasFinished && ttt.status == "finished" && ttt.winnerPeerId == peerId {
-            triggerLocalGameWinReaction()
+        if !wasFinished && ttt.status == "finished" {
+            if ttt.winnerPeerId == peerId {
+                PetGameSounds.win()
+                triggerLocalGameWinReaction()
+            } else if ttt.winnerPeerId == "draw" {
+                PetGameSounds.draw()
+            } else {
+                PetGameSounds.lose()
+            }
+        } else {
+            PetGameSounds.move()
         }
 
         let body: [String: Any] = [
@@ -168,8 +177,17 @@ extension PetLinkManager {
         guard rps.applyPick(playerPeerId: peerId, playerName: myName, choice: choice, round: currentRound) else { return }
         gs.rps = rps
         updateGameState(gs, at: idx, roomId: rid)
-        if !wasFinished && rps.status == "finished" && rps.winnerPeerId == peerId {
-            triggerLocalGameWinReaction()
+        if !wasFinished && rps.status == "finished" {
+            if rps.winnerPeerId == "draw" {
+                PetGameSounds.draw()
+            } else if rps.winnerPeerId == peerId {
+                PetGameSounds.win()
+                triggerLocalGameWinReaction()
+            } else {
+                PetGameSounds.lose()
+            }
+        } else {
+            PetGameSounds.move()
         }
 
         let body: [String: Any] = [
@@ -265,6 +283,7 @@ extension PetLinkManager {
         bs.pendingFireCell = cell
         gs.battleship = bs
         updateGameState(gs, at: idx, roomId: rid)
+        PetGameSounds.move()
 
         let myName = effectiveDisplayName
         let body: [String: Any] = [
@@ -360,8 +379,17 @@ extension PetLinkManager {
                 if ttt.applyMove(cell: cell, playerPeerId: pId, playerName: pName) {
                     gs.ttt = ttt
                     updateGameState(gs, at: idx, roomId: roomId)
-                    if !wasFinished && ttt.status == "finished" && ttt.winnerPeerId == peerId {
-                        triggerLocalGameWinReaction()
+                    if !wasFinished && ttt.status == "finished" {
+                        if ttt.winnerPeerId == peerId {
+                            PetGameSounds.win()
+                            triggerLocalGameWinReaction()
+                        } else if ttt.winnerPeerId == "draw" {
+                            PetGameSounds.draw()
+                        } else {
+                            PetGameSounds.lose()
+                        }
+                    } else {
+                        PetGameSounds.move()
                     }
                 }
             } else if action == "rematch" {
@@ -382,8 +410,17 @@ extension PetLinkManager {
                 if rps.applyPick(playerPeerId: pId, playerName: pName, choice: choice, round: r) {
                     gs.rps = rps
                     updateGameState(gs, at: idx, roomId: roomId)
-                    if !wasFinished && rps.status == "finished" && rps.winnerPeerId == peerId {
-                        triggerLocalGameWinReaction()
+                    if !wasFinished && rps.status == "finished" {
+                        if rps.winnerPeerId == "draw" {
+                            PetGameSounds.draw()
+                        } else if rps.winnerPeerId == peerId {
+                            PetGameSounds.win()
+                            triggerLocalGameWinReaction()
+                        } else {
+                            PetGameSounds.lose()
+                        }
+                    } else {
+                        PetGameSounds.move()
                     }
                 }
             } else if action == "rematch" {
@@ -429,6 +466,15 @@ extension PetLinkManager {
                 ) else { return }
                 gs.battleship = bs
                 updateGameState(gs, at: idx, roomId: roomId)
+                if outcome.gameOver {
+                    PetGameSounds.lose()
+                } else if !outcome.sunkCells.isEmpty {
+                    PetGameSounds.sunk()
+                } else if outcome.hit {
+                    PetGameSounds.hit()
+                } else {
+                    PetGameSounds.miss()
+                }
 
                 var resultBody: [String: Any] = [
                     "kind": "game",
@@ -464,8 +510,19 @@ extension PetLinkManager {
                 )
                 gs.battleship = bs
                 updateGameState(gs, at: idx, roomId: roomId)
-                if !wasFinished && bs.phase == "finished" && bs.winnerPeerId == peerId {
-                    triggerLocalGameWinReaction()
+                if !wasFinished && bs.phase == "finished" {
+                    if bs.winnerPeerId == peerId {
+                        PetGameSounds.win()
+                        triggerLocalGameWinReaction()
+                    } else {
+                        PetGameSounds.lose()
+                    }
+                } else if !sunkCells.isEmpty {
+                    PetGameSounds.sunk()
+                } else if hit {
+                    PetGameSounds.hit()
+                } else {
+                    PetGameSounds.miss()
                 }
 
             case "rematch":

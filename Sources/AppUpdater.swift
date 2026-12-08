@@ -110,7 +110,7 @@ final class AppUpdater: ObservableObject {
     static let shared = AppUpdater()
 
     static let repoSlug = "bulava92/dots-companion"
-    static let latestReleaseAPI = URL(string: "https://api.github.com/repos/\(repoSlug)/releases/latest")!
+    static let latestReleaseAPI = URL(string: "https://api.github.com/repos/\(repoSlug)/releases?per_page=10")!
     static let allowedDownloadPrefix = "https://github.com/\(repoSlug)/releases/download/"
     static let macAssetName = "DotsCompanion-macOS.zip"
 
@@ -181,48 +181,51 @@ final class AppUpdater: ObservableObject {
                 let code = (response as? HTTPURLResponse)?.statusCode ?? 0
                 throw NSError(domain: "AppUpdater", code: code, userInfo: [NSLocalizedDescriptionKey: L("Не удалось проверить релизы (HTTP \(code))", "Failed to check releases (HTTP \(code))")])
             }
-            guard let json = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            guard let releases = try JSONSerialization.jsonObject(with: data) as? [[String: Any]] else {
                 throw NSError(domain: "AppUpdater", code: 2, userInfo: [NSLocalizedDescriptionKey: LT("Некорректный ответ GitHub API")])
             }
             UserDefaults.standard.set(Date().timeIntervalSince1970, forKey: lastCheckKey)
 
-            let isDraft = (json["draft"] as? Bool) ?? false
-            let isPrerelease = (json["prerelease"] as? Bool) ?? false
-            guard !isDraft && !isPrerelease,
-                  let tagName = json["tag_name"] as? String,
-                  let htmlRaw = json["html_url"] as? String,
-                  let htmlURL = URL(string: htmlRaw) else {
-                state = userInitiated ? .upToDate(Date()) : .idle
+            for json in releases {
+                let isDraft = (json["draft"] as? Bool) ?? false
+                let isPrerelease = (json["prerelease"] as? Bool) ?? false
+                guard !isDraft && !isPrerelease,
+                      let tagName = json["tag_name"] as? String,
+                      let htmlRaw = json["html_url"] as? String,
+                      let htmlURL = URL(string: htmlRaw) else {
+                    continue
+                }
+
+                let assets = (json["assets"] as? [[String: Any]]) ?? []
+                guard let matched = assets.first(where: { ($0["name"] as? String) == Self.macAssetName }),
+                      let urlStr = matched["browser_download_url"] as? String,
+                      urlStr.hasPrefix(Self.allowedDownloadPrefix),
+                      let assetURL = URL(string: urlStr) else {
+                    continue
+                }
+
+                let remoteVersion = Self.normalizeVersion(tagName)
+                if Self.isNewerVersion(remoteVersion, than: currentVersion) {
+                    let assetSize = (matched["size"] as? NSNumber)?.int64Value ?? 0
+                    let rawBody = (json["body"] as? String) ?? ""
+                    let release = AppUpdateRelease(
+                        version: remoteVersion,
+                        tagName: tagName,
+                        title: (json["name"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? tagName,
+                        notes: Self.compactNotes(rawBody),
+                        htmlURL: htmlURL,
+                        assetURL: assetURL,
+                        assetSize: assetSize
+                    )
+                    bannerDismissed = false
+                    state = .available(release)
+                } else {
+                    state = userInitiated ? .upToDate(Date()) : .idle
+                }
                 return
             }
 
-            let remoteVersion = Self.normalizeVersion(tagName)
-            if Self.isNewerVersion(remoteVersion, than: currentVersion) {
-                let assets = (json["assets"] as? [[String: Any]]) ?? []
-                let matched = assets.first { ($0["name"] as? String) == Self.macAssetName }
-                var assetURL: URL?
-                var assetSize: Int64 = 0
-                if let urlStr = matched?["browser_download_url"] as? String,
-                   urlStr.hasPrefix(Self.allowedDownloadPrefix),
-                   let parsed = URL(string: urlStr) {
-                    assetURL = parsed
-                    assetSize = (matched?["size"] as? NSNumber)?.int64Value ?? 0
-                }
-                let rawBody = (json["body"] as? String) ?? ""
-                let release = AppUpdateRelease(
-                    version: remoteVersion,
-                    tagName: tagName,
-                    title: (json["name"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? tagName,
-                    notes: Self.compactNotes(rawBody),
-                    htmlURL: htmlURL,
-                    assetURL: assetURL,
-                    assetSize: assetSize
-                )
-                bannerDismissed = false
-                state = .available(release)
-            } else {
-                state = userInitiated ? .upToDate(Date()) : .idle
-            }
+            state = userInitiated ? .upToDate(Date()) : .idle
         } catch {
             if userInitiated {
                 bannerDismissed = false
@@ -410,72 +413,123 @@ struct UpdateTopBarBadge: View {
     @ObservedObject private var updater = AppUpdater.shared
     @ObservedObject private var loc = AppLocalization.shared
     let accent: Color
+    @State private var hovered = false
 
     var body: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: 8) {
+            Text("v\(updater.currentVersion)")
+                .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                .foregroundStyle(.tertiary)
+
             switch updater.state {
             case .checking:
-                ProgressView()
-                    .controlSize(.mini)
-                    .scaleEffect(0.75)
-                Text(LT("Проверка…"))
-                    .font(.system(size: 10.5, weight: .medium))
-                    .foregroundStyle(.secondary)
+                HStack(spacing: 5) {
+                    ProgressView()
+                        .controlSize(.mini)
+                        .scaleEffect(0.75)
+                    Text(LT("Проверка…"))
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(.secondary)
+                }
+                .padding(.horizontal, 9)
+                .padding(.vertical, 3.5)
+                .background(Color.primary.opacity(0.055), in: Capsule())
+                .overlay(Capsule().strokeBorder(Color.primary.opacity(0.09), lineWidth: 0.75))
+
             case .available(let release):
                 Button {
-                    updater.bannerDismissed = false
+                    if updater.bannerDismissed {
+                        updater.bannerDismissed = false
+                    } else {
+                        updater.downloadAndInstall(release)
+                    }
                 } label: {
-                    HStack(spacing: 4) {
+                    HStack(spacing: 5) {
                         Image(systemName: "arrow.down.circle.fill")
-                            .font(.system(size: 10.5))
-                        Text("v\(release.version)")
-                            .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                            .font(.system(size: 11))
+                        Text(L("Обновить до v\(release.version)", "Update to v\(release.version)"))
+                            .font(.system(size: 11, weight: .semibold))
                     }
                     .foregroundStyle(accent)
-                    .padding(.horizontal, 7)
-                    .padding(.vertical, 2.5)
-                    .background(accent.opacity(0.14), in: Capsule())
-                    .overlay(Capsule().stroke(accent.opacity(0.35), lineWidth: 0.75))
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 3.5)
+                    .background(accent.opacity(hovered ? 0.22 : 0.14), in: Capsule())
+                    .overlay(Capsule().strokeBorder(accent.opacity(hovered ? 0.55 : 0.36), lineWidth: 0.85))
                 }
                 .buttonStyle(.plain)
+                .focusEffectDisabled()
+                .onHover { hovered = $0 }
                 .help(L("Доступно обновление v\(release.version)", "Update v\(release.version) available"))
+
             case .downloading(_, let progress):
-                Text(L("Загрузка \(Int(progress * 100))%", "Downloading \(Int(progress * 100))%"))
-                    .font(.system(size: 10.5, weight: .medium, design: .monospaced))
-                    .foregroundStyle(accent)
+                HStack(spacing: 5) {
+                    ProgressView()
+                        .controlSize(.mini)
+                        .scaleEffect(0.72)
+                    Text(L("Загрузка \(Int(progress * 100))%", "Downloading \(Int(progress * 100))%"))
+                        .font(.system(size: 11, weight: .medium, design: .monospaced))
+                        .foregroundStyle(accent)
+                }
+                .padding(.horizontal, 9)
+                .padding(.vertical, 3.5)
+                .background(accent.opacity(0.12), in: Capsule())
+                .overlay(Capsule().strokeBorder(accent.opacity(0.30), lineWidth: 0.75))
+
             case .installing:
-                Text(LT("Установка…"))
-                    .font(.system(size: 10.5, weight: .medium))
-                    .foregroundStyle(accent)
+                HStack(spacing: 5) {
+                    ProgressView()
+                        .controlSize(.mini)
+                        .scaleEffect(0.72)
+                    Text(LT("Установка…"))
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(accent)
+                }
+                .padding(.horizontal, 9)
+                .padding(.vertical, 3.5)
+                .background(accent.opacity(0.12), in: Capsule())
+                .overlay(Capsule().strokeBorder(accent.opacity(0.30), lineWidth: 0.75))
+
             case .upToDate:
                 Button {
                     updater.triggerManualCheck()
                 } label: {
-                    HStack(spacing: 4) {
+                    HStack(spacing: 5) {
                         Image(systemName: "checkmark.circle.fill")
-                            .font(.system(size: 10))
+                            .font(.system(size: 10.5))
                             .foregroundStyle(.green)
-                        Text("v\(updater.currentVersion)")
-                            .font(.system(size: 10.5, design: .monospaced))
+                        Text("\(LT("Актуально")) ✓")
+                            .font(.system(size: 11, weight: .medium))
                             .foregroundStyle(.secondary)
                     }
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 3.5)
+                    .background(Color.primary.opacity(hovered ? 0.09 : 0.055), in: Capsule())
+                    .overlay(Capsule().strokeBorder(Color.primary.opacity(hovered ? 0.16 : 0.09), lineWidth: 0.75))
                 }
                 .buttonStyle(.plain)
+                .focusEffectDisabled()
+                .onHover { hovered = $0 }
                 .help(LT("Установлена последняя версия. Нажми, чтобы проверить снова."))
+
             case .idle, .error:
                 Button {
                     updater.triggerManualCheck()
                 } label: {
-                    HStack(spacing: 4) {
-                        Text("v\(updater.currentVersion)")
-                            .font(.system(size: 10.5, design: .monospaced))
-                            .foregroundStyle(.tertiary)
+                    HStack(spacing: 5) {
                         Image(systemName: "arrow.clockwise")
-                            .font(.system(size: 9.5))
-                            .foregroundStyle(.tertiary)
+                            .font(.system(size: 10, weight: .semibold))
+                        Text(LT("Проверить обновления"))
+                            .font(.system(size: 11, weight: .medium))
                     }
+                    .foregroundStyle(hovered ? .primary : .secondary)
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 3.5)
+                    .background(Color.primary.opacity(hovered ? 0.10 : 0.06), in: Capsule())
+                    .overlay(Capsule().strokeBorder(Color.primary.opacity(hovered ? 0.18 : 0.10), lineWidth: 0.75))
                 }
                 .buttonStyle(.plain)
+                .focusEffectDisabled()
+                .onHover { hovered = $0 }
                 .help(LT("Проверить обновления"))
             }
         }

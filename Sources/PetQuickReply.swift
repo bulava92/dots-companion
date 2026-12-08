@@ -11,17 +11,17 @@ enum PetLinkPresenceStatus: String, CaseIterable, Identifiable {
 
     var title: String {
         switch self {
-        case .free: return LT("Свободен")
-        case .busy: return LT("Занят")
+        case .free: return LT("На связи")
+        case .busy: return LT("В делах")
         case .call: return LT("На созвоне")
-        case .coffee: return LT("Ушёл за кофе")
+        case .coffee: return LT("На кофе")
         }
     }
 
     var shortTitle: String {
         switch self {
-        case .free: return LT("Свободен")
-        case .busy: return LT("Занят")
+        case .free: return LT("На связи")
+        case .busy: return LT("В делах")
         case .call: return LT("Созвон")
         case .coffee: return LT("Кофе")
         }

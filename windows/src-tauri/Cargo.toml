@@ -1,6 +1,6 @@
 [package]
 name = "dots-companion"
-version = "0.5.13"
+version = "0.5.14"
 description = "Dots Companion desktop mascot for Windows"
 authors = ["SHD"]
 edition = "2021"
@@ -29,6 +29,7 @@ windows = { version = "0.62", features = [
   "Foundation",
   "Media_Control",
   "Win32_Foundation",
+  "Win32_Graphics_Dwm",
   "Win32_Media_Audio",
   "Win32_Media_Audio_Endpoints",
   "Win32_NetworkManagement_IpHelper",

@@ -122,14 +122,15 @@ extension CompanionDelegate {
             menu.addItem(customPetsItem)
         }
 
-        let displayName = CompanionBranding.name()
         let toggleVis = NSMenuItem(
-            title: figure.active ? L("Спрятать \(displayName)", "Hide \(displayName)") : L("Показать \(displayName)", "Show \(displayName)"),
+            title: figure.active ? LT("Спрятать питомца") : LT("Показать питомца"),
             action: #selector(toggleVisibilityFromBar),
             keyEquivalent: ""
         )
         toggleVis.target = self
         menu.addItem(toggleVis)
+
+        menu.addItem(.separator())
 
         let micItem = NSMenuItem(
             title: figure.micMuted ? LT("Включить микрофон (⌃⌥M)") : LT("Выключить микрофон (⌃⌥M)"),
@@ -174,13 +175,17 @@ extension CompanionDelegate {
         menu.addItem(lastCardMenuItem())
         menu.addItem(.separator())
         let updateTitle: String
-        if let rel = AppUpdater.shared.state.availableRelease {
+        switch AppUpdater.shared.state {
+        case .available(let rel), .downloading(let rel, _), .installing(let rel):
             updateTitle = L("Обновить до v\(rel.version)…", "Update to v\(rel.version)…")
-        } else {
+        case .checking:
+            updateTitle = LT("Проверка…")
+        default:
             updateTitle = LT("Проверить обновления…")
         }
         let updateItem = NSMenuItem(title: updateTitle, action: #selector(checkForUpdatesAction), keyEquivalent: "")
         updateItem.target = self
+        updateItem.isEnabled = !AppUpdater.shared.state.isBusy
         menu.addItem(updateItem)
 
         let close = NSMenuItem(title: LT("Выйти"), action: #selector(quit), keyEquivalent: "q")

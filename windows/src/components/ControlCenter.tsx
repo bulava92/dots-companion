@@ -1,5 +1,4 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { getCurrentWindow } from "@tauri-apps/api/window";
 import { Bot3DCanvas } from "./Bot3DCanvas";
 import { CustomPetSection } from "./CustomPetSection";
 import { LanguagePicker } from "./LanguagePicker";
@@ -7,7 +6,12 @@ import { SmartFeaturesCard } from "./SmartFeaturesCard";
 import { PetGesturesCard } from "./PetGesturesCard";
 import { PetLinkSettingsTab } from "./PetLinkSettingsTab";
 import { SwitchRow } from "./SwitchRow";
-import { UpdateBanner, UpdateVersionTrigger } from "./UpdateBanner";
+import {
+  UpdateBanner,
+  UpdateSidebarButton,
+  UpdateSystemRow,
+  UpdateVersionTrigger,
+} from "./UpdateBanner";
 import { WindowPinButton } from "./WindowPinButton";
 import {
   IconChat,
@@ -45,7 +49,6 @@ import {
 } from "../lib/customPets";
 import {
   getBootstrap,
-  isTauriEnv,
   listenSelectTab,
   listenSettingsUpdated,
   openChat,
@@ -423,14 +426,6 @@ export const ControlCenter: React.FC = () => {
     },
   ];
 
-  const handleWindowAction = async (action: "close" | "min" | "max") => {
-    if (!isTauriEnv()) return;
-    const win = getCurrentWindow();
-    if (action === "close") await win.hide();
-    else if (action === "min") await win.minimize();
-    else if (action === "max") await win.toggleMaximize();
-  };
-
   return (
     <div
       className="cc-shell"
@@ -439,37 +434,12 @@ export const ControlCenter: React.FC = () => {
         ["--cc-accent-glow" as string]: accentMeta.glow,
       }}
     >
-      {/* macOS-style frameless titlebar overlay */}
-      <div className="cc-titlebar" data-tauri-drag-region>
-        <div className="cc-traffic-lights">
-          <button
-            type="button"
-            className="cc-tl cc-tl-close"
-            title={t("Закрыть")}
-            onClick={() => void handleWindowAction("close")}
-          />
-          <button
-            type="button"
-            className="cc-tl cc-tl-min"
-            title={t("Свернуть")}
-            onClick={() => void handleWindowAction("min")}
-          />
-          <button
-            type="button"
-            className="cc-tl cc-tl-max"
-            title={t("Развернуть")}
-            onClick={() => void handleWindowAction("max")}
-          />
-        </div>
-        <div className="cc-titlebar-drag" data-tauri-drag-region /><div style={{ paddingRight: 10, display: "flex", alignItems: "center" }}><WindowPinButton storageKey="dots-pin-control" accent={accentMeta.accent} compact /></div>
-      </div>
-
       {/* Sidebar */}
       <aside className="cc-sidebar">
         <div className="cc-brand">
           <div className="cc-brand-avatar">
             <div className="cc-brand-glow" />
-            <Bot3DCanvas size={32} poseRef={miniPoseRef} />
+            <Bot3DCanvas size={38} poseRef={miniPoseRef} />
           </div>
           <div className="cc-brand-meta">
             <div className="cc-brand-title">{displayName}</div>
@@ -479,6 +449,9 @@ export const ControlCenter: React.FC = () => {
               onCheck={() => void updater.checkForUpdates(true)}
               onShowBanner={updater.showBanner}
             />
+          </div>
+          <div className="cc-brand-pin">
+            <WindowPinButton storageKey="dots-pin-control" accent={accentMeta.accent} compact />
           </div>
         </div>
 
@@ -525,8 +498,16 @@ export const ControlCenter: React.FC = () => {
             onClick={() => void patchSettings({ visible: !settings.visible })}
           >
             {settings.visible ? <IconEyeOff size={13} /> : <IconEye size={13} />}
-            <span>{settings.visible ? t(`Спрятать ${displayName}`, `Hide ${displayName}`) : t(`Показать ${displayName}`, `Show ${displayName}`)}</span>
+            <span>{settings.visible ? t("Спрятать питомца") : t("Показать питомца")}</span>
           </button>
+          <UpdateSidebarButton
+            currentVersion={updater.currentVersion}
+            state={updater.state}
+            dismissed={updater.dismissed}
+            onCheck={() => void updater.checkForUpdates(true)}
+            onInstall={(rel) => void updater.installUpdate(rel)}
+            onShowBanner={updater.showBanner}
+          />
         </div>
       </aside>
 
@@ -975,6 +956,13 @@ export const ControlCenter: React.FC = () => {
                   <span>{t("Панель управления")}</span>
                 </div>
               </div>
+              <div className="cc-divider" />
+              <UpdateSystemRow
+                currentVersion={updater.currentVersion}
+                state={updater.state}
+                onCheck={() => void updater.checkForUpdates(true)}
+                onInstall={(rel) => void updater.installUpdate(rel)}
+              />
             </section>
           </div>
         )}

@@ -260,6 +260,42 @@ pub fn set_main_visible(app: &AppHandle, inner: &Arc<Mutex<InnerState>>, visible
     let _ = app.emit("companion://settings-updated", ());
 }
 
+#[cfg(windows)]
+fn apply_native_dark_titlebar(win: &tauri::WebviewWindow, caption_rgb: (u8, u8, u8)) {
+    use std::ffi::c_void;
+    use std::mem::size_of;
+    use windows::Win32::Foundation::HWND;
+    use windows::Win32::Graphics::Dwm::{
+        DwmSetWindowAttribute, DWMWA_CAPTION_COLOR, DWMWA_USE_IMMERSIVE_DARK_MODE,
+    };
+
+    let Ok(raw_hwnd) = win.hwnd() else {
+        return;
+    };
+    let hwnd = HWND(raw_hwnd.0 as *mut c_void);
+    let dark_mode: i32 = 1;
+    let (r, g, b) = caption_rgb;
+    let caption_color: u32 = (r as u32) | ((g as u32) << 8) | ((b as u32) << 16);
+
+    unsafe {
+        let _ = DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_USE_IMMERSIVE_DARK_MODE,
+            (&dark_mode as *const i32).cast::<c_void>(),
+            size_of::<i32>() as u32,
+        );
+        let _ = DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_CAPTION_COLOR,
+            (&caption_color as *const u32).cast::<c_void>(),
+            size_of::<u32>() as u32,
+        );
+    }
+}
+
+#[cfg(not(windows))]
+fn apply_native_dark_titlebar(_win: &tauri::WebviewWindow, _caption_rgb: (u8, u8, u8)) {}
+
 pub fn open_control_center(app: &AppHandle) {
     open_control_center_tab(app, None);
 }
@@ -291,18 +327,22 @@ pub fn open_control_center_tab(app: &AppHandle, tab: Option<&str>) {
             Some(ref t) if !t.is_empty() => format!("index.html?view=control&tab={t}"),
             _ => "index.html?view=control".to_string(),
         };
-        let _ = WebviewWindowBuilder::new(
+        if let Ok(win) = WebviewWindowBuilder::new(
             &handle,
             "control",
             WebviewUrl::App(url_str.into()),
         )
-        .title("Панель управления — Dots Companion")
-        .inner_size(840.0, 620.0)
-        .min_inner_size(700.0, 520.0)
+        .title("Dots Companion")
+        .inner_size(860.0, 620.0)
+        .min_inner_size(760.0, 540.0)
+        .max_inner_size(1140.0, 860.0)
         .center()
         .resizable(true)
-        .decorations(false)
-        .build();
+        .decorations(true)
+        .build()
+        {
+            apply_native_dark_titlebar(&win, (21, 20, 23));
+        }
     });
 }
 
@@ -329,12 +369,14 @@ pub fn open_pet_chat_window(app: &AppHandle) {
         )
         .title("Мини-чат питомцев — Dots Companion")
         .inner_size(420.0, 580.0)
-        .min_inner_size(360.0, 470.0)
+        .min_inner_size(370.0, 480.0)
+        .max_inner_size(620.0, 920.0)
         .center()
         .resizable(true)
-        .decorations(false)
+        .decorations(true)
         .build()
         {
+            apply_native_dark_titlebar(&win, (22, 21, 23));
             let win_clone = win.clone();
             win.on_window_event(move |event| {
                 if let tauri::WindowEvent::CloseRequested { api, .. } = event {
@@ -369,12 +411,14 @@ pub fn open_pet_shelf_window(app: &AppHandle) {
         )
         .title("Кармашек — Dots Companion")
         .inner_size(430.0, 500.0)
-        .min_inner_size(400.0, 380.0)
+        .min_inner_size(390.0, 380.0)
+        .max_inner_size(640.0, 840.0)
         .center()
         .resizable(true)
-        .decorations(false)
+        .decorations(true)
         .build()
         {
+            apply_native_dark_titlebar(&win, (22, 21, 23));
             let win_clone = win.clone();
             win.on_window_event(move |event| {
                 if let tauri::WindowEvent::CloseRequested { api, .. } = event {

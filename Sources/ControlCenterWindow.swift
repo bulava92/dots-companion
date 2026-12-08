@@ -263,9 +263,14 @@ final class ControlCenterModel: ObservableObject {
 // MARK: - Window Controller
 
 @MainActor
-final class ControlCenterWindowController: NSObject, NSWindowDelegate {
+final class ControlCenterWindowController: NSObject, NSWindowDelegate, NSToolbarDelegate {
     private var window: NSWindow?
+    private var splitController: FixedSidebarSplitViewController?
+    private var titleCancellable: AnyCancellable?
     private let model: ControlCenterModel
+
+    private static let trackingSeparatorID = NSToolbarItem.Identifier("cc.trackingSeparator")
+    private static let actionsItemID = NSToolbarItem.Identifier("cc.actions")
 
     init(delegate: CompanionDelegate, utilities: SystemUtilitiesStore) {
         self.model = ControlCenterModel(delegate: delegate, utilities: utilities)
@@ -284,27 +289,66 @@ final class ControlCenterWindowController: NSObject, NSWindowDelegate {
         model.syncFromDelegate()
 
         if window == nil {
-            let root = ControlCenterRootView(model: model, onTogglePin: { [weak self] pinned in
-                self?.setPinned(pinned)
-            })
-            let hosting = NSHostingController(rootView: root)
+            let splitVC = FixedSidebarSplitViewController()
+            splitVC.splitView.isVertical = true
+            splitVC.splitView.dividerStyle = .thin
+
+            let sidebarHost = NSHostingController(rootView: ControlCenterSidebarView(model: model))
+            let sidebarItem = NSSplitViewItem(sidebarWithViewController: sidebarHost)
+            sidebarItem.minimumThickness = 240
+            sidebarItem.maximumThickness = 240
+            sidebarItem.preferredThicknessFraction = NSSplitViewItem.unspecifiedDimension
+            sidebarItem.canCollapse = false
+            sidebarItem.allowsFullHeightLayout = true
+            sidebarItem.titlebarSeparatorStyle = .none
+
+            let detailHost = NSHostingController(rootView: ControlCenterDetailView(model: model))
+            let detailItem = NSSplitViewItem(viewController: detailHost)
+            detailItem.minimumThickness = 540
+            detailItem.allowsFullHeightLayout = true
+            detailItem.titlebarSeparatorStyle = .automatic
+
+            splitVC.addSplitViewItem(sidebarItem)
+            splitVC.addSplitViewItem(detailItem)
+            self.splitController = splitVC
+
             let win = NSWindow(
-                contentRect: NSRect(x: 0, y: 0, width: 840, height: 600),
+                contentRect: NSRect(x: 0, y: 0, width: 860, height: 620),
                 styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
                 backing: .buffered,
                 defer: false
             )
-            win.title = "Dots Companion"
-            win.titleVisibility = .hidden
-            win.titlebarAppearsTransparent = true
-            win.isMovableByWindowBackground = true
-            win.isReleasedWhenClosed = false
-            win.minSize = NSSize(width: 720, height: 520)
-            win.level = UserDefaults.standard.bool(forKey: Self.pinKey) ? .floating : .normal
-            win.contentViewController = hosting
+            configureNativeTranslucentWindow(
+                win,
+                title: model.selectedTab.title,
+                titleVisibility: .visible,
+                titlebarAppearsTransparent: false,
+                minSize: NSSize(width: 760, height: 540),
+                maxSize: NSSize(width: 1140, height: 860),
+                pinKey: Self.pinKey
+            )
+            win.contentViewController = splitVC
+
+            let toolbar = NSToolbar(identifier: "DotsCompanionControlCenterToolbar")
+            toolbar.delegate = self
+            toolbar.displayMode = .iconOnly
+            toolbar.allowsUserCustomization = false
+            toolbar.autosavesConfiguration = false
+            win.toolbar = toolbar
+            win.toolbarStyle = .unified
+
             win.center()
             win.delegate = self
             window = win
+
+            titleCancellable = model.$selectedTab
+                .merge(with: AppLocalization.shared.$language.map { _ in self.model.selectedTab })
+                .receive(on: RunLoop.main)
+                .sink { [weak self] currentTab in
+                    self?.window?.title = currentTab.title
+                }
+        } else {
+            window?.title = model.selectedTab.title
         }
 
         model.utilities.startPolling(interval: 5.0)
@@ -314,6 +358,41 @@ final class ControlCenterWindowController: NSObject, NSWindowDelegate {
         DispatchQueue.main.async { [weak self] in
             self?.window?.makeFirstResponder(nil)
         }
+    }
+
+    func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
+        [Self.trackingSeparatorID, .flexibleSpace, Self.actionsItemID]
+    }
+
+    func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
+        [Self.trackingSeparatorID, .flexibleSpace, Self.actionsItemID]
+    }
+
+    func toolbar(
+        _ toolbar: NSToolbar,
+        itemForItemIdentifier itemIdentifier: NSToolbarItem.Identifier,
+        willBeInsertedIntoToolbar flag: Bool
+    ) -> NSToolbarItem? {
+        if itemIdentifier == Self.trackingSeparatorID, let splitView = splitController?.splitView {
+            return NSTrackingSeparatorToolbarItem(
+                identifier: itemIdentifier,
+                splitView: splitView,
+                dividerIndex: 0
+            )
+        }
+        if itemIdentifier == Self.actionsItemID {
+            let item = NSToolbarItem(itemIdentifier: itemIdentifier)
+            let hosting = NSHostingView(
+                rootView: ControlCenterToolbarView(model: model, onTogglePin: { [weak self] pinned in
+                    self?.setPinned(pinned)
+                })
+            )
+            hosting.translatesAutoresizingMaskIntoConstraints = false
+            item.view = hosting
+            item.isBordered = false
+            return item
+        }
+        return nil
     }
 
     func hide() {
@@ -330,22 +409,20 @@ final class ControlCenterWindowController: NSObject, NSWindowDelegate {
     var isVisible: Bool { window?.isVisible == true }
 }
 
-// MARK: - Native Sidebar Material
-
-struct SidebarVisualEffect: NSViewRepresentable {
-    func makeNSView(context: Context) -> NSVisualEffectView {
-        let view = NSVisualEffectView()
-        view.material = .sidebar
-        view.blendingMode = .behindWindow
-        view.state = .followsWindowActiveState
-        return view
-    }
-    func updateNSView(_ nsView: NSVisualEffectView, context: Context) {}
-}
-
-// MARK: - Root View
+// MARK: - Native Sidebar, Detail & Toolbar Views
 
 struct ControlCenterRootView: View {
+    @ObservedObject var model: ControlCenterModel
+    var body: some View {
+        HStack(spacing: 0) {
+            ControlCenterSidebarView(model: model)
+            Divider()
+            ControlCenterDetailView(model: model)
+        }
+    }
+}
+
+struct ControlCenterToolbarView: View {
     @ObservedObject var model: ControlCenterModel
     var onTogglePin: (Bool) -> Void = { _ in }
     @ObservedObject private var loc = AppLocalization.shared
@@ -356,27 +433,54 @@ struct ControlCenterRootView: View {
     }
 
     var body: some View {
-        HStack(spacing: 0) {
-            sidebar
-            Rectangle()
-                .fill(Color.primary.opacity(0.09))
-                .frame(width: 1)
-            detailPane
-        }
-        .id(loc.language)
-        .ignoresSafeArea(.container, edges: .top)
-        .environment(\.controlAccent, uiAccent)
-        .tint(uiAccent)
-        .frame(minWidth: 740, minHeight: 540)
-        .sheet(isPresented: Binding(
-            get: { model.utilities.diagnosticsText != nil },
-            set: { if !$0 { model.utilities.diagnosticsText = nil } }
-        )) {
-            DiagnosticsSheetView(
-                text: model.utilities.diagnosticsText ?? "",
-                onClose: { model.utilities.diagnosticsText = nil }
+        HStack(spacing: 8) {
+            Button {
+                model.toggleVisibility()
+            } label: {
+                Image(systemName: model.companion.active ? "eye.slash" : "eye")
+                    .font(.system(size: 13, weight: .medium))
+            }
+            .buttonStyle(.borderless)
+            .help(
+                model.companion.active
+                    ? LT("Спрятать питомца")
+                    : LT("Показать питомца")
+            )
+
+            UpdateTopBarBadge(accent: uiAccent)
+
+            WindowPinButton(
+                storageKey: ControlCenterWindowController.pinKey,
+                accent: uiAccent,
+                styleDark: false,
+                size: 20,
+                onToggle: onTogglePin
             )
         }
+        .padding(.horizontal, 4)
+        .id(loc.language)
+        .environment(\.controlAccent, uiAccent)
+        .tint(uiAccent)
+    }
+}
+
+struct ControlCenterSidebarView: View {
+    @ObservedObject var model: ControlCenterModel
+    @ObservedObject private var loc = AppLocalization.shared
+    @Environment(\.colorScheme) private var colorScheme
+
+    private var uiAccent: Color {
+        model.eyeColor.uiAccent(for: colorScheme)
+    }
+
+    private var sidebarSelection: Binding<ControlCenterTab?> {
+        Binding(
+            get: { model.selectedTab },
+            set: { newTab in
+                guard let newTab else { return }
+                model.selectedTab = newTab
+            }
+        )
     }
 
     private struct SidebarSection: Identifiable {
@@ -397,229 +501,95 @@ struct ControlCenterRootView: View {
         return sections
     }
 
-    private var sidebar: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            // Compact brand card neatly below macOS traffic lights
-            HStack(spacing: 10) {
-                BotBodyFace(
-                    size: 38,
-                    mood: .neutral(blink: 0, lookX: 0.12, lookY: 0, sly: 0.25),
-                    skin: model.skin,
-                    eyeColor: model.eyeColor,
-                    yaw: 12,
-                    pitch: -4,
-                    hdrEnabled: model.hdrGlow,
-                    hdrIntensity: model.hdrIntensity
-                )
-                .frame(width: 38, height: 38)
-                .background(
-                    Circle()
-                        .fill(model.eyeColor.swiftUIColor.opacity(0.18))
-                        .blur(radius: 8)
-                )
-
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(model.companionName)
-                        .font(.system(size: 13.5, weight: .semibold))
-                        .lineLimit(1)
-                    HStack(spacing: 5) {
+    var body: some View {
+        List(selection: sidebarSelection) {
+            Section {
+                HStack(spacing: 10) {
+                    BotBodyFace(
+                        size: 36,
+                        mood: .neutral(blink: 0, lookX: 0.12, lookY: 0, sly: 0.25),
+                        skin: model.skin,
+                        eyeColor: model.eyeColor,
+                        yaw: 12,
+                        pitch: -4,
+                        hdrEnabled: model.hdrGlow,
+                        hdrIntensity: model.hdrIntensity
+                    )
+                    .frame(width: 36, height: 36)
+                    .background(
                         Circle()
-                            .fill(model.companion.isWorking ? Color.orange : (model.companion.active ? Color.green : Color.secondary))
-                            .frame(width: 6, height: 6)
-                        Text(model.companion.isWorking ? LT("В работе") : (model.companion.active ? LT("На экране") : LT("Скрыт")))
-                            .font(.system(size: 10.5, weight: .medium))
-                            .foregroundStyle(.secondary)
-                    }
-                }
-                Spacer(minLength: 0)
-            }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 9)
-            .background(
-                RoundedRectangle(cornerRadius: 11, style: .continuous)
-                    .fill(Color.primary.opacity(0.045))
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 11, style: .continuous)
-                    .strokeBorder(Color.primary.opacity(0.07), lineWidth: 1)
-            )
-            .padding(.top, 40)
-            .padding(.horizontal, 12)
-            .padding(.bottom, 12)
+                            .fill(model.eyeColor.swiftUIColor.opacity(0.18))
+                            .blur(radius: 8)
+                    )
 
-            ScrollView(.vertical, showsIndicators: false) {
-                VStack(alignment: .leading, spacing: 14) {
-                    ForEach(sidebarSections) { section in
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text(section.title.uppercased())
-                                .font(.system(size: 9.5, weight: .semibold))
-                                .tracking(0.8)
-                                .foregroundStyle(.secondary.opacity(0.72))
-                                .padding(.horizontal, 18)
-                                .padding(.bottom, 2)
-
-                            ForEach(section.tabs) { tab in
-                                SidebarRow(
-                                    tab: tab,
-                                    selected: model.selectedTab == tab,
-                                    accent: uiAccent,
-                                    badgeColor: badgeColor(for: tab),
-                                    subtitle: badgeSubtitle(for: tab)
-                                ) {
-                                    withAnimation(.easeOut(duration: 0.16)) {
-                                        model.selectedTab = tab
-                                    }
-                                    DispatchQueue.main.async {
-                                        NSApp.keyWindow?.makeFirstResponder(nil)
-                                    }
-                                    model.syncFromDelegate()
-                                    if (tab == .lidAwake && model.lidAwakeModuleEnabled) || (tab == .magSafe && model.magSafeModuleEnabled) || (tab == .overview && model.utilities.anyModuleEnabled) {
-                                        model.utilities.refreshAll()
-                                    }
-                                }
-                            }
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(model.companionName)
+                            .font(.system(size: 13.5, weight: .semibold))
+                            .lineLimit(1)
+                        HStack(spacing: 5) {
+                            Circle()
+                                .fill(model.companion.isWorking ? Color.orange : (model.companion.active ? Color.green : Color.secondary))
+                                .frame(width: 6, height: 6)
+                            Text(model.companion.isWorking ? LT("В работе") : (model.companion.active ? LT("На экране") : LT("Скрыт")))
+                                .font(.system(size: 10.5, weight: .medium))
+                                .foregroundStyle(.secondary)
                         }
                     }
+                    Spacer(minLength: 0)
                 }
                 .padding(.vertical, 4)
             }
 
-            Divider()
-                .opacity(0.35)
-                .padding(.horizontal, 14)
-                .padding(.top, 8)
+            ForEach(sidebarSections) { section in
+                Section(section.title) {
+                    ForEach(section.tabs) { tab in
+                        HStack(spacing: 9) {
+                            Image(systemName: tab.symbol)
+                                .font(.system(size: 13, weight: .medium))
+                                .foregroundStyle(model.selectedTab == tab ? uiAccent : .secondary)
+                                .frame(width: 20)
 
-            VStack(spacing: 8) {
-                if model.dotsEnabled {
-                    Button {
-                        model.openChat()
-                    } label: {
-                        HStack(spacing: 6) {
-                            Image(systemName: "bubble.left.and.bubble.right.fill")
-                                .font(.system(size: 11.5, weight: .semibold))
-                            Text(LT("Открыть чат с Dots"))
-                                .font(.system(size: 12.5, weight: .semibold))
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(tab.title)
+                                    .font(.system(size: 13, weight: model.selectedTab == tab ? .semibold : .regular))
+                                    .lineLimit(1)
+                                if let subtitle = badgeSubtitle(for: tab), !subtitle.isEmpty {
+                                    Text(subtitle)
+                                        .font(.system(size: 10))
+                                        .foregroundStyle(.secondary)
+                                        .lineLimit(1)
+                                }
+                            }
+                            Spacer(minLength: 4)
+                            if let dot = badgeColor(for: tab) {
+                                Circle()
+                                    .fill(dot)
+                                    .frame(width: 6, height: 6)
+                            }
                         }
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 8.5)
-                        .background(
-                            RoundedRectangle(cornerRadius: 9.5, style: .continuous)
-                                .fill(model.eyeColor.swiftUIColor.gradient)
-                        )
-                        .foregroundStyle(.black.opacity(0.88))
-                        .shadow(color: model.eyeColor.swiftUIColor.opacity(0.24), radius: 6, y: 2)
+                        .padding(.vertical, 2)
+                        .tag(tab)
                     }
-                    .buttonStyle(.plain)
-                    .focusEffectDisabled()
-                }
-
-                Button {
-                    model.toggleVisibility()
-                } label: {
-                    HStack(spacing: 6) {
-                        Image(systemName: model.companion.active ? "eye.slash" : "eye")
-                            .font(.system(size: 11.5, weight: .medium))
-                        Text(model.companion.active ? L("Спрятать \(model.companionName)", "Hide \(model.companionName)") : L("Показать \(model.companionName)", "Show \(model.companionName)"))
-                            .font(.system(size: 12, weight: .medium))
-                            .lineLimit(1)
-                    }
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 7.5)
-                    .background(
-                        RoundedRectangle(cornerRadius: 9.5, style: .continuous)
-                            .fill(Color.primary.opacity(0.065))
-                    )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 9.5, style: .continuous)
-                            .strokeBorder(Color.primary.opacity(0.09), lineWidth: 1)
-                    )
-                    .foregroundStyle(.primary)
-                }
-                .buttonStyle(.plain)
-                .focusEffectDisabled()
-            }
-            .padding(.horizontal, 14)
-            .padding(.top, 10)
-            .padding(.bottom, 18)
-        }
-        .frame(width: 228)
-        .background(SidebarVisualEffect())
-    }
-
-    private var detailTopBar: some View {
-        HStack(spacing: 8) {
-            Image(systemName: model.selectedTab.symbol)
-                .font(.system(size: 11.5, weight: .semibold))
-                .foregroundStyle(uiAccent)
-            Text(model.selectedTab.title)
-                .font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(.secondary)
-            Spacer()
-            UpdateTopBarBadge(accent: uiAccent)
-            WindowPinButton(
-                storageKey: ControlCenterWindowController.pinKey,
-                accent: uiAccent,
-                styleDark: false,
-                size: 20,
-                onToggle: onTogglePin
-            )
-        }
-        .padding(.horizontal, 24)
-        .frame(height: 36)
-        .background(Color(nsColor: .windowBackgroundColor).opacity(0.92))
-        .overlay(alignment: .bottom) {
-            Rectangle()
-                .fill(Color.primary.opacity(0.06))
-                .frame(height: 1)
-        }
-    }
-
-    private var detailPane: some View {
-        ZStack(alignment: .topTrailing) {
-            Color(nsColor: .windowBackgroundColor)
-
-            // Subtle ambient LED glow matching pet's eye color
-            RadialGradient(
-                colors: [model.eyeColor.swiftUIColor.opacity(0.10), .clear],
-                center: .topTrailing,
-                startRadius: 20,
-                endRadius: 400
-            )
-            .allowsHitTesting(false)
-
-            VStack(spacing: 0) {
-                detailTopBar
-
-                UpdateBannerView(accent: uiAccent)
-
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 16) {
-                        switch model.selectedTab {
-                        case .overview:
-                            OverviewTabView(model: model)
-                        case .appearance:
-                            AppearanceTabView(model: model)
-                        case .behavior:
-                            BehaviorTabView(model: model)
-                        case .voice:
-                            VoiceAndSoundTabView(model: model)
-                        case .pomodoro:
-                            PomodoroTabView(model: model)
-                        case .petLink:
-                            PetLinkTabView(model: model)
-                        case .lidAwake:
-                            LidAwakeTabView(model: model)
-                        case .magSafe:
-                            MagSafeTabView(model: model)
-                        }
-                    }
-                    .padding(.horizontal, 24)
-                    .padding(.top, 18)
-                    .padding(.bottom, 26)
                 }
             }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .listStyle(.sidebar)
+        .frame(minWidth: 240, maxWidth: 240, maxHeight: .infinity)
+        .id(loc.language)
+        .environment(\.controlAccent, uiAccent)
+        .tint(uiAccent)
+        .onChange(of: model.selectedTab) { _, tab in
+            DispatchQueue.main.async {
+                NSApp.keyWindow?.makeFirstResponder(nil)
+            }
+            model.syncFromDelegate()
+            if (tab == .lidAwake && model.lidAwakeModuleEnabled)
+                || (tab == .magSafe && model.magSafeModuleEnabled)
+                || (tab == .overview && model.utilities.anyModuleEnabled)
+            {
+                model.utilities.refreshAll()
+            }
+        }
     }
 
     private func badgeColor(for tab: ControlCenterTab) -> Color? {
@@ -673,67 +643,58 @@ struct ControlCenterRootView: View {
     }
 }
 
-private struct SidebarRow: View {
-    let tab: ControlCenterTab
-    let selected: Bool
-    let accent: Color
-    let badgeColor: Color?
-    let subtitle: String?
-    let action: () -> Void
-    @State private var hovered = false
+struct ControlCenterDetailView: View {
+    @ObservedObject var model: ControlCenterModel
+    @ObservedObject private var loc = AppLocalization.shared
+    @Environment(\.colorScheme) private var colorScheme
+
+    private var uiAccent: Color {
+        model.eyeColor.uiAccent(for: colorScheme)
+    }
 
     var body: some View {
-        Button(action: action) {
-            HStack(spacing: 9) {
-                Capsule()
-                    .fill(selected ? accent : Color.clear)
-                    .frame(width: 3, height: 18)
+        VStack(spacing: 0) {
+            UpdateBannerView(accent: uiAccent)
 
-                ZStack {
-                    RoundedRectangle(cornerRadius: 7, style: .continuous)
-                        .fill(selected ? accent.opacity(0.20) : (hovered ? Color.primary.opacity(0.08) : Color.primary.opacity(0.045)))
-                        .frame(width: 26, height: 26)
-                    Image(systemName: tab.symbol)
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(selected ? accent : (hovered ? .primary : .secondary))
-                }
-
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(tab.title)
-                        .font(.system(size: 12.5, weight: selected ? .semibold : .medium))
-                        .foregroundStyle(selected ? Color.primary : Color.primary.opacity(0.88))
-                    if let subtitle, !subtitle.isEmpty {
-                        Text(subtitle)
-                            .font(.system(size: 10))
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    switch model.selectedTab {
+                    case .overview:
+                        OverviewTabView(model: model)
+                    case .appearance:
+                        AppearanceTabView(model: model)
+                    case .behavior:
+                        BehaviorTabView(model: model)
+                    case .voice:
+                        VoiceAndSoundTabView(model: model)
+                    case .pomodoro:
+                        PomodoroTabView(model: model)
+                    case .petLink:
+                        PetLinkTabView(model: model)
+                    case .lidAwake:
+                        LidAwakeTabView(model: model)
+                    case .magSafe:
+                        MagSafeTabView(model: model)
                     }
                 }
-                Spacer(minLength: 4)
-                if let badgeColor {
-                    Circle()
-                        .fill(badgeColor)
-                        .frame(width: 6, height: 6)
-                        .shadow(color: badgeColor.opacity(0.55), radius: 3)
-                }
+                .padding(.horizontal, 24)
+                .padding(.top, 8)
+                .padding(.bottom, 26)
             }
-            .padding(.leading, 5)
-            .padding(.trailing, 10)
-            .padding(.vertical, 6)
-            .background(
-                RoundedRectangle(cornerRadius: 9, style: .continuous)
-                    .fill(selected ? accent.opacity(0.11) : (hovered ? Color.primary.opacity(0.05) : Color.clear))
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 9, style: .continuous)
-                    .strokeBorder(selected ? accent.opacity(0.26) : Color.clear, lineWidth: 1)
-            )
-            .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
-        .focusEffectDisabled()
-        .onHover { hovered = $0 }
-        .padding(.horizontal, 10)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .id(loc.language)
+        .environment(\.controlAccent, uiAccent)
+        .tint(uiAccent)
+        .sheet(isPresented: Binding(
+            get: { model.utilities.diagnosticsText != nil },
+            set: { if !$0 { model.utilities.diagnosticsText = nil } }
+        )) {
+            DiagnosticsSheetView(
+                text: model.utilities.diagnosticsText ?? "",
+                onClose: { model.utilities.diagnosticsText = nil }
+            )
+        }
     }
 }
 
@@ -745,18 +706,18 @@ struct PageHeader: View {
     var trailing: AnyView? = nil
 
     var body: some View {
-        HStack(alignment: .center, spacing: 12) {
-            VStack(alignment: .leading, spacing: 3) {
-                Text(title)
-                    .font(.system(size: 21, weight: .bold))
-                Text(subtitle)
-                    .font(.system(size: 12))
-                    .foregroundStyle(.secondary)
+        if !subtitle.isEmpty || trailing != nil {
+            HStack(alignment: .center, spacing: 12) {
+                if !subtitle.isEmpty {
+                    Text(subtitle)
+                        .font(.system(size: 12))
+                        .foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 8)
+                if let trailing { trailing }
             }
-            Spacer()
-            if let trailing { trailing }
+            .padding(.bottom, 2)
         }
-        .padding(.bottom, 2)
     }
 }
 

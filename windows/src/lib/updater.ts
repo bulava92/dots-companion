@@ -5,11 +5,11 @@ import { t } from "./i18n";
 import { openUrl } from "@tauri-apps/plugin-opener";
 
 export const REPO_SLUG = "bulava92/dots-companion";
-const LATEST_API_URL = `https://api.github.com/repos/${REPO_SLUG}/releases/latest`;
+const RELEASES_API_URL = `https://api.github.com/repos/${REPO_SLUG}/releases?per_page=10`;
 const ALLOWED_DOWNLOAD_PREFIX = `https://github.com/${REPO_SLUG}/releases/download/`;
 const LAST_CHECK_KEY = "dots.updater.lastCheckAt";
 const CHECK_INTERVAL_MS = 12 * 60 * 60 * 1000;
-const FALLBACK_VERSION = "0.5.7";
+const FALLBACK_VERSION = "0.5.13";
 
 export interface UpdateRelease {
   version: string;
@@ -84,46 +84,58 @@ async function fetchLatestRelease(currentVersion: string): Promise<UpdateRelease
     platform = "x64";
   }
 
-  const res = await fetch(LATEST_API_URL, {
+  const res = await fetch(RELEASES_API_URL, {
     headers: { Accept: "application/vnd.github+json" },
     cache: "no-store",
   });
   if (!res.ok) {
     throw new Error(t(`Не удалось проверить релизы (HTTP ${res.status})`, `Failed to check releases (HTTP ${res.status})`));
   }
-  const data = (await res.json()) as GitHubReleaseResponse;
+  const releases = (await res.json()) as GitHubReleaseResponse[];
   try {
     localStorage.setItem(LAST_CHECK_KEY, String(Date.now()));
   } catch {
     // ignore storage errors
   }
 
-  if (data.draft || data.prerelease || !data.tag_name || !data.html_url) {
-    return null;
-  }
-
-  const remoteVersion = normalizeVersion(data.tag_name);
-  if (!isNewerVersion(remoteVersion, currentVersion)) {
+  if (!Array.isArray(releases)) {
     return null;
   }
 
   const expectedAsset =
     platform === "arm64" ? "DotsCompanion-win-arm64.exe" : "DotsCompanion-win-x64.exe";
-  const asset = (data.assets ?? []).find((a) => a.name === expectedAsset);
-  const assetUrl =
-    asset?.browser_download_url && asset.browser_download_url.startsWith(ALLOWED_DOWNLOAD_PREFIX)
-      ? asset.browser_download_url
-      : null;
 
-  return {
-    version: remoteVersion,
-    tagName: data.tag_name,
-    title: (data.name ?? data.tag_name).trim(),
-    notes: compactNotes(data.body ?? ""),
-    htmlUrl: data.html_url,
-    assetUrl,
-    assetName: assetUrl ? expectedAsset : null,
-  };
+  for (const data of releases) {
+    if (data.draft || data.prerelease || !data.tag_name || !data.html_url) {
+      continue;
+    }
+
+    const asset = (data.assets ?? []).find((a) => a.name === expectedAsset);
+    const assetUrl =
+      asset?.browser_download_url && asset.browser_download_url.startsWith(ALLOWED_DOWNLOAD_PREFIX)
+        ? asset.browser_download_url
+        : null;
+    if (!assetUrl) {
+      continue;
+    }
+
+    const remoteVersion = normalizeVersion(data.tag_name);
+    if (!isNewerVersion(remoteVersion, currentVersion)) {
+      return null;
+    }
+
+    return {
+      version: remoteVersion,
+      tagName: data.tag_name,
+      title: (data.name ?? data.tag_name).trim(),
+      notes: compactNotes(data.body ?? ""),
+      htmlUrl: data.html_url,
+      assetUrl,
+      assetName: expectedAsset,
+    };
+  }
+
+  return null;
 }
 
 export function useAppUpdater() {
