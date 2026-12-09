@@ -17,6 +17,7 @@ let companionChatOpenModeKey = "companion-chat-open-mode"
 let lidAwakeModuleEnabledKey = "module-lid-awake-enabled"
 let magSafeModuleEnabledKey = "module-magsafe-enabled"
 let macGatewayModuleEnabledKey = "module-mac-gateway-enabled"
+let aiBrainModuleEnabledKey = "module-ai-brain-enabled"
 let quietCardsKey="quiet-cards-in-chatgpt"
 let quietCallsKey="quiet-cards-on-calls"
 let clickToMuteMicKey="click-to-mute-mic-on-call"
@@ -155,6 +156,11 @@ enum CompanionModulePrefs {
         get { bool(forKey: macGatewayModuleEnabledKey, defaultValue: true) }
         set { UserDefaults.standard.set(newValue, forKey: macGatewayModuleEnabledKey) }
     }
+
+    static var aiBrainEnabled: Bool {
+        get { bool(forKey: aiBrainModuleEnabledKey, defaultValue: true) }
+        set { UserDefaults.standard.set(newValue, forKey: aiBrainModuleEnabledKey) }
+    }
 }
 
 func companionChatURL(defaults: UserDefaults = .standard) -> URL? {
@@ -177,12 +183,18 @@ func opensChat(clickCount: Int, dragged: Bool, releasedOnFace: Bool, docked: Boo
         case toggleVisibility = 2
         case toggleMicMute = 3
         case quickTimer = 4
+        case aiQuickAsk = 5
+        case aiExplainSelection = 6
+        case aiVoiceInput = 7
         var keyCode: UInt32 {
             switch self {
             case .openChat: return UInt32(kVK_ANSI_A)
             case .toggleVisibility: return UInt32(kVK_ANSI_H)
             case .toggleMicMute: return UInt32(kVK_ANSI_M)
             case .quickTimer: return UInt32(kVK_ANSI_T)
+            case .aiQuickAsk: return UInt32(kVK_Space)
+            case .aiExplainSelection: return UInt32(kVK_ANSI_E)
+            case .aiVoiceInput: return UInt32(kVK_ANSI_V)
             }
         }
         var modifiers: UInt32 { UInt32(controlKey | optionKey) }

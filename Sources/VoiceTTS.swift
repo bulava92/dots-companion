@@ -107,7 +107,10 @@ enum VoiceTTSProvider: String, CaseIterable, Identifiable {
     }
 }
 
+private var cachedLocalVoicesList: [(id: String, label: String)]?
+
 func availableLocalVoices() -> [(id: String, label: String)] {
+    if let cached = cachedLocalVoicesList { return cached }
     let voices = AVSpeechSynthesisVoice.speechVoices()
     let qualityRank: (AVSpeechSynthesisVoiceQuality) -> Int = { q in
         switch q {
@@ -145,6 +148,7 @@ func availableLocalVoices() -> [(id: String, label: String)] {
     if result.isEmpty, let fallback = AVSpeechSynthesisVoice(language: "ru-RU") ?? AVSpeechSynthesisVoice(language: "en-US") {
         result.append((fallback.identifier, fallback.name))
     }
+    cachedLocalVoicesList = result
     return result
 }
 
@@ -699,22 +703,19 @@ struct VoiceTTSCardView: View {
                     HStack {
                         Text(LT("Провайдер"))
                         Spacer()
-                        Picker("", selection: Binding(
-                            get: { provider },
-                            set: { p in
-                                provider = p
-                                VoiceTTSPrefs.provider = p
-                                syncFieldsForProvider(p)
-                                tts.lastError = nil
-                            }
-                        )) {
-                            ForEach(VoiceTTSProvider.allCases) { p in
-                                Text(p.title).tag(p)
-                            }
-                        }
-                        .pickerStyle(.segmented)
-                        .labelsHidden()
-                        .frame(width: 240)
+                        CompactSegmentedPicker(
+                            options: VoiceTTSProvider.allCases,
+                            titleFor: { $0.title },
+                            selection: Binding(
+                                get: { provider },
+                                set: { p in
+                                    provider = p
+                                    VoiceTTSPrefs.provider = p
+                                    syncFieldsForProvider(p)
+                                    tts.lastError = nil
+                                }
+                            )
+                        )
                     }
 
                     HStack(spacing: 6) {
@@ -760,16 +761,16 @@ struct VoiceTTSCardView: View {
                     HStack {
                         Text(LT("Голос"))
                         Spacer()
-                        Picker("", selection: Binding(
-                            get: { voice },
-                            set: { saveVoice($0) }
-                        )) {
-                            ForEach(provider.voicePresets, id: \.id) { item in
-                                Text(item.label).tag(item.id)
-                            }
-                        }
-                        .labelsHidden()
-                        .fixedSize()
+                        let presets = provider.voicePresets
+                        DotsDropdownPicker(
+                            options: presets.map(\.id),
+                            selection: Binding(
+                                get: { voice },
+                                set: { saveVoice($0) }
+                            ),
+                            titleFor: { id in presets.first(where: { $0.id == id })?.label ?? id },
+                            minWidth: 160
+                        )
                     }
 
                     if provider == .local {
@@ -899,13 +900,12 @@ struct VoiceAndSoundTabView: View {
                         Text(LT("Звук карточки"))
                             .font(.system(size: 12.5))
                         Spacer()
-                        Picker("", selection: Binding(get: { model.cardChime }, set: { model.pickCardChime($0) })) {
-                            ForEach(CardChime.allCases, id: \.rawValue) { c in
-                                Text(c.title).tag(c)
-                            }
-                        }
-                        .labelsHidden()
-                        .fixedSize()
+                        DotsDropdownPicker(
+                            options: CardChime.allCases,
+                            selection: Binding(get: { model.cardChime }, set: { model.pickCardChime($0) }),
+                            titleFor: { $0.title },
+                            minWidth: 140
+                        )
                     }
 
                     Divider().opacity(0.5)

@@ -24,5 +24,9 @@
 	<true/>
 	<key>NSHighResolutionCapable</key>
 	<true/>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Dots Companion uses the microphone for Push-to-Talk voice requests to Pixie AI.</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>Dots Companion uses Apple Speech Recognition to transcribe voice requests locally on your Mac.</string>
 </dict>
 </plist>

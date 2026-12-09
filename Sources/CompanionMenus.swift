@@ -98,6 +98,20 @@ extension CompanionDelegate {
         controlItem.target = self
         menu.addItem(controlItem)
 
+        if CompanionModulePrefs.aiBrainEnabled {
+            let askItem = NSMenuItem(title: LT("Спроси Пикси… (⌃⌥Space)"), action: #selector(openAIQuickAskAction), keyEquivalent: "")
+            askItem.target = self
+            menu.addItem(askItem)
+
+            let voiceAskItem = NSMenuItem(title: LT("Голосовой запрос (⌃⌥V)"), action: #selector(startAIVoiceInputAction), keyEquivalent: "")
+            voiceAskItem.target = self
+            menu.addItem(voiceAskItem)
+
+            let clipAskItem = NSMenuItem(title: LT("Разобрать текст / буфер (⌃⌥E)"), action: #selector(openAIForClipboardAction), keyEquivalent: "")
+            clipAskItem.target = self
+            menu.addItem(clipAskItem)
+        }
+
         if CompanionModulePrefs.dotsEnabled {
             let chat = NSMenuItem(title: LT("Открыть чат с Dots"), action: #selector(openChatAction), keyEquivalent: "")
             chat.target = self
@@ -378,6 +392,12 @@ extension CompanionDelegate {
                     self.toggleMicMuteAction()
                 case .quickTimer:
                     self.toggleQuickTimerInputAction()
+                case .aiQuickAsk:
+                    if CompanionModulePrefs.aiBrainEnabled { self.toggleAIQuickAsk() }
+                case .aiExplainSelection:
+                    if CompanionModulePrefs.aiBrainEnabled { self.openAIForClipboard() }
+                case .aiVoiceInput:
+                    if CompanionModulePrefs.aiBrainEnabled { self.startAIVoiceInput() }
                 }
             }
         }

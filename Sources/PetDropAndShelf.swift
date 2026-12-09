@@ -489,41 +489,16 @@ struct WindowHeaderIconButton: View {
     @State private var hovered = false
 
     var body: some View {
-        Button(action: action) {
-            Image(systemName: systemName)
-                .font(.system(size: iconSize, weight: .semibold))
-                .foregroundStyle(
-                    active
-                        ? tint
-                        : (hovered
-                            ? (styleDark ? Color.white.opacity(0.92) : Color.primary)
-                            : (styleDark ? Color.white.opacity(0.54) : Color.secondary))
-                )
-                .frame(width: size, height: size)
-                .background(
-                    RoundedRectangle(cornerRadius: 6, style: .continuous).fill(
-                        active
-                            ? tint.opacity(0.18)
-                            : (hovered
-                                ? (styleDark ? Color.white.opacity(0.11) : Color.primary.opacity(0.08))
-                                : Color.clear)
-                    )
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(
-                        active ? tint.opacity(0.45) : Color.clear,
-                        lineWidth: 1
-                    )
-                )
-        }
-        .buttonStyle(.plain)
-        .focusEffectDisabled()
-        .onHover { inside in
-            hovered = inside
-            if inside { NSCursor.pointingHand.push() } else { NSCursor.pop() }
-        }
-        .onDisappear { if hovered { hovered = false; NSCursor.pop() } }
-        .help(helpText)
+        DotsIconButton(
+            symbol: systemName,
+            tint: tint,
+            active: active,
+            size: size,
+            iconSize: iconSize,
+            styleDark: styleDark,
+            helpText: helpText,
+            action: action
+        )
     }
 }
 
@@ -566,6 +541,7 @@ struct WindowPinButton: View {
 final class PetShelfWindowController: NSObject, NSWindowDelegate {
     static let pinKey = "window-pin-pet-shelf"
     private var window: NSWindow?
+    var onAnalyzeWithAI: ((PetShelfItem) -> Void)?
 
     func setPinned(_ pinned: Bool) {
         window?.level = pinned ? .floating : .normal
@@ -573,9 +549,14 @@ final class PetShelfWindowController: NSObject, NSWindowDelegate {
 
     func show() {
         if window == nil {
-            let root = PetShelfWindowView(onTogglePin: { [weak self] pinned in
-                self?.setPinned(pinned)
-            })
+            let root = PetShelfWindowView(
+                onTogglePin: { [weak self] pinned in
+                    self?.setPinned(pinned)
+                },
+                onAnalyzeWithAI: { [weak self] item in
+                    self?.onAnalyzeWithAI?(item)
+                }
+            )
             let hosting = NSHostingController(rootView: root)
             hosting.sizingOptions = []
             let win = NSWindow(
@@ -613,6 +594,7 @@ final class PetShelfWindowController: NSObject, NSWindowDelegate {
 
 struct PetShelfWindowView: View {
     var onTogglePin: (Bool) -> Void = { _ in }
+    var onAnalyzeWithAI: ((PetShelfItem) -> Void)? = nil
     @ObservedObject private var store = PetShelfStore.shared
     @ObservedObject private var link = PetLinkManager.shared
     @ObservedObject private var loc = AppLocalization.shared
@@ -811,6 +793,12 @@ struct PetShelfWindowView: View {
                     }
                 }
 
+                if CompanionModulePrefs.aiBrainEnabled, let onAnalyzeWithAI {
+                    shelfChip(title: LT("ИИ"), symbol: "sparkles", tint: .purple) {
+                        onAnalyzeWithAI(item)
+                    }
+                }
+
                 Spacer(minLength: 4)
 
                 if item.kind == .url || item.kind == .file || item.kind == .image {
@@ -878,14 +866,19 @@ private struct ShelfActionChip: View {
                     .lineLimit(1)
             }
             .fixedSize(horizontal: true, vertical: true)
-            .foregroundStyle(hovered && colorScheme == .dark ? .white : tint)
+            .foregroundStyle(hovered ? tint : .primary)
             .padding(.horizontal, 9)
             .padding(.vertical, 5)
-            .background(Capsule().fill(tint.opacity(hovered ? 0.24 : 0.13)))
-            .overlay(Capsule().strokeBorder(tint.opacity(hovered ? 0.68 : 0.28), lineWidth: 0.9))
-            .shadow(color: hovered ? tint.opacity(0.25) : .clear, radius: 4)
-            .scaleEffect(hovered && !reduceMotion ? 1.04 : 1.0)
-            .contentShape(Capsule())
+            .background(
+                RoundedRectangle(cornerRadius: DotsHoverTokens.cornerRadius, style: .continuous)
+                    .fill(hovered ? tint.opacity(0.18) : Color.primary.opacity(0.055))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: DotsHoverTokens.cornerRadius, style: .continuous)
+                    .strokeBorder(hovered ? tint.opacity(0.58) : Color.primary.opacity(0.10), lineWidth: 1)
+            )
+            .scaleEffect(hovered && !reduceMotion ? DotsHoverTokens.buttonScale : 1.0)
+            .contentShape(RoundedRectangle(cornerRadius: DotsHoverTokens.cornerRadius, style: .continuous))
         }
         .buttonStyle(.plain)
         .focusEffectDisabled()
@@ -908,39 +901,15 @@ private struct ShelfIconButton: View {
     let iconSize: CGFloat
     let help: String
     let action: () -> Void
-    @State private var hovered = false
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
-        Button(action: action) {
-            Image(systemName: symbol)
-                .font(.system(size: iconSize, weight: .semibold))
-                .foregroundStyle(hovered ? (colorScheme == .dark ? .white : .primary) : tint)
-                .frame(width: size, height: size)
-                .background(
-                    Circle()
-                        .fill(hovered ? tint.opacity(0.22) : Color.primary.opacity(0.065))
-                )
-                .overlay(
-                    Circle()
-                        .strokeBorder(hovered ? tint.opacity(0.65) : Color.primary.opacity(0.10), lineWidth: 0.9)
-                )
-                .shadow(color: hovered ? tint.opacity(0.25) : .clear, radius: 4)
-                .scaleEffect(hovered && !reduceMotion ? 1.07 : 1.0)
-                .contentShape(Circle())
-        }
-        .buttonStyle(.plain)
-        .focusEffectDisabled()
-        .help(help)
-        .onHover { inside in
-            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.14)) {
-                hovered = inside
-            }
-            if inside { NSCursor.pointingHand.push() } else { NSCursor.pop() }
-        }
-        .onDisappear {
-            if hovered { hovered = false; NSCursor.pop() }
-        }
+        DotsIconButton(
+            symbol: symbol,
+            tint: tint == .secondary ? nil : tint,
+            size: size,
+            iconSize: iconSize,
+            helpText: help,
+            action: action
+        )
     }
 }

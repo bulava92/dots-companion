@@ -246,14 +246,12 @@ struct PetGesturesCardView: View {
             Text(title)
                 .foregroundStyle(.primary)
             Spacer(minLength: 8)
-            Picker("", selection: selection) {
-                ForEach(PetGestureAction.allCases) { action in
-                    Text(action.title).tag(action)
-                }
-            }
-            .labelsHidden()
-            .pickerStyle(.menu)
-            .frame(width: 170)
+            DotsDropdownPicker(
+                options: PetGestureAction.allCases,
+                selection: selection,
+                titleFor: { $0.title },
+                width: 175
+            )
         }
     }
 }
