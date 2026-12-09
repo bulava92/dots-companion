@@ -10,10 +10,17 @@ import {
   PetLinkSnapshot,
   QUICK_REACTION_EMOJIS,
 } from "../lib/petLink";
-import { getBootstrap, listenSettingsUpdated, openControlTab, openPathInExplorer } from "../lib/tauri";
+import {
+  getBootstrap,
+  listenSettingsUpdated,
+  openControlTab,
+  openPathInExplorer,
+  readFilePreview,
+} from "../lib/tauri";
 import { AppSettings, CardStyle, EYE_COLORS, PetLinkMessage, PetReplyRef } from "../types/companion";
 import { isEnglishUi, useUiLanguage } from "../lib/i18n";
 import { IconFolder, IconSend, IconSliders, IconTrash } from "./Icons";
+import { cleanReactionBody, resolveReactionTheme } from "./NotificationCard";
 import { PetChatGameCard, PetGameLauncher } from "./PetChatGames";
 
 type ChatMode = "chat" | "card";
@@ -47,12 +54,23 @@ export const PetChatWindow: React.FC = () => {
   const [cardText, setCardText] = useState("");
   const [cardStyle, setCardStyle] = useState<CardStyle>("note");
   const [cardSpeak, setCardSpeak] = useState(false);
+  const [previewItem, setPreviewItem] = useState<{
+    name: string;
+    path: string | null;
+    kind: "image" | "text" | "binary";
+    content: string | null;
+    size: number | null;
+    truncated?: boolean;
+    loading?: boolean;
+  } | null>(null);
 
   const bridgeRef = useRef<ReturnType<typeof createPetLinkBridgeClient> | null>(null);
   const chatEndRef = useRef<HTMLDivElement | null>(null);
   const chatInputRef = useRef<HTMLInputElement | null>(null);
   const msgRefs = useRef<Record<string, HTMLDivElement | null>>({});
   const highlightTimerRef = useRef<number | null>(null);
+  const hoveredMsgRef = useRef<PetLinkMessage | null>(null);
+  const selectedPreviewMsgRef = useRef<PetLinkMessage | null>(null);
 
   useEffect(() => {
     const load = async () => {
@@ -105,6 +123,77 @@ export const PetChatWindow: React.FC = () => {
       chatEndRef.current?.scrollIntoView({ behavior: "smooth" });
     }
   }, [petSnap.messages.length, mode]);
+
+  const openPreviewForMessage = async (m: PetLinkMessage) => {
+    selectedPreviewMsgRef.current = m;
+    const name = m.fileName || (m.kind === "image" ? t("Картинка") : m.text || t("Файл"));
+    const path = m.savedFilePath ?? null;
+    if (m.imageBase64) {
+      setPreviewItem({
+        name,
+        path,
+        kind: "image",
+        content: `data:image/jpeg;base64,${m.imageBase64}`,
+        size: m.fileSize ?? null,
+      });
+      if (path) {
+        const disk = await readFilePreview(path);
+        if (disk && disk.kind === "image" && disk.content) {
+          setPreviewItem((cur) => (cur && cur.path === path ? { ...cur, content: disk.content, size: disk.size } : cur));
+        }
+      }
+      return;
+    }
+    if (!path) return;
+    setPreviewItem({ name, path, kind: "binary", content: null, size: m.fileSize ?? null, loading: true });
+    const data = await readFilePreview(path);
+    if (!data) {
+      setPreviewItem((cur) => (cur && cur.path === path ? { ...cur, loading: false } : cur));
+      return;
+    }
+    setPreviewItem((cur) =>
+      cur && cur.path === path
+        ? { ...cur, kind: data.kind, content: data.content, size: data.size, truncated: data.truncated, loading: false }
+        : cur
+    );
+  };
+
+  const openMessageFile = (m: PetLinkMessage) => {
+    selectedPreviewMsgRef.current = m;
+    if (m.savedFilePath) {
+      void openPathInExplorer(m.savedFilePath, false);
+    } else if (m.imageBase64) {
+      void openPreviewForMessage(m);
+    }
+  };
+
+  useEffect(() => {
+    if (mode !== "chat") return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && previewItem) {
+        e.preventDefault();
+        setPreviewItem(null);
+        return;
+      }
+      if (e.code === "Space" && !e.ctrlKey && !e.altKey && !e.metaKey) {
+        const active = document.activeElement as HTMLElement | null;
+        const tag = active?.tagName;
+        if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || active?.isContentEditable) return;
+        if (previewItem) {
+          e.preventDefault();
+          setPreviewItem(null);
+          return;
+        }
+        const target = hoveredMsgRef.current ?? selectedPreviewMsgRef.current;
+        if (target && (target.imageBase64 || target.savedFilePath)) {
+          e.preventDefault();
+          void openPreviewForMessage(target);
+        }
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [mode, previewItem]);
 
   const accent =
     (settings && EYE_COLORS.find((e) => e.id === settings.eyeColor)?.accent) || "#bde0ff";
@@ -416,6 +505,7 @@ export const PetChatWindow: React.FC = () => {
 
       {mode === "chat" && (
         <div className="pc-chat-pane">
+          <div className="pc-messages-wrap">
           <div className="pc-messages">
             {petSnap.messages.length === 0 ? (
               <div className="pc-empty">
@@ -425,28 +515,37 @@ export const PetChatWindow: React.FC = () => {
                 </div>
               </div>
             ) : (
-              petSnap.messages.slice(-40).map((m) => (
+              petSnap.messages.slice(-40).map((m) => {
+                const rxTheme = m.kind === "reaction" ? resolveReactionTheme(m.effect, m.text, true) : null;
+                const rxBody = rxTheme ? cleanReactionBody(rxTheme, m.text, t) : null;
+                return (
                 <div
                   key={m.id}
                   ref={(el) => { msgRefs.current[m.id] = el; }}
-                  className={`pc-msg ${m.direction === "out" ? "is-out" : "is-in"}${highlightedMsgId === m.id ? " is-highlighted" : ""}`}
+                  className={`pc-msg ${m.direction === "out" ? "is-out" : "is-in"}${rxTheme ? " is-reaction" : ""}${highlightedMsgId === m.id ? " is-highlighted" : ""}`}
+                  style={
+                    rxTheme
+                      ? ({
+                          ["--rx-accent" as string]: rxTheme.accent,
+                          ["--rx-secondary" as string]: rxTheme.secondary,
+                        } as React.CSSProperties)
+                      : undefined
+                  }
+                  onMouseEnter={() => { hoveredMsgRef.current = m; }}
+                  onMouseLeave={() => { if (hoveredMsgRef.current?.id === m.id) hoveredMsgRef.current = null; }}
                   onDoubleClick={() => startReply(m)}
                 >
                   <div className="pc-msg-meta">
-                    <span className="pc-msg-sender">
+                    <span className="pc-msg-sender" style={rxTheme ? { color: rxTheme.accent } : undefined}>
                       {m.direction === "out" ? t("Ты") : m.senderName}
                     </span>
                     {m.toName && (
-                      <span className="pc-msg-kind" style={{ color: accent }}>
+                      <span className="pc-msg-kind" style={{ color: rxTheme?.accent ?? accent }}>
                         {m.direction === "out" ? `${t("лично")} → ${m.toName}` : t("лично")}
                       </span>
                     )}
-                    {m.kind !== "chat" && m.kind !== "image" && m.kind !== "file" && m.kind !== "game" && (
-                      <span className="pc-msg-kind">
-                        {m.kind === "reaction"
-                          ? t("реакция")
-                          : t("карточка")}
-                      </span>
+                    {m.kind === "card" && (
+                      <span className="pc-msg-kind">{t("карточка")}</span>
                     )}
                     {m.transport === "lan" && (
                       <span className="pc-msg-kind" style={{ color: "#4ade80" }}>
@@ -493,28 +592,44 @@ export const PetChatWindow: React.FC = () => {
                     </button>
                   )}
                   {m.imageBase64 && (
-                    <div style={{ position: "relative", display: "inline-block", marginTop: 4, marginBottom: 4 }}>
+                    <div className="pc-img-wrap">
                       <img
                         src={`data:image/jpeg;base64,${m.imageBase64}`}
                         alt={m.text || t("Картинка")}
-                        style={{
-                          maxWidth: 220,
-                          maxHeight: 160,
-                          borderRadius: 9,
-                          display: "block",
-                          border: "1px solid rgba(255,255,255,0.14)",
+                        className="pc-img-thumb"
+                        title={t("Открыть (Пробел — предпросмотр)", "Open (Space — preview)")}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          openMessageFile(m);
                         }}
+                        onDoubleClick={(e) => e.stopPropagation()}
                       />
-                      {m.savedFilePath && (
+                      <div className="pc-img-actions">
                         <button
                           type="button"
                           className="pc-img-reveal-btn"
-                          title={t("Показать в Проводнике")}
-                          onClick={() => void openPathInExplorer(m.savedFilePath!, true)}
+                          title={t("Быстрый просмотр (Пробел)", "Quick preview (Space)")}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            void openPreviewForMessage(m);
+                          }}
                         >
-                          <IconFolder size={12} />
+                          👁
                         </button>
-                      )}
+                        {m.savedFilePath && (
+                          <button
+                            type="button"
+                            className="pc-img-reveal-btn"
+                            title={t("Показать в Проводнике")}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              void openPathInExplorer(m.savedFilePath!, true);
+                            }}
+                          >
+                            <IconFolder size={12} />
+                          </button>
+                        )}
+                      </div>
                     </div>
                   )}
                   {m.kind === "game" && m.gameState ? (
@@ -533,28 +648,71 @@ export const PetChatWindow: React.FC = () => {
                       }
                     />
                   ) : m.kind === "file" ? (
-                    <div style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 3 }}>
-                      <span style={{ fontSize: 15 }}>{m.fileName?.endsWith(".zip") ? "🗜️" : "📄"}</span>
-                      <div style={{ minWidth: 0, flex: 1 }}>
-                        <div className="pc-msg-text" style={{ fontWeight: 600 }}>
-                          {m.fileName ?? m.text}
+                    <div className="pc-file-row">
+                      <button
+                        type="button"
+                        className="pc-file-open-btn"
+                        disabled={!m.savedFilePath}
+                        title={m.savedFilePath ? t("Открыть файл (Пробел — предпросмотр)", "Open file (Space — preview)") : ""}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          openMessageFile(m);
+                        }}
+                        onDoubleClick={(e) => e.stopPropagation()}
+                      >
+                        <span style={{ fontSize: 15 }}>{m.fileName?.endsWith(".zip") ? "🗜️" : "📄"}</span>
+                        <div style={{ minWidth: 0, flex: 1, textAlign: "left" }}>
+                          <div className="pc-msg-text" style={{ fontWeight: 600 }}>
+                            {m.fileName ?? m.text}
+                          </div>
+                          {typeof m.fileSize === "number" && (
+                            <div style={{ fontSize: 10.5, opacity: 0.6 }}>
+                              {formatByteCount(m.fileSize)}
+                            </div>
+                          )}
                         </div>
-                        {typeof m.fileSize === "number" && (
-                          <div style={{ fontSize: 10.5, opacity: 0.6 }}>
-                            {formatByteCount(m.fileSize)}
+                      </button>
+                      {m.savedFilePath && (
+                        <>
+                          <button
+                            type="button"
+                            className="pc-file-reveal-btn"
+                            title={t("Быстрый просмотр (Пробел)", "Quick preview (Space)")}
+                            onClick={() => void openPreviewForMessage(m)}
+                          >
+                            👁
+                          </button>
+                          <button
+                            type="button"
+                            className="pc-file-reveal-btn"
+                            title={t("Показать в Проводнике")}
+                            onClick={() => void openPathInExplorer(m.savedFilePath!, true)}
+                          >
+                            <IconFolder size={12} />
+                          </button>
+                        </>
+                      )}
+                    </div>
+                  ) : rxTheme && rxBody ? (
+                    <div className="pc-rx-row">
+                      <div
+                        className="pc-rx-medallion"
+                        style={{
+                          background: `linear-gradient(135deg, ${rxTheme.accent}4d, ${rxTheme.secondary}24)`,
+                          borderColor: `${rxTheme.accent}b3`,
+                          boxShadow: `0 0 10px ${rxTheme.accent}55`,
+                        }}
+                      >
+                        {rxTheme.emoji}
+                      </div>
+                      <div className="pc-rx-texts">
+                        <div className="pc-rx-title">{rxBody.primary}</div>
+                        {rxBody.subtitle && rxBody.subtitle.toLowerCase() !== t("Реакция", "Reaction").toLowerCase() && (
+                          <div className="pc-rx-sub" style={{ color: rxTheme.accent }}>
+                            {rxBody.subtitle}
                           </div>
                         )}
                       </div>
-                      {m.savedFilePath && (
-                        <button
-                          type="button"
-                          className="pc-file-reveal-btn"
-                          title={t("Показать в Проводнике")}
-                          onClick={() => void openPathInExplorer(m.savedFilePath!, true)}
-                        >
-                          <IconFolder size={12} />
-                        </button>
-                      )}
                     </div>
                   ) : (
                     (m.kind !== "image" || (m.text && m.text !== "Картинка" && m.text !== "Image")) && (
@@ -627,9 +785,19 @@ export const PetChatWindow: React.FC = () => {
                     </div>
                   )}
                 </div>
-              ))
+                );
+              })
             )}
             <div ref={chatEndRef} />
+          </div>
+          {petSnap.typingPeers && Object.keys(petSnap.typingPeers).length > 0 && (
+            <div className="pc-typing-row">
+              {t(
+                `${Object.values(petSnap.typingPeers).join(", ")} печатает…`,
+                `${Object.values(petSnap.typingPeers).join(", ")} typing…`
+              )}
+            </div>
+          )}
           </div>
 
           {petSnap.activeTransfers && petSnap.activeTransfers.length > 0 && (
@@ -670,15 +838,6 @@ export const PetChatWindow: React.FC = () => {
                   </div>
                 );
               })}
-            </div>
-          )}
-
-          {petSnap.typingPeers && Object.keys(petSnap.typingPeers).length > 0 && (
-            <div className="pc-typing-row">
-              {t(
-                `${Object.values(petSnap.typingPeers).join(", ")} печатает…`,
-                `${Object.values(petSnap.typingPeers).join(", ")} typing…`
-              )}
             </div>
           )}
 
@@ -900,6 +1059,76 @@ export const PetChatWindow: React.FC = () => {
               </button>
             </div>
           </section>
+        </div>
+      )}
+
+      {previewItem && (
+        <div
+          className="pc-preview-overlay"
+          role="dialog"
+          aria-modal="true"
+          onClick={() => setPreviewItem(null)}
+        >
+          <div className="pc-preview-card" onClick={(e) => e.stopPropagation()}>
+            <div className="pc-preview-head">
+              <div className="pc-preview-title" title={previewItem.name}>
+                <span>{previewItem.name}</span>
+                {typeof previewItem.size === "number" && (
+                  <span className="pc-preview-size">{formatByteCount(previewItem.size)}</span>
+                )}
+              </div>
+              <div className="pc-preview-actions">
+                {previewItem.path && (
+                  <>
+                    <button
+                      type="button"
+                      className="pc-preview-btn"
+                      onClick={() => void openPathInExplorer(previewItem.path!, false)}
+                    >
+                      {t("Открыть", "Open")}
+                    </button>
+                    <button
+                      type="button"
+                      className="pc-preview-btn"
+                      title={t("Показать в Проводнике")}
+                      onClick={() => void openPathInExplorer(previewItem.path!, true)}
+                    >
+                      <IconFolder size={12} />
+                    </button>
+                  </>
+                )}
+                <button
+                  type="button"
+                  className="pc-preview-close"
+                  title={t("Закрыть")}
+                  onClick={() => setPreviewItem(null)}
+                >
+                  ×
+                </button>
+              </div>
+            </div>
+            <div className="pc-preview-body">
+              {previewItem.loading ? (
+                <div className="pc-preview-empty">{t("Загрузка…", "Loading…")}</div>
+              ) : previewItem.kind === "image" && previewItem.content ? (
+                <img src={previewItem.content} alt={previewItem.name} className="pc-preview-img" />
+              ) : previewItem.kind === "text" && previewItem.content !== null ? (
+                <pre className="pc-preview-text">
+                  {previewItem.content}
+                  {previewItem.truncated ? `\n\n… ${t("показаны первые 64 КБ", "showing first 64 KB")}` : ""}
+                </pre>
+              ) : (
+                <div className="pc-preview-empty">
+                  <div style={{ fontSize: 36, marginBottom: 8 }}>📄</div>
+                  <div style={{ fontWeight: 600, marginBottom: 4 }}>{previewItem.name}</div>
+                  <div style={{ opacity: 0.65, fontSize: 11.5 }}>
+                    {t("Предпросмотр недоступен для этого типа файла", "Preview is not available for this file type")}
+                  </div>
+                </div>
+              )}
+            </div>
+            <div className="pc-preview-foot">Space / Esc — {t("закрыть", "close")}</div>
+          </div>
         </div>
       )}
     </div>

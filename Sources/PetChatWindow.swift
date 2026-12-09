@@ -1,26 +1,13 @@
 import AppKit
+import QuickLookUI
 import SwiftUI
 
 // MARK: - Standalone Pet Chat Window
 
-private enum PetChatMode: String, CaseIterable, Identifiable {
-    case chat
-    case reactions
-    case card
-
-    var id: String { rawValue }
-    var title: String {
-        switch self {
-        case .chat: return LT("Чат")
-        case .reactions: return LT("Реакции")
-        case .card: return LT("Карточка")
-        }
-    }
-}
-
 @MainActor
 final class PetChatWindowController: NSObject, NSWindowDelegate {
     private var window: NSWindow?
+    private var keyMonitor: Any?
     private let onOpenSettings: () -> Void
 
     init(onOpenSettings: @escaping () -> Void) {
@@ -78,16 +65,44 @@ final class PetChatWindowController: NSObject, NSWindowDelegate {
             window?.deminiaturize(nil)
         }
         window?.makeKeyAndOrderFront(nil)
+        installKeyMonitor()
         syncChatVisibility()
     }
 
+    private func installKeyMonitor() {
+        guard keyMonitor == nil else { return }
+        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            guard event.keyCode == 49, event.modifierFlags.intersection([.command, .option, .control]).isEmpty else {
+                return event
+            }
+            if QLPreviewPanel.sharedPreviewPanelExists(), QLPreviewPanel.shared()?.isVisible == true {
+                PetChatQuickLookController.shared.closeIfOpen()
+                return nil
+            }
+            guard let w = self?.window, w.isKeyWindow else { return event }
+            if let fr = w.firstResponder, fr is NSTextView || fr is NSTextField { return event }
+            return PetChatQuickLookController.shared.handleSpacebar() ? nil : event
+        }
+    }
+
+    private func removeKeyMonitor() {
+        if let m = keyMonitor {
+            NSEvent.removeMonitor(m)
+            keyMonitor = nil
+        }
+    }
+
     func hide() {
+        removeKeyMonitor()
+        PetChatQuickLookController.shared.closeIfOpen()
         window?.orderOut(nil)
         PetLinkManager.shared.isChatWindowVisible = false
         PetLinkManager.shared.isChatWindowActive = false
     }
 
     func windowWillClose(_ notification: Notification) {
+        removeKeyMonitor()
+        PetChatQuickLookController.shared.closeIfOpen()
         PetLinkManager.shared.isChatWindowVisible = false
         PetLinkManager.shared.isChatWindowActive = false
     }
@@ -628,43 +643,28 @@ struct PetChatWindowView: View {
                                     topTrailingRadius: 15,
                                     style: .continuous
                                 )
-                                HStack(alignment: .top, spacing: 6) {
-                                    if isOut { Spacer(minLength: msg.kind == "game" ? 10 : 32) }
-                                    if isOut && (hoveredMessageId == msg.id || reactionPickerMessageId == msg.id) {
-                                        HStack(spacing: 5) {
-                                            PetChatReactionTriggerButton(messageId: msg.id, currentReactions: msg.reactions, myPeerId: link.peerId, accent: accent, activePickerMessageId: $reactionPickerMessageId) { emoji in
-                                                link.toggleMessageReaction(messageId: msg.id, emoji: emoji)
-                                            }
-                                            Button { startReply(to: msg) } label: {
-                                                Image(systemName: "arrowshape.turn.up.left.fill").font(.system(size: 9.5, weight: .semibold)).foregroundStyle(accent.opacity(0.9))
-                                            }.buttonStyle(.plain).focusEffectDisabled().help(LT("Ответить"))
-                                        }.padding(.horizontal, 6).padding(.vertical, 3.5).background(Capsule().fill(Color(nsColor: .controlBackgroundColor).opacity(0.92))).overlay(Capsule().strokeBorder(Color.primary.opacity(0.1), lineWidth: 0.7)).padding(.top, 4)
-                                    }
+                                let showActions = hoveredMessageId == msg.id || reactionPickerMessageId == msg.id
+                                let rxTheme = msg.kind == "reaction" ? ReactionCardTheme.forEffect(msg.effect, fallbackText: msg.text, allowBareTitle: true) : nil
+                                let msgAccent = rxTheme?.accent ?? accent
+                                HStack {
+                                    if isOut { Spacer(minLength: msg.kind == "game" ? 10 : 42) }
                                     VStack(alignment: isOut ? .trailing : .leading, spacing: 3) {
                                     VStack(alignment: isOut ? .trailing : .leading, spacing: 4) {
                                         HStack(spacing: 5) {
-                                            if msg.kind == "reaction" {
-                                                Image(systemName: "sparkles")
-                                                    .font(.system(size: 9.5, weight: .semibold))
-                                                    .foregroundStyle(accent)
+                                            if msg.kind == "reaction", rxTheme == nil {
+                                                Image(systemName: "sparkles").font(.system(size: 9.5, weight: .semibold)).foregroundStyle(msgAccent)
                                             } else if msg.kind == "card" {
-                                                Image(systemName: "rectangle.portrait.and.arrow.right")
-                                                    .font(.system(size: 9.5, weight: .semibold))
-                                                    .foregroundStyle(accent)
+                                                Image(systemName: "rectangle.portrait.and.arrow.right").font(.system(size: 9.5, weight: .semibold)).foregroundStyle(accent)
                                             } else if msg.kind == "image" {
-                                                Image(systemName: "photo.fill")
-                                                    .font(.system(size: 9.5, weight: .semibold))
-                                                    .foregroundStyle(accent)
+                                                Image(systemName: "photo.fill").font(.system(size: 9.5, weight: .semibold)).foregroundStyle(accent)
                                             } else if msg.kind == "file" {
-                                                Image(systemName: (msg.fileName?.hasSuffix(".zip") == true) ? "doc.zipper" : "doc.fill")
-                                                    .font(.system(size: 9.5, weight: .semibold))
-                                                    .foregroundStyle(accent)
+                                                Image(systemName: (msg.fileName?.hasSuffix(".zip") == true) ? "doc.zipper" : "doc.fill").font(.system(size: 9.5, weight: .semibold)).foregroundStyle(accent)
                                             } else if msg.kind == "game" {
                                                 Image(systemName: "gamecontroller.fill").font(.system(size: 9.5, weight: .semibold)).foregroundStyle(accent)
                                             }
                                             Text(isOut ? LT("Ты") : msg.senderName)
                                                 .font(.system(size: 10.5, weight: .semibold))
-                                                .foregroundStyle(isOut ? accent : .secondary)
+                                                .foregroundStyle(rxTheme != nil ? msgAccent : (isOut ? accent : .secondary))
                                                 .lineLimit(1)
                                                 .truncationMode(.tail)
                                             if let toName = msg.toName, !toName.isEmpty {
@@ -672,11 +672,11 @@ struct PetChatWindowView: View {
                                                     .font(.system(size: 9, weight: .semibold))
                                                     .padding(.horizontal, 5)
                                                     .padding(.vertical, 1)
-                                                    .background(Capsule().fill(accent.opacity(0.20)))
-                                                    .foregroundStyle(accent)
+                                                    .background(Capsule().fill(msgAccent.opacity(0.20)))
+                                                    .foregroundStyle(msgAccent)
                                             }
-                                            if msg.kind != "chat" && msg.kind != "image" && msg.kind != "file" && msg.kind != "game" {
-                                                Text(msg.kind == "reaction" ? LT("реакция") : LT("карточка"))
+                                            if msg.kind == "card" {
+                                                Text(LT("карточка"))
                                                     .font(.system(size: 9, weight: .semibold))
                                                     .padding(.horizontal, 5)
                                                     .padding(.vertical, 1)
@@ -694,6 +694,21 @@ struct PetChatWindowView: View {
                                             Text(Self.timeFmt.string(from: Date(timeIntervalSince1970: msg.at)))
                                                 .font(.system(size: 9.5, design: .monospaced))
                                                 .foregroundStyle(.tertiary)
+                                            HStack(spacing: 4) {
+                                                PetChatReactionTriggerButton(messageId: msg.id, currentReactions: msg.reactions, myPeerId: link.peerId, accent: accent, activePickerMessageId: $reactionPickerMessageId) { emoji in
+                                                    link.toggleMessageReaction(messageId: msg.id, emoji: emoji)
+                                                }
+                                                Button { startReply(to: msg) } label: {
+                                                    Image(systemName: "arrowshape.turn.up.left.fill")
+                                                        .font(.system(size: 9.5, weight: .semibold))
+                                                        .foregroundStyle(accent.opacity(0.9))
+                                                }
+                                                .buttonStyle(.plain)
+                                                .focusEffectDisabled()
+                                                .help(LT("Ответить"))
+                                            }
+                                            .opacity(showActions ? 1 : 0)
+                                            .allowsHitTesting(showActions)
                                         }
 
                                         if let rText = msg.replyToText, !rText.isEmpty {
@@ -740,66 +755,105 @@ struct PetChatWindowView: View {
                                         if let b64 = msg.imageBase64,
                                            let nsImg = Self.cachedImage(id: msg.id, base64: b64) {
                                             ZStack(alignment: .bottomTrailing) {
-                                                Image(nsImage: nsImg)
-                                                    .resizable()
-                                                    .aspectRatio(contentMode: .fit)
-                                                    .frame(maxWidth: 220, maxHeight: 170)
-                                                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                                                    .overlay(
-                                                        RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                                            .strokeBorder(Color.primary.opacity(0.14), lineWidth: 1)
-                                                    )
-                                                if let path = msg.savedFilePath, FileManager.default.fileExists(atPath: path) {
-                                                    Button {
-                                                        NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)])
-                                                    } label: {
-                                                        Image(systemName: "folder.fill")
-                                                            .font(.system(size: 11, weight: .semibold))
-                                                            .foregroundStyle(.white)
-                                                            .padding(6)
-                                                            .background(Circle().fill(Color.black.opacity(0.68)))
-                                                            .overlay(Circle().strokeBorder(accent.opacity(0.75), lineWidth: 1))
-                                                    }
-                                                    .buttonStyle(.plain)
-                                                    .focusEffectDisabled()
-                                                    .padding(6)
-                                                    .help(LT("Показать в Finder"))
+                                                Button {
+                                                    PetChatQuickLookController.shared.openFile(id: msg.id, path: msg.savedFilePath, imageBase64: b64)
+                                                } label: {
+                                                    Image(nsImage: nsImg)
+                                                        .resizable()
+                                                        .aspectRatio(contentMode: .fit)
+                                                        .frame(maxWidth: 220, maxHeight: 170)
+                                                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                                                        .overlay(
+                                                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                                                .strokeBorder(Color.primary.opacity(0.14), lineWidth: 1)
+                                                        )
                                                 }
+                                                .buttonStyle(.plain)
+                                                .focusEffectDisabled()
+                                                .help(LT("Открыть (Пробел — предпросмотр)"))
+                                                HStack(spacing: 4) {
+                                                    Button {
+                                                        PetChatQuickLookController.shared.preview(id: msg.id, path: msg.savedFilePath, imageBase64: b64)
+                                                    } label: {
+                                                        Image(systemName: "eye.fill")
+                                                            .font(.system(size: 10.5, weight: .semibold))
+                                                            .foregroundStyle(.white)
+                                                            .padding(5.5)
+                                                            .background(Circle().fill(Color.black.opacity(0.68)))
+                                                            .overlay(Circle().strokeBorder(accent.opacity(0.65), lineWidth: 1))
+                                                    }
+                                                    .buttonStyle(.plain).focusEffectDisabled().help(LT("Быстрый просмотр (Пробел)"))
+                                                    if let path = msg.savedFilePath, FileManager.default.fileExists(atPath: path) {
+                                                        Button {
+                                                            NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)])
+                                                        } label: {
+                                                            Image(systemName: "folder.fill")
+                                                                .font(.system(size: 10.5, weight: .semibold))
+                                                                .foregroundStyle(.white)
+                                                                .padding(5.5)
+                                                                .background(Circle().fill(Color.black.opacity(0.68)))
+                                                                .overlay(Circle().strokeBorder(accent.opacity(0.75), lineWidth: 1))
+                                                        }
+                                                        .buttonStyle(.plain).focusEffectDisabled().help(LT("Показать в Finder"))
+                                                    }
+                                                }
+                                                .padding(6)
                                             }
                                         }
                                         if msg.kind == "game", let gs = msg.gameState {
                                             PetChatGameCardView(msg: msg, state: gs, accent: accent)
                                         } else if msg.kind == "file" {
+                                            let hasDiskFile = msg.savedFilePath.map { FileManager.default.fileExists(atPath: $0) } ?? false
                                             HStack(spacing: 8) {
-                                                Image(systemName: (msg.fileName?.hasSuffix(".zip") == true) ? "doc.zipper" : "doc.fill")
-                                                    .font(.system(size: 18, weight: .semibold))
-                                                    .foregroundStyle(accent)
-                                                VStack(alignment: .leading, spacing: 2) {
-                                                    Text(msg.fileName ?? msg.text)
-                                                        .font(.system(size: 12, weight: .semibold))
-                                                        .foregroundStyle(.primary)
-                                                        .lineLimit(1)
-                                                    if let sz = msg.fileSize {
-                                                        Text(PetLinkManager.formatByteCount(sz))
-                                                            .font(.system(size: 10, design: .monospaced))
-                                                            .foregroundStyle(.secondary)
+                                                Button {
+                                                    PetChatQuickLookController.shared.openFile(id: msg.id, path: msg.savedFilePath, imageBase64: nil)
+                                                } label: {
+                                                    HStack(spacing: 8) {
+                                                        Image(systemName: (msg.fileName?.hasSuffix(".zip") == true) ? "doc.zipper" : "doc.fill")
+                                                            .font(.system(size: 18, weight: .semibold))
+                                                            .foregroundStyle(accent)
+                                                        VStack(alignment: .leading, spacing: 2) {
+                                                            Text(msg.fileName ?? msg.text)
+                                                                .font(.system(size: 12, weight: .semibold))
+                                                                .foregroundStyle(.primary)
+                                                                .lineLimit(1)
+                                                            if let sz = msg.fileSize {
+                                                                Text(PetLinkManager.formatByteCount(sz))
+                                                                    .font(.system(size: 10, design: .monospaced))
+                                                                    .foregroundStyle(.secondary)
+                                                            }
+                                                        }
                                                     }
+                                                    .contentShape(Rectangle())
                                                 }
-                                                if let path = msg.savedFilePath, FileManager.default.fileExists(atPath: path) {
+                                                .buttonStyle(.plain).focusEffectDisabled()
+                                                .disabled(!hasDiskFile)
+                                                .help(hasDiskFile ? LT("Открыть файл (Пробел — предпросмотр)") : "")
+                                                if hasDiskFile, let path = msg.savedFilePath {
+                                                    Button {
+                                                        PetChatQuickLookController.shared.preview(id: msg.id, path: path, imageBase64: nil)
+                                                    } label: {
+                                                        Image(systemName: "eye.fill")
+                                                            .font(.system(size: 10.5, weight: .semibold))
+                                                            .foregroundStyle(accent)
+                                                            .padding(5)
+                                                            .background(Circle().fill(accent.opacity(0.14)))
+                                                    }
+                                                    .buttonStyle(.plain).focusEffectDisabled().help(LT("Быстрый просмотр (Пробел)"))
                                                     Button {
                                                         NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)])
                                                     } label: {
                                                         Image(systemName: "folder.fill")
-                                                            .font(.system(size: 11, weight: .semibold))
+                                                            .font(.system(size: 10.5, weight: .semibold))
                                                             .foregroundStyle(accent)
                                                             .padding(5)
                                                             .background(Circle().fill(accent.opacity(0.16)))
                                                     }
-                                                    .buttonStyle(.plain)
-                                                    .focusEffectDisabled()
-                                                    .help(LT("Показать в Finder"))
+                                                    .buttonStyle(.plain).focusEffectDisabled().help(LT("Показать в Finder"))
                                                 }
                                             }
+                                        } else if let rxTheme {
+                                            PetChatReactionMessageBody(theme: rxTheme, rawText: msg.text)
                                         } else if msg.kind != "image" || (msg.text != "Картинка" && msg.text != "Image" && !msg.text.isEmpty) {
                                             Text(msg.text)
                                                 .font(.system(size: 12.5))
@@ -811,7 +865,13 @@ struct PetChatWindowView: View {
                                     .padding(.vertical, 8)
                                     .background(
                                         shape.fill(
-                                            isOut
+                                            rxTheme != nil
+                                                ? LinearGradient(
+                                                    colors: [msgAccent.opacity(colorScheme == .dark ? 0.22 : 0.14), (rxTheme?.secondary ?? msgAccent).opacity(colorScheme == .dark ? 0.09 : 0.06)],
+                                                    startPoint: .topLeading,
+                                                    endPoint: .bottomTrailing
+                                                )
+                                                : isOut
                                                 ? LinearGradient(
                                                     colors: [accent.opacity(colorScheme == .dark ? 0.24 : 0.16), accent.opacity(colorScheme == .dark ? 0.14 : 0.09)],
                                                     startPoint: .topLeading,
@@ -830,8 +890,8 @@ struct PetChatWindowView: View {
                                     .overlay(
                                         shape.strokeBorder(
                                             highlightedMessageId == msg.id
-                                                ? accent.opacity(0.95)
-                                                : (isOut ? accent.opacity(0.32) : Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.08)),
+                                                ? msgAccent.opacity(0.95)
+                                                : (rxTheme != nil ? msgAccent.opacity(0.46) : (isOut ? accent.opacity(0.32) : Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.08))),
                                             lineWidth: highlightedMessageId == msg.id ? 1.8 : 1
                                         )
                                     )
@@ -845,23 +905,26 @@ struct PetChatWindowView: View {
                                         }
                                     }
                                     }
-                                    if !isOut && (hoveredMessageId == msg.id || reactionPickerMessageId == msg.id) {
-                                        HStack(spacing: 5) {
-                                            PetChatReactionTriggerButton(messageId: msg.id, currentReactions: msg.reactions, myPeerId: link.peerId, accent: accent, activePickerMessageId: $reactionPickerMessageId) { emoji in
-                                                link.toggleMessageReaction(messageId: msg.id, emoji: emoji)
-                                            }
-                                            Button { startReply(to: msg) } label: {
-                                                Image(systemName: "arrowshape.turn.up.left.fill").font(.system(size: 9.5, weight: .semibold)).foregroundStyle(accent.opacity(0.9))
-                                            }.buttonStyle(.plain).focusEffectDisabled().help(LT("Ответить"))
-                                        }.padding(.horizontal, 6).padding(.vertical, 3.5).background(Capsule().fill(Color(nsColor: .controlBackgroundColor).opacity(0.92))).overlay(Capsule().strokeBorder(Color.primary.opacity(0.1), lineWidth: 0.7)).padding(.top, 4)
-                                    }
-                                    if !isOut { Spacer(minLength: msg.kind == "game" ? 10 : 32) }
+                                    if !isOut { Spacer(minLength: msg.kind == "game" ? 10 : 42) }
                                 }
-                                .contentShape(Rectangle())
                                 .onHover { inside in
                                     hoveredMessageId = inside ? msg.id : (hoveredMessageId == msg.id ? nil : hoveredMessageId)
+                                    PetChatQuickLookController.shared.setHovered(id: msg.id, path: msg.savedFilePath, imageBase64: msg.imageBase64, inside: inside)
                                 }
                                 .contextMenu {
+                                    if (msg.savedFilePath.map { FileManager.default.fileExists(atPath: $0) } ?? false) || msg.imageBase64 != nil {
+                                        Button {
+                                            PetChatQuickLookController.shared.openFile(id: msg.id, path: msg.savedFilePath, imageBase64: msg.imageBase64)
+                                        } label: {
+                                            Label(LT("Открыть"), systemImage: "arrow.up.forward.app")
+                                        }
+                                        Button {
+                                            PetChatQuickLookController.shared.preview(id: msg.id, path: msg.savedFilePath, imageBase64: msg.imageBase64)
+                                        } label: {
+                                            Label(LT("Быстрый просмотр"), systemImage: "eye")
+                                        }
+                                        Divider()
+                                    }
                                     Menu {
                                         ForEach(PetLinkManager.quickMessageReactionEmojis, id: \.self) { emoji in
                                             Button(emoji) { link.toggleMessageReaction(messageId: msg.id, emoji: emoji) }
@@ -923,9 +986,32 @@ struct PetChatWindowView: View {
                     }
                     .padding(.horizontal, 14)
                     .padding(.top, 6)
-                    .padding(.bottom, 10)
+                    .padding(.bottom, 16)
                 }
                 .defaultScrollAnchor(.bottom)
+                .overlay(alignment: .bottomLeading) {
+                    if !link.typingPeers.isEmpty {
+                        let names = Array(link.typingPeers.values).sorted().joined(separator: ", ")
+                        HStack(spacing: 5) {
+                            Image(systemName: "ellipsis.bubble.fill")
+                                .font(.system(size: 10))
+                                .foregroundStyle(accent)
+                            Text(L("\(names) печатает…", "\(names) is typing…"))
+                                .font(.system(size: 10.5, weight: .medium))
+                                .foregroundStyle(.primary.opacity(0.85))
+                                .lineLimit(1)
+                        }
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 4)
+                        .background(Capsule().fill(.ultraThinMaterial))
+                        .overlay(Capsule().strokeBorder(accent.opacity(0.28), lineWidth: 0.8))
+                        .padding(.leading, 14)
+                        .padding(.bottom, 6)
+                        .allowsHitTesting(false)
+                        .transition(.opacity)
+                    }
+                }
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: link.typingPeers.isEmpty)
                 .onAppear {
                     scrollToBottom(proxy, animated: false)
                 }
@@ -971,21 +1057,6 @@ struct PetChatWindowView: View {
                         .padding(.vertical, 6)
                         .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Color(nsColor: .controlBackgroundColor).opacity(0.68)))
                     }
-                }
-                .padding(.horizontal, 14)
-                .padding(.top, 4)
-            }
-
-            if !link.typingPeers.isEmpty {
-                let names = Array(link.typingPeers.values).sorted().joined(separator: ", ")
-                HStack(spacing: 6) {
-                    Image(systemName: "ellipsis.bubble.fill")
-                        .font(.system(size: 10.5))
-                        .foregroundStyle(accent)
-                    Text(L("\(names) печатает…", "\(names) is typing…"))
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(.secondary)
-                    Spacer()
                 }
                 .padding(.horizontal, 14)
                 .padding(.top, 4)
@@ -1424,72 +1495,3 @@ struct PetChatWindowView: View {
     }
 }
 
-private struct PetChatComposerView: View {
-    let accent: Color
-    let isConnected: Bool
-    let targetName: String?
-    let hasMultiplePeers: Bool
-    let onTypingChanged: (Bool) -> Void
-    let onSend: (String) -> Void
-
-    @ObservedObject private var loc = AppLocalization.shared
-    @State private var draft = ""
-    @State private var hoveredSend = false
-    @FocusState private var focused: Bool
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.colorScheme) private var colorScheme
-
-    private var placeholder: String {
-        if let targetName, !targetName.isEmpty {
-            return L("Лично для \(targetName)…", "DM to \(targetName)…")
-        }
-        return hasMultiplePeers ? LT("Написать всем… (@имя для лички)") : LT("Написать питомцу…")
-    }
-
-    var body: some View {
-        let canSend = isConnected && !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        HStack(alignment: .center, spacing: 8) {
-            PetChatGamesLauncherButton(accent: accent, isConnected: isConnected)
-            HStack(alignment: .center, spacing: 8) {
-                TextField(placeholder, text: $draft)
-                    .textFieldStyle(.plain)
-                    .font(.system(size: 13))
-                    .foregroundStyle(.primary)
-                    .focused($focused)
-                    .onChange(of: draft) { _, val in onTypingChanged(!val.trimmingCharacters(in: .whitespaces).isEmpty) }
-                    .onSubmit(submit)
-                    .frame(minHeight: 28)
-
-                Button(action: submit) {
-                    Image(systemName: "arrow.up")
-                        .font(.system(size: 12.5, weight: .bold))
-                        .foregroundStyle(canSend ? (colorScheme == .dark ? Color.black.opacity(0.88) : Color.white) : Color.secondary)
-                        .frame(width: 28, height: 28)
-                        .background(Circle().fill(canSend ? accent : Color.primary.opacity(0.08)))
-                        .shadow(color: canSend && hoveredSend ? accent.opacity(0.45) : .clear, radius: 5)
-                        .scaleEffect(canSend && hoveredSend && !reduceMotion ? 1.05 : 1.0)
-                }
-                .buttonStyle(.plain)
-                .focusEffectDisabled()
-                .disabled(!canSend)
-                .onHover { inside in withAnimation(reduceMotion ? nil : .easeOut(duration: 0.14)) { hoveredSend = inside } }
-                .modifier(SafePointingCursorModifier(active: canSend && hoveredSend))
-            }
-            .padding(.leading, 14)
-            .padding(.trailing, 4)
-            .padding(.vertical, 4)
-            .background(Capsule().fill(Color(nsColor: .controlBackgroundColor).opacity(colorScheme == .dark ? 0.65 : 0.78)))
-            .overlay(Capsule().strokeBorder(focused ? accent.opacity(0.55) : Color.primary.opacity(0.12), lineWidth: 1))
-        }
-        .padding(.horizontal, 14)
-        .padding(.top, 4)
-        .padding(.bottom, 14)
-    }
-
-    private func submit() {
-        let clean = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !clean.isEmpty, isConnected else { return }
-        onSend(clean)
-        draft = ""
-    }
-}

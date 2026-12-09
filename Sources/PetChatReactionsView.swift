@@ -152,3 +152,130 @@ struct PetChatReactionTriggerButton: View {
         }
     }
 }
+
+enum PetChatMode: String, CaseIterable, Identifiable {
+    case chat
+    case reactions
+    case card
+
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .chat: return LT("Чат")
+        case .reactions: return LT("Реакции")
+        case .card: return LT("Карточка")
+        }
+    }
+}
+
+struct PetChatComposerView: View {
+    let accent: Color
+    let isConnected: Bool
+    let targetName: String?
+    let hasMultiplePeers: Bool
+    let onTypingChanged: (Bool) -> Void
+    let onSend: (String) -> Void
+
+    @ObservedObject private var loc = AppLocalization.shared
+    @State private var draft = ""
+    @State private var hoveredSend = false
+    @FocusState private var focused: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorScheme) private var colorScheme
+
+    private var placeholder: String {
+        if let targetName, !targetName.isEmpty {
+            return L("Лично для \(targetName)…", "DM to \(targetName)…")
+        }
+        return hasMultiplePeers ? LT("Написать всем… (@имя для лички)") : LT("Написать питомцу…")
+    }
+
+    var body: some View {
+        let canSend = isConnected && !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        HStack(alignment: .center, spacing: 8) {
+            PetChatGamesLauncherButton(accent: accent, isConnected: isConnected)
+            HStack(alignment: .center, spacing: 8) {
+                TextField(placeholder, text: $draft)
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 13))
+                    .foregroundStyle(.primary)
+                    .focused($focused)
+                    .onChange(of: draft) { _, val in onTypingChanged(!val.trimmingCharacters(in: .whitespaces).isEmpty) }
+                    .onSubmit(submit)
+                    .frame(minHeight: 28)
+
+                Button(action: submit) {
+                    Image(systemName: "arrow.up")
+                        .font(.system(size: 12.5, weight: .bold))
+                        .foregroundStyle(canSend ? (colorScheme == .dark ? Color.black.opacity(0.88) : Color.white) : Color.secondary)
+                        .frame(width: 28, height: 28)
+                        .background(Circle().fill(canSend ? accent : Color.primary.opacity(0.08)))
+                        .shadow(color: canSend && hoveredSend ? accent.opacity(0.45) : .clear, radius: 5)
+                        .scaleEffect(canSend && hoveredSend && !reduceMotion ? 1.05 : 1.0)
+                }
+                .buttonStyle(.plain)
+                .focusEffectDisabled()
+                .disabled(!canSend)
+                .onHover { inside in withAnimation(reduceMotion ? nil : .easeOut(duration: 0.14)) { hoveredSend = inside } }
+                .modifier(SafePointingCursorModifier(active: canSend && hoveredSend))
+            }
+            .padding(.leading, 14)
+            .padding(.trailing, 4)
+            .padding(.vertical, 4)
+            .background(Capsule().fill(Color(nsColor: .controlBackgroundColor).opacity(colorScheme == .dark ? 0.65 : 0.78)))
+            .overlay(Capsule().strokeBorder(focused ? accent.opacity(0.55) : Color.primary.opacity(0.12), lineWidth: 1))
+        }
+        .padding(.horizontal, 14)
+        .padding(.top, 4)
+        .padding(.bottom, 14)
+    }
+
+    private func submit() {
+        let clean = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !clean.isEmpty, isConnected else { return }
+        onSend(clean)
+        draft = ""
+    }
+}
+
+struct PetChatReactionMessageBody: View {
+    let theme: ReactionCardTheme
+    let rawText: String
+
+    var body: some View {
+        let parts = theme.cleanedBody(from: rawText)
+        let showSub = parts.subtitle != nil && parts.subtitle != LT("Реакция")
+        HStack(alignment: .center, spacing: 10) {
+            ZStack {
+                Circle()
+                    .fill(
+                        LinearGradient(
+                            colors: [theme.accent.opacity(0.30), theme.secondary.opacity(0.14)],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        )
+                    )
+                    .overlay(Circle().strokeBorder(theme.accent.opacity(0.72), lineWidth: 1))
+                    .shadow(color: theme.accent.opacity(0.42), radius: 6)
+                Image(systemName: theme.symbol)
+                    .font(.system(size: 14.5, weight: .semibold))
+                    .foregroundStyle(theme.accent)
+                    .shadow(color: theme.accent.opacity(0.50), radius: 3)
+            }
+            .frame(width: 32, height: 32)
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text(parts.primary)
+                    .font(.system(size: 13.5, weight: .semibold, design: .rounded))
+                    .foregroundStyle(.primary)
+                    .textSelection(.enabled)
+                if showSub, let sub = parts.subtitle {
+                    Text(sub)
+                        .font(.system(size: 10.5, weight: .medium, design: .rounded))
+                        .foregroundStyle(theme.accent)
+                }
+            }
+        }
+        .padding(.vertical, 2)
+    }
+}

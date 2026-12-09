@@ -360,10 +360,18 @@
   flex-direction: column;
 }
 
+.pc-messages-wrap {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
 .pc-messages {
   flex: 1;
   overflow-y: auto;
-  padding: 8px 14px;
+  padding: 8px 14px 20px;
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -671,10 +679,76 @@
 }
 
 .pc-typing-row {
-  padding: 3px 16px 2px;
-  font-size: 11px;
+  position: absolute;
+  left: 12px;
+  bottom: 7px;
+  z-index: 5;
+  pointer-events: none;
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: rgba(18, 20, 28, 0.86);
+  border: 1px solid color-mix(in srgb, var(--cc-accent, #bde0ff) 32%, transparent);
+  backdrop-filter: blur(10px);
+  font-size: 10.5px;
   color: var(--cc-accent, #bde0ff);
-  opacity: 0.85;
+}
+
+.pc-img-wrap {
+  position: relative;
+  display: inline-block;
+  margin: 4px 0;
+}
+
+.pc-img-thumb {
+  max-width: 220px;
+  max-height: 160px;
+  border-radius: 9px;
+  display: block;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  cursor: pointer;
+}
+
+.pc-img-actions {
+  position: absolute;
+  right: 6px;
+  bottom: 6px;
+  display: flex;
+  gap: 4px;
+}
+
+.pc-img-actions .pc-img-reveal-btn {
+  position: static;
+}
+
+.pc-file-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 3px;
+}
+
+.pc-file-open-btn {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1;
+  min-width: 0;
+  padding: 3px 5px;
+  margin: -3px -5px;
+  border: none;
+  border-radius: 7px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  transition: background 0.14s ease;
+}
+
+.pc-file-open-btn:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.pc-file-open-btn:disabled {
+  cursor: default;
 }
 
 .visor-quick-reply-row {

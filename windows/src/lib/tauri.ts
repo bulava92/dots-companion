@@ -412,6 +412,23 @@ export async function setWindowAlwaysOnTop(pinned: boolean): Promise<void> {
   await invoke("set_window_always_on_top", { pinned }).catch(() => {});
 }
 
+export interface FilePreviewData {
+  kind: "image" | "text" | "binary";
+  mime: string;
+  content: string | null;
+  size: number;
+  truncated: boolean;
+}
+
+export async function readFilePreview(path: string): Promise<FilePreviewData | null> {
+  if (!isTauriEnv()) return null;
+  try {
+    return await invoke<FilePreviewData | null>("read_file_preview", { path });
+  } catch {
+    return null;
+  }
+}
+
 export function listenEdgeState(handler: (st: EdgeDockState) => void): Promise<UnlistenFn> {
   return listen<EdgeDockState>("companion://edge-state", (e) => handler(e.payload));
 }

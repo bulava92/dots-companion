@@ -690,6 +690,83 @@ pub fn save_received_file(
     Ok(target.to_string_lossy().into_owned())
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FilePreviewData {
+    pub kind: String,
+    pub mime: String,
+    pub content: Option<String>,
+    pub size: u64,
+    pub truncated: bool,
+}
+
+#[tauri::command]
+pub fn read_file_preview(path: String) -> Option<FilePreviewData> {
+    let p = PathBuf::from(&path);
+    let meta = fs::metadata(&p).ok()?;
+    if !meta.is_file() {
+        return None;
+    }
+    let size = meta.len();
+    let ext = p
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|s| s.to_ascii_lowercase())
+        .unwrap_or_default();
+    let img_mime = match ext.as_str() {
+        "png" => Some("image/png"),
+        "jpg" | "jpeg" => Some("image/jpeg"),
+        "gif" => Some("image/gif"),
+        "webp" => Some("image/webp"),
+        "bmp" => Some("image/bmp"),
+        "svg" => Some("image/svg+xml"),
+        "ico" => Some("image/x-icon"),
+        _ => None,
+    };
+    if let Some(mime) = img_mime {
+        if size <= 8 * 1024 * 1024 {
+            if let Ok(bytes) = fs::read(&p) {
+                return Some(FilePreviewData {
+                    kind: "image".to_string(),
+                    mime: mime.to_string(),
+                    content: Some(format!("data:{};base64,{}", mime, encode_base64(&bytes))),
+                    size,
+                    truncated: false,
+                });
+            }
+        }
+    }
+    let is_text = matches!(
+        ext.as_str(),
+        "txt" | "md" | "json" | "js" | "jsx" | "ts" | "tsx" | "py" | "rs" | "swift" | "css"
+            | "scss" | "html" | "htm" | "xml" | "yaml" | "yml" | "toml" | "log" | "csv" | "ini"
+            | "cfg" | "conf" | "sh" | "bash" | "zsh" | "ps1" | "bat" | "cmd" | "sql" | "env"
+            | "c" | "cpp" | "h" | "hpp" | "go" | "java" | "kt" | "rb" | "php" | "vue" | "svelte"
+    );
+    if is_text {
+        const MAX_TEXT_BYTES: u64 = 65_536;
+        if let Ok(file) = fs::File::open(&p) {
+            let mut buf = Vec::new();
+            let _ = file.take(MAX_TEXT_BYTES).read_to_end(&mut buf);
+            let text = String::from_utf8_lossy(&buf).into_owned();
+            return Some(FilePreviewData {
+                kind: "text".to_string(),
+                mime: "text/plain".to_string(),
+                content: Some(text),
+                size,
+                truncated: size > MAX_TEXT_BYTES,
+            });
+        }
+    }
+    Some(FilePreviewData {
+        kind: "binary".to_string(),
+        mime: "application/octet-stream".to_string(),
+        content: None,
+        size,
+        truncated: false,
+    })
+}
+
 #[tauri::command]
 pub fn open_path_in_explorer(path: String, reveal: bool) -> bool {
     let p = PathBuf::from(&path);

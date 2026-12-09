@@ -677,6 +677,7 @@ pub fn run() {
             pet_extras::stream_write_chunk,
             pet_extras::stream_finish_write,
             pet_extras::open_path_in_explorer,
+            pet_extras::read_file_preview,
             pet_extras::ocr_image_base64,
             pet_extras::get_system_mic_state,
             pet_extras::toggle_system_mic_mute,
