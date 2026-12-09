@@ -4,7 +4,7 @@
 
 [![Dots Companion — 3D Desktop Companion](docs/preview.webp)](docs/Dots_Companion_Flyby_16x9.mp4)
 
-Плавающий 3D-компаньон для **macOS** (`NSPanel`, Apple Silicon `arm64`, macOS 14+, SceneKit + Metal PBR) и **Windows 10/11** (Tauri v2 + Three.js PBR), с нативной **Панелью управления**, встроенной **3D-студией питомца** (кастомные скины `pet.json`), отключаемой интеграцией **Dots / MCP**, кроссплатформенной связью питомцев (**Pet Link / Мини-чат** с E2EE) и опциональными автономными модулями **Lid Awake** и **MagSafe 3 LED** на macOS.
+Плавающий 3D-компаньон для **macOS** (`NSPanel`, Apple Silicon `arm64`, macOS 14+, SceneKit + Metal PBR) и **Windows 10/11** (Tauri v2 + Three.js PBR), с нативной **Панелью управления**, встроенным модулем **«Нейросети»** (API + локальные CLI по подписке, голосовой ввод, Smart Drop, хуки кодинг-агентов), **3D-студией питомца** (кастомные скины `pet.json`), отключаемой интеграцией **Dots / MCP**, кроссплатформенной связью питомцев (**Pet Link / Мини-чат** с E2EE + LAN P2P) и опциональными автономными модулями **Lid Awake**, **MagSafe 3 LED** и **Шлюз Mac** на macOS.
 
 - Бандл macOS: `Dots Companion.app` (`guru.shd.alya.companion`, имя по умолчанию — **Dots**, меняется в настройках)
 - Исходники: `Sources/` (модульный Swift), `Daemon/` (системный помощник macOS), `windows/` (порт под Windows на Tauri v2 + React + Three.js), `relay/` (лёгкий WebSocket-релей на Node.js), `mcp/` (автономный MCP-сервер на Python 3)
@@ -17,7 +17,7 @@
 | Путь | Зачем нужен |
 |---|---|
 | `Sources/CompanionState.swift` | Модель состояния `Companion`, `CompanionBranding` (настраиваемое имя и иконка в Dock), `GazeState`, протокол команд (включая `speak`, `timer`, `dnd`, `magsafe` и флаг `speak` у `card`), таймеры, история карточек. |
-| `Sources/Bot3DEngine.swift`, `Sources/Bot3DCustomGeometry.swift`, `Sources/Bot3DViews.swift` | Metal PBR 3D-сцена `Bot3DScene`, 4 базовых скина + кастомная 3D-геометрия (`BotBodyMetrics`, накладные наушники, скульптурные ушки, аксессуары, стили глаз и градиентный румянец), тёплый ночной визор, 3D-пропы (`comet`, `coffee`, `skillet`), 24-кадровый кэш `Bot3DSnapshot`, `BotBodyFace` и `LiveGazeFace` (прямой вывод в `CALayer` мимо SwiftUI). |
+| `Sources/Bot3DEngine.swift`, `Sources/Bot3DCustomGeometry.swift`, `Sources/Bot3DViews.swift` | Metal PBR 3D-сцена `Bot3DScene`, 4 базовых скина + кастомная 3D-геометрия (`BotBodyMetrics`, накладные наушники, скульптурные ушки, аксессуары, стили глаз и градиентный румянец), тёплый ночной визор, 3D-пропы (`comet`, `coffee`, `skillet`), компактные FIFO-кэши (`Bot3DSnapshot` и `visorCache`), `.memoryless` HDR MSAA на Apple Silicon, `BotBodyFace` и `LiveGazeFace` (прямой вывод в `CALayer` с дедупликацией позы). |
 | `Sources/CustomPets.swift`, `Sources/CustomPetRandomizer.swift`, `Sources/PetStudioViews.swift`, `Sources/PetStudioPartsView.swift` | `CustomPetSpec` / `CustomPetStore` (хранение `pet.json` v2 с зеркальными деталями `mirror`, 8 готовых образов, генератор случайных питомцев по 8 архетипам, промпт для ИИ и импорт JSON) и интерактивная 360° **3D-студия питомца** с редактором 3D-деталей. |
 | `Sources/MotionAndParticles.swift` | 14 базовых 60 fps 3D-анимаций, 6 фирменных трюков (`SignatureFace`), GPU-дыхание (`AmbientKeyframes`), частицы (`Confetti`, `PetHearts`), круговой жест поглаживания (`PetGestureDetector`), `OverlayView` и карточки (`Bubble`/`CardHost`). |
 | `Sources/CardAndTimerStyle.swift` | Общий стиль дымчатого стекла визора (`VisorGlass`), шапка карточек и кнопки действий (🔊/⏹ озвучка, копирование, закрытие), пружинные появления и пульс-кольцо Помодоро. |
@@ -28,18 +28,20 @@
 | `Sources/VoiceTTS.swift` | Опциональная озвучка TTS (`VoiceTTSManager`: OpenAI `gpt-4o-mini-tts` / `tts-1` / `tts-1-hd`, Google Gemini TTS, встроенный офлайн macOS `AVSpeechSynthesizer`), кэш на 24 реплики, глушение на звонках/DND и вкладка **Звук и голос** (`VoiceAndSoundTabView`). |
 | `Sources/SystemUtilitiesBridge.swift` | Автономные движки **Lid Awake** и **MagSafe 3 LED** (`IOKit`-датчики крышки/питания/нагрева, проверка внешнего монитора, нативная блокировка экрана, движок недельных расписаний, клиент Unix-сокета демона, установка помощника и CLI в 1 клик). |
 | `Sources/SystemMonitorsAndIntegrations.swift` | Глобальный Mute микрофона через `CoreAudio` (`⌃⌥M`), связка Помодоро с авто-DND и MagSafe LED, событийный монитор перегрева, отключения VPN и потери сети (`NWPathMonitor`). |
-| `Sources/ControlCenterWindow.swift`, `Sources/NativeWindowStyle.swift`, `Sources/ControlCenterTabs.swift`, `Sources/CompanionMenus.swift` | Нативное окно **Панели управления** (`NSSplitViewController` + `NSToolbar` в стиле Системных настроек, живой 3D-превью маскота, вкладки Обзор, Внешность и свои питомцы, Поведение, Звук и голос, Питомцы, Помодоро, Lid Awake, MagSafe LED, Шлюз Mac) и компактные меню в строке меню / ПКМ. |
+| `Sources/ControlCenterWindow.swift`, `Sources/NativeWindowStyle.swift`, `Sources/HoverStyle.swift`, `Sources/ControlCenterTabs.swift`, `Sources/CompanionMenus.swift` | Нативное окно **Панели управления** (`NSSplitViewController` + `NSToolbar`, единая дизайн-система кнопок/списков/наведения `DotsHoverTokens`, живой 3D-превью маскота, вкладки Обзор, Нейросети, Внешность и свои питомцы, Поведение, Звук и голос, Питомцы, Помодоро, Lid Awake, MagSafe LED, Шлюз Mac) и компактные меню в строке меню / ПКМ. |
+| `Sources/AIBrainModels.swift`, `Sources/AIBrainClient.swift`, `Sources/AIBrainSection.swift`, `Sources/AIQuickAskPanel.swift`, `Sources/AIVoiceInput.swift`, `Sources/AIAgentHooks.swift` | Встроенный модуль **«Нейросети»**: 5 API-провайдеров (`DeepSeek`, `OpenAI` Responses API, `Google Gemini`, `Anthropic Claude`, `Custom/Ollama`) + 3 локальных CLI по подписке (`AGY`, `Claude Code`, `Codex`), маршрутизация моделей по задачам, перетаскиваемая панель **«Спроси Пикси»** (`⌃⌥Space`), разбор буфера (`⌃⌥E`), голосовой ввод Push-to-Talk (`⌃⌥V`, Apple Speech + облачный `.wav` STT), Smart Drop (картинки/PDF/текст) и хуки кодинг-агентов в 1 клик. |
+| `Sources/CursorShakeSummon.swift` | Жест **призыва к курсору** (`CursorShakeDetector` / `CursorShakeSummonManager`): быстро помаши курсором влево-вправо — Пикси плавно прилетит прямо к курсору, даже если была спрятана или у края экрана. |
 | `Sources/ControlCenterUtilitiesViews.swift` | Вкладки Панели управления для **Lid Awake** и **MagSafe LED** (визуальный разъём MagSafe 3 с LED, таймеры, профили Codex CLI, окно диагностики). |
 | `Sources/MacGatewaySection.swift` | Вкладка **Шлюз Mac** (`MacGatewayStore` / `MacGatewayTabView`): живой статус `DotsGateway.app` и OpenAI-туннеля, интерактивные переключатели списков Apple Напоминаний (Чтение/Запись), тумблеры 8 папок, установка/пересборка/удаление в один клик и кнопки прав macOS. |
 | `Sources/ScheduleEditorSheet.swift` | Встроенный SwiftUI-редактор недельных расписаний (выбор дней недели, интервалы с переходом через полночь, действие вне интервалов) для Lid Awake и MagSafe LED. |
-| `Sources/CompanionDelegate.swift` | Жизненный цикл, `FloatingFigure`, иконка в menu bar (`NSStatusItem`), компактное меню, `InboxWatcher`, слежение за курсором с энергосбережением `latencyCritical`, подписки на Apple Music / Spotify. |
+| `Sources/CompanionDelegate.swift` | Жизненный цикл, `FloatingFigure`, иконка в menu bar (`NSStatusItem`), компактное меню, `InboxWatcher`, адаптивное энергосберегающее слежение за курсором (~28 Гц активно / 420 мс в простое, без блокировки App Nap, ограничение 24 fps для ProMotion-дыхания), подписки на Apple Music / Spotify. |
 | `Sources/MainAndSelfTest.swift` | Точка входа `@main struct AlyaApp` (с учётом настройки иконки в Dock) и автотесты `--self-test` (300-кадровый бенчмарк 3D-рендера, политики Lid Awake/MagSafe, расписания, Помодоро, DND, хоткеи). |
 | `Daemon/` | Единый привилегированный помощник (`dots-system-daemon.swift` + `SMCHelper.c/h`) на `/var/run/dots-companion.sock` для `pmset disablesleep` и управления диодом MagSafe 3 через AppleSMC `ACLC`. |
 | `gateway/` | Нативный Swift-шлюз **DotsGateway** (`DotsGateway.app`, `EventKitAdapter`, `MusicNative`, `ReminderCore`, `ReminderMapping`, `helper/reminderkit_tree.m`) — единый Streamable HTTP MCP-демон на `127.0.0.1:18766` для Apple Напоминаний, Apple Music, локальных файлов, диагностики и всех 18 команд Пикси. |
-| `scripts/` | `install-daemon.sh`, `uninstall-daemon.sh`, `install-gateway.sh`, `uninstall-gateway.sh` и CLI-обёртки `dots-led` / `codex-led`. |
+| `scripts/` | `install-daemon.sh`, `uninstall-daemon.sh`, `install-gateway.sh`, `uninstall-gateway.sh`, `dots-agent-hook.sh` (хук уведомлений для Claude Code, Codex CLI и любых скриптов) и CLI-обёртки `dots-led` / `codex-led`. |
 | `Sources/PetLink.swift`, `Sources/PetLinkLAN.swift`, `Sources/PetLinkGames.swift`, `Sources/PetChatWindow.swift`, `Sources/PetChatGamesView.swift`, `Sources/PetGameSounds.swift`, `Sources/PetQuickReply.swift` | Кроссплатформенный клиент **Связи питомцев** (`URLSessionWebSocketTask`, прямой LAN P2P, `CryptoKit` AES-256-GCM E2EE), отдельное окно **«Мини-чат питомцев»** (чат, 4 мини-игры со звуками, 9 реакций, карточки, статусы, индикатор «печатает…», счётчик непрочитанных) и встроенное поле быстрого ответа прямо внутри карточки уведомления. |
 | `relay/` | Лёгкий WebSocket-релей на Node.js без зависимостей (`server.mjs`, `test.mjs`, `README.md`) для связи питомцев между macOS и Windows. |
-| `windows/` | Порт под Windows 10/11 (Tauri v2 + Rust + React + Three.js PBR-маскот и 3D-студия, нативные окна Windows с тёмным DWM-заголовком, платформенный апдейтер GitHub Releases `updater.rs`/`updater.ts`, отдельное окно мини-чата с мини-играми и Web Audio звуками, Кармашек). |
+| `windows/` | Порт под Windows 10/11 (Tauri v2 + Rust + React + Three.js PBR-маскот и 3D-студия, полноценный модуль **«Нейросети»** с API + CLI + хуками в `ai_brain.rs`, призыв к курсору, HDR-режим, CSS GPU-дыхание с остановкой WebGL в простое, нативные окна Windows с тёмным DWM-заголовком, платформенный апдейтер GitHub Releases, отдельное окно мини-чата с играми и звуками, Кармашек). |
 | `docs/CUSTOM_PETS.md`, `docs/MAC_GATEWAY.md` | Документация для 3D-студии питомцев (`pet.json`) и нативного модуля **Шлюз Mac (`DotsGateway.app`)**. |
 | `relay.mjs`, `relay-test.mjs` | Локальный Node.js HTTP-прототип релея (`/enqueue` + `/api/companion/v1/poll` с Bearer-токеном и rate-limit) и его 17 автотестов (`node relay-test.mjs`). |
 
@@ -108,15 +110,26 @@
 - **Панель управления → Шлюз Mac**: живой статус демона и OpenAI-туннеля (`guru.shd.dots.tunnel`), установка/пересборка/удаление в один клик (`scripts/install-gateway.sh`), кнопки запроса прав macOS, живые переключатели **Чтение / Запись** по спискам Apple Напоминаний и тумблеры 8 папок.
 - Подробная документация: [docs/MAC_GATEWAY.md](docs/MAC_GATEWAY.md).
 
+### 8. Встроенный модуль «Нейросети» (macOS и Windows)
+Пикси работает как мгновенный ИИ-помощник прямо на рабочем столе без привязки к одному провайдеру:
+- **5 API-провайдеров + 3 локальных CLI по подписке**: **DeepSeek**, **OpenAI** (нативный `/v1/responses` API с tool calling), **Google Gemini**, **Anthropic Claude**, **Custom / Ollama**, а также локальные **AGY CLI**, **Claude Code CLI** и **Codex CLI** (живая подгрузка моделей из `agy models` и `~/.codex/models_cache.json`). Автоматически находит API-ключи в `~/.config/*/config.json` и переменных окружения.
+- **Маршрутизация моделей по задачам**: базовая модель + отдельные модели для **быстрого вопроса**, **картинок / файлов (Vision)**, **буфера обмена** и **сложных рассуждений**.
+- **«Спроси Пикси» (`⌃⌥Space` / `Ctrl+Alt+Space`)**: перетаскиваемая плавающая панель с инструментами — Пикси может поставить быстрый таймер, запустить Помодоро, включить DND или MagSafe LED (macOS), проиграть анимацию, сохранить ответ в Кармашек, озвучить голосом или дернуть `DotsGateway` (Напоминания, Музыка, Файлы) на macOS.
+- **Помощник по буферу (`⌃⌥E` / `Ctrl+Alt+E`)**: в один клик «Объясни», «Переведи», «Ответь» или «Сожми» для скопированного текста.
+- **Голосовой ввод Push-to-Talk (`⌃⌥V` / `Ctrl+Alt+V`)**: локальное распознавание Apple Speech (macOS) / Web Speech (Windows) или облачная расшифровка `.wav` через OpenAI Transcribe / DeepSeek ASR.
+- **Smart Drop и Кармашек (`✨ ИИ`)**: перетащи картинку, PDF, текст или ссылку на Пикси либо нажми **ИИ** на любом элементе в Кармашке для мгновенного разбора.
+- **Хуки кодинг-агентов**: установка/удаление в один клик для **Claude Code** (`~/.claude/settings.json`) и **Codex CLI** (`~/.codex/config.toml` с бережной цепочкой поверх существующего `notify`), плюс универсальная CLI-команда (`scripts/dots-agent-hook.sh`) — по завершении задачи Пикси запускает конфетти, показывает карточку и подсвечивает MagSafe LED.
+
 ---
 
 ## Мышь, жесты и производительность
 
-- **Слежение за курсором**: плавный 3D-поворот корпуса и сдвиг 3D-глаз (`eyeNode`) через `LiveGazeFace` → `CALayer` с автоснятием `latencyCritical` через 0.65 с простоя.
-- **Одиночный клик** — живая реакция; **двойной клик** — открыть чат (`companion-chat-url` в `UserDefaults`, по умолчанию `https://chatgpt.com/`).
+- **Слежение за курсором**: плавный 3D-поворот корпуса и сдвиг 3D-глаз (`eyeNode`) через `LiveGazeFace` → `CALayer` с адаптивным опросом (~28 Гц активно, 420 мс в простое) и полноценной поддержкой App Nap.
+- **Призыв к курсору**: 4 резких взмаха курсором влево-вправо за 0.65 с — Пикси с лёгким наклоном прилетает прямо к курсору и радостно подпрыгивает, даже если была спрятана (`⌃⌥H`) или убрана за край экрана (переключается в **Поведении**).
+- **Одиночный клик** — мгновенный mute/unmute микрофона во время звонка или живая реакция; **двойной клик** — открыть чат (`companion-chat-url` в `UserDefaults`, по умолчанию `https://chatgpt.com/`).
 - **Поглаживание** — плавный круг (~1.15 оборота) вокруг фигурки для сердечек и мурчания.
 - **Прятки у 4 краёв экрана** — подвести к краю, чтобы спрятать; одиночный клик у края сразу открывает чат.
-- **GPU-дыхание**: ~0.1% CPU в покое, ~33–45 MB RAM; 3D-рендер ~0.3–0.5 ms/кадр на Apple Silicon (проверяется 300-кадровым бенчмарком `< 2.0 ms/кадр` в `--self-test`).
+- **Энергоэффективность в простое**: на macOS — **~0.0–0.5% CPU**, ~0 лишних пробуждений в секунду и **~50 МБ** памяти (`footprint`; 3D-рендер ~0.4 мс/кадр на Apple Silicon, `Darwin.poll` в LAN-обнаружении, `.memoryless` HDR MSAA, 24 fps лимит для фонового дыхания на ProMotion); на Windows фоновое дыхание перенесено на CSS GPU-композитор с полной остановкой WebGL-рендера в простое.
 
 ---
 
@@ -170,7 +183,7 @@ swiftc -O -parse-as-library -target arm64-apple-macosx14.0 \
   -framework ImageIO -framework ServiceManagement -framework QuartzCore \
   -framework CoreAudio -framework Carbon -framework SceneKit \
   -framework Metal -framework MetalKit -framework IOKit -framework Network \
-  -framework Vision -framework QuickLookUI \
+  -framework Vision -framework QuickLookUI -framework Speech -framework PDFKit \
   Sources/*.swift -o "Dots Companion.app/Contents/MacOS/AlyaCompanion"
 
 codesign --force --deep --sign - "Dots Companion.app"

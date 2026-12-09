@@ -4,7 +4,7 @@
 
 [![Dots Companion — 3D Desktop Companion](docs/preview.webp)](docs/Dots_Companion_Flyby_16x9.mp4)
 
-A lightweight floating 3D desktop companion for **macOS** (`NSPanel`, Apple Silicon `arm64`, macOS 14+, SceneKit + Metal PBR) and **Windows 10/11** (Tauri v2 + Three.js PBR), with a native-style **Control Center**, built-in **3D Pet Studio** (`pet.json` custom skins), optional **Dots / MCP** integration, cross-platform **Pet-to-Pet Link & Mini-Chat** (E2EE WebSocket relay), and optional autonomous macOS **Lid Awake** and **MagSafe 3 LED** utilities.
+A lightweight floating 3D desktop companion for **macOS** (`NSPanel`, Apple Silicon `arm64`, macOS 14+, SceneKit + Metal PBR) and **Windows 10/11** (Tauri v2 + Three.js PBR), with a native-style **Control Center**, built-in **AI Brain** (API + local subscription CLIs, voice PTT, Smart Drop, coding-agent hooks), **3D Pet Studio** (`pet.json` custom skins), optional **Dots / MCP** integration, cross-platform **Pet-to-Pet Link & Mini-Chat** (E2EE WebSocket relay + LAN P2P), and optional autonomous macOS **Lid Awake**, **MagSafe 3 LED**, and **Mac Gateway** utilities.
 
 - macOS app bundle: `Dots Companion.app` (`guru.shd.alya.companion`, default display name: **Dots**, customizable in settings)
 - Source code: `Sources/` (modular Swift files), `Daemon/` (macOS root helper), `windows/` (Tauri v2 + React + Three.js port), `relay/` (zero-dependency Node.js WebSocket relay), `mcp/` (zero-dependency Python 3 MCP server)
@@ -36,7 +36,7 @@ A lightweight floating 3D desktop companion for **macOS** (`NSPanel`, Apple Sili
 | Path | Purpose |
 |---|---|
 | `Sources/CompanionState.swift` | `Companion` state model, `CompanionBranding` (customizable name & Dock icon setting), `GazeState`, inbox command protocol (including `speak`, `timer`, `dnd`, `magsafe`, and per-card `speak` override), timers, card history. |
-| `Sources/Bot3DEngine.swift`, `Sources/Bot3DCustomGeometry.swift`, `Sources/Bot3DViews.swift` | Metal PBR 3D scene (`Bot3DScene`), 4 stock skins + dynamic custom geometry (`BotBodyMetrics`, over-ear headphones, sculpted ears, accessories, visor eye styles & radial blush), warm night visor mode, 3D props (`comet`, `coffee`, `skillet`), 24-entry LRU `Bot3DSnapshot` cache, `BotBodyFace`, and `LiveGazeFace` (direct `CALayer` rendering bypassing SwiftUI). |
+| `Sources/Bot3DEngine.swift`, `Sources/Bot3DCustomGeometry.swift`, `Sources/Bot3DViews.swift` | Metal PBR 3D scene (`Bot3DScene`), 4 stock skins + dynamic custom geometry (`BotBodyMetrics`, over-ear headphones, sculpted ears, accessories, visor eye styles & radial blush), warm night visor mode, 3D props (`comet`, `coffee`, `skillet`), compact FIFO caches (`Bot3DSnapshot` & `visorCache`), `.memoryless` HDR MSAA on Apple Silicon, `BotBodyFace`, and `LiveGazeFace` (direct `CALayer` rendering with pose deduplication). |
 | `Sources/CustomPets.swift`, `Sources/CustomPetRandomizer.swift`, `Sources/PetStudioViews.swift`, `Sources/PetStudioPartsView.swift` | `CustomPetSpec` / `CustomPetStore` (`pet.json` v2 schema with `mirror` parts, 8 presets, 8-archetype procedural randomizer, AI prompt template & clipboard JSON import) and 2-column interactive 360° **3D Pet Studio** with 3D parts editor. |
 | `Sources/MotionAndParticles.swift` | 14 built-in 60 fps 3D motions, 6 signature tricks (`SignatureFace`), GPU ambient breathing (`AmbientKeyframes`), particles (`Confetti`, `PetHearts`), circular petting detector (`PetGestureDetector`), `OverlayView`, and smoked-glass notification cards (`Bubble`/`CardHost`). |
 | `Sources/CardAndTimerStyle.swift` | Shared smoked-glass visor styling (`VisorGlass`), card header & hover action buttons (🔊/⏹ TTS, copy, close), entrance springs, and Pomodoro pulse ring. |
@@ -47,20 +47,22 @@ A lightweight floating 3D desktop companion for **macOS** (`NSPanel`, Apple Sili
 | `Sources/VoiceTTS.swift` | Optional Voice TTS engine (`VoiceTTSManager`) supporting OpenAI (`gpt-4o-mini-tts` / `tts-1` / `tts-1-hd`), Google Gemini TTS, and offline macOS `AVSpeechSynthesizer`, 24-entry audio cache, call/DND suppression, and **Voice & Sound** tab (`VoiceAndSoundTabView`). |
 | `Sources/SystemUtilitiesBridge.swift` | Autonomous **Lid Awake** & **MagSafe 3 LED** engines (`IOKit` lid/power/thermal sensors, `CoreGraphics` external display check, native screen lock, weekly schedule engine, Unix socket daemon client, one-click helper/CLI installer). |
 | `Sources/SystemMonitorsAndIntegrations.swift` | Global `CoreAudio` mic mute (`⌃⌥M` and optional single-click on pet while mic is active — sets both `Mute = 1` and `VolumeScalar = 0` with saved volume restore), Pomodoro ↔ Auto-DND & MagSafe LED sync, and event-driven system health monitor (`NWPathMonitor` network, VPN tunnel drop, macOS thermal state alerts). |
-| `Sources/ControlCenterWindow.swift`, `Sources/NativeWindowStyle.swift`, `Sources/ControlCenterTabs.swift`, `Sources/CompanionMenus.swift` | Native macOS Control Center window (`NSSplitViewController` sidebar, `NSToolbar`, translucent windows, live 3D mascot preview, Overview, Appearance & Custom Pets, Behavior, Voice & Sound, Pets, Pomodoro, Lid Awake, MagSafe LED, Mac Gateway tabs) and compact menu bar / context menus. |
+| `Sources/ControlCenterWindow.swift`, `Sources/NativeWindowStyle.swift`, `Sources/HoverStyle.swift`, `Sources/ControlCenterTabs.swift`, `Sources/CompanionMenus.swift` | Native macOS Control Center window (`NSSplitViewController` sidebar, `NSToolbar`, unified hover/button/picker design system `DotsHoverTokens`, live 3D mascot preview, Overview, AI Brain, Appearance & Custom Pets, Behavior, Voice & Sound, Pets, Pomodoro, Lid Awake, MagSafe LED, Mac Gateway tabs) and compact menu bar / context menus. |
+| `Sources/AIBrainModels.swift`, `Sources/AIBrainClient.swift`, `Sources/AIBrainSection.swift`, `Sources/AIQuickAskPanel.swift`, `Sources/AIVoiceInput.swift`, `Sources/AIAgentHooks.swift` | Built-in **AI Brain**: 5 API providers (`DeepSeek`, `OpenAI` Responses API, `Google Gemini`, `Anthropic Claude`, `Custom/Ollama`) + 3 local CLI providers (`AGY`, `Claude Code`, `Codex`), per-task model routing, draggable **Ask Pixie** floating panel (`⌃⌥Space`), clipboard assistant (`⌃⌥E`), Push-to-Talk voice input (`⌃⌥V`, Apple Speech + cloud `.wav` STT), Smart Drop (images/PDF/text), and 1-click Coding Agent Hooks. |
+| `Sources/CursorShakeSummon.swift` | **Shake-to-Summon** cursor gesture (`CursorShakeDetector` & `CursorShakeSummonManager`): rapidly shake the cursor left-right to glide Pixie directly to your pointer even when hidden or edge-tucked. |
 | `Sources/ControlCenterUtilitiesViews.swift` | Control Center tabs for **Lid Awake** and **MagSafe LED** (stylized MagSafe 3 LED preview, timers, Codex CLI profiles, diagnostics sheet). |
 | `Sources/MacGatewaySection.swift` | Control Center **Mac Gateway** tab (`MacGatewayStore` / `MacGatewayTabView`): live `/health` & OpenAI Tunnel polling, interactive Apple Reminders list toggles, 8 read-only folder toggles, one-click install/rebuild/uninstall, and macOS TCC permission actions. |
 | `Sources/ScheduleEditorSheet.swift` | Built-in SwiftUI weekly schedule editor sheet (day chips, midnight-crossing intervals, fallback actions) shared by Lid Awake and MagSafe LED. |
-| `Sources/CompanionDelegate.swift` | App lifecycle, `FloatingFigure`, menu bar `NSStatusItem`, compact menu, `InboxWatcher`, cursor gaze tracking with `latencyCritical` battery saving, and Apple Music / Spotify listeners. |
+| `Sources/CompanionDelegate.swift` | App lifecycle, `FloatingFigure`, menu bar `NSStatusItem`, compact menu, `InboxWatcher`, low-power adaptive cursor gaze tracking (~28 Hz active / 420 ms idle, App Nap friendly, 24 fps ProMotion ambient cap), and Apple Music / Spotify listeners. |
 | `Sources/AppUpdater.swift` | Automatic & manual update checker against GitHub Releases (`bulava92/dots-companion`), download progress bar, `ditto` extraction, quarantine removal, atomic `.app` swap & relaunch, and Control Center update badge/banner. |
 | `Sources/Localization.swift` | Lightweight built-in **RU / EN** UI localization (`AppLanguage`: `Auto` / `Русский` / `English`, live SwiftUI updates without restart). |
 | `Sources/MainAndSelfTest.swift` | `@main struct AlyaApp` entry point (respecting Dock icon policy) and built-in `--self-test` suite (300-frame 3D benchmark, Lid Awake/MagSafe policies, schedules, Pomodoro, DND, hotkeys). |
 | `Daemon/` | Unified privileged helper (`dots-system-daemon.swift` + `SMCHelper.c/h`) serving `/var/run/dots-companion.sock` for `pmset disablesleep` and AppleSMC `ACLC` MagSafe LED control. |
 | `gateway/` | Native Swift **DotsGateway** macOS MCP server (`DotsGateway.app`, `EventKitAdapter`, `MusicNative`, `ReminderCore`, `ReminderMapping`, `helper/reminderkit_tree.m`) exposing Apple Reminders, Apple Music, read-only files, diagnostics, and all 18 Dots Companion tools on `127.0.0.1:18766`. |
-| `scripts/` | `install-daemon.sh`, `uninstall-daemon.sh`, `install-gateway.sh`, `uninstall-gateway.sh`, and CLI wrappers `dots-led` & `codex-led`. |
+| `scripts/` | `install-daemon.sh`, `uninstall-daemon.sh`, `install-gateway.sh`, `uninstall-gateway.sh`, `dots-agent-hook.sh` (Claude Code / Codex CLI / universal coding-agent notifier), and CLI wrappers `dots-led` & `codex-led`. |
 | `Sources/PetLink.swift`, `Sources/PetLinkLAN.swift`, `Sources/PetLinkGames.swift`, `Sources/PetChatWindow.swift`, `Sources/PetChatGamesView.swift`, `Sources/PetGameSounds.swift`, `Sources/PetQuickReply.swift` | Cross-platform **Pet Link** client (`URLSessionWebSocketTask`, LAN P2P direct delivery, `CryptoKit` AES-256-GCM E2EE), standalone **Pet Mini-Chat** window (chat, 4 real-time mini-games with tactile sounds, 9 reactions, visor cards, presence statuses, typing indicator, unread counter), and inline quick-reply input directly inside visor notification cards. |
 | `relay/` | Zero-dependency Node.js WebSocket relay (`server.mjs`, `test.mjs`, `README.md`) for connecting pets across macOS and Windows. |
-| `windows/` | Native Windows 10/11 port (Tauri v2 + Rust + React + Three.js PBR mascot & 3D Pet Studio, HDR mode, platform-aware GitHub Releases updater `updater.rs`/`updater.ts`, native Windows DWM dark-titlebar Control Center, standalone Pet Mini-Chat window with mini-games & Web Audio sounds, Pet Shelf). |
+| `windows/` | Native Windows 10/11 port (Tauri v2 + Rust + React + Three.js PBR mascot & 3D Pet Studio, full **AI Brain** with API + local CLIs + hooks in `ai_brain.rs`, Shake-to-Summon, HDR mode, CSS GPU ambient breathing with 0-FPS idle WebGL, platform-aware GitHub Releases updater, native DWM dark-titlebar Control Center, standalone Pet Mini-Chat with mini-games & sounds, Pet Shelf). |
 | `docs/CUSTOM_PETS.md`, `docs/MAC_GATEWAY.md` | Guides for the 3D Pet Studio (`pet.json` schema, AI import) and the native macOS **DotsGateway** MCP module. |
 | `relay.mjs`, `relay-test.mjs` | Local Node.js HTTP relay prototype (`/enqueue` + `/api/companion/v1/poll` with Bearer auth and rate limiting) and its 17 tests (`node relay-test.mjs`). |
 
@@ -130,15 +132,26 @@ Native Swift Streamable HTTP MCP daemon (`guru.shd.dots.gateway` on `127.0.0.1:1
 - **Control Center → Mac Gateway**: live daemon & OpenAI Tunnel (`guru.shd.dots.tunnel`) status, one-click install/rebuild/uninstall (`scripts/install-gateway.sh`), macOS permission buttons, live **Read/Write** toggles per Apple Reminders list, and live toggles for the 8 read-only folders.
 - Full reference: [docs/MAC_GATEWAY.md](docs/MAC_GATEWAY.md).
 
+### 8. Built-in AI Brain («Нейросети», macOS & Windows)
+Turn Pixie into an instant desktop AI assistant without locking into a single vendor:
+- **5 API Providers + 3 Local Subscription CLIs**: **DeepSeek**, **OpenAI** (native `/v1/responses` API with tool calling), **Google Gemini**, **Anthropic Claude**, **Custom / Ollama**, plus local **AGY CLI**, **Claude Code CLI**, and **Codex CLI** (live model discovery via `agy models` and `~/.codex/models_cache.json`). Auto-detects existing API keys from `~/.config/*/config.json` and environment variables.
+- **Per-Task Model Routing**: set a default provider/model and optionally assign specialized models for **Quick Ask**, **Vision / Files**, **Clipboard**, and **Deep Reasoning**.
+- **Ask Pixie (`⌃⌥Space` / `Ctrl+Alt+Space`)**: draggable floating panel with live tool calling — Pixie can start a Quick Timer, control Pomodoro, toggle DND or MagSafe LED (macOS), play animations, save answers to the Pocket Shelf, speak replies via TTS, or invoke `DotsGateway` (Reminders, Music, Files) on macOS.
+- **Clipboard Assistant (`⌃⌥E` / `Ctrl+Alt+E`)**: one-click Explain / Translate / Reply / Summarize for copied text.
+- **Push-to-Talk Voice (`⌃⌥V` / `Ctrl+Alt+V`)**: local Apple Speech (macOS) / Web Speech (Windows), or cloud `.wav` transcription via OpenAI Transcribe / DeepSeek ASR.
+- **Smart Drop & Pocket (`✨ AI`)**: drop images, PDFs, text, or links onto Pixie or click **AI** on any Pocket Shelf item for instant analysis.
+- **Coding Agent Hooks**: 1-click install/uninstall for **Claude Code** (`~/.claude/settings.json`) and **Codex CLI** (`~/.codex/config.toml` with safe chaining over any existing `notify` hook), plus a universal CLI command (`scripts/dots-agent-hook.sh`) so Pixie celebrates finished tasks with confetti, visor cards, and MagSafe LED.
+
 ---
 
 ## Mouse, Gestures & Performance
 
-- **Cursor Gaze Tracking**: smooth 3D head yaw/pitch and 3D LED eye-plane (`eyeNode`) via `LiveGazeFace` → `CALayer` with automatic `latencyCritical` release after 0.65 s of stillness.
+- **Cursor Gaze Tracking**: smooth 3D head yaw/pitch and 3D LED eye-plane (`eyeNode`) via `LiveGazeFace` → `CALayer` with adaptive polling (~28 Hz active, 420 ms idle) and App Nap support.
+- **Shake-to-Summon**: rapidly shake your cursor left-right (4 crisp swings in 0.65 s) — Pixie glides right next to your pointer with a playful hop, even if hidden (`⌃⌥H`) or tucked at a screen edge (toggleable in **Behavior**).
 - **Single Click** — instant system microphone mute/unmute (`MUTE` ↔ `MIC`) when the microphone is active or muted (enabled by default, toggleable in **Voice & Sound**), otherwise a playful reaction; **Double Click** — open chat (`companion-chat-url` in `UserDefaults`, defaults to `https://chatgpt.com/`).
 - **Circular Petting** — trace a smooth circle (~1.15 turns) for hearts, happy eyes, and a soft purr.
 - **4-Edge Docking** — drag to any screen edge to tuck away; single click while docked opens chat immediately.
-- **GPU Ambient Breathing**: ~0.1% idle CPU, ~33–45 MB RAM; 3D render ~0.3–0.5 ms/frame on Apple Silicon (verified by a 300-frame `< 2.0 ms/frame` benchmark in `--self-test`).
+- **Low-Power Idle Performance**: macOS idles at **~0.0–0.5% CPU**, ~0 idle wakeups/sec, and **~50 MB** physical memory footprint (3D render ~0.4 ms/frame on Apple Silicon, `Darwin.poll` LAN discovery, `.memoryless` HDR MSAA, 24 fps ProMotion cap on ambient breathing); Windows moves ambient breathing to CSS GPU compositing and stops WebGL rendering completely while idle.
 
 ---
 
@@ -192,7 +205,7 @@ swiftc -O -parse-as-library -target arm64-apple-macosx14.0 \
   -framework ImageIO -framework ServiceManagement -framework QuartzCore \
   -framework CoreAudio -framework Carbon -framework SceneKit \
   -framework Metal -framework MetalKit -framework IOKit -framework Network \
-  -framework Vision -framework QuickLookUI \
+  -framework Vision -framework QuickLookUI -framework Speech -framework PDFKit \
   Sources/*.swift -o "Dots Companion.app/Contents/MacOS/AlyaCompanion"
 
 codesign --force --deep --sign - "Dots Companion.app"
