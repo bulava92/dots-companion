@@ -250,13 +250,13 @@ import IOKit.ps
         (bubble?.contentView as? CardHost)?.trackPointer(pointer)
         trackEdge(pointer)
         let now = ProcessInfo.processInfo.systemUptime
-        let dt = lastTrackingTick > 0 ? min(0.1, max(0.005, now - lastTrackingTick)) : 0.033
+        let dt = lastTrackingTick > 0 ? min(0.04, max(0.005, now - lastTrackingTick)) : 0.02
         lastTrackingTick = now
         if hypot(pointer.x - lastPointerLocation.x, pointer.y - lastPointerLocation.y) > 0.5 {
             lastPointerLocation = pointer
             lastPointerMovedAt = now
         }
-        let pointerRecentlyMoved = (now - lastPointerMovedAt) < 0.45
+        let pointerRecentlyMoved = (now - lastPointerMovedAt) < 0.60
         let onFace = edgeMotion == nil && !isTucked && region(at:pointer) == "face"
         if figure.hoveringFace != onFace {
             if let cand = hoverCandidate, cand.onFace == onFace {
@@ -289,7 +289,7 @@ import IOKit.ps
             let gazeOn = SmartBehaviorPrefs.gazeTracking
             let gazeEverywhere = SmartBehaviorPrefs.gazeFollowEverywhere
             let pointerStillFor = now - lastPointerMovedAt
-            let pointerDrivingGaze = gazeOn && (gazeEverywhere || dist <= radius) && (pointerStillFor < 1.25 || pointerRecentlyMoved)
+            let pointerDrivingGaze = gazeOn && (gazeEverywhere || dist <= radius) && (pointerStillFor < 1.8 || pointerRecentlyMoved)
             if pointerDrivingGaze {
                 idleEyeTarget = .zero
                 idleEyeGlancing = false
@@ -350,34 +350,34 @@ import IOKit.ps
                 headTargetX = eyeTargetX * 0.24
                 headTargetY = eyeTargetY * 0.24
             }
-            let headAlpha = 1.0 - exp(-dt * 13.0)
+            let headAlpha = 1.0 - exp(-dt * 11.5)
             let eyeAlpha = 1.0 - exp(-dt * 24.0)
             let curHead = figure.gaze.look
             let curEye = figure.gaze.eyeLook
             let nextHX = Double(curHead.x) + (headTargetX - Double(curHead.x)) * headAlpha
             let nextHY = Double(curHead.y) + (headTargetY - Double(curHead.y)) * headAlpha
-            let finalHX = abs(headTargetX - nextHX) < 0.008 ? headTargetX : nextHX
-            let finalHY = abs(headTargetY - nextHY) < 0.008 ? headTargetY : nextHY
+            let finalHX = abs(headTargetX - nextHX) < 0.003 ? headTargetX : nextHX
+            let finalHY = abs(headTargetY - nextHY) < 0.003 ? headTargetY : nextHY
             let nextEX = Double(curEye.x) + (eyeTargetX - Double(curEye.x)) * eyeAlpha
             let nextEY = Double(curEye.y) + (eyeTargetY - Double(curEye.y)) * eyeAlpha
-            let finalEX = abs(eyeTargetX - nextEX) < 0.008 ? eyeTargetX : nextEX
-            let finalEY = abs(eyeTargetY - nextEY) < 0.008 ? eyeTargetY : nextEY
+            let finalEX = abs(eyeTargetX - nextEX) < 0.003 ? eyeTargetX : nextEX
+            let finalEY = abs(eyeTargetY - nextEY) < 0.003 ? eyeTargetY : nextEY
             let nextHead = CGPoint(x: finalHX, y: finalHY)
             let nextEye = CGPoint(x: finalEX, y: finalEY)
             let snapped = (finalHX == headTargetX && Double(curHead.x) != headTargetX) ||
                 (finalHY == headTargetY && Double(curHead.y) != headTargetY) ||
                 (finalEX == eyeTargetX && Double(curEye.x) != eyeTargetX) ||
                 (finalEY == eyeTargetY && Double(curEye.y) != eyeTargetY)
-            if abs(Double(curHead.x) - finalHX) > 0.006 || abs(Double(curHead.y) - finalHY) > 0.006 ||
-                abs(Double(curEye.x) - finalEX) > 0.006 || abs(Double(curEye.y) - finalEY) > 0.006 || snapped {
+            if abs(Double(curHead.x) - finalHX) > 0.002 || abs(Double(curHead.y) - finalHY) > 0.002 ||
+                abs(Double(curEye.x) - finalEX) > 0.002 || abs(Double(curEye.y) - finalEY) > 0.002 || snapped {
                 figure.gaze.set(head: nextHead, eye: nextEye)
             }
             let appliedHead = figure.gaze.look
             let appliedEye = figure.gaze.eyeLook
-            let gazeSettled = abs(headTargetX - Double(appliedHead.x)) < 0.012 &&
-                abs(headTargetY - Double(appliedHead.y)) < 0.012 &&
-                abs(eyeTargetX - Double(appliedEye.x)) < 0.012 &&
-                abs(eyeTargetY - Double(appliedEye.y)) < 0.012
+            let gazeSettled = abs(headTargetX - Double(appliedHead.x)) < 0.004 &&
+                abs(headTargetY - Double(appliedHead.y)) < 0.004 &&
+                abs(eyeTargetX - Double(appliedEye.x)) < 0.004 &&
+                abs(eyeTargetY - Double(appliedEye.y)) < 0.004
             let nearHUD = [pomodoroWindow, QuickTimerManager.shared.hudWindow].compactMap { $0 }
                 .contains { $0.isVisible && (!$0.ignoresMouseEvents || $0.frame.contains(pointer)) }
             let nearPanel = hoverCandidate != nil || (pointerRecentlyMoved && (!p.ignoresMouseEvents || p.frame.contains(pointer) || nearHUD))
@@ -656,8 +656,8 @@ import IOKit.ps
         mouseTimer?.cancel()
         mouseTrackingFast = fast
         let timer = DispatchSource.makeTimerSource(queue: .main)
-        let intervalMs = fast ? 36 : 420
-        let leewayMs = fast ? 8 : 110
+        let intervalMs = fast ? 20 : 420
+        let leewayMs = fast ? 3 : 110
         timer.schedule(deadline: .now() + .milliseconds(intervalMs), repeating: .milliseconds(intervalMs), leeway: .milliseconds(leewayMs))
         timer.setEventHandler { [weak self] in
             MainActor.assumeIsolated { self?.updateTracking() }

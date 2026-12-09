@@ -142,7 +142,10 @@ final class CursorShakeSummonManager {
 
     private func handleRawPointer() {
         let now = ProcessInfo.processInfo.systemUptime
-        guard now - lastSampleAt >= 0.028 else { return }
+        if let delegate, !delegate.mouseTrackingFast, !delegate.interacting, !CleanModeManager.shared.isActive {
+            delegate.wakeTrackingFromPointerMove(NSEvent.mouseLocation)
+        }
+        guard now - lastSampleAt >= 0.024 else { return }
         lastSampleAt = now
         handlePointer(NSEvent.mouseLocation, at: now)
     }
@@ -153,7 +156,6 @@ final class CursorShakeSummonManager {
               !delegate.interacting,
               !CleanModeManager.shared.isActive else { return }
 
-        delegate.wakeTrackingFromPointerMove(point)
         if detector.feed(point: point, at: now) {
             delegate.summonPetToCursor(point)
         }
