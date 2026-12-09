@@ -1015,11 +1015,22 @@ export const OverlayApp: React.FC = () => {
   // 60fps Pose Animator updating poseRef
   useEffect(() => {
     let raf = 0;
+    let idleTimer = 0;
     let lastFrameMs = 0;
     let idleEye = { x: 0, y: 0 };
     let idleGlancing = false;
     let idleNextSec = 0;
     let eyeCur = { x: 0, y: 0 };
+    const scheduleNext = (slow: boolean) => {
+      if (slow) {
+        idleTimer = window.setTimeout(() => {
+          idleTimer = 0;
+          raf = requestAnimationFrame(tick);
+        }, 100);
+      } else {
+        raf = requestAnimationFrame(tick);
+      }
+    };
     const idleSpots = [
       { x: -0.62, y: 0.05 }, { x: 0.62, y: 0.05 },
       { x: -0.46, y: -0.40 }, { x: 0.46, y: -0.40 },
@@ -1045,21 +1056,21 @@ export const OverlayApp: React.FC = () => {
       if (pointerDriving) {
         idleEye = { x: 0, y: 0 };
         idleGlancing = false;
-        idleNextSec = tSec + 3.2 + Math.random() * 3.0;
+        idleNextSec = tSec + 8.0 + Math.random() * 7.0;
       } else {
         const isAnim = Boolean(originalClipRef.current || signatureClipRef.current || petHearts || lowBattery);
         if (!isAnim) {
           if (idleNextSec === 0) {
-            idleNextSec = tSec + 2.0 + Math.random() * 2.5;
+            idleNextSec = tSec + 6.0 + Math.random() * 6.0;
           } else if (tSec >= idleNextSec) {
-            if (idleGlancing && Math.random() < 0.72) {
+            if (idleGlancing && Math.random() < 0.78) {
               idleEye = { x: 0, y: 0 };
               idleGlancing = false;
-              idleNextSec = tSec + 3.2 + Math.random() * 3.8;
+              idleNextSec = tSec + 10.0 + Math.random() * 8.0;
             } else {
               idleEye = idleSpots[Math.floor(Math.random() * idleSpots.length)] ?? { x: 0, y: 0 };
               idleGlancing = true;
-              idleNextSec = tSec + 1.2 + Math.random() * 1.3;
+              idleNextSec = tSec + 2.2 + Math.random() * 1.8;
             }
           }
         } else {
@@ -1072,18 +1083,22 @@ export const OverlayApp: React.FC = () => {
         headTy = eyeTy * 0.24;
       }
 
-      // Frame-rate independent smooth gaze interpolation (head 11.5, eyes 24)
-      const headAlpha = 1 - Math.exp(-dt * 11.5);
+      // Frame-rate independent smooth gaze interpolation (head 13, eyes 24) with clean snap
+      const headAlpha = 1 - Math.exp(-dt * 13.0);
       const eyeAlpha = 1 - Math.exp(-dt * 24.0);
-      gazeCurrentRef.current.x += (headTx - gazeCurrentRef.current.x) * headAlpha;
-      gazeCurrentRef.current.y += (headTy - gazeCurrentRef.current.y) * headAlpha;
-      eyeCur.x += (eyeTx - eyeCur.x) * eyeAlpha;
-      eyeCur.y += (eyeTy - eyeCur.y) * eyeAlpha;
+      const nextHX = gazeCurrentRef.current.x + (headTx - gazeCurrentRef.current.x) * headAlpha;
+      const nextHY = gazeCurrentRef.current.y + (headTy - gazeCurrentRef.current.y) * headAlpha;
+      gazeCurrentRef.current.x = Math.abs(headTx - nextHX) < 0.008 ? headTx : nextHX;
+      gazeCurrentRef.current.y = Math.abs(headTy - nextHY) < 0.008 ? headTy : nextHY;
+      const nextEX = eyeCur.x + (eyeTx - eyeCur.x) * eyeAlpha;
+      const nextEY = eyeCur.y + (eyeTy - eyeCur.y) * eyeAlpha;
+      eyeCur.x = Math.abs(eyeTx - nextEX) < 0.008 ? eyeTx : nextEX;
+      eyeCur.y = Math.abs(eyeTy - nextEY) < 0.008 ? eyeTy : nextEY;
 
-      // Ambient breath/float/sway
-      const floatDy = Math.sin((tSec / 2.35) * Math.PI) * 0.014;
-      const swayRoll = Math.sin((tSec / 3.15) * Math.PI) * 1.1;
-      const breathScale = 1 + Math.sin((tSec / 1.8) * Math.PI) * 0.01;
+      // Ambient breathing/float/sway runs via CSS GPU compositor (.mascot-canvas-center) so idle stays 0 WebGL FPS.
+      const floatDy = 0;
+      const swayRoll = 0;
+      const breathScale = 1;
 
       const gazeAngles = (gx: number, gy: number) => {
         const r = Math.min(1, Math.hypot(gx, gy));
@@ -1095,88 +1110,56 @@ export const OverlayApp: React.FC = () => {
         };
       };
 
+      const applyClipPose = (p: ReturnType<typeof sampleOriginalMotion>, normT: number) => {
+        const rawFade = Math.min(1, normT * 6, (1 - normT) * 6);
+        const fade = rawFade * rawFade * (3 - 2 * rawFade);
+        const baseMix = 1 - fade;
+        const gx = gazeCurrentRef.current.x;
+        const gy = gazeCurrentRef.current.y;
+        const ga = gazeAngles(gx, gy);
+        const blendedMood =
+          p.mood.type === "neutral"
+            ? { ...p.mood, lookX: p.mood.lookX * fade + gx * baseMix, lookY: p.mood.lookY * fade + gy * baseMix }
+            : p.mood;
+        poseRef.current = {
+          ...p,
+          mood: blendedMood,
+          yaw: p.yaw + ga.yaw * baseMix,
+          pitch: p.pitch + ga.pitch * baseMix,
+          roll: p.roll + ga.roll * baseMix,
+          skin: cfg.skin,
+          eyeColor: effectiveEye,
+          visorLabel,
+          ringAlert,
+          scaleZ: (p.scaleX + p.scaleY) * 0.5,
+          workingGlow: isWorkingRef.current ? 1 : 0,
+          nightDim: nightVisor,
+          hdrGlow: !!cfg.hdrGlow,
+          hdrIntensity: cfg.hdrIntensity ?? 1.0,
+        };
+        raf = requestAnimationFrame(tick);
+      };
+
       const sig = signatureClipRef.current;
       const orig = originalClipRef.current;
 
       if (sig) {
-        const elapsed = (nowMs - sig.startMs) / 1000;
-        const normT = Math.min(1, Math.max(0, elapsed / (sig.durationMs / 1000)));
+        const normT = Math.min(1, Math.max(0, (nowMs - sig.startMs) / sig.durationMs));
         if (normT >= 1) {
           signatureClipRef.current = null;
           setActiveSigMotion(null);
         } else {
-          const p = sampleSignatureMotion(sig.motion, normT);
-          const rawFade = Math.min(1, normT * 6, (1 - normT) * 6);
-          const fade = rawFade * rawFade * (3 - 2 * rawFade);
-          const baseMix = 1 - fade;
-          const gx = gazeCurrentRef.current.x;
-          const gy = gazeCurrentRef.current.y;
-          const ga = gazeAngles(gx, gy);
-          const blendedMood =
-            p.mood.type === "neutral"
-              ? {
-                  ...p.mood,
-                  lookX: p.mood.lookX * fade + gx * baseMix,
-                  lookY: p.mood.lookY * fade + gy * baseMix,
-                }
-              : p.mood;
-          poseRef.current = {
-            ...p,
-            mood: blendedMood,
-            yaw: p.yaw + ga.yaw * baseMix,
-            pitch: p.pitch + ga.pitch * baseMix,
-            roll: p.roll + (swayRoll + ga.roll) * baseMix,
-            dy: p.dy + floatDy * baseMix,
-            skin: cfg.skin,
-            eyeColor: effectiveEye,
-            visorLabel,
-            ringAlert,
-            scaleZ: (p.scaleX + p.scaleY) * 0.5,
-            workingGlow: isWorkingRef.current ? 1 : 0,
-            nightDim: nightVisor, hdrGlow: !!cfg.hdrGlow, hdrIntensity: cfg.hdrIntensity ?? 1.0,
-          };
-          raf = requestAnimationFrame(tick);
+          applyClipPose(sampleSignatureMotion(sig.motion, normT), normT);
           return;
         }
       }
 
       if (orig) {
-        const elapsed = (nowMs - orig.startMs) / 1000;
-        const normT = Math.min(1, Math.max(0, elapsed / (orig.durationMs / 1000)));
+        const normT = Math.min(1, Math.max(0, (nowMs - orig.startMs) / orig.durationMs));
         if (normT >= 1) {
           originalClipRef.current = null;
         } else {
-          const p = sampleOriginalMotion(orig.kind, normT);
-          const rawFade = Math.min(1, normT * 6, (1 - normT) * 6);
-          const fade = rawFade * rawFade * (3 - 2 * rawFade);
-          const baseMix = 1 - fade;
-          const gx = gazeCurrentRef.current.x;
-          const gy = gazeCurrentRef.current.y;
-          const ga = gazeAngles(gx, gy);
-          const blendedMood =
-            p.mood.type === "neutral"
-              ? {
-                  ...p.mood,
-                  lookX: p.mood.lookX * fade + gx * baseMix,
-                  lookY: p.mood.lookY * fade + gy * baseMix,
-                }
-              : p.mood;
-          poseRef.current = {
-            ...p,
-            mood: blendedMood,
-            yaw: p.yaw + ga.yaw * baseMix,
-            pitch: p.pitch + ga.pitch * baseMix,
-            roll: p.roll + (swayRoll + ga.roll) * baseMix,
-            dy: p.dy + floatDy * baseMix,
-            skin: cfg.skin,
-            eyeColor: effectiveEye,
-            visorLabel,
-            ringAlert,
-            scaleZ: (p.scaleX + p.scaleY) * 0.5,
-            workingGlow: isWorkingRef.current ? 1 : 0,
-            nightDim: nightVisor, hdrGlow: !!cfg.hdrGlow, hdrIntensity: cfg.hdrIntensity ?? 1.0,
-          };
-          raf = requestAnimationFrame(tick);
+          applyClipPose(sampleOriginalMotion(orig.kind, normT), normT);
           return;
         }
       }
@@ -1234,11 +1217,32 @@ export const OverlayApp: React.FC = () => {
         armL: 0,
         armR: 0,
       };
-      raf = requestAnimationFrame(tick);
+      const gazeSettled =
+        Math.abs(headTx - lx) < 0.01 &&
+        Math.abs(headTy - ly) < 0.01 &&
+        Math.abs(eyeTx - eyeLeadX) < 0.01 &&
+        Math.abs(eyeTy - eyeLeadY) < 0.01;
+      const springsSettled =
+        Math.abs(sp.hoverScale - 1) < 0.002 &&
+        Math.abs(sp.popScale - 1) < 0.002 &&
+        Math.abs(sp.bounceX - 1) < 0.002 &&
+        Math.abs(sp.bounceY - 1) < 0.002 &&
+        Math.abs(sp.hoverDy) < 0.002 &&
+        Math.abs(sp.dragTilt) < 0.05 &&
+        !liveFlagsRef.current.hoveringFace &&
+        !drop.dropTargeted &&
+        !liveFlagsRef.current.dragging &&
+        !liveFlagsRef.current.landingBounce &&
+        !liveFlagsRef.current.burst;
+      const canSlowTick = !pointerDriving && gazeSettled && springsSettled && !blinkRef.current && !petHearts;
+      scheduleNext(canSlowTick);
     };
 
     raf = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(raf);
+    return () => {
+      if (raf) cancelAnimationFrame(raf);
+      if (idleTimer) window.clearTimeout(idleTimer);
+    };
   }, [drop.dropTargeted, lowBattery, nightVisor, petHearts, timerAlertLabel]);
 
   // Click / Drag / ContextMenu on Mascot

@@ -165,9 +165,17 @@ final class HDRMetalBotView: NSView {
         }
     }
 
+    func releaseAttachments() {
+        msaaColorTex = nil
+        resolveColorTex = nil
+        msaaDepthTex = nil
+        lastTexSize = (0, 0)
+    }
+
     private func ensureAttachments(width: Int, height: Int) {
         if lastTexSize.0 == width && lastTexSize.1 == height && msaaColorTex != nil { return }
         lastTexSize = (width, height)
+        let transientStorage: MTLStorageMode = pipeline.device.supportsFamily(.apple4) ? .memoryless : .private
         let cDesc = MTLTextureDescriptor.texture2DDescriptor(
             pixelFormat: .rgba16Float,
             width: width,
@@ -177,7 +185,7 @@ final class HDRMetalBotView: NSView {
         cDesc.textureType = .type2DMultisample
         cDesc.sampleCount = 4
         cDesc.usage = .renderTarget
-        cDesc.storageMode = .private
+        cDesc.storageMode = transientStorage
         msaaColorTex = pipeline.device.makeTexture(descriptor: cDesc)
 
         let rDesc = MTLTextureDescriptor.texture2DDescriptor(
@@ -199,7 +207,7 @@ final class HDRMetalBotView: NSView {
         dDesc.textureType = .type2DMultisample
         dDesc.sampleCount = 4
         dDesc.usage = .renderTarget
-        dDesc.storageMode = .private
+        dDesc.storageMode = transientStorage
         msaaDepthTex = pipeline.device.makeTexture(descriptor: dDesc)
     }
 
@@ -570,6 +578,7 @@ struct LiveGazeFace: NSViewRepresentable {
                 }
             } else if let hv = hdrView {
                 hv.isHidden = true
+                hv.releaseAttachments()
             }
             guard let snap = Bot3DSnapshot.render(pose: pose, side: px) else { return }
             lastRenderedPose = pose

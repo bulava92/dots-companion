@@ -950,35 +950,54 @@ export const Bot3DCanvas: React.FC<Bot3DCanvasProps> = ({ size, poseRef, customP
     let lastVisorKey = "";
     let lastHdrActive = -1;
     let rafId = 0;
-    let lastRenderAt = 0;
-    let prevYaw = 0;
-    let prevPitch = 0;
-    let prevRoll = 0;
-    let prevDx = 0;
+    let idleTimerId = 0;
+    let lastRenderedSig = "";
+
+    const scheduleIdleCheck = () => {
+      if (idleTimerId) return;
+      idleTimerId = window.setTimeout(() => {
+        idleTimerId = 0;
+        if (!document.hidden && rafId === 0) {
+          rafId = requestAnimationFrame(renderFrame);
+        }
+      }, 90);
+    };
+
+    const moodSignature = (m: Bot3DPose["mood"]): string => {
+      switch (m.type) {
+        case "neutral":
+          return `n:${Math.round(m.blink * 10)}:${Math.round(m.lookX * 100)}:${Math.round(m.lookY * 100)}:${Math.round(m.sly * 20)}`;
+        case "wink":
+        case "happy":
+        case "sleepy":
+        case "heart":
+          return `${m.type}:${Math.round(m.amount * 20)}`;
+        case "music":
+        case "scan":
+        case "thinking":
+        case "rainbow":
+          return `${m.type}:${Math.round(m.t * 30)}`;
+      }
+    };
 
     const renderFrame = (now = performance.now()) => {
       rafId = 0;
       if (document.hidden) return;
       const pose = poseRef.current;
-      const isIdle =
-        animatedParts.length === 0 &&
-        pose.mood.type === "neutral" &&
-        pose.prop.type === "none" &&
-        Math.abs(pose.yaw - prevYaw) < 0.05 &&
-        Math.abs(pose.pitch - prevPitch) < 0.05 &&
-        Math.abs(pose.roll - prevRoll) < 0.15 &&
-        Math.abs(pose.dx - prevDx) < 0.002;
-      if (isIdle && now - lastRenderAt < 32) {
-        rafId = requestAnimationFrame(renderFrame);
-        return;
-      }
-      lastRenderAt = now;
-      prevYaw = pose.yaw;
-      prevPitch = pose.pitch;
-      prevRoll = pose.roll;
-      prevDx = pose.dx;
       const effectiveCustom =
         customOverrideRef.current !== undefined ? customOverrideRef.current : activeCustomPet;
+      const customSig = effectiveCustom ? customPetSignature(effectiveCustom) : "";
+      const propSig =
+        pose.prop.type === "none"
+          ? "0"
+          : `${pose.prop.type}:${Math.round(pose.prop.t * 100)}:${Math.round(pose.prop.amount * 100)}`;
+      const frameSig = `${renderer.domElement.width}|${pose.skin}|${pose.eyeColor}|${pose.visorLabel ?? ""}|${pose.ringAlert ? 1 : 0}|${pose.nightDim ? 1 : 0}|${pose.hdrGlow ? 1 : 0}|${Math.round((pose.hdrIntensity ?? 1) * 20)}|${customSig}|${moodSignature(pose.mood)}|${propSig}|${Math.round(pose.yaw * 20)}|${Math.round(pose.pitch * 20)}|${Math.round(pose.roll * 20)}|${Math.round(pose.dx * 500)}|${Math.round(pose.dy * 500)}|${Math.round(pose.scaleX * 500)}|${Math.round(pose.scaleY * 500)}|${Math.round(pose.earL * 50)}|${Math.round(pose.earR * 50)}|${Math.round(pose.armL * 50)}|${Math.round(pose.armR * 50)}|${Math.round(pose.workingGlow * 20)}`;
+
+      if (animatedParts.length === 0 && frameSig === lastRenderedSig) {
+        scheduleIdleCheck();
+        return;
+      }
+      lastRenderedSig = frameSig;
       if (effectiveCustom) {
         applyCustomPet(effectiveCustom);
       } else {
@@ -1240,7 +1259,12 @@ export const Bot3DCanvas: React.FC<Bot3DCanvasProps> = ({ size, poseRef, customP
       }
 
       renderer.render(scene, camera);
-      rafId = requestAnimationFrame(renderFrame);
+      if (animatedParts.length > 0 || pose.mood.type !== "neutral" || pose.prop.type !== "none") {
+        rafId = requestAnimationFrame(renderFrame);
+      } else {
+        // Check again next frame in case gaze/motion is actively moving; if unchanged, next tick drops to 90ms idle check
+        rafId = requestAnimationFrame(renderFrame);
+      }
     };
 
     const initSide = Math.max(128, Math.round(size * 1.52));
@@ -1261,6 +1285,7 @@ export const Bot3DCanvas: React.FC<Bot3DCanvasProps> = ({ size, poseRef, customP
       document.removeEventListener("visibilitychange", onVisibilityChange);
       unsubCustom();
       if (rafId) cancelAnimationFrame(rafId);
+      if (idleTimerId) window.clearTimeout(idleTimerId);
       rendererRef.current = null;
       scene.traverse((obj) => {
         const mesh = obj as THREE.Mesh;

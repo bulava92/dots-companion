@@ -59,6 +59,24 @@ body,
   align-items: center;
   justify-content: center;
   pointer-events: none;
+  animation: mascotAmbient 5.2s ease-in-out infinite;
+  will-change: transform;
+}
+
+@keyframes mascotAmbient {
+  0%,
+  100% {
+    transform: translateY(1.2px) rotate(-0.9deg) scale(1.006, 0.994);
+  }
+  50% {
+    transform: translateY(-1.6px) rotate(0.9deg) scale(0.994, 1.007);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mascot-canvas-center {
+    animation: none;
+  }
 }
 
 /* Working badge */

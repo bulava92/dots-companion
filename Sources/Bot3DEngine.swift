@@ -722,6 +722,8 @@ final class Bot3DScene {
     }
     private var lastVisorKey: (VisorMood, BotEyeColor, String?, String)?
     private var visorCache: [String: CGImage] = [:]
+    private var visorCacheOrder: [String] = []
+    private let maxVisorCacheEntries = 8
     private func quantizeMood(_ mood: VisorMood) -> VisorMood {
         switch mood {
         case .neutral(let b, _, _, let s):
@@ -1343,8 +1345,11 @@ final class Bot3DScene {
             } else {
                 tex = Bot3DTextures.visor(mood: qMood, eyeColor: pose.eyeColor, label: pose.visorLabel, customVisor: customSpec?.visor)
                 if let key = cacheKeyStr {
-                    if visorCache.count > 64 { visorCache.removeAll() }
                     visorCache[key] = tex
+                    visorCacheOrder.append(key)
+                    if visorCacheOrder.count > maxVisorCacheEntries {
+                        visorCache.removeValue(forKey: visorCacheOrder.removeFirst())
+                    }
                 }
             }
             visorEyeMaterial.diffuse.contents = tex
@@ -1434,10 +1439,10 @@ final class Bot3DScene {
     }()
     private static var cache: [CacheKey: CGImage] = [:]
     private static var cacheOrder: [CacheKey] = []
-    private static let maxCacheEntries = 32
+    private static let maxCacheEntries = 6
     private static var uiCache: [CacheKey: CGImage] = [:]
     private static var uiCacheOrder: [CacheKey] = []
-    private static let maxUICacheEntries = 16
+    private static let maxUICacheEntries = 6
     static var cacheHitCount: Int = 0
     static var cacheMissCount: Int = 0
 
