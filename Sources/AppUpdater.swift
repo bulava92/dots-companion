@@ -553,14 +553,9 @@ struct UpdateBannerView: View {
                         .tint(accent)
                         .controlSize(.small)
 
-                        Button {
+                        DotsIconButton(symbol: "xmark", tint: accent, size: 22, iconSize: 10, helpText: LT("Скрыть")) {
                             updater.dismissBanner()
-                        } label: {
-                            Image(systemName: "xmark")
-                                .font(.system(size: 10, weight: .semibold))
-                                .foregroundStyle(.secondary)
                         }
-                        .buttonStyle(.plain)
                     }
                 }
             case .downloading(let release, let progress):
@@ -598,14 +593,9 @@ struct UpdateBannerView: View {
                         .buttonStyle(.bordered)
                         .controlSize(.small)
 
-                        Button {
+                        DotsIconButton(symbol: "xmark", tint: .orange, size: 22, iconSize: 10, helpText: LT("Скрыть")) {
                             updater.dismissBanner()
-                        } label: {
-                            Image(systemName: "xmark")
-                                .font(.system(size: 10, weight: .semibold))
-                                .foregroundStyle(.secondary)
                         }
-                        .buttonStyle(.plain)
                     }
                 }
             default:

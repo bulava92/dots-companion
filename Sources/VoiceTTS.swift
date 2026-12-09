@@ -802,8 +802,11 @@ struct VoiceTTSCardView: View {
                                         VoiceTTSPrefs.instructions = ""
                                     }
                                     .buttonStyle(.plain)
-                                    .font(.system(size: 11))
+                                    .font(.system(size: 11, weight: .medium))
                                     .foregroundStyle(.secondary)
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 2)
+                                    .dotsInteractiveHover(cornerRadius: 6, scale: DotsHoverTokens.buttonScale)
                                 }
                             }
                             TextEditor(text: Binding(

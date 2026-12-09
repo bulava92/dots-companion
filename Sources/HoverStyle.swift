@@ -15,6 +15,7 @@ struct DotsInteractiveHoverModifier: ViewModifier {
     var cornerRadius: CGFloat = DotsHoverTokens.cornerRadius
     var scale: CGFloat = DotsHoverTokens.tileScale
     var isCapsule: Bool = false
+    var isCircle: Bool = false
 
     @State private var hovered = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -24,7 +25,13 @@ struct DotsInteractiveHoverModifier: ViewModifier {
         content
             .overlay(
                 Group {
-                    if isCapsule {
+                    if isCircle {
+                        Circle()
+                            .fill(hovered ? tint.opacity(0.14) : Color.clear)
+                            .overlay(
+                                Circle().strokeBorder(hovered ? tint.opacity(0.60) : Color.clear, lineWidth: 1)
+                            )
+                    } else if isCapsule {
                         Capsule()
                             .fill(hovered ? tint.opacity(0.12) : Color.clear)
                             .overlay(
@@ -40,6 +47,7 @@ struct DotsInteractiveHoverModifier: ViewModifier {
                 }
                 .allowsHitTesting(false)
             )
+            .brightness(hovered ? 0.04 : 0)
             .scaleEffect(hovered && !reduceMotion ? scale : 1.0)
             .onHover { inside in
                 withAnimation(reduceMotion ? nil : .easeOut(duration: DotsHoverTokens.duration)) {
@@ -80,9 +88,10 @@ extension View {
         tint: Color = .accentColor,
         cornerRadius: CGFloat = DotsHoverTokens.cornerRadius,
         scale: CGFloat = DotsHoverTokens.tileScale,
-        isCapsule: Bool = false
+        isCapsule: Bool = false,
+        isCircle: Bool = false
     ) -> some View {
-        modifier(DotsInteractiveHoverModifier(tint: tint, cornerRadius: cornerRadius, scale: scale, isCapsule: isCapsule))
+        modifier(DotsInteractiveHoverModifier(tint: tint, cornerRadius: cornerRadius, scale: scale, isCapsule: isCapsule, isCircle: isCircle))
     }
 
     func dotsPointerHover() -> some View {

@@ -286,23 +286,13 @@ struct AppearanceTabView: View {
                                             .foregroundStyle(.secondary)
                                     }
                                     Spacer(minLength: 4)
-                                    Button {
+                                    DotsIconButton(symbol: "slider.horizontal.3", size: 22, iconSize: 10.5, helpText: LT("Настроить")) {
                                         editingPet = pet
                                         studioOpen = true
-                                    } label: {
-                                        Image(systemName: "slider.horizontal.3")
-                                            .font(.system(size: 10.5))
-                                            .foregroundStyle(.secondary)
                                     }
-                                    .buttonStyle(.plain)
-                                    Button {
+                                    DotsIconButton(symbol: "trash", tint: .red, size: 22, iconSize: 10.5, helpText: LT("Удалить")) {
                                         customStore.delete(id: pet.id)
-                                    } label: {
-                                        Image(systemName: "trash")
-                                            .font(.system(size: 10.5))
-                                            .foregroundStyle(.secondary)
                                     }
-                                    .buttonStyle(.plain)
                                 }
                                 .padding(.horizontal, 10)
                                 .padding(.vertical, 8)

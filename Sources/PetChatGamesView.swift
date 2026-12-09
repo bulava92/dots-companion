@@ -137,6 +137,7 @@ private struct PetChatGamesLauncherPopover: View {
                             }
                             .buttonStyle(.plain)
                             .focusEffectDisabled()
+                            .dotsInteractiveHover(tint: accent, cornerRadius: 8, scale: DotsHoverTokens.buttonScale)
                         } else {
                             VStack(spacing: 5) {
                                 ForEach(Array(wheelOptions.enumerated()), id: \.element.id) { idx, item in
@@ -172,6 +173,7 @@ private struct PetChatGamesLauncherPopover: View {
                                             }
                                             .buttonStyle(.plain)
                                             .focusEffectDisabled()
+                                            .dotsPointerHover()
                                         }
                                     }
                                 }
@@ -191,6 +193,7 @@ private struct PetChatGamesLauncherPopover: View {
                                     }
                                     .buttonStyle(.plain)
                                     .focusEffectDisabled()
+                                    .dotsInteractiveHover(tint: accent, cornerRadius: 7, scale: DotsHoverTokens.buttonScale)
                                 }
                                 Spacer()
                                 Button {
@@ -210,6 +213,7 @@ private struct PetChatGamesLauncherPopover: View {
                                 .buttonStyle(.plain)
                                 .focusEffectDisabled()
                                 .disabled(validWheelOptions.count < 2)
+                                .dotsInteractiveHover(tint: accent, cornerRadius: 8, scale: validWheelOptions.count >= 2 ? DotsHoverTokens.buttonScale : 1.0)
                             }
                         }
                     }
@@ -265,6 +269,7 @@ private struct PetChatGamesLauncherPopover: View {
         }
         .buttonStyle(.plain)
         .focusEffectDisabled()
+        .dotsInteractiveHover(tint: accent, cornerRadius: 10, scale: DotsHoverTokens.buttonScale)
     }
 
     private func modeChip(id: String, title: String, icon: String) -> some View {
@@ -286,6 +291,7 @@ private struct PetChatGamesLauncherPopover: View {
         }
         .buttonStyle(.plain)
         .focusEffectDisabled()
+        .dotsInteractiveHover(tint: accent, cornerRadius: 7, scale: DotsHoverTokens.buttonScale)
     }
 }
 
@@ -408,6 +414,7 @@ private struct PetChatTTTCardView: View {
                     .buttonStyle(.plain)
                     .focusEffectDisabled()
                     .disabled(!tappable)
+                    .dotsInteractiveHover(tint: accent, cornerRadius: 10, scale: tappable ? DotsHoverTokens.buttonScale : 1.0)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .center)
@@ -527,6 +534,7 @@ private struct PetChatRPSCardView: View {
                         }
                         .buttonStyle(.plain)
                         .focusEffectDisabled()
+                        .dotsInteractiveHover(tint: accent, cornerRadius: 9, scale: DotsHoverTokens.buttonScale)
                     }
                 }
             } else if state.status == "playing" {
@@ -900,6 +908,7 @@ private struct PetChatBattleshipCardView: View {
                         }
                         .buttonStyle(.plain)
                         .focusEffectDisabled()
+                        .dotsInteractiveHover(tint: accent, cornerRadius: 8, scale: DotsHoverTokens.buttonScale)
 
                         Spacer()
                         GameActionButton(title: LT("Готов!"), accent: accent) {
@@ -1060,6 +1069,7 @@ private struct PetChatBattleshipCardView: View {
                 .buttonStyle(.plain)
                 .focusEffectDisabled()
                 .disabled(!tappable)
+                .dotsInteractiveHover(tint: accent, cornerRadius: 8, scale: tappable ? DotsHoverTokens.buttonScale : 1.0)
             }
         }
     }
@@ -1084,5 +1094,6 @@ private struct GameActionButton: View {
         }
         .buttonStyle(.plain)
         .focusEffectDisabled()
+        .dotsInteractiveHover(tint: accent, scale: DotsHoverTokens.buttonScale, isCapsule: true)
     }
 }

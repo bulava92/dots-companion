@@ -584,43 +584,78 @@ struct AIQuickAskView: View {
             } label: {
                 ZStack {
                     if voice.isListening {
-                        Circle()
+                        RoundedRectangle(cornerRadius: 9, style: .continuous)
                             .fill(Color.red.opacity(0.24))
-                            .frame(width: 28 + voice.audioLevel * 10, height: 28 + voice.audioLevel * 10)
+                            .frame(width: 28 + voice.audioLevel * 8, height: 28 + voice.audioLevel * 8)
                             .animation(.easeOut(duration: 0.1), value: voice.audioLevel)
                     }
                     Image(systemName: voice.isListening ? "stop.fill" : "mic.fill")
                         .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(voice.isListening ? .red : (micHovered ? .primary : .secondary))
+                        .foregroundStyle(voice.isListening ? .red : (micHovered ? vm.effectiveRoute.provider.accentColor : Color.white.opacity(0.72)))
                         .frame(width: 28, height: 28)
-                        .background(Circle().fill(voice.isListening ? Color.red.opacity(0.22) : (micHovered ? Color.white.opacity(0.16) : Color.white.opacity(0.08))))
-                        .overlay(Circle().strokeBorder(voice.isListening ? Color.red.opacity(0.55) : (micHovered ? Color.white.opacity(0.28) : .clear), lineWidth: 0.9))
-                        .scaleEffect(micHovered && !reduceMotion ? DotsHoverTokens.iconScale : 1.0)
+                        .background(
+                            RoundedRectangle(cornerRadius: DotsHoverTokens.cornerRadius, style: .continuous)
+                                .fill(
+                                    voice.isListening
+                                        ? Color.red.opacity(micHovered ? 0.30 : 0.22)
+                                        : (micHovered ? vm.effectiveRoute.provider.accentColor.opacity(0.16) : Color.white.opacity(0.07))
+                                )
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: DotsHoverTokens.cornerRadius, style: .continuous)
+                                .strokeBorder(
+                                    voice.isListening
+                                        ? Color.red.opacity(micHovered ? 0.85 : 0.60)
+                                        : (micHovered ? vm.effectiveRoute.provider.accentColor.opacity(0.60) : Color.white.opacity(0.11)),
+                                    lineWidth: 1
+                                )
+                        )
+                        .scaleEffect(micHovered && !reduceMotion ? DotsHoverTokens.buttonScale : 1.0)
                 }
-                .frame(width: 32, height: 32)
+                .frame(width: 30, height: 30)
             }
             .buttonStyle(.plain)
             .focusEffectDisabled()
             .help(LT("Голосовой ввод (⌃⌥V)"))
             .onHover { inside in
-                withAnimation(reduceMotion ? nil : .easeOut(duration: 0.14)) { micHovered = inside }
+                withAnimation(reduceMotion ? nil : .easeOut(duration: DotsHoverTokens.duration)) { micHovered = inside }
                 if inside { NSCursor.pointingHand.push() } else { NSCursor.pop() }
             }
             .onDisappear { if micHovered { micHovered = false; NSCursor.pop() } }
 
+            let sendTint = vm.effectiveRoute.provider.accentColor
             Button {
                 vm.submit()
             } label: {
-                Image(systemName: "arrow.up.circle.fill")
-                    .font(.system(size: 22))
-                    .foregroundStyle(vm.isBusy ? Color.secondary : vm.effectiveRoute.provider.accentColor)
-                    .scaleEffect(sendHovered && !vm.isBusy && !reduceMotion ? DotsHoverTokens.iconScale : 1.0)
+                Image(systemName: "arrow.up")
+                    .font(.system(size: 12.5, weight: .bold))
+                    .foregroundStyle(vm.isBusy ? Color.white.opacity(0.45) : (sendHovered ? .white : sendTint))
+                    .frame(width: 28, height: 28)
+                    .background(
+                        RoundedRectangle(cornerRadius: DotsHoverTokens.cornerRadius, style: .continuous)
+                            .fill(
+                                vm.isBusy
+                                    ? Color.white.opacity(0.07)
+                                    : (sendHovered ? sendTint : sendTint.opacity(0.22))
+                            )
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: DotsHoverTokens.cornerRadius, style: .continuous)
+                            .strokeBorder(
+                                vm.isBusy
+                                    ? Color.white.opacity(0.10)
+                                    : sendTint.opacity(sendHovered ? 0.95 : 0.65),
+                                lineWidth: 1
+                            )
+                    )
+                    .scaleEffect(sendHovered && !vm.isBusy && !reduceMotion ? DotsHoverTokens.buttonScale : 1.0)
             }
             .buttonStyle(.plain)
             .focusEffectDisabled()
             .disabled(vm.isBusy)
+            .help(LT("Отправить"))
             .onHover { inside in
-                withAnimation(reduceMotion ? nil : .easeOut(duration: 0.14)) { sendHovered = inside }
+                withAnimation(reduceMotion ? nil : .easeOut(duration: DotsHoverTokens.duration)) { sendHovered = inside }
                 if inside { NSCursor.pointingHand.push() } else { NSCursor.pop() }
             }
             .onDisappear { if sendHovered { sendHovered = false; NSCursor.pop() } }

@@ -77,6 +77,7 @@ struct InlineCardReplyField: View {
             .buttonStyle(.plain)
             .focusEffectDisabled()
             .disabled(!canSend)
+            .dotsInteractiveHover(tint: accent, scale: canSend ? DotsHoverTokens.buttonScale : 1.0, isCircle: true)
             .padding(.trailing, 3)
         }
         .background(Capsule().fill(Color.white.opacity(0.07)))

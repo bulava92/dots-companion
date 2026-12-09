@@ -443,6 +443,7 @@ struct PetLinkTabView: View {
                         }
                         .buttonStyle(.plain)
                         .focusEffectDisabled()
+                        .dotsInteractiveHover(tint: model.eyeColor.swiftUIColor, cornerRadius: 9.5, scale: DotsHoverTokens.buttonScale)
 
                         Spacer()
 
@@ -523,18 +524,12 @@ struct PetLinkTabView: View {
                 )
             }
             .buttonStyle(.plain)
+            .dotsInteractiveHover(tint: model.eyeColor.swiftUIColor, cornerRadius: 8)
 
             if link.rooms.count > 1 {
-                Button {
+                DotsIconButton(symbol: "trash", tint: .red, size: 24, iconSize: 11, helpText: LT("Удалить комнату")) {
                     link.removeRoom(room.id)
-                } label: {
-                    Image(systemName: "trash")
-                        .font(.system(size: 11))
-                        .foregroundStyle(.secondary.opacity(0.7))
-                        .frame(width: 24, height: 24)
                 }
-                .buttonStyle(.plain)
-                .help(LT("Удалить комнату"))
             }
         }
     }

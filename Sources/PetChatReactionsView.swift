@@ -59,6 +59,7 @@ struct PetChatReactionPillsView: View {
                     }
                     .buttonStyle(.plain)
                     .focusEffectDisabled()
+                    .dotsInteractiveHover(tint: accent, scale: DotsHoverTokens.buttonScale, isCapsule: true)
                 }
             }
         }
@@ -139,6 +140,7 @@ struct PetChatReactionTriggerButton: View {
         }
         .buttonStyle(.plain)
         .focusEffectDisabled()
+        .dotsPointerHover()
         .help(LT("Добавить реакцию"))
         .popover(isPresented: isPresented, arrowEdge: .top) {
             PetChatReactionPickerPopover(

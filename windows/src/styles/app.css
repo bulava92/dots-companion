@@ -916,7 +916,7 @@ body,
 .aiask-send-btn {
   width: 28px;
   height: 28px;
-  border-radius: 999px;
+  border-radius: 8px;
   border: 1px solid rgba(255, 255, 255, 0.12);
   background: rgba(255, 255, 255, 0.08);
   color: rgba(255, 255, 255, 0.85);
@@ -925,12 +925,14 @@ body,
   align-items: center;
   justify-content: center;
   font-size: 13px;
-  transition: transform 140ms ease, background 140ms ease, border-color 140ms ease;
+  transition: transform 140ms ease, background 140ms ease, border-color 140ms ease, color 140ms ease;
 }
 
 .aiask-mic-btn:hover {
-  background: rgba(255, 255, 255, 0.16);
-  transform: scale(1.04);
+  background: rgba(77, 143, 255, 0.16);
+  border-color: rgba(77, 143, 255, 0.6);
+  color: #ffffff;
+  transform: scale(1.02);
 }
 
 .aiask-mic-btn.is-listening {
@@ -940,15 +942,17 @@ body,
 }
 
 .aiask-send-btn {
-  background: #4d8fff;
-  border-color: rgba(77, 143, 255, 0.85);
-  color: #ffffff;
+  background: rgba(77, 143, 255, 0.22);
+  border-color: rgba(77, 143, 255, 0.65);
+  color: #7eb0ff;
   font-weight: 700;
 }
 
 .aiask-send-btn:hover:not(:disabled) {
-  background: #629dff;
-  transform: scale(1.04);
+  background: #4d8fff;
+  border-color: rgba(126, 176, 255, 0.95);
+  color: #ffffff;
+  transform: scale(1.02);
 }
 
 .aiask-send-btn:disabled {

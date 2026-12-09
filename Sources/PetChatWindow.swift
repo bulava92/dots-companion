@@ -703,9 +703,7 @@ struct PetChatWindowView: View {
                                                         .font(.system(size: 9.5, weight: .semibold))
                                                         .foregroundStyle(accent.opacity(0.9))
                                                 }
-                                                .buttonStyle(.plain)
-                                                .focusEffectDisabled()
-                                                .help(LT("Ответить"))
+                                                .buttonStyle(.plain).focusEffectDisabled().dotsPointerHover().help(LT("Ответить"))
                                             }
                                             .opacity(showActions ? 1 : 0)
                                             .allowsHitTesting(showActions)
@@ -742,8 +740,7 @@ struct PetChatWindowView: View {
                                                         .fill(Color.primary.opacity(0.065))
                                                 )
                                             }
-                                            .buttonStyle(.plain)
-                                            .focusEffectDisabled()
+                                            .buttonStyle(.plain).focusEffectDisabled().dotsInteractiveHover(tint: accent, cornerRadius: 7)
                                         }
 
                                         if let title = msg.title, !title.isEmpty,
@@ -768,9 +765,7 @@ struct PetChatWindowView: View {
                                                                 .strokeBorder(Color.primary.opacity(0.14), lineWidth: 1)
                                                         )
                                                 }
-                                                .buttonStyle(.plain)
-                                                .focusEffectDisabled()
-                                                .help(LT("Открыть (Пробел — предпросмотр)"))
+                                                .buttonStyle(.plain).focusEffectDisabled().dotsInteractiveHover(tint: accent, cornerRadius: 10).help(LT("Открыть (Пробел — предпросмотр)"))
                                                 HStack(spacing: 4) {
                                                     Button {
                                                         PetChatQuickLookController.shared.preview(id: msg.id, path: msg.savedFilePath, imageBase64: b64)
@@ -782,7 +777,7 @@ struct PetChatWindowView: View {
                                                             .background(Circle().fill(Color.black.opacity(0.68)))
                                                             .overlay(Circle().strokeBorder(accent.opacity(0.65), lineWidth: 1))
                                                     }
-                                                    .buttonStyle(.plain).focusEffectDisabled().help(LT("Быстрый просмотр (Пробел)"))
+                                                    .buttonStyle(.plain).focusEffectDisabled().dotsInteractiveHover(tint: accent, scale: DotsHoverTokens.buttonScale, isCircle: true).help(LT("Быстрый просмотр (Пробел)"))
                                                     if let path = msg.savedFilePath, FileManager.default.fileExists(atPath: path) {
                                                         Button {
                                                             NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)])
@@ -794,7 +789,7 @@ struct PetChatWindowView: View {
                                                                 .background(Circle().fill(Color.black.opacity(0.68)))
                                                                 .overlay(Circle().strokeBorder(accent.opacity(0.75), lineWidth: 1))
                                                         }
-                                                        .buttonStyle(.plain).focusEffectDisabled().help(LT("Показать в Finder"))
+                                                        .buttonStyle(.plain).focusEffectDisabled().dotsInteractiveHover(tint: accent, scale: DotsHoverTokens.buttonScale, isCircle: true).help(LT("Показать в Finder"))
                                                     }
                                                 }
                                                 .padding(6)
@@ -826,7 +821,7 @@ struct PetChatWindowView: View {
                                                     }
                                                     .contentShape(Rectangle())
                                                 }
-                                                .buttonStyle(.plain).focusEffectDisabled()
+                                                .buttonStyle(.plain).focusEffectDisabled().dotsPointerHover()
                                                 .disabled(!hasDiskFile)
                                                 .help(hasDiskFile ? LT("Открыть файл (Пробел — предпросмотр)") : "")
                                                 if hasDiskFile, let path = msg.savedFilePath {
@@ -839,7 +834,7 @@ struct PetChatWindowView: View {
                                                             .padding(5)
                                                             .background(Circle().fill(accent.opacity(0.14)))
                                                     }
-                                                    .buttonStyle(.plain).focusEffectDisabled().help(LT("Быстрый просмотр (Пробел)"))
+                                                    .buttonStyle(.plain).focusEffectDisabled().dotsInteractiveHover(tint: accent, scale: DotsHoverTokens.buttonScale, isCircle: true).help(LT("Быстрый просмотр (Пробел)"))
                                                     Button {
                                                         NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)])
                                                     } label: {
@@ -1131,7 +1126,7 @@ struct PetChatWindowView: View {
                         Image(systemName: "xmark").font(.system(size: 10, weight: .bold)).foregroundStyle(.secondary)
                             .padding(5).background(Circle().fill(Color.primary.opacity(0.08)))
                     }
-                    .buttonStyle(.plain).focusEffectDisabled().help(L("Отменить ответ", "Cancel reply"))
+                    .buttonStyle(.plain).focusEffectDisabled().dotsInteractiveHover(tint: accent, scale: DotsHoverTokens.buttonScale, isCircle: true).help(L("Отменить ответ", "Cancel reply"))
                 }
                 .padding(.horizontal, 12).padding(.vertical, 6)
                 .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color(nsColor: .controlBackgroundColor).opacity(0.72))
