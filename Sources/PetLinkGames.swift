@@ -324,6 +324,7 @@ extension PetLinkManager {
         body: [String: Any],
         fromPeerId: String,
         fromName: String,
+        senderLabel: String? = nil,
         fromPlatform: String,
         msgId: String,
         at: TimeInterval,
@@ -363,6 +364,8 @@ extension PetLinkManager {
             )
             recordMessage(msg, roomId: roomId)
             markIncomingUnread(for: roomId)
+            let inviteText = L("🎮 Зовёт в игру: \(label)", "🎮 Invites you to play: \(label)")
+            onIncomingChat?(fromPeerId, senderLabel ?? fromName, toPeerId != nil, inviteText)
             return
         }
 

@@ -1,4 +1,5 @@
 import type { PetLinkMessage } from "../types/companion";
+import { t } from "./i18n";
 
 export type PetChatGameType = "ttt" | "rps" | "wheel" | "battleship";
 export type RpsChoice = "rock" | "paper" | "scissors";
@@ -950,6 +951,7 @@ export interface GameDispatchContext {
   getMyPeerId: () => string;
   getMyName: () => string;
   celebrate: (effect: string, caption: string) => void;
+  notifyInvite?: (text: string) => void;
   sendPacket: (payload: Record<string, unknown>, toPeerId: string | null, roomOverride?: unknown) => Promise<void>;
 }
 
@@ -983,6 +985,10 @@ export async function dispatchGameAction(
   });
   if (res.changed) {
     ctx.setMessages(rid, res.next, Boolean(res.isNew && opts.markUnread));
+    if (res.isNew && opts.direction === "in") {
+      const title = t(res.next[res.next.length - 1]?.text ?? "");
+      if (title) ctx.notifyInvite?.(t(`🎮 Зовёт в игру: ${title}`, `🎮 Invites you to play: ${title}`));
+    }
   }
   if (res.celebrateWin) {
     ctx.celebrate(res.celebrateWin.effect, res.celebrateWin.caption);

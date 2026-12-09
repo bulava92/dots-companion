@@ -980,7 +980,7 @@ struct PetChatWindowView: View {
                     }
                     .padding(.horizontal, 14)
                     .padding(.top, 6)
-                    .padding(.bottom, 8)
+                    .padding(.bottom, 4)
                 }
                 .defaultScrollAnchor(.bottom)
                 .onAppear {
@@ -1013,7 +1013,8 @@ struct PetChatWindowView: View {
                 Spacer(minLength: 0)
             }
             .padding(.horizontal, 16)
-            .frame(height: 20)
+            .frame(height: link.typingPeers.isEmpty ? 0 : 20)
+            .clipped()
             .opacity(link.typingPeers.isEmpty ? 0 : 1)
             .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: link.typingPeers.isEmpty)
 
@@ -1093,7 +1094,7 @@ struct PetChatWindowView: View {
                 }
                 .padding(.horizontal, 14)
             }
-            .padding(.top, 7)
+            .padding(.top, 6)
             .padding(.bottom, 6)
 
             if let toast = pasteToast {

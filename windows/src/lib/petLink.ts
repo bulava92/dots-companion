@@ -1116,7 +1116,7 @@ export class PetLinkHost {
         }
       }
     } else if (body.kind === "game") {
-      void this.runGameAction(targetRoomId, body, "in", fromName, fromPlatform, at, isDirect ? this.peerId : null, isDirect ? cfg.name || "Dots" : null, transport, shouldMarkUnread, isDirect ? fromPeerId : null, targetRoom);
+      void this.runGameAction(targetRoomId, body, "in", fromName, fromPlatform, at, isDirect ? this.peerId : null, isDirect ? cfg.name || "Dots" : null, transport, shouldMarkUnread, isDirect ? fromPeerId : null, targetRoom, (txt) => this.handlers.onChat(fromPeerId, senderLabel, isDirect, txt));
     }
   }
 
@@ -1469,14 +1469,14 @@ export class PetLinkHost {
   private runGameAction(
     rid: string, payload: Record<string, unknown>, direction: "in" | "out", senderName: string, senderPlatform: string,
     at: number, toPeerId: string | null, toName: string | null, transport?: "lan" | "relay" | null,
-    markUnread = false, replyToPeerId: string | null = null, roomOverride: PetLinkRoom | null = null
+    markUnread = false, replyToPeerId: string | null = null, roomOverride: PetLinkRoom | null = null, onInvite?: (text: string) => void
   ) {
     const myName = this.config?.name || "Dots";
     const ctx: GameDispatchContext = {
       getMessages: (r) => this.messagesByRoom[r] ?? [],
       setMessages: (r, next, u) => { this.messagesByRoom[r] = next; if (r === this.activeRoomId) this.messages = next; if (u) this.incrementUnread(r); saveRoomHistories(this.messagesByRoom); this.broadcastState(); },
       getMyPeerId: () => this.peerId, getMyName: () => myName,
-      celebrate: (e, c) => this.handlers.onReaction(this.peerId, myName, false, e, c),
+      celebrate: (e, c) => this.handlers.onReaction(this.peerId, myName, false, e, c), notifyInvite: onInvite,
       sendPacket: async (p, tp, ro) => { if (!this.canSendNow()) return; const env = await this.makeEnvelope(crypto.randomUUID().toLowerCase(), Date.now() / 1000, { ...p, kind: "game" }, tp, ro as PetLinkRoom | null); if (env) await deliverRelayEnvelope(JSON.stringify(env), tp, this.peerId, this.peers, this.lanPeers, this.ws); },
     };
     return dispatchGameAction(ctx, rid, payload, { direction, senderName, senderPlatform, at, toPeerId, toName, transport, markUnread, replyToPeerId, roomOverride });

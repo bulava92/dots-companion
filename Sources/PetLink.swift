@@ -1111,7 +1111,7 @@ final class PetLinkManager: ObservableObject {
             handleIncomingMessageReaction(body: body, fromPeerId: fromPeerId, roomId: targetRoomId)
 
         case "game":
-            handleIncomingGame(body: body, fromPeerId: fromPeerId, fromName: fromName, fromPlatform: fromPlatform, msgId: msgId, at: at, roomId: targetRoomId, toPeerId: isDirect ? peerId : nil)
+            handleIncomingGame(body: body, fromPeerId: fromPeerId, fromName: fromName, senderLabel: senderLabel, fromPlatform: fromPlatform, msgId: msgId, at: at, roomId: targetRoomId, toPeerId: isDirect ? peerId : nil)
 
         default:
             break
