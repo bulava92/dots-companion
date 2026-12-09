@@ -12,7 +12,9 @@ import {
   compressBlobToJpegBase64,
   runShelfOcr,
 } from "../lib/petShelf";
-import { isTauriEnv, listenAction, setMascotVisible } from "../lib/tauri";
+import { isTauriEnv, listenAction, openAiAsk, setMascotVisible } from "../lib/tauri";
+import { loadAIBrainConfig } from "../lib/aiBrain";
+import type { PetShelfItem } from "../lib/petShelf";
 import { t } from "../lib/i18n";
 import type { AppSettings, CardStyle, Effect, SignatureMotion } from "../types/companion";
 import { isDndActive } from "./OverlayWidgets";
@@ -379,6 +381,18 @@ export function useOverlayDropAndPaste(cb: DropAndPasteCallbacks) {
     } else {
       cbRef.current.onCard(t(`Поймала картинку «${title}» в кармашек`, `Saved image "${title}" to pocket`), "note", "shelf");
     }
+    void maybeOpenSmartDrop(item);
+  };
+
+  const maybeOpenSmartDrop = async (item: PetShelfItem) => {
+    try {
+      const { config } = await loadAIBrainConfig();
+      if (config.smartDropAutoAnalyze) {
+        await openAiAsk({ mode: "shelf", shelfItemJson: JSON.stringify(item) });
+      }
+    } catch {
+      // ignore
+    }
   };
 
   const handleFilePaths = async (paths: string[], sendNow: boolean) => {
@@ -405,9 +419,10 @@ export function useOverlayDropAndPaste(cb: DropAndPasteCallbacks) {
         );
       }
     } else {
-      addShelfFile(first, false);
+      const item = addShelfFile(first, false);
       const name = first.split(/[\\/]/).filter(Boolean).pop() || first;
       cbRef.current.onCard(t(`Поймала в кармашек: ${name}`, `Saved to pocket: ${name}`), "praise", "shelf");
+      void maybeOpenSmartDrop(item);
     }
   };
 
@@ -450,9 +465,9 @@ export function useOverlayDropAndPaste(cb: DropAndPasteCallbacks) {
       }
     } else {
       const isUrl = /^https?:\/\//i.test(text);
-      if (isUrl) addShelfUrl(text);
-      else addShelfText(text);
+      const item = isUrl ? addShelfUrl(text) : addShelfText(text);
       cbRef.current.onCard(t(`Сохранила в кармашек: «${text.slice(0, 80)}»`, `Saved to pocket: "${text.slice(0, 80)}"`), "praise", "shelf");
+      void maybeOpenSmartDrop(item);
     }
   };
 

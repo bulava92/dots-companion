@@ -790,14 +790,19 @@ export const PetChatWindow: React.FC = () => {
             )}
             <div ref={chatEndRef} />
           </div>
-          {petSnap.typingPeers && Object.keys(petSnap.typingPeers).length > 0 && (
-            <div className="pc-typing-row">
-              {t(
-                `${Object.values(petSnap.typingPeers).join(", ")} печатает…`,
-                `${Object.values(petSnap.typingPeers).join(", ")} typing…`
-              )}
-            </div>
-          )}
+          </div>
+
+          <div
+            className={`pc-typing-slot ${
+              petSnap.typingPeers && Object.keys(petSnap.typingPeers).length > 0 ? "is-visible" : ""
+            }`}
+          >
+            {petSnap.typingPeers && Object.keys(petSnap.typingPeers).length > 0
+              ? t(
+                  `${Object.values(petSnap.typingPeers).join(", ")} печатает…`,
+                  `${Object.values(petSnap.typingPeers).join(", ")} typing…`
+                )
+              : ""}
           </div>
 
           {petSnap.activeTransfers && petSnap.activeTransfers.length > 0 && (

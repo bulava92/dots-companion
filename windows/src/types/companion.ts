@@ -108,6 +108,7 @@ export interface AppSettings {
   petLinkDownloadDir?: string;
   clickToMuteMic?: boolean;
   edgeDockEnabled?: boolean;
+  cursorShakeSummon?: boolean;
   autoDockOnCalls?: boolean;
   musicReactionEnabled?: boolean;
   healthMonitorEnabled?: boolean;

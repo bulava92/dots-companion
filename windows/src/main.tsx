@@ -4,6 +4,7 @@ import { OverlayApp } from "./components/OverlayApp";
 import { ControlCenter } from "./components/ControlCenter";
 import { PetChatWindow } from "./components/PetChatWindow";
 import { PetShelfWindow } from "./components/PetShelfWindow";
+import { AIQuickAskWindow } from "./components/AIQuickAskWindow";
 import "./styles/app.css";
 
 const params = new URLSearchParams(window.location.search);
@@ -17,6 +18,8 @@ ReactDOM.createRoot(document.getElementById("root")!).render(
       <PetChatWindow />
     ) : view === "shelf" ? (
       <PetShelfWindow />
+    ) : view === "aiask" ? (
+      <AIQuickAskWindow />
     ) : (
       <OverlayApp />
     )}

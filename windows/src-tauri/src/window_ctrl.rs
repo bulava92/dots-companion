@@ -488,6 +488,193 @@ pub fn open_pet_shelf_window(app: &AppHandle) {
     });
 }
 
+pub fn open_ai_ask_window(app: &AppHandle, payload: crate::ai_brain::AIAskLaunchPayload) {
+    crate::ai_brain::set_pending_ai_ask(payload.clone());
+    if let Some(win) = app.get_webview_window("aiask") {
+        let _ = win.unminimize();
+        let _ = win.show();
+        let _ = win.set_focus();
+        let _ = app.emit("ai-ask://open", &payload);
+        return;
+    }
+
+    let handle = app.clone();
+    tauri::async_runtime::spawn(async move {
+        if let Some(win) = handle.get_webview_window("aiask") {
+            let _ = win.unminimize();
+            let _ = win.show();
+            let _ = win.set_focus();
+            let _ = handle.emit("ai-ask://open", &payload);
+            return;
+        }
+        if let Ok(win) = WebviewWindowBuilder::new(
+            &handle,
+            "aiask",
+            WebviewUrl::App("index.html?view=aiask".into()),
+        )
+        .title("Спроси Пикси — Dots Companion")
+        .inner_size(460.0, 290.0)
+        .min_inner_size(410.0, 210.0)
+        .max_inner_size(680.0, 720.0)
+        .center()
+        .always_on_top(true)
+        .resizable(true)
+        .decorations(true)
+        .build()
+        {
+            apply_native_dark_titlebar(&win, (22, 21, 23));
+            let win_clone = win.clone();
+            let app_clone = handle.clone();
+            win.on_window_event(move |event| match event {
+                tauri::WindowEvent::CloseRequested { api, .. } => {
+                    api.prevent_close();
+                    let _ = win_clone.hide();
+                }
+                tauri::WindowEvent::Focused(true) => {
+                    raise_main_above_topmost(&app_clone);
+                }
+                _ => {}
+            });
+        }
+    });
+}
+
+struct ShakeDetector {
+    last_x: Option<f64>,
+    last_y: Option<f64>,
+    last_dir: i8,
+    leg_start_x: f64,
+    leg_start_y: f64,
+    reversals: Vec<Instant>,
+    last_trigger: Option<Instant>,
+}
+
+impl ShakeDetector {
+    fn new() -> Self {
+        Self {
+            last_x: None,
+            last_y: None,
+            last_dir: 0,
+            leg_start_x: 0.0,
+            leg_start_y: 0.0,
+            reversals: Vec::new(),
+            last_trigger: None,
+        }
+    }
+
+    fn feed(&mut self, x: f64, y: f64, scale: f64) -> bool {
+        let now = Instant::now();
+        if let Some(prev) = self.last_trigger {
+            if now.duration_since(prev) < Duration::from_millis(2400) {
+                self.last_x = Some(x);
+                self.last_y = Some(y);
+                return false;
+            }
+        }
+        let (Some(px), Some(py)) = (self.last_x, self.last_y) else {
+            self.last_x = Some(x);
+            self.last_y = Some(y);
+            self.leg_start_x = x;
+            self.leg_start_y = y;
+            return false;
+        };
+        self.last_x = Some(x);
+        self.last_y = Some(y);
+
+        let step_dx = x - px;
+        let step_dy = y - py;
+        let s = scale.max(1.0);
+        if step_dx.abs() < 4.0 * s {
+            return false;
+        }
+        let dir: i8 = if step_dx > 0.0 { 1 } else { -1 };
+        if self.last_dir == 0 {
+            self.last_dir = dir;
+            self.leg_start_x = px;
+            self.leg_start_y = py;
+            return false;
+        }
+        if dir != self.last_dir {
+            let leg_dx = (px - self.leg_start_x).abs();
+            let leg_dy = (py - self.leg_start_y).abs();
+            if leg_dx >= 46.0 * s
+                && leg_dy <= (leg_dx * 1.35).max(90.0 * s)
+                && step_dy.abs() <= step_dx.abs() * 2.2
+            {
+                self.reversals.push(now);
+                self.reversals
+                    .retain(|t| now.duration_since(*t) <= Duration::from_millis(650));
+                if self.reversals.len() >= 4 {
+                    self.reversals.clear();
+                    self.last_dir = 0;
+                    self.last_trigger = Some(now);
+                    return true;
+                }
+            }
+            self.last_dir = dir;
+            self.leg_start_x = px;
+            self.leg_start_y = py;
+        }
+        false
+    }
+}
+
+fn summon_main_to_cursor(app: &AppHandle, inner: &Arc<Mutex<InnerState>>, cursor_x: f64, cursor_y: f64) {
+    let Some(win) = app.get_webview_window("main") else {
+        return;
+    };
+    let mon = win
+        .monitor_from_point(cursor_x, cursor_y)
+        .ok()
+        .flatten()
+        .or_else(|| app.primary_monitor().ok().flatten());
+    let scale = mon.as_ref().map(|m| m.scale_factor().max(1.0)).unwrap_or(1.0);
+    let offset_x = 64.0 * scale;
+    let target_x = if let Some(ref m) = mon {
+        let w = m.work_area();
+        let right = (w.position.x + w.size.width as i32) as f64;
+        if cursor_x + offset_x + 56.0 * scale > right {
+            cursor_x - offset_x
+        } else {
+            cursor_x + offset_x
+        }
+    } else {
+        cursor_x + offset_x
+    };
+    let target_y = cursor_y - 12.0 * scale;
+
+    let was_hidden = inner
+        .lock()
+        .map(|s| !s.settings.visible)
+        .unwrap_or(false);
+
+    if let Ok(mut st) = inner.lock() {
+        st.docked_edge = None;
+        st.tucked = false;
+        st.mascot_phys = Some((target_x, target_y));
+        st.settings.mascot_x = Some(target_x);
+        st.settings.mascot_y = Some(target_y);
+        let pos = sync_main_window_position(app, &mut st);
+        save_settings(&st.runtime_dir, &st.settings);
+        let _ = app.emit("companion://mascot-pos", pos);
+        let _ = app.emit(
+            "companion://edge-state",
+            serde_json::json!({ "edge": serde_json::Value::Null, "tucked": false }),
+        );
+    }
+
+    if was_hidden {
+        set_main_visible(app, inner, true);
+    } else {
+        raise_main_above_topmost(app);
+    }
+
+    let now = crate::protocol::unix_now();
+    let _ = crate::ai_brain::ai_emit_commands(serde_json::json!([
+        { "id": uuid::Uuid::new_v4().to_string(), "kind": "hop", "expiresAt": now + 10.0 }
+    ]));
+}
+
 pub fn start_cursor_tracker(app: AppHandle, inner: Arc<Mutex<InnerState>>) {
     std::thread::spawn(move || {
         let mut was_near_gaze = false;
@@ -496,6 +683,7 @@ pub fn start_cursor_tracker(app: AppHandle, inner: Arc<Mutex<InnerState>>) {
         let mut last_emit = Instant::now();
         let mut last_cursor_phys: Option<(f64, f64)> = None;
         let mut last_moved_at = Instant::now();
+        let mut shake = ShakeDetector::new();
 
         loop {
             let handle = app.clone();
@@ -503,6 +691,7 @@ pub fn start_cursor_tracker(app: AppHandle, inner: Arc<Mutex<InnerState>>) {
             let (finished, wait) = std::sync::mpsc::sync_channel(1);
             // Tauri window getters wait for the UI thread when called across threads.
             // Run the entire tick on that thread before taking the shared state lock.
+            let mut shake_moved = shake;
             if app
                 .run_on_main_thread(move || {
                     let delay = track_cursor(
@@ -514,6 +703,7 @@ pub fn start_cursor_tracker(app: AppHandle, inner: Arc<Mutex<InnerState>>) {
                         &mut last_emit,
                         &mut last_cursor_phys,
                         &mut last_moved_at,
+                        &mut shake_moved,
                     );
                     let _ = finished.send((
                         delay,
@@ -523,13 +713,14 @@ pub fn start_cursor_tracker(app: AppHandle, inner: Arc<Mutex<InnerState>>) {
                         last_emit,
                         last_cursor_phys,
                         last_moved_at,
+                        shake_moved,
                     ));
                 })
                 .is_err()
             {
                 break;
             }
-            let Ok((delay, near, inside, everywhere, emitted, prev_cursor, prev_moved)) =
+            let Ok((delay, near, inside, everywhere, emitted, prev_cursor, prev_moved, next_shake)) =
                 wait.recv()
             else {
                 break;
@@ -540,6 +731,7 @@ pub fn start_cursor_tracker(app: AppHandle, inner: Arc<Mutex<InnerState>>) {
             last_emit = emitted;
             last_cursor_phys = prev_cursor;
             last_moved_at = prev_moved;
+            shake = next_shake;
             std::thread::sleep(Duration::from_millis(delay));
         }
     });
@@ -555,8 +747,9 @@ fn track_cursor(
     last_emit: &mut Instant,
     last_cursor_phys: &mut Option<(f64, f64)>,
     last_moved_at: &mut Instant,
+    shake: &mut ShakeDetector,
 ) -> u64 {
-    let (is_visible, is_dragging, mascot_size, gaze_on, gaze_everywhere) = {
+    let (is_visible, is_dragging, mascot_size, gaze_on, gaze_everywhere, shake_summon) = {
         match inner.try_lock() {
             Ok(st) => (
                 st.settings.visible,
@@ -564,6 +757,7 @@ fn track_cursor(
                 st.settings.size,
                 st.settings.gaze_tracking,
                 st.settings.gaze_everywhere,
+                st.settings.cursor_shake_summon,
             ),
             Err(_) => return 16,
         }
@@ -577,6 +771,26 @@ fn track_cursor(
         }
         *was_near_gaze = false;
         *was_inside_face = false;
+        if shake_summon {
+            if let Some(win) = app.get_webview_window("main") {
+                if let Ok(cursor) = win.cursor_position() {
+                    let scale = win.scale_factor().unwrap_or(1.0);
+                    if shake.feed(cursor.x, cursor.y, scale) {
+                        summon_main_to_cursor(app, inner, cursor.x, cursor.y);
+                        return 40;
+                    }
+                    let moved = match *last_cursor_phys {
+                        Some((px, py)) => (cursor.x - px).hypot(cursor.y - py) > 1.0,
+                        None => true,
+                    };
+                    if moved {
+                        *last_cursor_phys = Some((cursor.x, cursor.y));
+                        *last_moved_at = Instant::now();
+                    }
+                    return if last_moved_at.elapsed() < Duration::from_millis(600) { 36 } else { 180 };
+                }
+            }
+        }
         return 120;
     }
 
@@ -587,6 +801,13 @@ fn track_cursor(
     let Ok(cursor) = win.cursor_position() else {
         return 60;
     };
+
+    if shake_summon && !is_dragging {
+        let scale = win.scale_factor().unwrap_or(1.0);
+        if shake.feed(cursor.x, cursor.y, scale) {
+            summon_main_to_cursor(app, inner, cursor.x, cursor.y);
+        }
+    }
 
     let moved = match *last_cursor_phys {
         Some((px, py)) => (cursor.x - px).hypot(cursor.y - py) > 0.75,

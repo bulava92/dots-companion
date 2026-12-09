@@ -432,3 +432,164 @@ export async function readFilePreview(path: string): Promise<FilePreviewData | n
 export function listenEdgeState(handler: (st: EdgeDockState) => void): Promise<UnlistenFn> {
   return listen<EdgeDockState>("companion://edge-state", (e) => handler(e.payload));
 }
+
+// MARK: - AI Brain Tauri Commands
+
+export interface AIAskLaunchPayload {
+  mode: "plain" | "voice" | "clipboard" | "shelf";
+  text?: string | null;
+  sourceLabel?: string | null;
+  shelfItemJson?: string | null;
+}
+
+export interface DetectedProviderKey {
+  key: string;
+  source: string;
+}
+
+export interface AIHttpResponse {
+  status: number;
+  body: string;
+}
+
+export interface AIFileAttachmentPayload {
+  filename: string;
+  mimeType: string;
+  base64Data: string | null;
+  extractedText: string | null;
+}
+
+export interface AIHooksStatus {
+  scriptInstalled: boolean;
+  scriptPath: string;
+  claudeInstalled: boolean;
+  codexInstalled: boolean;
+  codexHasForeignNotify: boolean;
+  universalCliSnippet: string;
+}
+
+export async function openAiAsk(payload: AIAskLaunchPayload): Promise<void> {
+  if (!isTauriEnv()) return;
+  await invoke("open_ai_ask", { payload });
+}
+
+export async function aiTakePendingAsk(): Promise<AIAskLaunchPayload | null> {
+  if (!isTauriEnv()) return null;
+  return invoke<AIAskLaunchPayload | null>("ai_take_pending_ask").catch(() => null);
+}
+
+export function listenAiAskOpen(handler: (payload: AIAskLaunchPayload) => void): Promise<UnlistenFn> {
+  return listen<AIAskLaunchPayload>("ai-ask://open", (e) => handler(e.payload));
+}
+
+export async function aiReadConfig(): Promise<string | null> {
+  if (!isTauriEnv()) return null;
+  return invoke<string | null>("ai_read_config").catch(() => null);
+}
+
+export async function aiWriteConfig(jsonText: string): Promise<void> {
+  if (!isTauriEnv()) return;
+  await invoke("ai_write_config", { jsonText });
+}
+
+export async function aiDetectExternalKeys(): Promise<Record<string, DetectedProviderKey>> {
+  if (!isTauriEnv()) return {};
+  return invoke<Record<string, DetectedProviderKey>>("ai_detect_external_keys").catch(() => ({}));
+}
+
+export async function aiHttpRequest(params: {
+  url: string;
+  method: "GET" | "POST";
+  headers: Record<string, string>;
+  body?: string | null;
+}): Promise<AIHttpResponse> {
+  return invoke<AIHttpResponse>("ai_http_request", {
+    url: params.url,
+    method: params.method,
+    headers: params.headers,
+    body: params.body ?? null,
+  });
+}
+
+export async function aiHttpTranscribe(params: {
+  url: string;
+  apiKey: string;
+  model: string;
+  language: string;
+  audioBase64: string;
+  filename: string;
+}): Promise<AIHttpResponse> {
+  return invoke<AIHttpResponse>("ai_http_transcribe", {
+    url: params.url,
+    apiKey: params.apiKey,
+    model: params.model,
+    language: params.language,
+    audioBase64: params.audioBase64,
+    filename: params.filename,
+  });
+}
+
+export async function aiReadClipboardText(): Promise<string | null> {
+  if (!isTauriEnv()) return null;
+  return invoke<string | null>("ai_read_clipboard_text").catch(() => null);
+}
+
+export async function aiReadFileAttachment(path: string): Promise<AIFileAttachmentPayload | null> {
+  if (!isTauriEnv()) return null;
+  return invoke<AIFileAttachmentPayload | null>("ai_read_file_attachment", { path }).catch(() => null);
+}
+
+export async function aiEmitCommands(commands: unknown[]): Promise<void> {
+  if (!isTauriEnv()) return;
+  await invoke("ai_emit_commands", { commands });
+}
+
+export async function aiDetectCliBinaries(): Promise<Record<string, string>> {
+  if (!isTauriEnv()) return {};
+  return invoke<Record<string, string>>("ai_detect_cli_binaries").catch(() => ({}));
+}
+
+export async function aiCliFetchModels(provider: string, customPath?: string | null): Promise<string[]> {
+  return invoke<string[]>("ai_cli_fetch_models", { provider, customPath: customPath ?? null });
+}
+
+export async function aiCliAsk(params: {
+  provider: string;
+  model: string;
+  prompt: string;
+  imageBase64?: string | null;
+  customPath?: string | null;
+}): Promise<string> {
+  return invoke<string>("ai_cli_ask", {
+    provider: params.provider,
+    model: params.model,
+    prompt: params.prompt,
+    imageBase64: params.imageBase64 ?? null,
+    customPath: params.customPath ?? null,
+  });
+}
+
+export async function aiHooksStatus(): Promise<AIHooksStatus | null> {
+  if (!isTauriEnv()) return null;
+  return invoke<AIHooksStatus>("ai_hooks_status").catch(() => null);
+}
+
+export async function aiHooksInstallClaude(): Promise<AIHooksStatus> {
+  return invoke<AIHooksStatus>("ai_hooks_install_claude");
+}
+
+export async function aiHooksUninstallClaude(): Promise<AIHooksStatus> {
+  return invoke<AIHooksStatus>("ai_hooks_uninstall_claude");
+}
+
+export async function aiHooksInstallCodex(): Promise<AIHooksStatus> {
+  return invoke<AIHooksStatus>("ai_hooks_install_codex");
+}
+
+export async function aiHooksUninstallCodex(): Promise<AIHooksStatus> {
+  return invoke<AIHooksStatus>("ai_hooks_uninstall_codex");
+}
+
+export async function aiHooksSendTest(): Promise<void> {
+  await invoke("ai_hooks_send_test");
+}

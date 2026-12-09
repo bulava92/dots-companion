@@ -11,7 +11,7 @@ import {
   runShelfOcr,
   subscribeShelf,
 } from "../lib/petShelf";
-import { getBootstrap, listenSettingsUpdated } from "../lib/tauri";
+import { getBootstrap, listenSettingsUpdated, openAiAsk } from "../lib/tauri";
 import { AppSettings, EYE_COLORS } from "../types/companion";
 import { isEnglishUi, useUiLanguage } from "../lib/i18n";
 import { IconTrash } from "./Icons";
@@ -276,6 +276,19 @@ export const PetShelfWindow: React.FC = () => {
                       {item.ocrText ? t("OCR текст") : ocrBusyId === item.id ? t("Читаю…") : "OCR"}
                     </button>
                   )}
+
+                  <button
+                    type="button"
+                    className="pc-quick-chip pc-quick-chip-ai"
+                    onClick={() => {
+                      void openAiAsk({
+                        mode: "shelf",
+                        shelfItemJson: JSON.stringify(item),
+                      });
+                    }}
+                  >
+                    ✨ {t("ИИ")}
+                  </button>
 
                   {canSendPetLink && (
                     <button

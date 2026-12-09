@@ -299,6 +299,13 @@ pub fn build_companion_menu(app: &AppHandle, state: &InnerState) -> tauri::Resul
     let quit_item = MenuItemBuilder::with_id("quit", "Выйти").build(app)?;
 
     let mut root = MenuBuilder::new(app).item(&control_item);
+    let ask_item = MenuItemBuilder::with_id("open_ai_ask", "Спроси Пикси… (Ctrl+Alt+Space)").build(app)?;
+    let voice_ask_item = MenuItemBuilder::with_id("open_ai_voice", "Голосовой запрос (Ctrl+Alt+V)").build(app)?;
+    let clip_ask_item = MenuItemBuilder::with_id("open_ai_clipboard", "Разобрать буфер (Ctrl+Alt+E)").build(app)?;
+    root = root
+        .item(&ask_item)
+        .item(&voice_ask_item)
+        .item(&clip_ask_item);
     if state.settings.dots_enabled {
         root = root.item(&chat_item);
     }
@@ -394,6 +401,40 @@ pub fn handle_menu_action(app: &AppHandle, id: &str) {
         }
         "open_control" => {
             open_control_center(app);
+        }
+        "open_ai_ask" => {
+            crate::window_ctrl::open_ai_ask_window(
+                app,
+                crate::ai_brain::AIAskLaunchPayload {
+                    mode: "plain".to_string(),
+                    text: None,
+                    source_label: None,
+                    shelf_item_json: None,
+                },
+            );
+        }
+        "open_ai_voice" => {
+            crate::window_ctrl::open_ai_ask_window(
+                app,
+                crate::ai_brain::AIAskLaunchPayload {
+                    mode: "voice".to_string(),
+                    text: None,
+                    source_label: None,
+                    shelf_item_json: None,
+                },
+            );
+        }
+        "open_ai_clipboard" => {
+            let clip = crate::ai_brain::ai_read_clipboard_text();
+            crate::window_ctrl::open_ai_ask_window(
+                app,
+                crate::ai_brain::AIAskLaunchPayload {
+                    mode: "clipboard".to_string(),
+                    text: clip,
+                    source_label: Some("Буфер обмена".to_string()),
+                    shelf_item_json: None,
+                },
+            );
         }
         "open_pet_chat" => {
             open_pet_chat_window(app);

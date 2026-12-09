@@ -22,6 +22,12 @@ export const SmartFeaturesCard: React.FC<Props> = ({ settings, patchSettings }) 
           onChange={(v) => void patchSettings({ edgeDockEnabled: v })}
         />
         <SwitchRow
+          title={t("Позвать Пикси встряхиванием курсора")}
+          subtitle={t("Быстро помаши мышкой влево-вправо — Пикси прилетит к курсору, даже если была спрятана")}
+          checked={settings.cursorShakeSummon ?? true}
+          onChange={(v) => void patchSettings({ cursorShakeSummon: v })}
+        />
+        <SwitchRow
           title={t("Авто-парковка во время звонка")}
           subtitle={t("Прячется к краю экрана при активном микрофоне, возвращается после звонка")}
           checked={settings.autoDockOnCalls ?? true}

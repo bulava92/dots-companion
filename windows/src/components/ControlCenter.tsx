@@ -6,6 +6,7 @@ import { LanguagePicker } from "./LanguagePicker";
 import { SmartFeaturesCard } from "./SmartFeaturesCard";
 import { PetGesturesCard } from "./PetGesturesCard";
 import { PetLinkSettingsTab } from "./PetLinkSettingsTab";
+import { AIBrainTab } from "./AIBrainTab";
 import { SwitchRow } from "./SwitchRow";
 import {
   UpdateBanner,
@@ -78,7 +79,7 @@ import {
   type VoiceProvider,
 } from "../types/companion";
 
-type TabId = "overview" | "appearance" | "behavior" | "voice" | "pomodoro" | "petlink";
+type TabId = "overview" | "appearance" | "behavior" | "voice" | "aibrain" | "pomodoro" | "petlink";
 
 const BASIC_ANIMATIONS: { title: string; effect: Effect }[] = [
   { title: "Подмигнуть", effect: "wink" },
@@ -112,6 +113,7 @@ function initialTabFromUrl(): TabId {
     raw === "appearance" ||
     raw === "behavior" ||
     raw === "voice" ||
+    raw === "aibrain" ||
     raw === "pomodoro" ||
     raw === "petlink"
   ) {
@@ -233,6 +235,7 @@ export const ControlCenter: React.FC = () => {
           t === "appearance" ||
           t === "behavior" ||
           t === "voice" ||
+          t === "aibrain" ||
           t === "pomodoro" ||
           t === "petlink"
         ) {
@@ -445,6 +448,13 @@ export const ControlCenter: React.FC = () => {
       subtitle: dndActive ? t("Тихо") : settings.voiceEnabled ? settings.voiceProvider : t("Выкл"),
       badge: dndActive ? "#ffad52" : settings.voiceEnabled ? "#4be38f" : null,
       icon: <IconWaveform size={13} />,
+    },
+    {
+      id: "aibrain",
+      title: t("Нейросети"),
+      subtitle: t("DeepSeek / GPT / Gemini / Claude"),
+      badge: null,
+      icon: <IconSparkles size={13} />,
     },
     {
       id: "pomodoro",
@@ -1393,6 +1403,8 @@ export const ControlCenter: React.FC = () => {
             </section>
           </div>
         )}
+
+        {tab === "aibrain" && <AIBrainTab />}
 
         {tab === "petlink" && (
           <PetLinkSettingsTab

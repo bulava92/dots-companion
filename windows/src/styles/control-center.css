@@ -431,8 +431,9 @@
 }
 
 .cc-pill-btn:hover:not(:disabled) {
-  background: rgba(255, 255, 255, 0.11);
-  border-color: rgba(255, 255, 255, 0.16);
+  background: color-mix(in srgb, var(--cc-accent, #bde0ff) 16%, rgba(255, 255, 255, 0.08));
+  border-color: color-mix(in srgb, var(--cc-accent, #bde0ff) 48%, transparent);
+  transform: scale(1.02);
 }
 
 .cc-pill-btn:disabled {
@@ -791,7 +792,13 @@
   font-family: inherit;
   outline: none;
   user-select: text;
-  transition: border-color 0.13s ease;
+  cursor: pointer;
+  transition: border-color 0.14s ease, background 0.14s ease;
+}
+
+.cc-select:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.08);
+  border-color: color-mix(in srgb, var(--cc-accent, #bde0ff) 48%, transparent);
 }
 
 .cc-input:focus,

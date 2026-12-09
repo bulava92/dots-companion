@@ -1,3 +1,4 @@
+mod ai_brain;
 mod clean_mode;
 mod pet_extras;
 mod protocol;
@@ -26,7 +27,15 @@ use tauri_plugin_autostart::{MacosLauncher, ManagerExt};
 use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutState};
 use tauri_plugin_opener::OpenerExt;
 
-const HOTKEYS: &[&str] = &["ctrl+alt+a", "ctrl+alt+h", "ctrl+alt+t", "ctrl+alt+k"];
+const HOTKEYS: &[&str] = &[
+    "ctrl+alt+a",
+    "ctrl+alt+h",
+    "ctrl+alt+t",
+    "ctrl+alt+k",
+    "ctrl+alt+space",
+    "ctrl+alt+e",
+    "ctrl+alt+v",
+];
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -287,6 +296,11 @@ fn open_pet_chat(app: AppHandle) {
 #[tauri::command]
 fn open_pet_shelf(app: AppHandle) {
     open_pet_shelf_window(&app);
+}
+
+#[tauri::command]
+fn open_ai_ask(app: AppHandle, payload: ai_brain::AIAskLaunchPayload) {
+    window_ctrl::open_ai_ask_window(&app, payload);
 }
 
 pub fn open_chat_with_settings(app: &AppHandle, settings: &AppSettings) -> Result<(), String> {
@@ -591,6 +605,12 @@ pub fn run() {
                         handle_menu_action(app, "quick_timer");
                     } else if shortcut.matches(mods, Code::KeyK) {
                         handle_menu_action(app, "open_control");
+                    } else if shortcut.matches(mods, Code::Space) {
+                        handle_menu_action(app, "open_ai_ask");
+                    } else if shortcut.matches(mods, Code::KeyE) {
+                        handle_menu_action(app, "open_ai_clipboard");
+                    } else if shortcut.matches(mods, Code::KeyV) {
+                        handle_menu_action(app, "open_ai_voice");
                     } else if shortcut.matches(Modifiers::CONTROL, Code::KeyV) {
                         let _ = app.emit("companion://action", serde_json::json!({ "type": "hoverPaste" }));
                     }
@@ -654,6 +674,7 @@ pub fn run() {
             open_control_tab,
             open_pet_chat,
             open_pet_shelf,
+            open_ai_ask,
             open_chat,
             reveal_result_file,
             record_card_history,
@@ -691,6 +712,24 @@ pub fn run() {
             read_user_kv,
             write_user_kv,
             list_disk_pets,
+            ai_brain::ai_take_pending_ask,
+            ai_brain::ai_read_config,
+            ai_brain::ai_write_config,
+            ai_brain::ai_detect_external_keys,
+            ai_brain::ai_http_request,
+            ai_brain::ai_http_transcribe,
+            ai_brain::ai_read_clipboard_text,
+            ai_brain::ai_read_file_attachment,
+            ai_brain::ai_emit_commands,
+            ai_brain::ai_detect_cli_binaries,
+            ai_brain::ai_cli_fetch_models,
+            ai_brain::ai_cli_ask,
+            ai_brain::ai_hooks_status,
+            ai_brain::ai_hooks_install_claude,
+            ai_brain::ai_hooks_uninstall_claude,
+            ai_brain::ai_hooks_install_codex,
+            ai_brain::ai_hooks_uninstall_codex,
+            ai_brain::ai_hooks_send_test,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Dots Companion");

@@ -517,8 +517,8 @@
 
 .pc-quick-chip:hover:not(:disabled) {
   background: color-mix(in srgb, var(--cc-accent, #bde0ff) 18%, rgba(255, 255, 255, 0.09));
-  border-color: color-mix(in srgb, var(--cc-accent, #bde0ff) 42%, transparent);
-  transform: scale(1.03);
+  border-color: color-mix(in srgb, var(--cc-accent, #bde0ff) 48%, transparent);
+  transform: scale(1.02);
 }
 
 .pc-quick-chip:disabled {
@@ -678,19 +678,25 @@
   color: #ffffff;
 }
 
-.pc-typing-row {
-  position: absolute;
-  left: 12px;
-  bottom: 7px;
-  z-index: 5;
-  pointer-events: none;
-  padding: 3px 10px;
-  border-radius: 999px;
-  background: rgba(18, 20, 28, 0.86);
-  border: 1px solid color-mix(in srgb, var(--cc-accent, #bde0ff) 32%, transparent);
-  backdrop-filter: blur(10px);
+.pc-typing-slot {
+  height: 20px;
+  min-height: 20px;
+  padding: 0 16px;
+  display: flex;
+  align-items: center;
   font-size: 10.5px;
+  font-weight: 500;
   color: var(--cc-accent, #bde0ff);
+  opacity: 0;
+  pointer-events: none;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  transition: opacity 0.16s ease;
+}
+
+.pc-typing-slot.is-visible {
+  opacity: 0.85;
 }
 
 .pc-img-wrap {
