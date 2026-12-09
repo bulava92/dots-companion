@@ -462,6 +462,11 @@ struct LiveGazeFace: NSViewRepresentable {
         private var cancellable: AnyCancellable?
         private var customPetCancellable: AnyCancellable?
         private var lastCustomSig: String = CustomPetStore.currentOverride?.signature ?? ""
+        private var lastRenderedPose: Bot3DPose?
+        private var lastRenderedPx: Int = 0
+        private var lastRenderedHDR: Bool = false
+        private var lastRenderedHDRIntensity: Double = -1
+        private var lastRenderedCustomSig: String = ""
 
         init(_ config: LiveGazeFace) {
             self.config = config
@@ -477,6 +482,7 @@ struct LiveGazeFace: NSViewRepresentable {
         func bind(view: NSView, layer: CALayer, gaze: GazeState) {
             self.targetView = view
             self.targetLayer = layer
+            self.lastRenderedPose = nil
             cancellable = gaze.$look.sink { [weak self, weak gaze] look in
                 self?.draw(head: look, eye: gaze?.eyeLook ?? look)
             }
@@ -529,7 +535,16 @@ struct LiveGazeFace: NSViewRepresentable {
                 workingGlow: config.workingGlow,
                 nightDim: config.nightDim
             )
-            if config.hdrEnabled && !config.nightDim, let host = targetView {
+            let useHDR = config.hdrEnabled && !config.nightDim
+            let px = config.size <= 96 ? 192 : (config.size <= 126 ? 320 : (config.size <= 165 ? 448 : 576))
+            if lastRenderedPose == pose &&
+                lastRenderedPx == px &&
+                lastRenderedHDR == useHDR &&
+                (!useHDR || lastRenderedHDRIntensity == config.hdrIntensity) &&
+                lastRenderedCustomSig == lastCustomSig {
+                return
+            }
+            if useHDR, let host = targetView {
                 if hdrView == nil, let hv = HDRMetalBotView(metal: ()) {
                     hv.autoresizingMask = [.width, .height]
                     hv.frame = host.bounds
@@ -540,6 +555,11 @@ struct LiveGazeFace: NSViewRepresentable {
                     hv.frame = host.bounds
                     let rendered = hv.render(pose: pose, intensity: config.hdrIntensity)
                     if rendered {
+                        lastRenderedPose = pose
+                        lastRenderedPx = px
+                        lastRenderedHDR = true
+                        lastRenderedHDRIntensity = config.hdrIntensity
+                        lastRenderedCustomSig = lastCustomSig
                         CATransaction.begin()
                         CATransaction.setDisableActions(true)
                         hv.isHidden = false
@@ -551,8 +571,12 @@ struct LiveGazeFace: NSViewRepresentable {
             } else if let hv = hdrView {
                 hv.isHidden = true
             }
-            let px = config.size <= 66 ? 192 : (config.size <= 96 ? 256 : (config.size <= 126 ? 384 : (config.size <= 165 ? 512 : 640)))
             guard let snap = Bot3DSnapshot.render(pose: pose, side: px) else { return }
+            lastRenderedPose = pose
+            lastRenderedPx = px
+            lastRenderedHDR = false
+            lastRenderedHDRIntensity = -1
+            lastRenderedCustomSig = lastCustomSig
             CATransaction.begin()
             CATransaction.setDisableActions(true)
             layer.contents = snap

@@ -23,7 +23,6 @@ import IOKit.ps
     var blinkLoop: Task<Void, Never>?
     var swayLoop: Task<Void, Never>?
     var mouseTimer: DispatchSourceTimer?
-    private var gazeActivity: NSObjectProtocol?
     var bubble: FloatingFigure?
     var pomodoroWindow: FloatingFigure?
     private var pomodoroHost: NSHostingView<PomodoroHUDView>?
@@ -56,6 +55,7 @@ import IOKit.ps
     var hotKeys:GlobalHotKeyManager?
     var hoverPasteHotKey: HoverPasteHotKey?
     var shelfController: PetShelfWindowController?
+    var aiQuickAskController: AIQuickAskWindowController?
     private var dropHoldTimer: Task<Void, Never>?
     private var dndTimer:Timer?
     private var petDetector = PetGestureDetector()
@@ -80,7 +80,7 @@ import IOKit.ps
     var isTucked=false
     private var ambientUp:CGFloat?
     private var ambientRunning=false
-    private var screenLocked=false
+    var screenLocked=false
     var edgeArmed=false
     var edgeMotion:EdgeSlideCompletion?
     var edgeMotionWindow:FloatingFigure?
@@ -202,6 +202,7 @@ import IOKit.ps
             anim.timingFunction=CAMediaTimingFunction(name:.easeInEaseOut)
             anim.beginTime=now
             anim.timeOffset=leg/2   // begin at the neutral midpoint, so (re)starting never jumps
+            anim.preferredFrameRateRange = CAFrameRateRange(minimum: 15, maximum: 30, preferred: 24)
             g.layer.add(anim,forKey:key)
         }
         ambientRunning=true
@@ -255,7 +256,7 @@ import IOKit.ps
             lastPointerLocation = pointer
             lastPointerMovedAt = now
         }
-        let pointerRecentlyMoved = (now - lastPointerMovedAt) < 0.65
+        let pointerRecentlyMoved = (now - lastPointerMovedAt) < 0.45
         let onFace = edgeMotion == nil && !isTucked && region(at:pointer) == "face"
         if figure.hoveringFace != onFace {
             if let cand = hoverCandidate, cand.onFace == onFace {
@@ -288,11 +289,11 @@ import IOKit.ps
             let gazeOn = SmartBehaviorPrefs.gazeTracking
             let gazeEverywhere = SmartBehaviorPrefs.gazeFollowEverywhere
             let pointerStillFor = now - lastPointerMovedAt
-            let pointerDrivingGaze = gazeOn && (gazeEverywhere || dist <= radius) && (pointerStillFor < 2.6 || pointerRecentlyMoved)
+            let pointerDrivingGaze = gazeOn && (gazeEverywhere || dist <= radius) && (pointerStillFor < 1.25 || pointerRecentlyMoved)
             if pointerDrivingGaze {
                 idleEyeTarget = .zero
                 idleEyeGlancing = false
-                idleEyeNextAt = now + Double.random(in: 3.2...6.2)
+                idleEyeNextAt = now + Double.random(in: 8.0...15.0)
                 let rawX: Double
                 let rawY: Double
                 if gazeEverywhere {
@@ -319,12 +320,12 @@ import IOKit.ps
                 // Idle eye saccades when pointer isn't actively driving gaze
                 if !isAnimating && !figure.lowBattery {
                     if idleEyeNextAt == 0 {
-                        idleEyeNextAt = now + Double.random(in: 2.0...4.5)
+                        idleEyeNextAt = now + Double.random(in: 6.0...12.0)
                     } else if now >= idleEyeNextAt {
-                        if idleEyeGlancing && Double.random(in: 0...1) < 0.72 {
+                        if idleEyeGlancing && Double.random(in: 0...1) < 0.78 {
                             idleEyeTarget = .zero
                             idleEyeGlancing = false
-                            idleEyeNextAt = now + Double.random(in: 3.2...7.0)
+                            idleEyeNextAt = now + Double.random(in: 10.0...18.0)
                         } else {
                             let spots: [CGPoint] = [
                                 CGPoint(x: -0.62, y: 0.05),
@@ -337,7 +338,7 @@ import IOKit.ps
                             ]
                             idleEyeTarget = spots.randomElement() ?? .zero
                             idleEyeGlancing = true
-                            idleEyeNextAt = now + Double.random(in: 1.2...2.5)
+                            idleEyeNextAt = now + Double.random(in: 2.2...4.0)
                         }
                     }
                 } else {
@@ -349,37 +350,37 @@ import IOKit.ps
                 headTargetX = eyeTargetX * 0.24
                 headTargetY = eyeTargetY * 0.24
             }
-            let headAlpha = 1.0 - exp(-dt * 11.5)
+            let headAlpha = 1.0 - exp(-dt * 13.0)
             let eyeAlpha = 1.0 - exp(-dt * 24.0)
             let curHead = figure.gaze.look
             let curEye = figure.gaze.eyeLook
             let nextHX = Double(curHead.x) + (headTargetX - Double(curHead.x)) * headAlpha
             let nextHY = Double(curHead.y) + (headTargetY - Double(curHead.y)) * headAlpha
-            let finalHX = abs(headTargetX - nextHX) < 0.003 ? headTargetX : nextHX
-            let finalHY = abs(headTargetY - nextHY) < 0.003 ? headTargetY : nextHY
+            let finalHX = abs(headTargetX - nextHX) < 0.008 ? headTargetX : nextHX
+            let finalHY = abs(headTargetY - nextHY) < 0.008 ? headTargetY : nextHY
             let nextEX = Double(curEye.x) + (eyeTargetX - Double(curEye.x)) * eyeAlpha
             let nextEY = Double(curEye.y) + (eyeTargetY - Double(curEye.y)) * eyeAlpha
-            let finalEX = abs(eyeTargetX - nextEX) < 0.003 ? eyeTargetX : nextEX
-            let finalEY = abs(eyeTargetY - nextEY) < 0.003 ? eyeTargetY : nextEY
+            let finalEX = abs(eyeTargetX - nextEX) < 0.008 ? eyeTargetX : nextEX
+            let finalEY = abs(eyeTargetY - nextEY) < 0.008 ? eyeTargetY : nextEY
             let nextHead = CGPoint(x: finalHX, y: finalHY)
             let nextEye = CGPoint(x: finalEX, y: finalEY)
             let snapped = (finalHX == headTargetX && Double(curHead.x) != headTargetX) ||
                 (finalHY == headTargetY && Double(curHead.y) != headTargetY) ||
                 (finalEX == eyeTargetX && Double(curEye.x) != eyeTargetX) ||
                 (finalEY == eyeTargetY && Double(curEye.y) != eyeTargetY)
-            if abs(Double(curHead.x) - finalHX) > 0.002 || abs(Double(curHead.y) - finalHY) > 0.002 ||
-                abs(Double(curEye.x) - finalEX) > 0.002 || abs(Double(curEye.y) - finalEY) > 0.002 || snapped {
+            if abs(Double(curHead.x) - finalHX) > 0.006 || abs(Double(curHead.y) - finalHY) > 0.006 ||
+                abs(Double(curEye.x) - finalEX) > 0.006 || abs(Double(curEye.y) - finalEY) > 0.006 || snapped {
                 figure.gaze.set(head: nextHead, eye: nextEye)
             }
             let appliedHead = figure.gaze.look
             let appliedEye = figure.gaze.eyeLook
-            let gazeSettled = abs(headTargetX - Double(appliedHead.x)) < 0.004 &&
-                abs(headTargetY - Double(appliedHead.y)) < 0.004 &&
-                abs(eyeTargetX - Double(appliedEye.x)) < 0.004 &&
-                abs(eyeTargetY - Double(appliedEye.y)) < 0.004
+            let gazeSettled = abs(headTargetX - Double(appliedHead.x)) < 0.012 &&
+                abs(headTargetY - Double(appliedHead.y)) < 0.012 &&
+                abs(eyeTargetX - Double(appliedEye.x)) < 0.012 &&
+                abs(eyeTargetY - Double(appliedEye.y)) < 0.012
             let nearHUD = [pomodoroWindow, QuickTimerManager.shared.hudWindow].compactMap { $0 }
                 .contains { $0.isVisible && (!$0.ignoresMouseEvents || $0.frame.contains(pointer)) }
-            let nearPanel = !p.ignoresMouseEvents || p.frame.contains(pointer) || nearHUD
+            let nearPanel = hoverCandidate != nil || (pointerRecentlyMoved && (!p.ignoresMouseEvents || p.frame.contains(pointer) || nearHUD))
             let needFast: Bool
             if isAnimating {
                 needFast = nearPanel
@@ -564,6 +565,7 @@ import IOKit.ps
         }
         syncStatusItem()
         syncHotKeys()
+        CursorShakeSummonManager.shared.bind(to: self)
         scheduleDNDTimer()
         AppUpdater.shared.startBackgroundChecks()
         cardToken=figure.$card.sink { [weak self] text in
@@ -578,7 +580,7 @@ import IOKit.ps
         }
         blinkLoop=Task { [weak self] in
             while !Task.isCancelled {
-                try? await Task.sleep(nanoseconds:UInt64.random(in:3_400_000_000...6_600_000_000))
+                try? await Task.sleep(nanoseconds:UInt64.random(in:4_200_000_000...8_000_000_000))
                 guard let self, !Task.isCancelled else { return }
                 if self.panel?.isVisible==true && !self.screenLocked && !self.isTucked && !self.figure.originalMotionBusy && self.figure.signature==nil && !self.figure.wink && !self.figure.musicVisible {
                     self.figure.blink=true
@@ -635,7 +637,7 @@ import IOKit.ps
         let state = (note.userInfo?["Player State"] as? String)?.lowercased() ?? ""
         figure.setMusicPlaying(state == "playing")
     }
-    private var mouseTrackingFast = false
+    var mouseTrackingFast = false
     func startMouseTracking() {
         guard panel?.isVisible==true,mouseTimer==nil else {return}
         scheduleMouseTimer(fast: false)
@@ -645,32 +647,17 @@ import IOKit.ps
         mouseTimer = nil
         mouseTrackingFast = false
         lastTrackingTick = 0
-        if let act = gazeActivity {
-            ProcessInfo.processInfo.endActivity(act)
-            gazeActivity = nil
-        }
     }
-    private func setMouseTrackingFast(_ fast: Bool) {
+    func setMouseTrackingFast(_ fast: Bool) {
         guard mouseTrackingFast != fast, panel?.isVisible == true else { return }
         scheduleMouseTimer(fast: fast)
     }
     private func scheduleMouseTimer(fast: Bool) {
         mouseTimer?.cancel()
         mouseTrackingFast = fast
-        if fast {
-            if gazeActivity == nil {
-                gazeActivity = ProcessInfo.processInfo.beginActivity(
-                    options: [.userInitiatedAllowingIdleSystemSleep, .latencyCritical],
-                    reason: "Smooth 50Hz 3D gaze tracking"
-                )
-            }
-        } else if let act = gazeActivity {
-            ProcessInfo.processInfo.endActivity(act)
-            gazeActivity = nil
-        }
-        let timer = DispatchSource.makeTimerSource(flags: fast ? .strict : [], queue: .main)
-        let intervalMs = fast ? 20 : 140
-        let leewayMs = fast ? 2 : 35
+        let timer = DispatchSource.makeTimerSource(queue: .main)
+        let intervalMs = fast ? 36 : 420
+        let leewayMs = fast ? 8 : 110
         timer.schedule(deadline: .now() + .milliseconds(intervalMs), repeating: .milliseconds(intervalMs), leeway: .milliseconds(leewayMs))
         timer.setEventHandler { [weak self] in
             MainActor.assumeIsolated { self?.updateTracking() }
@@ -1094,6 +1081,9 @@ import IOKit.ps
     func openPetShelfWindow() {
         if shelfController == nil {
             shelfController = PetShelfWindowController()
+            shelfController?.onAnalyzeWithAI = { [weak self] item in
+                self?.openAIForShelfItem(item)
+            }
         }
         shelfController?.show()
     }
@@ -1196,31 +1186,35 @@ import IOKit.ps
         figure.act(Command(id: UUID(), kind: .hop, text: nil, expiresAt: Date().timeIntervalSince1970 + 15))
         if !isDNDCurrentlyActive() { playCardChime(canPush ? .glass : .pop, volume: 0.36) }
 
+        let optionHeld = NSEvent.modifierFlags.contains(.option)
+
         switch payload {
         case .image(let img, let title):
             if canPush {
                 _ = link.sendImage(image: img, caption: nil)
                 figure.act(Command(id: UUID(), kind: .card, text: L("Отправила картинку \(targetDesc)", "Sent image \(targetDesc)"), expiresAt: Date().timeIntervalSince1970 + 22, style: .praise), cardTarget: .miniChat)
             } else {
-                ingestImageWithOCR(img, title: title)
+                maybeTriggerSmartDrop(ingestImageWithOCR(img, title: title), optionHeld: optionHeld)
             }
         case .url(let url):
             if canPush {
                 link.sendChat(text: url.absoluteString)
                 figure.act(Command(id: UUID(), kind: .card, text: L("Отправила ссылку \(targetDesc): \(url.host ?? url.absoluteString)", "Sent link \(targetDesc): \(url.host ?? url.absoluteString)"), expiresAt: Date().timeIntervalSince1970 + 22, style: .praise), cardTarget: .miniChat)
             } else {
-                PetShelfStore.shared.addURL(url)
+                let item = PetShelfStore.shared.addURL(url)
                 figure.act(Command(id: UUID(), kind: .card, text: L("Поймала ссылку в кармашек: \(url.host ?? url.absoluteString)", "Caught link in Pocket: \(url.host ?? url.absoluteString)"), expiresAt: Date().timeIntervalSince1970 + 20, style: .praise), cardTarget: .shelf)
+                maybeTriggerSmartDrop(item, optionHeld: optionHeld)
             }
         case .file(let url):
             if canPush {
                 sendFileToPetLinkWithCard(url, targetDesc: targetDesc)
             } else {
-                PetShelfStore.shared.addFile(url)
+                let item = PetShelfStore.shared.addFile(url)
                 var isDir: ObjCBool = false
                 let isFolder = FileManager.default.fileExists(atPath: url.path, isDirectory: &isDir) && isDir.boolValue
                 let label = isFolder ? L("папку", "folder") : L("файл", "file")
                 figure.act(Command(id: UUID(), kind: .card, text: L("Поймала \(label) в кармашек: \(url.lastPathComponent)", "Caught \(label) in Pocket: \(url.lastPathComponent)"), expiresAt: Date().timeIntervalSince1970 + 20, style: .praise), cardTarget: .shelf)
+                if !isFolder { maybeTriggerSmartDrop(item, optionHeld: optionHeld) }
             }
         case .text(let text):
             let preview = String(text.prefix(90))
@@ -1232,8 +1226,9 @@ import IOKit.ps
                     figure.act(Command(id: UUID(), kind: .card, text: L("Отправила \(targetDesc): «\(preview)»", "Sent \(targetDesc): \"\(preview)\""), expiresAt: Date().timeIntervalSince1970 + 22, style: .praise), cardTarget: .miniChat)
                 }
             } else {
-                PetShelfStore.shared.addText(text)
+                let item = PetShelfStore.shared.addText(text)
                 figure.act(Command(id: UUID(), kind: .card, text: L("Сохранила в кармашек: «\(preview)»", "Saved to Pocket: \"\(preview)\""), expiresAt: Date().timeIntervalSince1970 + 20, style: .praise), cardTarget: .shelf)
+                maybeTriggerSmartDrop(item, optionHeld: optionHeld)
             }
         }
         return true
@@ -1272,8 +1267,9 @@ import IOKit.ps
         }
     }
 
-    private func ingestImageWithOCR(_ img: NSImage, title: String) {
-        PetShelfStore.shared.addImage(img, title: title, runOCR: true) { [weak self] recognized, _ in
+    @discardableResult
+    private func ingestImageWithOCR(_ img: NSImage, title: String) -> PetShelfItem {
+        return PetShelfStore.shared.addImage(img, title: title, runOCR: true) { [weak self] recognized, _ in
             guard let self else { return }
             if let recognized, !recognized.isEmpty {
                 let pb = NSPasteboard.general
@@ -1302,6 +1298,7 @@ import IOKit.ps
     func applicationWillTerminate(_ notification: Notification) {
         hotKeys?.unregister()
         hotKeys = nil
+        CursorShakeSummonManager.shared.stop()
         hoverPasteHotKey?.disarm()
         hoverPasteHotKey = nil
         healthMonitor.stop()

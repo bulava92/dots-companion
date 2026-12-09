@@ -230,7 +230,12 @@ final class PetLinkLANTransport {
                         self?.rebuildMergedPeers()
                     }
                 }
-                Thread.sleep(forTimeInterval: 0.12)
+                if recvFd >= 0 {
+                    var pfd = pollfd(fd: recvFd, events: Int16(POLLIN), revents: 0)
+                    _ = Darwin.poll(&pfd, 1, 2500)
+                } else {
+                    Thread.sleep(forTimeInterval: 2.5)
+                }
             }
 
             if recvFd >= 0 { close(recvFd) }

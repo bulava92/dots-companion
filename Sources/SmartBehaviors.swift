@@ -9,6 +9,9 @@ let gazeTrackingEnabledKey = "gaze-tracking-enabled"
 let gazeFollowEverywhereKey = "gaze-follow-everywhere"
 
 enum SmartBehaviorPrefs {
+    private static var cachedGazeTracking: Bool?
+    private static var cachedGazeFollowEverywhere: Bool?
+
     static func bool(forKey key: String, defaultValue: Bool = true, in defaults: UserDefaults = .standard) -> Bool {
         defaults.object(forKey: key) == nil ? defaultValue : defaults.bool(forKey: key)
     }
@@ -29,13 +32,29 @@ enum SmartBehaviorPrefs {
     }
 
     static var gazeTracking: Bool {
-        get { bool(forKey: gazeTrackingEnabledKey, defaultValue: true) }
-        set { UserDefaults.standard.set(newValue, forKey: gazeTrackingEnabledKey) }
+        get {
+            if let cached = cachedGazeTracking { return cached }
+            let val = bool(forKey: gazeTrackingEnabledKey, defaultValue: true)
+            cachedGazeTracking = val
+            return val
+        }
+        set {
+            cachedGazeTracking = newValue
+            UserDefaults.standard.set(newValue, forKey: gazeTrackingEnabledKey)
+        }
     }
 
     static var gazeFollowEverywhere: Bool {
-        get { bool(forKey: gazeFollowEverywhereKey, defaultValue: false) }
-        set { UserDefaults.standard.set(newValue, forKey: gazeFollowEverywhereKey) }
+        get {
+            if let cached = cachedGazeFollowEverywhere { return cached }
+            let val = bool(forKey: gazeFollowEverywhereKey, defaultValue: false)
+            cachedGazeFollowEverywhere = val
+            return val
+        }
+        set {
+            cachedGazeFollowEverywhere = newValue
+            UserDefaults.standard.set(newValue, forKey: gazeFollowEverywhereKey)
+        }
     }
 
     static func isNightHour(_ date: Date = Date(), calendar: Calendar = .current) -> Bool {
@@ -328,6 +347,11 @@ struct BehaviorTabView: View {
                         isOn: Binding(get: { model.macGatewayModuleEnabled }, set: { model.setMacGatewayModule($0) })
                     )
                     SwitchRow(
+                        title: LT("Модуль Нейросети (Мозг Пикси)"),
+                        subtitle: LT("DeepSeek, GPT, Gemini, Claude: быстрый запрос ⌃⌥Space, голос ⌃⌥V, буфер ⌃⌥E, умный дроп и хуки"),
+                        isOn: Binding(get: { model.aiBrainModuleEnabled }, set: { model.setAIBrainModule($0) })
+                    )
+                    SwitchRow(
                         title: LT("Связь питомцев (Pet Link)"),
                         subtitle: LT("Реакции, карточки и мини-чат между питомцами на разных компьютерах"),
                         isOn: Binding(get: { model.petLink.enabled }, set: { model.setPetLinkEnabled($0) })
@@ -339,6 +363,11 @@ struct BehaviorTabView: View {
             SectionCard(title: LT("Управление и система")) {
                 VStack(spacing: 9) {
                     SwitchRow(title: LT("Прятки у края экрана"), isOn: Binding(get: { model.edgeDock }, set: { model.setEdgeDock($0) }))
+                    SwitchRow(
+                        title: LT("Позвать Пикси встряхиванием курсора"),
+                        subtitle: LT("Быстро помаши мышкой влево-вправо — Пикси прилетит к курсору, даже если была спрятана"),
+                        isOn: Binding(get: { model.cursorShakeSummon }, set: { model.setCursorShakeSummon($0) })
+                    )
                     SwitchRow(
                         title: model.dotsEnabled
                             ? LT("Глобальные хоткеи (⌃⌥A чат / ⌃⌥H скрыть / ⌃⌥M микрофон / ⌃⌥T таймер)")

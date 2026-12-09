@@ -50,7 +50,7 @@ struct OriginalMotionFace: View {
     var gaze: GazeState? = nil
     var hdrEnabled: Bool = false
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 60.0)) { _ in
+        TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { _ in
             let elapsed = max(0, ProcessInfo.processInfo.systemUptime - clip.start)
             let t = min(1.0, elapsed / clip.duration)
             let rawFade = min(1.0, t * 6.0, (1.0 - t) * 6.0)
@@ -1090,7 +1090,7 @@ struct SignatureFace:View {
                         .foregroundStyle(.yellow).offset(x:size*0.55,y:-size*0.38)
                 }
             } else {
-                TimelineView(.animation(minimumInterval:1.0/60.0)) { tick in
+                TimelineView(.animation(minimumInterval:1.0/30.0)) { tick in
                     let f=SignatureFrame(run.motion,elapsed:elapsedOverride ?? tick.date.timeIntervalSince(run.start))
                     let canvasW=max(96,size*2.1), canvasH=max(96,size*2.3)
                     let w=run.motion.expressionWeight(f.t)
