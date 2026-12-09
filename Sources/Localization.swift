@@ -655,6 +655,7 @@ final class AppLocalization: ObservableObject {
         "Ушёл за кофе": "Coffee Break",
         "Созвон": "Call",
         "Написать быстрый ответ…": "Write a quick reply…",
+        "Быстрый ответ…": "Quick reply…",
 
         // Pomodoro & QuickTimer
         "Отдых": "Rest",

@@ -1360,7 +1360,6 @@ extension CompanionDelegate {
     }
 
     func openPetChatWindow() {
-        quickReplyPopup?.hide()
         if figure.cardFromPeer {
             figure.card = nil
             bubble?.orderOut(nil)
@@ -1371,16 +1370,6 @@ extension CompanionDelegate {
             })
         }
         petChatWindow?.show()
-    }
-
-    func showQuickReplyPopup(recipientName: String, recipientPeerId: String? = nil, isDirect: Bool = false) {
-        if quickReplyPopup == nil {
-            quickReplyPopup = PetQuickReplyPopupController()
-        }
-        let anchor = panel?.frame ?? NSRect(x: 400, y: 200, width: 140, height: 140)
-        quickReplyPopup?.show(near: anchor, recipientName: recipientName, recipientPeerId: recipientPeerId, isDirect: isDirect) { [weak self] in
-            self?.openPetChatWindow()
-        }
     }
 
     @objc func openPetChatAction() {

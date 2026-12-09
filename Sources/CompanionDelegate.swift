@@ -18,7 +18,6 @@ import IOKit.ps
     let healthMonitor = SystemHealthMonitor()
     var controlCenter: ControlCenterWindowController?
     var petChatWindow: PetChatWindowController?
-    var quickReplyPopup: PetQuickReplyPopupController?
     var panel: FloatingFigure?
     var receiver: Task<Void, Never>?
     var blinkLoop: Task<Void, Never>?
@@ -719,8 +718,8 @@ import IOKit.ps
             self.figure.dismissCurrentCard()
             if self.figure.card == nil { self.bubble?.orderOut(nil) }
         }
-        host.onHoverChanged = { [weak self] hovering in
-            self?.figure.setCardHovered(hovering)
+        host.onHoverChanged = { [weak self, weak host] hovering in
+            self?.figure.setCardHovered(hovering || (host?.rootView.motion.replyOpen == true))
         }
         let tapTarget = figure.cardTapTarget
         host.onCardTap = { [weak self] in
@@ -767,22 +766,12 @@ import IOKit.ps
                 }
             }
         } else if figure.cardFromPeer {
-            let sender = figure.cardSenderName ?? LT("Питомец"); let senderPeerId = figure.cardSenderPeerId; let isDirect = figure.cardSenderIsDirect
-            host.rootView.motion.canReply = true; host.rootView.motion.canOpenChat = true
-            host.showResult = { [weak self] in
-                guard let self else { return }
-                self.figure.dismissCurrentCard(); if self.figure.card == nil { self.bubble?.orderOut(nil) }
-                self.showQuickReplyPopup(recipientName: sender, recipientPeerId: senderPeerId, isDirect: isDirect)
-            }
-            host.openMiniChat = { [weak self] in
-                guard let self else { return }
-                self.figure.dismissCurrentCard(); if self.figure.card == nil { self.bubble?.orderOut(nil) }
-                self.openPetChatAction()
-            }
+            configurePeerCardActions(host: host, width: width)
         }
         host.layoutSubtreeIfNeeded()
         let size=CGSize(width:width,height:max(73,ceil(host.fittingSize.height)))
         let b=bubble ?? FloatingFigure(contentRect:.zero,styleMask:[.borderless,.nonactivatingPanel],backing:.buffered,defer:false)
+        b.allowsKeyFocus = false; b.onResignKey = nil; b.onEscape = nil
         b.isOpaque=false;b.backgroundColor = .clear;b.hasShadow=true;b.hidesOnDeactivate=false
         b.level = .petOverlay;b.collectionBehavior=[.canJoinAllSpaces,.fullScreenAuxiliary,.ignoresCycle]
         if let prevHost = b.contentView as? CardHost {

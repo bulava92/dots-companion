@@ -579,9 +579,25 @@ final class DragHost: NSHostingView<OverlayView> {
     }
 }
 final class FloatingFigure: NSPanel {
-    override var canBecomeKey: Bool { false }
+    var allowsKeyFocus = false
+    var onResignKey: (() -> Void)?
+    var onEscape: (() -> Void)?
+    override var canBecomeKey: Bool { allowsKeyFocus }
     override var canBecomeMain: Bool { false }
     override func constrainFrameRect(_ frameRect:NSRect,to screen:NSScreen?)->NSRect {frameRect}
+    override func resignKey() {
+        super.resignKey()
+        onResignKey?()
+    }
+    override func cancelOperation(_ sender: Any?) {
+        if let onEscape { onEscape() } else { super.cancelOperation(sender) }
+    }
+    override func orderOut(_ sender: Any?) {
+        allowsKeyFocus = false
+        onResignKey = nil
+        onEscape = nil
+        super.orderOut(sender)
+    }
 }
 let resultTailHeight:CGFloat=8
 struct ResultTail:Equatable {
@@ -625,6 +641,9 @@ final class ResultCardMotion:ObservableObject {
     @Published var canReply=false
     @Published var canOpenChat=false
     @Published var cardHovering=false
+    @Published var replyOpen=false
+    var onSendReply:((String) -> Void)?
+    var onCloseReply:(() -> Void)?
 }
 let resultInset:CGFloat=17
 let resultButtonHeight:CGFloat=33
@@ -836,7 +855,7 @@ final class CardHost: NSHostingView<Bubble> {
         if speakText != nil { addCursorRect(speakRect,cursor:.pointingHand) }
         if copyText != nil { addCursorRect(copyRect,cursor:.pointingHand) }
         if showResult != nil || dismiss != nil { addCursorRect(closeRect,cursor:.pointingHand) }
-        if onCardTap != nil { addCursorRect(resultCardBounds(bounds,flipped:isFlipped,tail:rootView.motion.tail),cursor:.pointingHand) }
+        if onCardTap != nil && !rootView.motion.replyOpen { addCursorRect(resultCardBounds(bounds,flipped:isFlipped,tail:rootView.motion.tail),cursor:.pointingHand) }
         if openMiniChat != nil && rootView.style != .result { addCursorRect(peerChatRect,cursor:.pointingHand) }
         guard showResult != nil else {return}
         addCursorRect(rootView.style == .result ? resultFooterRect(bounds,flipped:isFlipped,tail:rootView.motion.tail) : peerReplyRect,cursor:.pointingHand)
@@ -873,7 +892,7 @@ final class CardHost: NSHostingView<Bubble> {
         if rootView.motion.closeHovering != onClose {rootView.motion.closeHovering=onClose}
         if rootView.motion.copyHovering != onCopy {rootView.motion.copyHovering=onCopy}
         if rootView.motion.speakHovering != onSpeak {rootView.motion.speakHovering=onSpeak}
-        if onResult || onChat || onClose || onCopy || onSpeak || (inside && onCardTap != nil) {
+        if onResult || onChat || onClose || onCopy || onSpeak || (inside && onCardTap != nil && !rootView.motion.replyOpen) {
             // Nonactivating panels do not reliably receive AppKit cursor updates.
             NSCursor.pointingHand.set()
             buttonCursor=true
@@ -919,6 +938,11 @@ final class CardHost: NSHostingView<Bubble> {
         chatPressed = !resultPressed && targetsChat(pt)
         rootView.motion.pressing=resultPressed
         rootView.motion.chatPressing=chatPressed
+        if !resultPressed && !chatPressed && rootView.motion.replyOpen {
+            bodyPressed=false
+            super.mouseDown(with:event)
+            return
+        }
         bodyPressed = !resultPressed && !chatPressed
         if bodyPressed && onCardTap == nil {
             bodyPressed=false
@@ -929,9 +953,14 @@ final class CardHost: NSHostingView<Bubble> {
     override func mouseUp(with event:NSEvent) {
         let wasBody = bodyPressed
         let wasChat = chatPressed
+        let wasResult = resultPressed
         defer {resultPressed=false;chatPressed=false;bodyPressed=false;rootView.motion.pressing=false;rootView.motion.chatPressing=false}
+        if !wasResult && !wasChat && !wasBody && rootView.motion.replyOpen {
+            super.mouseUp(with:event)
+            return
+        }
         let pt = convert(event.locationInWindow,from:nil)
-        if resultPressed && targetsResult(pt) {restoreCursor();showResult?();return}
+        if wasResult && targetsResult(pt) {restoreCursor();showResult?();return}
         if wasChat && targetsChat(pt) {restoreCursor();openMiniChat?();return}
         if wasBody && resultCardBounds(bounds,flipped:isFlipped,tail:rootView.motion.tail).contains(pt) {
             restoreCursor()
@@ -939,7 +968,15 @@ final class CardHost: NSHostingView<Bubble> {
         }
     }
     override func acceptsFirstMouse(for event:NSEvent?) -> Bool {true}
-    override func hitTest(_ point:NSPoint) -> NSView? {self}
+    override func hitTest(_ point:NSPoint) -> NSView? {
+        if rootView.motion.replyOpen {
+            let local = superview != nil ? convert(point, from: superview) : point
+            if !targetsClose(local) && !targetsCopy(local) && !targetsSpeak(local) && !targetsChat(local) && !targetsResult(local) {
+                return super.hitTest(point)
+            }
+        }
+        return self
+    }
 }
 
 enum SignatureMotion:String,CaseIterable {

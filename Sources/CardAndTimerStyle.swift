@@ -194,7 +194,7 @@ struct VisorGlass<S: Shape>: View {
     }
 }
 
-private let cardInk = Color(red: 0.96, green: 0.97, blue: 0.99)
+let cardInk = Color(red: 0.96, green: 0.97, blue: 0.99)
 private let cardMuted = Color(red: 0.68, green: 0.71, blue: 0.78)
 private let cardMint = Color(red: 0.42, green: 0.95, blue: 0.76)
 
@@ -301,7 +301,7 @@ struct CardActionButtons: View {
                 circleGlyph(
                     systemName: "arrowshape.turn.up.left.fill",
                     hovered: motion.hovering || motion.pressing,
-                    active: motion.hovering || motion.pressing,
+                    active: motion.replyOpen || motion.hovering || motion.pressing,
                     activeTint: accent,
                     label: LT("Ответить")
                 )
@@ -403,7 +403,7 @@ struct CardHeaderRow: View {
         return (tts.isSpeaking || tts.isLoading) && tts.activeText == t
     }
     private var showActions: Bool {
-        motion.cardHovering || motion.copied || isSpeakingThis
+        motion.cardHovering || motion.copied || isSpeakingThis || motion.replyOpen
     }
 
     var body: some View {
@@ -512,6 +512,14 @@ struct NoteCardView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .fixedSize(horizontal: false, vertical: true)
             }
+            if motion.replyOpen {
+                InlineCardReplyField(
+                    accent: effectiveAccent,
+                    onSend: { motion.onSendReply?($0) },
+                    onCancel: { motion.onCloseReply?() }
+                )
+                .padding(.top, 2)
+            }
         }
         .padding(.horizontal, 14)
         .padding(.top, 12)
@@ -519,6 +527,7 @@ struct NoteCardView: View {
         .frame(width: width)
         .overlay(alignment: .bottomLeading) {
             if let lifetime, lifetime > 0 {
+                let paused = motion.cardHovering || motion.replyOpen
                 GeometryReader { g in
                     Capsule()
                         .fill(effectiveAccent.opacity(0.80))
@@ -528,12 +537,12 @@ struct NoteCardView: View {
                 .frame(height: 2)
                 .padding(.horizontal, 16)
                 .padding(.bottom, 7)
-                .task(id: motion.cardHovering) {
-                    guard !motion.cardHovering else { return }
+                .task(id: paused) {
+                    guard !paused else { return }
                     let step: Double = 0.05
                     while !Task.isCancelled && remainingFraction > 0 {
                         try? await Task.sleep(nanoseconds: UInt64(step * 1_000_000_000))
-                        guard !Task.isCancelled, !motion.cardHovering else { break }
+                        guard !Task.isCancelled, !(motion.cardHovering || motion.replyOpen) else { break }
                         withAnimation(.linear(duration: step)) {
                             remainingFraction = max(0, remainingFraction - CGFloat(step / lifetime))
                         }

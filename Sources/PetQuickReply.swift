@@ -46,180 +46,138 @@ enum PetLinkPresenceStatus: String, CaseIterable, Identifiable {
     }
 }
 
-private final class PetQuickReplyPanel: NSPanel {
-    override var canBecomeKey: Bool { true }
-    override var canBecomeMain: Bool { false }
-}
-
-private struct PetQuickReplyView: View {
-    let recipientName: String
-    let isDirect: Bool
+struct InlineCardReplyField: View {
+    let accent: Color
     let onSend: (String) -> Void
-    let onOpenChat: () -> Void
-    let onDismiss: () -> Void
+    let onCancel: () -> Void
 
     @ObservedObject private var loc = AppLocalization.shared
     @State private var draft = ""
     @FocusState private var focused: Bool
 
-    private var accent: Color { BotEyeColor.selected().swiftUIColor }
-    private var cleanName: String {
-        recipientName
-            .replacingOccurrences(of: " · лично", with: "")
-            .replacingOccurrences(of: " · direct", with: "")
-    }
-
     var body: some View {
-        VStack(alignment: .leading, spacing: 7) {
-            HStack(spacing: 6) {
-                Circle()
-                    .fill(accent)
-                    .frame(width: 6, height: 6)
-                Text(isDirect ? L("Личный ответ для \(cleanName)", "Direct reply to \(cleanName)") : L("Ответ для \(cleanName)", "Reply to \(cleanName)"))
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(.white.opacity(0.85))
-                    .lineLimit(1)
-                Spacer()
-                Button(action: onOpenChat) {
-                    HStack(spacing: 3) {
-                        Image(systemName: "bubble.left.and.bubble.right")
-                            .font(.system(size: 9.5, weight: .semibold))
-                        Text(LT("Чат"))
-                            .font(.system(size: 10, weight: .medium))
-                    }
-                    .foregroundStyle(.white.opacity(0.65))
-                    .padding(.horizontal, 7)
-                    .padding(.vertical, 3)
-                    .background(Capsule().fill(Color.white.opacity(0.08)))
-                }
-                .buttonStyle(.plain)
-                .focusEffectDisabled()
+        HStack(spacing: 6) {
+            TextField(LT("Быстрый ответ…"), text: $draft)
+                .textFieldStyle(.plain)
+                .font(.system(size: 12, weight: .regular, design: .rounded))
+                .foregroundStyle(cardInk)
+                .focused($focused)
+                .onSubmit(submit)
+                .padding(.leading, 10)
+                .padding(.vertical, 5)
 
-                Button(action: onDismiss) {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 9.5, weight: .bold))
-                        .foregroundStyle(.white.opacity(0.5))
-                        .frame(width: 20, height: 20)
-                        .background(Circle().fill(Color.white.opacity(0.07)))
-                }
-                .buttonStyle(.plain)
-                .focusEffectDisabled()
+            let canSend = !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            Button(action: submit) {
+                Image(systemName: "arrow.up")
+                    .font(.system(size: 10.5, weight: .bold))
+                    .foregroundStyle(canSend ? Color.black.opacity(0.88) : Color.white.opacity(0.32))
+                    .frame(width: 22, height: 22)
+                    .background(Circle().fill(canSend ? accent : Color.white.opacity(0.08)))
             }
-
-            HStack(spacing: 7) {
-                TextField(LT("Написать быстрый ответ…"), text: $draft)
-                    .textFieldStyle(.plain)
-                    .font(.system(size: 12.5))
-                    .foregroundStyle(.white)
-                    .focused($focused)
-                    .onSubmit(submit)
-                    .padding(.leading, 10)
-                    .padding(.vertical, 6)
-
-                let canSend = !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                Button(action: submit) {
-                    Image(systemName: "arrow.up")
-                        .font(.system(size: 11.5, weight: .bold))
-                        .foregroundStyle(canSend ? Color.black.opacity(0.88) : Color.white.opacity(0.35))
-                        .frame(width: 24, height: 24)
-                        .background(Circle().fill(canSend ? accent : Color.white.opacity(0.08)))
-                }
-                .buttonStyle(.plain)
-                .focusEffectDisabled()
-                .disabled(!canSend)
-                .padding(.trailing, 4)
-            }
-            .background(Capsule().fill(Color.white.opacity(0.08)))
-            .overlay(Capsule().strokeBorder(accent.opacity(0.45), lineWidth: 1))
+            .buttonStyle(.plain)
+            .focusEffectDisabled()
+            .disabled(!canSend)
+            .padding(.trailing, 3)
         }
-        .padding(11)
-        .background(
-            RoundedRectangle(cornerRadius: 15, style: .continuous)
-                .fill(Color(red: 0.085, green: 0.092, blue: 0.13).opacity(0.96))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 15, style: .continuous)
-                .strokeBorder(accent.opacity(0.42), lineWidth: 1)
-        )
+        .background(Capsule().fill(Color.white.opacity(0.07)))
+        .overlay(Capsule().strokeBorder(accent.opacity(0.45), lineWidth: 0.9))
         .preferredColorScheme(.dark)
         .onAppear {
+            focused = true
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
                 focused = true
             }
         }
-        .onExitCommand { onDismiss() }
+        .onExitCommand { onCancel() }
     }
 
     private func submit() {
         let clean = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !clean.isEmpty else { return }
+        draft = ""
         onSend(clean)
     }
 }
 
-@MainActor
-final class PetQuickReplyPopupController: NSObject, NSWindowDelegate {
-    private var panel: PetQuickReplyPanel?
+extension CompanionDelegate {
+    func configurePeerCardActions(host: CardHost, width: CGFloat) {
+        let senderPeerId = figure.cardSenderPeerId
+        let isDirect = figure.cardSenderIsDirect
+        host.rootView.motion.canReply = true
+        host.rootView.motion.canOpenChat = true
+        host.rootView.motion.onSendReply = { [weak self] replyText in
+            self?.sendInlinePeerReply(replyText, senderPeerId: senderPeerId, isDirect: isDirect)
+        }
+        host.rootView.motion.onCloseReply = { [weak self, weak host] in
+            guard let self, let host else { return }
+            self.setInlineReplyOpen(false, host: host, width: width)
+        }
+        host.showResult = { [weak self, weak host] in
+            guard let self, let host else { return }
+            self.setInlineReplyOpen(!host.rootView.motion.replyOpen, host: host, width: width)
+        }
+        host.openMiniChat = { [weak self] in
+            guard let self else { return }
+            self.figure.dismissCurrentCard()
+            if self.figure.card == nil { self.bubble?.orderOut(nil) }
+            self.openPetChatAction()
+        }
+    }
 
-    func show(near anchorFrame: NSRect, recipientName: String, recipientPeerId: String? = nil, isDirect: Bool = false, onOpenChat: @escaping () -> Void) {
-        hide()
-        let view = PetQuickReplyView(
-            recipientName: recipientName,
-            isDirect: isDirect,
-            onSend: { [weak self] text in
-                let link = PetLinkManager.shared
-                let targetId: String? = {
-                    guard let pid = recipientPeerId, !pid.isEmpty else { return nil }
-                    return (isDirect || link.otherPeers.count > 1) ? pid : nil
-                }()
-                link.sendChat(text: text, toPeerId: targetId)
-                self?.hide()
-            },
-            onOpenChat: { [weak self] in
-                self?.hide()
-                onOpenChat()
-            },
-            onDismiss: { [weak self] in
-                self?.hide()
+    func relayoutBubble(host: CardHost, width: CGFloat) {
+        guard let b = bubble, b.contentView === host, b.isVisible,
+              let avatar = avatarFrame(), let screen = activeScreen(avatar) else { return }
+        host.layoutSubtreeIfNeeded()
+        let size = CGSize(width: width, height: max(73, ceil(host.fittingSize.height)))
+        let layout = speechPlacement(avatar: avatar, bounds: screen.visibleFrame, size: size, avoid: visibleHUDRects())
+        if host.rootView.motion.tail != layout.tail { host.rootView.motion.tail = layout.tail }
+        b.setFrame(layout.frame, display: true)
+        b.invalidateCursorRects(for: host)
+    }
+
+    func setInlineReplyOpen(_ open: Bool, host: CardHost, width: CGFloat) {
+        guard host.rootView.motion.replyOpen != open else { return }
+        host.rootView.motion.replyOpen = open
+        figure.setCardHovered(open || host.rootView.motion.cardHovering)
+        guard let b = bubble, b.contentView === host else { return }
+        if !open {
+            b.onResignKey = nil
+            b.onEscape = nil
+            b.allowsKeyFocus = false
+            b.makeFirstResponder(nil)
+            if b.isKeyWindow {
+                b.orderOut(nil)
+                b.orderFrontRegardless()
             }
-        )
-        let hosting = NSHostingView(rootView: view)
-        let width: CGFloat = 290
-        let height: CGFloat = 86
-        hosting.frame = NSRect(x: 0, y: 0, width: width, height: height)
-
-        let p = PetQuickReplyPanel(
-            contentRect: NSRect(x: 0, y: 0, width: width, height: height),
-            styleMask: [.borderless, .nonactivatingPanel],
-            backing: .buffered,
-            defer: false
-        )
-        p.isOpaque = false
-        p.backgroundColor = .clear
-        p.hasShadow = true
-        p.level = .petOverlay
-        p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-        p.contentView = hosting
-        p.delegate = self
-
-        let screenFrame = NSScreen.screens.first(where: { $0.frame.intersects(anchorFrame) })?.visibleFrame
-            ?? NSScreen.main?.visibleFrame
-            ?? NSRect(x: 0, y: 0, width: 1200, height: 800)
-        let x = min(max(screenFrame.minX + 12, anchorFrame.midX - width / 2), screenFrame.maxX - width - 12)
-        let y = min(max(screenFrame.minY + 12, anchorFrame.maxY - 22), screenFrame.maxY - height - 12)
-        p.setFrameOrigin(NSPoint(x: x, y: y))
-
-        panel = p
-        p.makeKeyAndOrderFront(nil)
+        }
+        DispatchQueue.main.async { [weak self, weak host, weak b] in
+            guard let self, let host, let b, b.contentView === host, b.isVisible else { return }
+            self.relayoutBubble(host: host, width: width)
+            if host.rootView.motion.replyOpen {
+                b.allowsKeyFocus = true
+                b.onResignKey = { [weak self, weak host] in
+                    guard let self, let host, host.rootView.motion.replyOpen else { return }
+                    self.setInlineReplyOpen(false, host: host, width: width)
+                }
+                b.onEscape = { [weak self, weak host] in
+                    guard let self, let host, host.rootView.motion.replyOpen else { return }
+                    self.setInlineReplyOpen(false, host: host, width: width)
+                }
+                b.makeKeyAndOrderFront(nil)
+            }
+        }
     }
 
-    func windowDidResignKey(_ notification: Notification) {
-        hide()
-    }
-
-    func hide() {
-        panel?.delegate = nil
-        panel?.orderOut(nil)
-        panel = nil
+    func sendInlinePeerReply(_ text: String, senderPeerId: String?, isDirect: Bool) {
+        let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !clean.isEmpty else { return }
+        let link = PetLinkManager.shared
+        let targetId: String? = {
+            guard let pid = senderPeerId, !pid.isEmpty else { return nil }
+            return (isDirect || link.otherPeers.count > 1) ? pid : nil
+        }()
+        link.sendChat(text: clean, toPeerId: targetId)
+        figure.dismissCurrentCard()
+        if figure.card == nil { bubble?.orderOut(nil) }
     }
 }
