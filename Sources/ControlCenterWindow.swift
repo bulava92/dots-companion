@@ -966,7 +966,7 @@ struct PillButton: View {
                         .font(.system(size: compact ? 11 : 12, weight: .semibold))
                 }
                 Text(title)
-                    .font(.system(size: compact ? 11.5 : 12.5, weight: (active || hovered) ? .semibold : .medium))
+                    .font(.system(size: compact ? 11.5 : 12.5, weight: .medium))
                     .lineLimit(1)
             }
             .padding(.horizontal, compact ? 10 : 12)
@@ -1196,10 +1196,7 @@ private struct OverviewTabView: View {
             SectionCard(
                 title: L("История карточек (\(model.cardHistory.count))", "Card History (\(model.cardHistory.count))"),
                 trailing: model.cardHistory.isEmpty ? nil : AnyView(
-                    Button(LT("Очистить")) { model.clearHistory() }
-                        .buttonStyle(.borderless)
-                        .font(.system(size: 11.5))
-                        .foregroundStyle(.secondary)
+                    PillButton(title: LT("Очистить"), compact: true) { model.clearHistory() }
                 )
             ) {
                 if model.cardHistory.isEmpty {

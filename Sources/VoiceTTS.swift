@@ -737,14 +737,11 @@ struct VoiceTTSCardView: View {
                             HStack {
                                 Text(LT("Модель"))
                                 Spacer()
-                                Menu(LT("Выбрать пресет")) {
+                                DotsDropdownMenu(title: LT("Выбрать пресет")) {
                                     ForEach(provider.modelPresets, id: \.self) { preset in
                                         Button(preset) { saveModel(preset) }
                                     }
                                 }
-                                .menuStyle(.borderlessButton)
-                                .fixedSize()
-                                .font(.system(size: 11.5))
                             }
                             TextField(
                                 provider == .openai ? VoiceTTSPrefs.defaultOpenAIModel : VoiceTTSPrefs.defaultGeminiModel,

@@ -540,18 +540,13 @@ struct UpdateBannerView: View {
                     subtitle: release.notes.isEmpty ? LT("Новая версия Dots Companion готова к установке") : release.notes
                 ) {
                     HStack(spacing: 8) {
-                        Button(LT("Релиз")) {
+                        PillButton(title: LT("Релиз"), compact: true) {
                             NSWorkspace.shared.open(release.htmlURL)
                         }
-                        .buttonStyle(.bordered)
-                        .controlSize(.small)
 
-                        Button(L("Обновить", "Update")) {
+                        PillButton(title: L("Обновить", "Update"), active: true, compact: true) {
                             updater.downloadAndInstall(release)
                         }
-                        .buttonStyle(.borderedProminent)
-                        .tint(accent)
-                        .controlSize(.small)
 
                         DotsIconButton(symbol: "xmark", tint: accent, size: 22, iconSize: 10, helpText: LT("Скрыть")) {
                             updater.dismissBanner()
@@ -587,11 +582,9 @@ struct UpdateBannerView: View {
                     subtitle: message
                 ) {
                     HStack(spacing: 8) {
-                        Button(LT("Повторить")) {
+                        PillButton(title: LT("Повторить"), compact: true) {
                             updater.triggerManualCheck()
                         }
-                        .buttonStyle(.bordered)
-                        .controlSize(.small)
 
                         DotsIconButton(symbol: "xmark", tint: .orange, size: 22, iconSize: 10, helpText: LT("Скрыть")) {
                             updater.dismissBanner()

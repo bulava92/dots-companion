@@ -317,36 +317,6 @@ struct PetHearts: View {
         .onAppear {start=Date()}
     }
 }
-struct WorkingBadge: View {
-    let label: String?
-    @State private var pulse = false
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    var body: some View {
-        HStack(spacing: 5) {
-            Circle()
-                .fill(Color(red: 0.79, green: 0.69, blue: 0.98))
-                .frame(width: 6, height: 6)
-                .scaleEffect(reduceMotion ? 1 : (pulse ? 1.28 : 0.78))
-                .opacity(reduceMotion ? 1 : (pulse ? 1.0 : 0.48))
-            Text(verbatim: label ?? LT("В работе"))
-                .font(.system(size: 10.5, weight: .medium))
-                .foregroundStyle(Color(red: 0.95, green: 0.93, blue: 0.99))
-                .lineLimit(1)
-                .truncationMode(.tail)
-        }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 3.5)
-        .frame(maxWidth: 148)
-        .background(Color(red: 0.11, green: 0.11, blue: 0.15).opacity(0.86), in: Capsule())
-        .overlay(Capsule().strokeBorder(Color.white.opacity(0.18), lineWidth: 0.7))
-        .shadow(color: .black.opacity(0.25), radius: 4, y: 2)
-        .allowsHitTesting(false)
-        .onAppear {
-            guard !reduceMotion else { return }
-            withAnimation(.easeInOut(duration: 0.95).repeatForever(autoreverses: true)) { pulse = true }
-        }
-    }
-}
 struct PetGestureDetector {
     private var lastAngle: Double?
     private var lastTime: TimeInterval = 0
@@ -515,13 +485,7 @@ struct OverlayView: View {
                     .allowsHitTesting(false)
                     .transition(.scale(scale: 0.6).combined(with: .opacity))
                 }
-                if app.isWorking {
-                    WorkingBadge(label: app.workingStatus)
-                        .offset(x: 4, y: 18)
-                        .transition(.opacity.combined(with: .scale(scale: 0.85, anchor: .top)))
-                }
             }.frame(width:max(150,app.size+24),height:max(138,app.size+12),alignment:.bottomTrailing)
-            .animation(.easeOut(duration: 0.22), value: app.isWorking)
             .animation(.spring(response: 0.24, dampingFraction: 0.72), value: app.micMuted)
         }.padding(.trailing,83).padding(.bottom,35)
         .frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.bottomTrailing)

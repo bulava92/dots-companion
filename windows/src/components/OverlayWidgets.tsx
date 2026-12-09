@@ -156,16 +156,6 @@ export function computeOverlayLayout(mascotPos: MascotLocalPos, size: number): O
   };
 }
 
-export const WorkingBadge: React.FC<{ status: string | null }> = ({ status }) => {
-  const { t } = useUiLanguage();
-  return (
-    <div className="working-badge">
-      <span className="working-dot" />
-      <span className="working-label">{status ?? t("В работе")}</span>
-    </div>
-  );
-};
-
 export const CLICK_REACTION_POOL: Effect[] = [
   "wink", "wave", "hop", "bow", "eye_smile", "pirouette", "tilt", "nod",
   "skillet", "comet", "heart", "music", "coffee",
@@ -180,8 +170,6 @@ interface MascotAnchorProps {
   burst: boolean;
   petHearts: boolean;
   activeSigMotion: SignatureMotion | null;
-  showWorkingBadge: boolean;
-  workingStatus: string | null;
   micMuted?: boolean;
   dropTargeted?: boolean;
   dropSendMode?: boolean;
@@ -210,8 +198,6 @@ export const MascotAnchor: React.FC<MascotAnchorProps> = ({
   burst,
   petHearts,
   activeSigMotion,
-  showWorkingBadge,
-  workingStatus,
   micMuted = false,
   dropTargeted = false,
   dropSendMode = false,
@@ -272,7 +258,6 @@ export const MascotAnchor: React.FC<MascotAnchorProps> = ({
     <PetHeartsOverlay size={size} active={petHearts} />
     <Signature2DOverlay motion={activeSigMotion} size={size} />
     <MicMutedBadge size={size} muted={micMuted} />
-    {showWorkingBadge && <WorkingBadge status={workingStatus} />}
   </div>
   );
 };

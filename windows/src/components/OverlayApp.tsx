@@ -1369,8 +1369,6 @@ export const OverlayApp: React.FC = () => {
         burst={burst}
         petHearts={petHearts}
         activeSigMotion={activeSigMotion}
-        showWorkingBadge={settings.dotsEnabled && isWorking}
-        workingStatus={workingStatus}
         micMuted={micMuted}
         dropTargeted={drop.dropTargeted}
         dropSendMode={drop.dropSendMode}

@@ -340,11 +340,10 @@ struct PetChatWindowView: View {
                                 .frame(width: 5.5, height: 5.5)
                         }
                     }
+                    .padding(.horizontal, 6).padding(.vertical, 3)
                 }
-                .menuStyle(.borderlessButton)
-                .focusEffectDisabled()
-                .fixedSize()
-                .layoutPriority(2)
+                .menuStyle(.borderlessButton).focusEffectDisabled().fixedSize().layoutPriority(2)
+                .dotsInteractiveHover(tint: accent, cornerRadius: 7)
                 .help(link.status.label)
 
                 Spacer(minLength: 8)
@@ -414,10 +413,10 @@ struct PetChatWindowView: View {
                     Image(systemName: isWindowPinned ? "pin.circle.fill" : "ellipsis.circle")
                         .font(.system(size: 14, weight: .regular))
                         .foregroundStyle(isWindowPinned ? accent : .secondary)
+                        .frame(width: 24, height: 24)
                 }
-                .menuStyle(.borderlessButton)
-                .menuIndicator(.hidden)
-                .focusEffectDisabled()
+                .menuStyle(.borderlessButton).menuIndicator(.hidden).focusEffectDisabled()
+                .dotsInteractiveHover(tint: accent, cornerRadius: 7, scale: DotsHoverTokens.buttonScale)
                 .fixedSize()
                 .help(LT("Действия чата"))
             }

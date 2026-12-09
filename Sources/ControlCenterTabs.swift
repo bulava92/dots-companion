@@ -62,6 +62,7 @@ struct AppearanceTabView: View {
                     .frame(width: 108, height: 108)
                 }
                 .contentShape(Circle())
+                .dotsPointerHover()
                 .onTapGesture { previewMoodIndex += 1 }
                 .help(LT("Нажми, чтобы сменить эмоцию"))
 
@@ -253,12 +254,9 @@ struct AppearanceTabView: View {
                         }
                         Spacer()
                         if customStore.activePetId != nil {
-                            Button(LT("Сбросить на базовый")) {
+                            PillButton(title: LT("Сбросить на базовый"), compact: true) {
                                 customStore.select(id: nil)
                             }
-                            .buttonStyle(.borderless)
-                            .font(.system(size: 11))
-                            .foregroundStyle(.secondary)
                         }
                     }
 
@@ -305,6 +303,7 @@ struct AppearanceTabView: View {
                                         .strokeBorder(isActive ? Color(hexString: pet.visor.eyeColor).opacity(0.7) : Color.primary.opacity(0.08), lineWidth: 1)
                                 )
                                 .contentShape(Rectangle())
+                                .dotsInteractiveHover(tint: Color(hexString: pet.visor.eyeColor), cornerRadius: 10)
                                 .onTapGesture {
                                     customStore.select(id: pet.id)
                                 }

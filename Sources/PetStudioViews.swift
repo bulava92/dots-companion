@@ -196,10 +196,9 @@ struct PetStudioSheetView: View {
                 PillButton(title: LT("Случайный"), symbol: "dice.fill", compact: true) {
                     applySpec(CustomPetSpec.random())
                 }
-                Button(LT("Закрыть")) {
+                PillButton(title: LT("Закрыть"), compact: true) {
                     onClose()
                 }
-                .buttonStyle(.bordered)
             }
             .padding(.horizontal, 18)
             .padding(.vertical, 13)
@@ -449,7 +448,7 @@ struct PetStudioSheetView: View {
                         .lineLimit(1)
                 }
                 Spacer()
-                Button(LT("Сохранить и применить")) {
+                PillButton(title: LT("Сохранить и применить"), symbol: "checkmark", active: true) {
                     syncColorsIntoDraft()
                     var toSave = draft
                     if !isEditingExisting && store.pets.contains(where: { $0.id == toSave.id }) {
@@ -460,7 +459,6 @@ struct PetStudioSheetView: View {
                     store.save(toSave, activate: true)
                     onClose()
                 }
-                .buttonStyle(.borderedProminent)
             }
             .padding(.horizontal, 18)
             .padding(.vertical, 12)

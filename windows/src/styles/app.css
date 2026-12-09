@@ -79,53 +79,6 @@ body,
   }
 }
 
-/* Working badge */
-.working-badge {
-  position: absolute;
-  bottom: -18px;
-  left: 50%;
-  transform: translateX(-50%);
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  max-width: 148px;
-  padding: 3.5px 9px;
-  border-radius: 999px;
-  background: rgba(26, 26, 36, 0.9);
-  border: 0.8px solid rgba(255, 255, 255, 0.18);
-  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.35);
-  pointer-events: none;
-}
-
-.working-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: #c9b0fa;
-  animation: workingPulse 0.95s ease-in-out infinite alternate;
-  flex-shrink: 0;
-}
-
-.working-label {
-  font-size: 10.5px;
-  font-weight: 500;
-  color: #f2edfc;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-@keyframes workingPulse {
-  from {
-    transform: scale(0.78);
-    opacity: 0.48;
-  }
-  to {
-    transform: scale(1.28);
-    opacity: 1;
-  }
-}
-
 /* Floating card / quick timer slot */
 .floating-slot {
   position: absolute;
@@ -492,11 +445,18 @@ body,
   width: 22px;
   height: 22px;
   border-radius: 6px;
-  border: none;
+  border: 1px solid rgba(255, 255, 255, 0.12);
   background: rgba(255, 255, 255, 0.08);
   font-size: 12px;
   font-weight: 700;
   cursor: pointer;
+  transition: transform 0.14s ease, background 0.14s ease, border-color 0.14s ease;
+}
+
+.qt-submit-btn:hover {
+  background: rgba(255, 255, 255, 0.18);
+  border-color: rgba(255, 255, 255, 0.34);
+  transform: scale(1.03);
 }
 
 .qt-presets {
@@ -756,10 +716,99 @@ body,
   flex-direction: column;
   gap: 10px;
   padding: 14px;
-  min-height: 100vh;
+  height: 100vh;
+  overflow: hidden;
   background: #161517;
   color: rgba(255, 255, 255, 0.94);
   box-sizing: border-box;
+}
+
+.aiask-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.aiask-messages {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-right: 2px;
+}
+
+.aiask-msg-user {
+  align-self: flex-end;
+  max-width: 82%;
+  padding: 8px 11px;
+  border-radius: 12px;
+  background: rgba(77, 143, 255, 0.17);
+  border: 1px solid rgba(77, 143, 255, 0.34);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.aiask-msg-assistant {
+  align-self: stretch;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.055);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.aiask-msg-tag {
+  font-size: 10px;
+  font-weight: 600;
+  color: #7eb0ff;
+}
+
+.aiask-msg-text {
+  font-size: 12.5px;
+  line-height: 1.48;
+  white-space: pre-wrap;
+  word-break: break-word;
+  user-select: text;
+}
+
+.aiask-msg-icon-btn {
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: rgba(255, 255, 255, 0.05);
+  color: rgba(255, 255, 255, 0.72);
+  font-size: 11px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  opacity: 0.45;
+  transition: opacity 140ms ease, transform 140ms ease, background 140ms ease, border-color 140ms ease, color 140ms ease;
+}
+
+.aiask-msg-assistant:hover .aiask-msg-icon-btn,
+.aiask-msg-icon-btn.is-done {
+  opacity: 1;
+}
+
+.aiask-msg-icon-btn:hover {
+  background: rgba(138, 115, 255, 0.2);
+  border-color: rgba(138, 115, 255, 0.55);
+  color: #ffffff;
+  transform: scale(1.04);
+}
+
+.aiask-msg-icon-btn.is-done {
+  background: rgba(74, 222, 128, 0.18);
+  border-color: rgba(74, 222, 128, 0.55);
+  color: #4ade80;
 }
 
 .aiask-header {
@@ -804,6 +853,8 @@ body,
   padding: 5px 10px;
   font-size: 11px;
   font-weight: 500;
+  white-space: nowrap;
+  flex-shrink: 0;
   cursor: pointer;
   transition: transform 140ms ease, background 140ms ease, border-color 140ms ease, color 140ms ease;
 }
@@ -819,6 +870,112 @@ body,
   background: rgba(168, 85, 247, 0.26);
   border-color: rgba(192, 132, 252, 0.65);
   color: #e9d5ff;
+}
+
+.aiask-chip.is-active-cyan {
+  background: rgba(34, 211, 238, 0.2);
+  border-color: rgba(56, 189, 248, 0.72);
+  color: #bae6fd;
+}
+
+.aiask-orch-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 5px 9px;
+  border-radius: 9px;
+  background: rgba(34, 211, 238, 0.08);
+  border: 1px solid rgba(34, 211, 238, 0.24);
+  font-size: 10.5px;
+  color: rgba(226, 232, 240, 0.78);
+}
+
+.aiask-orch-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.aiask-orch-link,
+.aiask-orch-trace-toggle {
+  border: 1px solid transparent;
+  background: rgba(34, 211, 238, 0.1);
+  color: #67e8f9;
+  font-size: 10.5px;
+  font-weight: 600;
+  padding: 3px 7px;
+  border-radius: 7px;
+  cursor: pointer;
+  transition: background 140ms ease, border-color 140ms ease, transform 140ms ease;
+}
+
+.aiask-orch-link:hover,
+.aiask-orch-trace-toggle:hover {
+  background: rgba(34, 211, 238, 0.2);
+  border-color: rgba(56, 189, 248, 0.55);
+  transform: scale(1.02);
+}
+
+.aiask-status-col {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.aiask-orch-list,
+.aiask-orch-trace-body {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 7px 8px;
+  border-radius: 9px;
+  background: rgba(255, 255, 255, 0.045);
+}
+
+.aiask-orch-row,
+.aiask-orch-trace-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+}
+
+.aiask-orch-dot.is-done { color: #4ade80; font-weight: 700; }
+.aiask-orch-dot.is-failed { color: #fb923c; font-weight: 700; }
+.aiask-orch-dot.is-running { color: #38bdf8; }
+.aiask-orch-role { font-weight: 600; color: #f8fafc; }
+.aiask-orch-route {
+  margin-left: auto;
+  font-family: ui-monospace, Consolas, monospace;
+  font-size: 10px;
+  color: rgba(203, 213, 225, 0.72);
+}
+
+.aiask-orch-trace {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.aiask-orch-plan {
+  font-size: 10.5px;
+  color: rgba(203, 213, 225, 0.78);
+}
+
+.aiask-orch-trace-item {
+  padding: 5px 7px;
+  border-radius: 7px;
+  background: rgba(0, 0, 0, 0.22);
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.aiask-orch-trace-out {
+  font-size: 10.5px;
+  color: rgba(203, 213, 225, 0.74);
+  line-height: 1.35;
 }
 
 .aiask-icon-btn {
@@ -894,6 +1051,7 @@ body,
 }
 
 .aiask-input-bar {
+  margin-top: auto;
   display: flex;
   align-items: center;
   gap: 6px;
