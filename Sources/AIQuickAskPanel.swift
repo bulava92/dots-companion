@@ -2,9 +2,9 @@ import AppKit
 import Combine
 import SwiftUI
 
-private final class AIAskFloatingPanel: NSPanel {
+private final class AIAskFloatingPanel: NSWindow {
     override var canBecomeKey: Bool { true }
-    override var canBecomeMain: Bool { false }
+    override var canBecomeMain: Bool { true }
 }
 
 private struct AIWindowDragBackground: NSViewRepresentable {
@@ -18,19 +18,32 @@ private struct AIWindowDragBackground: NSViewRepresentable {
     func updateNSView(_ nsView: DragView, context: Context) {}
 }
 
+struct AIQuickChatMessage: Identifiable {
+    let id = UUID()
+    let isUser: Bool
+    var text: String
+    var routeLabel: String = ""
+    var toolSummaries: [String] = []
+    var orchestratorPlan: String = ""
+    var orchestratorSteps: [AIOrchestratorStep] = []
+    var showOrchestratorTrace: Bool = false
+    var contextTag: String? = nil
+}
+
 @MainActor
 final class AIQuickAskViewModel: ObservableObject {
     @Published var promptText: String = ""
     @Published var deepMode: Bool = false
+    @Published var orchestratorMode: Bool = false
+    @Published var messages: [AIQuickChatMessage] = []
+    @Published var activeOrchestratorSteps: [AIOrchestratorStep] = []
     @Published var context: AIQuickContext = .plain
     @Published var isBusy: Bool = false
     @Published var statusText: String = ""
-    @Published var lastReply: String = ""
-    @Published var lastToolSummaries: [String] = []
-    @Published var lastRouteLabel: String = ""
     @Published var errorText: String = ""
     @Published var manualRouteOverride: AIRouteBinding? = nil
-    @Published var copiedReply: Bool = false
+    @Published var copiedMessageID: UUID? = nil
+    @Published var savedMessageID: UUID? = nil
 
     weak var delegate: CompanionDelegate?
     var onClose: (() -> Void)?
@@ -38,7 +51,7 @@ final class AIQuickAskViewModel: ObservableObject {
     private var initiatedByVoice: Bool = false
 
     var currentRole: AITaskRole {
-        if deepMode { return .deep }
+        if orchestratorMode || deepMode { return .deep }
         switch context {
         case .plain: return .quickAsk
         case .clipboard: return .clipboard
@@ -51,21 +64,28 @@ final class AIQuickAskViewModel: ObservableObject {
     }
 
     func resetFor(context: AIQuickContext, autoStartVoice: Bool = false) {
-        activeTask?.cancel()
-        self.context = context
-        self.promptText = ""
-        self.errorText = ""
-        self.statusText = ""
-        self.isBusy = false
-        self.copiedReply = false
-        self.initiatedByVoice = autoStartVoice
         if context != .plain {
-            self.lastReply = ""
-            self.lastToolSummaries = []
+            self.context = context
         }
+        self.errorText = ""
+        self.initiatedByVoice = autoStartVoice
         if autoStartVoice {
             startVoiceInput()
         }
+    }
+
+    func startNewChat() {
+        AIVoiceInputController.shared.cancel()
+        activeTask?.cancel()
+        isBusy = false
+        statusText = ""
+        errorText = ""
+        promptText = ""
+        context = .plain
+        messages = []
+        activeOrchestratorSteps = []
+        copiedMessageID = nil
+        savedMessageID = nil
     }
 
     func startVoiceInput() {
@@ -88,6 +108,11 @@ final class AIQuickAskViewModel: ObservableObject {
         submit(spokenText: instruction, fromVoice: false)
     }
 
+    func toggleTrace(for messageID: UUID) {
+        guard let idx = messages.firstIndex(where: { $0.id == messageID }) else { return }
+        messages[idx].showOrchestratorTrace.toggle()
+    }
+
     func submit(spokenText: String? = nil, fromVoice: Bool = false) {
         let raw = (spokenText ?? promptText).trimmingCharacters(in: .whitespacesAndNewlines)
         guard !raw.isEmpty || context != .plain else { return }
@@ -95,20 +120,12 @@ final class AIQuickAskViewModel: ObservableObject {
 
         AIVoiceInputController.shared.cancel()
         activeTask?.cancel()
-        isBusy = true
-        errorText = ""
-        lastReply = ""
-        lastToolSummaries = []
-        copiedReply = false
-        let route = effectiveRoute
-        lastRouteLabel = "\(route.provider.shortName) · \(route.model)"
-        statusText = L("Думает \(route.provider.shortName)…", "Thinking with \(route.provider.shortName)…")
-        let wasVoice = fromVoice || initiatedByVoice
-        initiatedByVoice = false
 
+        let historySnapshot = messages.map { AIChatTurn(role: $0.isUser ? "user" : "assistant", text: $0.text) }
         var fullPrompt = userQuery
         var attachment: AIFileAttachment? = nil
         var allowTools = true
+        var ctxTag: String? = nil
 
         switch context {
         case .plain:
@@ -116,39 +133,94 @@ final class AIQuickAskViewModel: ObservableObject {
         case .clipboard(let text, let sourceLabel):
             fullPrompt = "\(userQuery)\n\n[\(sourceLabel)]:\n\(String(text.prefix(12_000)))"
             allowTools = false
+            ctxTag = sourceLabel
         case .shelfItem(let item):
             attachment = AIBrainAttachments.build(from: item)
             allowTools = true
+            ctxTag = item.title
         }
 
-        delegate?.figure.isWorking = true
+        let userMsg = AIQuickChatMessage(isUser: true, text: userQuery, contextTag: ctxTag)
+        let userMsgID = userMsg.id
+        messages.append(userMsg)
+        promptText = ""
+
+        isBusy = true
+        errorText = ""
+        activeOrchestratorSteps = []
+        let route = effectiveRoute
+        statusText = L("Думает \(route.provider.shortName)…", "Thinking with \(route.provider.shortName)…")
+        let wasVoice = fromVoice || initiatedByVoice
+        initiatedByVoice = false
 
         activeTask = Task { @MainActor [weak self] in
             guard let self else { return }
             defer {
                 self.isBusy = false
                 self.statusText = ""
-                self.delegate?.figure.isWorking = false
+                self.activeOrchestratorSteps = []
             }
             do {
-                let res = try await AIBrainClient.shared.ask(
-                    prompt: fullPrompt,
-                    role: self.currentRole,
-                    routeOverride: self.manualRouteOverride,
-                    attachment: attachment,
-                    enableTools: allowTools,
-                    delegate: self.delegate,
-                    onStatus: { [weak self] st in
-                        Task { @MainActor [weak self] in
-                            self?.statusText = st
+                let res: AIBrainResponse
+                var planSummary = ""
+                var orchSteps: [AIOrchestratorStep] = []
+                let routeLabel: String
+
+                if self.orchestratorMode {
+                    let orch = try await AIOrchestrator.shared.run(
+                        prompt: fullPrompt,
+                        routeOverride: self.manualRouteOverride,
+                        attachment: attachment,
+                        history: historySnapshot,
+                        enableTools: allowTools,
+                        delegate: self.delegate,
+                        onStatus: { [weak self] st in
+                            Task { @MainActor [weak self] in
+                                self?.statusText = st
+                            }
+                        },
+                        onStepsUpdate: { [weak self] updated in
+                            Task { @MainActor [weak self] in
+                                self?.activeOrchestratorSteps = updated
+                            }
                         }
-                    }
-                )
+                    )
+                    res = orch.response
+                    planSummary = orch.planSummary
+                    orchSteps = orch.steps
+                    let workerCount = orch.steps.count
+                    routeLabel = workerCount > 0
+                        ? "\(orch.orchestratorRoute.provider.shortName) · \(orch.orchestratorRoute.model) + \(workerCount)"
+                        : "\(res.route.provider.shortName) · \(res.route.model)"
+                } else {
+                    res = try await AIBrainClient.shared.ask(
+                        prompt: fullPrompt,
+                        role: self.currentRole,
+                        routeOverride: self.manualRouteOverride,
+                        attachment: attachment,
+                        history: historySnapshot,
+                        enableTools: allowTools,
+                        delegate: self.delegate,
+                        onStatus: { [weak self] st in
+                            Task { @MainActor [weak self] in
+                                self?.statusText = st
+                            }
+                        }
+                    )
+                    routeLabel = "\(res.route.provider.shortName) · \(res.route.model)"
+                }
                 guard !Task.isCancelled else { return }
-                self.lastReply = res.text
-                self.lastToolSummaries = res.toolSummaries
-                self.lastRouteLabel = "\(res.route.provider.shortName) · \(res.route.model)"
-                self.promptText = ""
+                self.messages.append(AIQuickChatMessage(
+                    isUser: false,
+                    text: res.text,
+                    routeLabel: routeLabel,
+                    toolSummaries: res.toolSummaries,
+                    orchestratorPlan: planSummary,
+                    orchestratorSteps: orchSteps
+                ))
+                if self.context != .plain {
+                    self.context = .plain
+                }
                 AIConfigStore.shared.recordHistory(
                     prompt: userQuery,
                     reply: res.text,
@@ -158,34 +230,43 @@ final class AIQuickAskViewModel: ObservableObject {
                 self.deliverCardAndSpeech(res, wasVoice: wasVoice)
             } catch {
                 guard !Task.isCancelled else { return }
+                self.messages.removeAll { $0.id == userMsgID }
+                if self.promptText.isEmpty {
+                    self.promptText = userQuery
+                }
                 self.errorText = error.localizedDescription
             }
         }
     }
 
-    func copyReply() {
-        guard !lastReply.isEmpty else { return }
+    func copyMessage(_ msg: AIQuickChatMessage) {
+        guard !msg.text.isEmpty else { return }
         let pb = NSPasteboard.general
         pb.clearContents()
-        pb.setString(lastReply, forType: .string)
-        copiedReply = true
+        pb.setString(msg.text, forType: .string)
+        copiedMessageID = msg.id
+        let id = msg.id
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) { [weak self] in
-            self?.copiedReply = false
+            if self?.copiedMessageID == id { self?.copiedMessageID = nil }
         }
     }
 
-    func speakReply() {
-        guard !lastReply.isEmpty else { return }
-        VoiceTTSManager.shared.speak(lastReply, automatic: false, requireAutoSpeak: false)
+    func speakMessage(_ msg: AIQuickChatMessage) {
+        guard !msg.text.isEmpty else { return }
+        VoiceTTSManager.shared.speak(msg.text, automatic: false, requireAutoSpeak: false)
     }
 
-    func saveReplyToShelf() {
-        guard !lastReply.isEmpty else { return }
-        PetShelfStore.shared.addText(lastReply)
+    func saveMessageToShelf(_ msg: AIQuickChatMessage) {
+        guard !msg.text.isEmpty else { return }
+        PetShelfStore.shared.addText(msg.text)
+        savedMessageID = msg.id
+        let id = msg.id
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) { [weak self] in
+            if self?.savedMessageID == id { self?.savedMessageID = nil }
+        }
     }
 
     func openSettings() {
-        onClose?()
         delegate?.openControlCenter(tab: .aiBrain)
     }
 
@@ -248,8 +329,9 @@ struct AIHoverPillButton: View {
                         .font(.system(size: compact ? 10 : 11, weight: .semibold))
                 }
                 Text(title)
-                    .font(.system(size: compact ? 11 : 11.5, weight: (active || hovered) ? .semibold : .medium))
+                    .font(.system(size: compact ? 11 : 11.5, weight: .medium))
                     .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
             }
             .foregroundStyle(active || hovered ? (tint == .secondary ? .primary : tint) : .primary)
             .padding(.horizontal, compact ? 9 : 11)
@@ -307,37 +389,65 @@ struct AIHoverIconButton: View {
     }
 }
 
+private struct AIQuickAskHeightKey: PreferenceKey {
+    static let defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        let next = nextValue()
+        if next > 0 { value = next }
+    }
+}
+
+private struct AIChatFeedHeightKey: PreferenceKey {
+    static let defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        let next = nextValue()
+        if next > 0 { value = next }
+    }
+}
+
 struct AIQuickAskView: View {
     @ObservedObject var vm: AIQuickAskViewModel
+    var onHeightChange: ((CGFloat) -> Void)? = nil
+    var onTogglePin: ((Bool) -> Void)? = nil
     @ObservedObject private var store = AIConfigStore.shared
     @ObservedObject private var voice = AIVoiceInputController.shared
     @FocusState private var inputFocused: Bool
     @State private var modelMenuHovered = false
     @State private var micHovered = false
     @State private var sendHovered = false
+    @State private var chatContentHeight: CGFloat = 0
+    @State private var hoveredMessageID: UUID? = nil
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
+        cardContent
+            .onAppear {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.06) {
+                    inputFocused = true
+                }
+            }
+            .onExitCommand {
+                AIVoiceInputController.shared.cancel()
+                vm.onClose?()
+            }
+    }
+
+    private var cardContent: some View {
         VStack(alignment: .leading, spacing: 10) {
             headerBar
 
-            contextBanner
+            if vm.orchestratorMode {
+                orchestratorBanner
+            }
 
-            inputBar
+            if !vm.messages.isEmpty || vm.isBusy {
+                chatFeed
+            }
+
+            contextBanner
 
             if voice.isListening {
                 listeningBanner
-            }
-
-            if vm.isBusy {
-                HStack(spacing: 8) {
-                    ProgressView().controlSize(.small)
-                    Text(vm.statusText.isEmpty ? LT("Думаю…") : vm.statusText)
-                        .font(.system(size: 11.5, weight: .medium))
-                        .foregroundStyle(.secondary)
-                    Spacer()
-                }
-                .padding(.horizontal, 4)
             }
 
             if !vm.errorText.isEmpty {
@@ -360,12 +470,11 @@ struct AIQuickAskView: View {
                 .background(RoundedRectangle(cornerRadius: 10).fill(Color.orange.opacity(0.14)))
             }
 
-            if !vm.lastReply.isEmpty {
-                replyBox
-            }
+            inputBar
         }
         .padding(14)
-        .frame(width: 430)
+        .frame(width: 568, alignment: .leading)
+        .fixedSize(horizontal: false, vertical: true)
         .background(
             ZStack {
                 RoundedRectangle(cornerRadius: 18, style: .continuous)
@@ -378,19 +487,19 @@ struct AIQuickAskView: View {
                     .strokeBorder(Color.white.opacity(0.14), lineWidth: 1)
             )
         )
-        .onAppear {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.06) {
-                inputFocused = true
+        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .background(
+            GeometryReader { geo in
+                Color.clear.preference(key: AIQuickAskHeightKey.self, value: geo.size.height)
             }
-        }
-        .onExitCommand {
-            AIVoiceInputController.shared.cancel()
-            vm.onClose?()
+        )
+        .onPreferenceChange(AIQuickAskHeightKey.self) { height in
+            onHeightChange?(height)
         }
     }
 
     private var headerBar: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 6) {
             let route = vm.effectiveRoute
             Menu {
                 Button(LT("Авто по задаче")) { vm.manualRouteOverride = nil }
@@ -415,28 +524,31 @@ struct AIQuickAskView: View {
                         .foregroundStyle(route.provider.accentColor)
                     Text("\(route.provider.shortName) · \(route.model)")
                         .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundStyle(modelMenuHovered ? route.provider.accentColor : .primary)
                         .lineLimit(1)
+                        .truncationMode(.tail)
+                    Spacer(minLength: 2)
                     Image(systemName: "chevron.down")
-                        .font(.system(size: 9, weight: .semibold))
-                        .foregroundStyle(.secondary)
+                        .font(.system(size: 8.5, weight: .semibold))
+                        .foregroundStyle(modelMenuHovered ? route.provider.accentColor : .secondary)
                 }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 5)
-                .background(
-                    RoundedRectangle(cornerRadius: DotsHoverTokens.cornerRadius, style: .continuous)
-                        .fill(modelMenuHovered ? route.provider.accentColor.opacity(0.16) : Color.white.opacity(0.07))
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: DotsHoverTokens.cornerRadius, style: .continuous)
-                        .strokeBorder(modelMenuHovered ? route.provider.accentColor.opacity(0.55) : Color.white.opacity(0.11), lineWidth: 1)
-                )
-                .scaleEffect(modelMenuHovered && !reduceMotion ? DotsHoverTokens.buttonScale : 1.0)
             }
             .menuStyle(.borderlessButton)
             .menuIndicator(.hidden)
-            .fixedSize()
+            .padding(.horizontal, 10)
+            .padding(.vertical, 5)
+            .frame(width: 204, alignment: .leading)
+            .background(
+                RoundedRectangle(cornerRadius: DotsHoverTokens.cornerRadius, style: .continuous)
+                    .fill(modelMenuHovered ? route.provider.accentColor.opacity(0.16) : Color.white.opacity(0.07))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: DotsHoverTokens.cornerRadius, style: .continuous)
+                    .strokeBorder(modelMenuHovered ? route.provider.accentColor.opacity(0.55) : Color.white.opacity(0.11), lineWidth: 1)
+            )
+            .scaleEffect(modelMenuHovered && !reduceMotion ? DotsHoverTokens.buttonScale : 1.0)
             .onHover { inside in
-                withAnimation(reduceMotion ? nil : .easeOut(duration: 0.14)) { modelMenuHovered = inside }
+                withAnimation(reduceMotion ? nil : .easeOut(duration: DotsHoverTokens.duration)) { modelMenuHovered = inside }
                 if inside { NSCursor.pointingHand.push() } else { NSCursor.pop() }
             }
             .onDisappear { if modelMenuHovered { modelMenuHovered = false; NSCursor.pop() } }
@@ -445,34 +557,72 @@ struct AIQuickAskView: View {
                 title: LT("Глубже"),
                 symbol: "brain.head.profile",
                 tint: .purple,
-                active: vm.deepMode
+                active: vm.deepMode && !vm.orchestratorMode
             ) {
                 vm.deepMode.toggle()
+                if vm.deepMode { vm.orchestratorMode = false }
             }
+            .layoutPriority(1)
 
-            Spacer()
-
-            AIHoverIconButton(
-                symbol: "gearshape",
-                tint: .secondary,
-                size: 24,
-                iconSize: 12,
-                helpText: LT("Настройки нейросетей")
+            AIHoverPillButton(
+                title: LT("Оркестратор"),
+                symbol: "point.3.connected.trianglepath.dotted",
+                tint: .cyan,
+                active: vm.orchestratorMode
             ) {
-                vm.openSettings()
+                vm.orchestratorMode.toggle()
+                if vm.orchestratorMode { vm.deepMode = false }
             }
+            .layoutPriority(1)
 
-            AIHoverIconButton(
-                symbol: "xmark",
-                tint: .secondary,
-                size: 24,
-                iconSize: 11,
-                helpText: LT("Закрыть")
-            ) {
-                AIVoiceInputController.shared.cancel()
-                vm.onClose?()
+            Spacer(minLength: 6)
+
+            HStack(spacing: 5) {
+                if !vm.messages.isEmpty || vm.isBusy {
+                    AIHoverIconButton(
+                        symbol: "square.and.pencil",
+                        tint: .secondary,
+                        size: 24,
+                        iconSize: 11.5,
+                        helpText: LT("Новый чат")
+                    ) {
+                        vm.startNewChat()
+                    }
+                }
+
+                WindowPinButton(
+                    storageKey: AIQuickAskWindowController.pinKey,
+                    accent: route.provider.accentColor,
+                    styleDark: true,
+                    size: 24
+                ) { pinned in
+                    onTogglePin?(pinned)
+                }
+
+                AIHoverIconButton(
+                    symbol: "gearshape",
+                    tint: .secondary,
+                    size: 24,
+                    iconSize: 12,
+                    helpText: LT("Настройки нейросетей")
+                ) {
+                    vm.openSettings()
+                }
+
+                AIHoverIconButton(
+                    symbol: "xmark",
+                    tint: .secondary,
+                    size: 24,
+                    iconSize: 11,
+                    helpText: LT("Закрыть")
+                ) {
+                    AIVoiceInputController.shared.cancel()
+                    vm.onClose?()
+                }
             }
+            .fixedSize()
         }
+        .frame(maxWidth: .infinity)
     }
 
     @ViewBuilder
@@ -570,7 +720,9 @@ struct AIQuickAskView: View {
     private var inputBar: some View {
         HStack(spacing: 8) {
             TextField(
-                LT("Спроси Пикси или дай команду (таймер, напоминание, музыка)…"),
+                vm.messages.isEmpty
+                    ? LT("Спроси Пикси или дай команду (таймер, напоминание, музыка)…")
+                    : LT("Напиши продолжение…"),
                 text: $vm.promptText
             )
             .textFieldStyle(.plain)
@@ -689,11 +841,120 @@ struct AIQuickAskView: View {
         .background(RoundedRectangle(cornerRadius: 10).fill(Color.red.opacity(0.12)))
     }
 
-    private var replyBox: some View {
+    private var chatFeed: some View {
+        let maxFeedHeight: CGFloat = 360
+        let feedHeight = chatContentHeight > 0 ? min(maxFeedHeight, ceil(chatContentHeight)) : 52
+
+        return ScrollViewReader { proxy in
+            ScrollView {
+                chatMessagesColumn
+                    .padding(.trailing, chatContentHeight > maxFeedHeight ? 4 : 0)
+                    .background(
+                        GeometryReader { geo in
+                            Color.clear.preference(key: AIChatFeedHeightKey.self, value: geo.size.height)
+                        }
+                    )
+            }
+            .scrollIndicators(chatContentHeight > maxFeedHeight ? .automatic : .hidden)
+            .frame(height: feedHeight)
+            .onPreferenceChange(AIChatFeedHeightKey.self) { height in
+                if height > 0 && abs(height - chatContentHeight) >= 1 {
+                    chatContentHeight = height
+                }
+            }
+            .onChange(of: vm.messages.count) { _, newCount in
+                if newCount == 0 && !vm.isBusy {
+                    chatContentHeight = 0
+                    return
+                }
+                withAnimation(reduceMotion ? nil : .easeOut(duration: 0.16)) {
+                    proxy.scrollTo("ai-chat-bottom", anchor: .bottom)
+                }
+            }
+            .onChange(of: vm.isBusy) { _, _ in
+                withAnimation(reduceMotion ? nil : .easeOut(duration: 0.16)) {
+                    proxy.scrollTo("ai-chat-bottom", anchor: .bottom)
+                }
+            }
+            .onAppear {
+                proxy.scrollTo("ai-chat-bottom", anchor: .bottom)
+            }
+        }
+    }
+
+    private var chatMessagesColumn: some View {
         VStack(alignment: .leading, spacing: 8) {
-            if !vm.lastToolSummaries.isEmpty {
+            ForEach(vm.messages) { msg in
+                if msg.isUser {
+                    userBubble(msg)
+                } else {
+                    assistantBubble(msg)
+                }
+            }
+            if vm.isBusy {
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(spacing: 8) {
+                        ProgressView().controlSize(.small)
+                        Text(vm.statusText.isEmpty ? LT("Думаю…") : vm.statusText)
+                            .font(.system(size: 11.5, weight: .medium))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                        Spacer()
+                    }
+                    if !vm.activeOrchestratorSteps.isEmpty {
+                        orchestratorProgressList(vm.activeOrchestratorSteps)
+                    }
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 8)
+                .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.white.opacity(0.05)))
+            }
+            Color.clear.frame(height: 1).id("ai-chat-bottom")
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func userBubble(_ msg: AIQuickChatMessage) -> some View {
+        let tint = vm.effectiveRoute.provider.accentColor
+        return HStack(spacing: 0) {
+            Spacer(minLength: 68)
+            VStack(alignment: .trailing, spacing: 4) {
+                if let tag = msg.contextTag, !tag.isEmpty {
+                    HStack(spacing: 4) {
+                        Image(systemName: "paperclip").font(.system(size: 9.5))
+                        Text(tag).font(.system(size: 10, weight: .medium)).lineLimit(1)
+                    }
+                    .foregroundStyle(tint)
+                }
+                Text(msg.text)
+                    .font(.system(size: 12.5))
+                    .foregroundStyle(.primary)
+                    .textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(.horizontal, 11)
+            .padding(.vertical, 8)
+            .background(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .fill(tint.opacity(0.17))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .strokeBorder(tint.opacity(0.32), lineWidth: 1)
+                    )
+            )
+        }
+    }
+
+    private func assistantBubble(_ msg: AIQuickChatMessage) -> some View {
+        let isCopied = vm.copiedMessageID == msg.id
+        let isSaved = vm.savedMessageID == msg.id
+        let isHovered = hoveredMessageID == msg.id
+        let showActions = isHovered || isCopied || isSaved
+        return VStack(alignment: .leading, spacing: 6) {
+            if !msg.toolSummaries.isEmpty {
                 HStack(spacing: 5) {
-                    ForEach(vm.lastToolSummaries, id: \.self) { summary in
+                    ForEach(msg.toolSummaries, id: \.self) { summary in
                         HStack(spacing: 3) {
                             Image(systemName: "checkmark.circle.fill").font(.system(size: 9.5))
                             Text(summary).font(.system(size: 10.5, weight: .medium))
@@ -706,50 +967,212 @@ struct AIQuickAskView: View {
                 }
             }
 
-            ScrollView {
-                Text(vm.lastReply)
-                    .font(.system(size: 12.5))
-                    .foregroundStyle(.primary)
-                    .textSelection(.enabled)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+            if !msg.orchestratorSteps.isEmpty {
+                orchestratorTraceDisclosure(for: msg)
             }
-            .frame(maxHeight: 220)
 
-            HStack(spacing: 8) {
-                Text(vm.lastRouteLabel)
+            Text(msg.text)
+                .font(.system(size: 12.5))
+                .foregroundStyle(.primary)
+                .textSelection(.enabled)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .fixedSize(horizontal: false, vertical: true)
+
+            HStack(spacing: 6) {
+                Text(msg.routeLabel)
                     .font(.system(size: 10))
                     .foregroundStyle(.tertiary)
                     .lineLimit(1)
                     .truncationMode(.middle)
                 Spacer(minLength: 6)
-                AIHoverPillButton(
-                    title: vm.copiedReply ? LT("Скопировано") : LT("Копировать"),
-                    symbol: vm.copiedReply ? "checkmark" : "doc.on.doc",
-                    tint: vm.copiedReply ? .green : vm.effectiveRoute.provider.accentColor,
-                    active: vm.copiedReply
-                ) {
-                    vm.copyReply()
-                }
+                HStack(spacing: 4) {
+                    AIHoverIconButton(
+                        symbol: isCopied ? "checkmark" : "doc.on.doc",
+                        tint: isCopied ? .green : vm.effectiveRoute.provider.accentColor,
+                        active: isCopied,
+                        size: 20,
+                        iconSize: 9.5,
+                        helpText: isCopied ? LT("Скопировано") : LT("Копировать")
+                    ) {
+                        vm.copyMessage(msg)
+                    }
 
-                AIHoverPillButton(
-                    title: LT("Озвучить"),
-                    symbol: "speaker.wave.2",
-                    tint: .mint
-                ) {
-                    vm.speakReply()
-                }
+                    AIHoverIconButton(
+                        symbol: "speaker.wave.2",
+                        tint: .mint,
+                        size: 20,
+                        iconSize: 9.5,
+                        helpText: LT("Озвучить")
+                    ) {
+                        vm.speakMessage(msg)
+                    }
 
-                AIHoverPillButton(
-                    title: LT("В Полку"),
-                    symbol: "tray.and.arrow.down",
-                    tint: .purple
-                ) {
-                    vm.saveReplyToShelf()
+                    AIHoverIconButton(
+                        symbol: isSaved ? "checkmark" : "tray.and.arrow.down",
+                        tint: isSaved ? .green : .purple,
+                        active: isSaved,
+                        size: 20,
+                        iconSize: 9.5,
+                        helpText: isSaved ? LT("Готово") : LT("В Полку")
+                    ) {
+                        vm.saveMessageToShelf(msg)
+                    }
+                }
+                .opacity(showActions ? 1 : 0.42)
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: showActions)
+            }
+        }
+        .padding(.horizontal, 11)
+        .padding(.vertical, 9)
+        .background(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(Color.white.opacity(0.06))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .strokeBorder(Color.white.opacity(0.08), lineWidth: 1)
+                )
+        )
+        .onHover { inside in
+            hoveredMessageID = inside ? msg.id : (hoveredMessageID == msg.id ? nil : hoveredMessageID)
+        }
+    }
+
+    private var orchestratorBanner: some View {
+        let catalog = AIWorkerCatalog.build(from: store)
+        return HStack(spacing: 6) {
+            Image(systemName: "point.3.connected.trianglepath.dotted")
+                .font(.system(size: 10.5, weight: .semibold))
+                .foregroundStyle(.cyan)
+            Text(L(
+                "Оркестратор: \(vm.effectiveRoute.provider.shortName) → \(catalog.shortSummary)",
+                "Orchestrator: \(vm.effectiveRoute.provider.shortName) → \(catalog.shortSummary)"
+            ))
+            .font(.system(size: 10.5, weight: .medium))
+            .foregroundStyle(.secondary)
+            .lineLimit(1)
+            .truncationMode(.tail)
+            Spacer(minLength: 4)
+            Button(LT("Модели")) {
+                vm.openSettings()
+            }
+            .buttonStyle(.plain)
+            .font(.system(size: 10, weight: .semibold))
+            .foregroundStyle(.cyan)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 2)
+            .dotsInteractiveHover(tint: .cyan, cornerRadius: 6, scale: DotsHoverTokens.buttonScale)
+        }
+        .padding(.horizontal, 9)
+        .padding(.vertical, 5)
+        .background(
+            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                .fill(Color.cyan.opacity(0.08))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                        .strokeBorder(Color.cyan.opacity(0.24), lineWidth: 0.8)
+                )
+        )
+    }
+
+    private func orchestratorProgressList(_ steps: [AIOrchestratorStep]) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            ForEach(steps) { step in
+                HStack(spacing: 6) {
+                    switch step.status {
+                    case .queued, .running:
+                        ProgressView().controlSize(.mini).scaleEffect(0.75)
+                    case .done:
+                        Image(systemName: "checkmark.circle.fill")
+                            .font(.system(size: 10.5))
+                            .foregroundStyle(.green)
+                    case .failed:
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .font(.system(size: 10.5))
+                            .foregroundStyle(.orange)
+                    }
+                    Text(step.role)
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                    Spacer(minLength: 4)
+                    Text(step.routeShortLabel)
+                        .font(.system(size: 10, design: .monospaced))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
                 }
             }
         }
-        .padding(10)
-        .background(RoundedRectangle(cornerRadius: 12).fill(Color.white.opacity(0.06)))
+        .padding(8)
+        .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Color.white.opacity(0.05)))
+    }
+
+    private func orchestratorTraceDisclosure(for msg: AIQuickChatMessage) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Button {
+                withAnimation(reduceMotion ? nil : .easeOut(duration: 0.14)) {
+                    vm.toggleTrace(for: msg.id)
+                }
+            } label: {
+                HStack(spacing: 5) {
+                    Image(systemName: msg.showOrchestratorTrace ? "chevron.down" : "chevron.right")
+                        .font(.system(size: 9, weight: .semibold))
+                        .foregroundStyle(.cyan)
+                    Text(L(
+                        "Ход работы (\(msg.orchestratorSteps.count) ворк.)",
+                        "Worker trace (\(msg.orchestratorSteps.count))"
+                    ))
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundStyle(.cyan)
+                    Spacer()
+                }
+                .padding(.horizontal, 7)
+                .padding(.vertical, 4)
+                .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Color.cyan.opacity(0.09)))
+            }
+            .buttonStyle(.plain)
+            .focusEffectDisabled()
+            .dotsInteractiveHover(tint: .cyan, cornerRadius: 7)
+
+            if msg.showOrchestratorTrace {
+                VStack(alignment: .leading, spacing: 6) {
+                    if !msg.orchestratorPlan.isEmpty {
+                        Text(msg.orchestratorPlan)
+                            .font(.system(size: 10.5))
+                            .foregroundStyle(.secondary)
+                    }
+                    ForEach(msg.orchestratorSteps) { step in
+                        VStack(alignment: .leading, spacing: 2) {
+                            HStack(spacing: 5) {
+                                Text(step.role)
+                                    .font(.system(size: 10.5, weight: .semibold))
+                                Text("· \(step.routeShortLabel)")
+                                    .font(.system(size: 10, design: .monospaced))
+                                    .foregroundStyle(.secondary)
+                                Spacer()
+                                if let ms = step.durationMs {
+                                    Text(String(format: "%.1fs", Double(ms) / 1000.0))
+                                        .font(.system(size: 9.5, design: .monospaced))
+                                        .foregroundStyle(.tertiary)
+                                }
+                            }
+                            if case .failed(let err) = step.status {
+                                Text(err)
+                                    .font(.system(size: 10))
+                                    .foregroundStyle(.orange)
+                                    .lineLimit(2)
+                            } else if !step.output.isEmpty {
+                                Text(step.output)
+                                    .font(.system(size: 10.5))
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(3)
+                            }
+                        }
+                        .padding(6)
+                        .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Color.black.opacity(0.18)))
+                    }
+                }
+            }
+        }
     }
 
     private func quickActionChip(_ title: String, _ symbol: String, action: @escaping () -> Void) -> some View {
@@ -759,12 +1182,20 @@ struct AIQuickAskView: View {
 
 @MainActor
 final class AIQuickAskWindowController: NSObject, NSWindowDelegate {
+    static let pinKey = "window-pin-ai-quick-ask"
     private var panel: AIAskFloatingPanel?
+    private var hosting: NSHostingController<AIQuickAskView>?
+    private var measuredHeight: CGFloat = 0
+    private var pendingRefit: DispatchWorkItem?
     private var sizeCancellables = Set<AnyCancellable>()
     private weak var lastDelegate: CompanionDelegate?
     let vm = AIQuickAskViewModel()
 
     var isVisible: Bool { panel?.isVisible == true }
+
+    func setPinned(_ pinned: Bool) {
+        panel?.level = pinned ? .floating : .normal
+    }
 
     func show(delegate: CompanionDelegate, context: AIQuickContext = .plain, autoStartVoice: Bool = false) {
         lastDelegate = delegate
@@ -772,35 +1203,54 @@ final class AIQuickAskWindowController: NSObject, NSWindowDelegate {
         vm.delegate = delegate
         vm.onClose = { [weak self] in self?.close() }
         vm.resetFor(context: context, autoStartVoice: autoStartVoice)
+        measuredHeight = 0
 
         if panel == nil {
-            let hosting = NSHostingController(rootView: AIQuickAskView(vm: vm))
-            hosting.sizingOptions = [.preferredContentSize]
+            let hc = NSHostingController(rootView: AIQuickAskView(
+                vm: vm,
+                onHeightChange: { [weak self] height in
+                    self?.handleMeasuredHeight(height)
+                },
+                onTogglePin: { [weak self] pinned in
+                    self?.setPinned(pinned)
+                }
+            ))
+            hc.sizingOptions = []
             let p = AIAskFloatingPanel(
-                contentRect: NSRect(x: 0, y: 0, width: 430, height: 120),
-                styleMask: [.borderless, .nonactivatingPanel],
+                contentRect: NSRect(x: 0, y: 0, width: 568, height: 120),
+                styleMask: [.borderless],
                 backing: .buffered,
                 defer: false
             )
             p.isOpaque = false
             p.backgroundColor = .clear
             p.hasShadow = true
-            p.level = .floating
+            p.isReleasedWhenClosed = false
+            p.level = UserDefaults.standard.bool(forKey: Self.pinKey) ? .floating : .normal
             p.hidesOnDeactivate = false
-            p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
             p.isMovableByWindowBackground = true
             p.delegate = self
-            p.contentViewController = hosting
+            p.contentViewController = hc
+            hosting = hc
             panel = p
             bindAutoResize()
         }
 
         guard let panel else { return }
         positionPanel(panel, near: delegate.avatarFrame(), preserveOrigin: false)
-        // Activate only this floating panel without bringing Control Center or other app windows forward
+        // Activate only this window without pulling Control Center forward
         NSRunningApplication.current.activate(options: [])
         panel.makeKeyAndOrderFront(nil)
         scheduleRefit(preserveOrigin: false)
+    }
+
+    private func handleMeasuredHeight(_ height: CGFloat) {
+        guard height > 60 else { return }
+        let rounded = ceil(height)
+        guard abs(rounded - measuredHeight) >= 1 else { return }
+        measuredHeight = rounded
+        guard let panel, panel.isVisible else { return }
+        positionPanel(panel, near: lastDelegate?.avatarFrame(), preserveOrigin: true)
     }
 
     private func bindAutoResize() {
@@ -808,18 +1258,23 @@ final class AIQuickAskWindowController: NSObject, NSWindowDelegate {
         let schedule: () -> Void = { [weak self] in
             self?.scheduleRefit(preserveOrigin: true)
         }
-        vm.$lastReply.receive(on: RunLoop.main).sink { _ in schedule() }.store(in: &sizeCancellables)
+        vm.$messages.receive(on: RunLoop.main).sink { _ in schedule() }.store(in: &sizeCancellables)
         vm.$context.receive(on: RunLoop.main).sink { _ in schedule() }.store(in: &sizeCancellables)
         vm.$errorText.receive(on: RunLoop.main).sink { _ in schedule() }.store(in: &sizeCancellables)
         vm.$isBusy.receive(on: RunLoop.main).sink { _ in schedule() }.store(in: &sizeCancellables)
+        vm.$orchestratorMode.receive(on: RunLoop.main).sink { _ in schedule() }.store(in: &sizeCancellables)
+        vm.$activeOrchestratorSteps.receive(on: RunLoop.main).sink { _ in schedule() }.store(in: &sizeCancellables)
         AIVoiceInputController.shared.$state.receive(on: RunLoop.main).sink { _ in schedule() }.store(in: &sizeCancellables)
     }
 
     private func scheduleRefit(preserveOrigin: Bool) {
-        DispatchQueue.main.async { [weak self] in
+        pendingRefit?.cancel()
+        let work = DispatchWorkItem { [weak self] in
             guard let self, let panel = self.panel, panel.isVisible else { return }
             self.positionPanel(panel, near: self.lastDelegate?.avatarFrame(), preserveOrigin: preserveOrigin)
         }
+        pendingRefit = work
+        DispatchQueue.main.async(execute: work)
     }
 
     func toggle(delegate: CompanionDelegate, context: AIQuickContext = .plain, autoStartVoice: Bool = false) {
@@ -831,14 +1286,30 @@ final class AIQuickAskWindowController: NSObject, NSWindowDelegate {
     }
 
     func close() {
+        pendingRefit?.cancel()
+        pendingRefit = nil
         AIVoiceInputController.shared.cancel()
         panel?.orderOut(nil)
     }
 
-    private func positionPanel(_ panel: NSPanel, near avatar: CGRect?, preserveOrigin: Bool) {
+    private func resolvedTargetHeight(for panel: NSWindow) -> CGFloat {
+        if measuredHeight > 60 {
+            return min(660, max(96, measuredHeight))
+        }
+        if let hosting {
+            let fitted = hosting.sizeThatFits(in: CGSize(width: 568, height: 680)).height
+            if fitted > 60 {
+                return min(660, max(96, ceil(fitted)))
+            }
+        }
         panel.contentView?.layoutSubtreeIfNeeded()
-        let fitting = panel.contentView?.fittingSize ?? NSSize(width: 430, height: 140)
-        let size = NSSize(width: 430, height: min(560, max(108, ceil(fitting.height))))
+        let fitting = panel.contentView?.fittingSize.height ?? 120
+        return min(660, max(96, ceil(fitting)))
+    }
+
+    private func positionPanel(_ panel: NSWindow, near avatar: CGRect?, preserveOrigin: Bool) {
+        let targetHeight = resolvedTargetHeight(for: panel)
+        let size = NSSize(width: 568, height: targetHeight)
         let screen = (preserveOrigin ? panel.screen : nil) ?? avatar.flatMap { rect in
             NSScreen.screens.first(where: { $0.frame.contains(NSPoint(x: rect.midX, y: rect.midY)) })
         } ?? NSScreen.main ?? NSScreen.screens.first
@@ -846,9 +1317,12 @@ final class AIQuickAskWindowController: NSObject, NSWindowDelegate {
 
         var origin: NSPoint
         if preserveOrigin {
-            // Keep top edge anchored when panel grows/shrinks
+            if abs(panel.frame.height - size.height) < 1 && abs(panel.frame.width - size.width) < 1 {
+                return
+            }
+            // Keep top-left corner strictly anchored when panel grows/shrinks
             let topY = panel.frame.maxY
-            let x = max(visible.minX + 16, min(visible.maxX - size.width - 16, panel.frame.origin.x))
+            let x = panel.frame.origin.x
             let y = max(visible.minY + 16, min(visible.maxY - size.height - 16, topY - size.height))
             origin = NSPoint(x: x, y: y)
         } else if let avatar {

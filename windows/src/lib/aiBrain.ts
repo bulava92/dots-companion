@@ -512,10 +512,34 @@ async function executePixieTool(
   }
 }
 
+export interface AIChatTurn {
+  role: "user" | "assistant";
+  text: string;
+}
+
 export interface AIBrainReply {
   text: string;
   route: AIRouteBinding;
   toolSummaries: string[];
+}
+
+function normalizeHistory(raw?: AIChatTurn[]): AIChatTurn[] {
+  if (!raw?.length) return [];
+  const out: AIChatTurn[] = [];
+  for (const item of raw.slice(-16)) {
+    const text = item.text.trim();
+    if (!text) continue;
+    const clipped = text.slice(0, 4000);
+    const role: "user" | "assistant" = item.role === "assistant" ? "assistant" : "user";
+    if (!out.length && role === "assistant") continue;
+    const prev = out[out.length - 1];
+    if (prev && prev.role === role) {
+      prev.text = `${prev.text}\n\n${clipped}`;
+    } else {
+      out.push({ role, text: clipped });
+    }
+  }
+  return out;
 }
 
 export async function askAIBrain(params: {
@@ -525,7 +549,9 @@ export async function askAIBrain(params: {
   role: AITaskRole;
   routeOverride?: AIRouteBinding | null;
   attachment?: AIFileAttachmentPayload | null;
+  history?: AIChatTurn[];
   enableTools?: boolean;
+  systemPromptExtra?: string;
   onStatus?: (status: string) => void;
 }): Promise<AIBrainReply> {
   const route = params.routeOverride ?? resolvedRouteFor(params.config, params.role);
@@ -553,12 +579,16 @@ export async function askAIBrain(params: {
   if (params.config.customSystemPrompt.trim()) {
     sysParts.push(params.config.customSystemPrompt.trim());
   }
+  if (params.systemPromptExtra?.trim()) {
+    sysParts.push(params.systemPromptExtra.trim());
+  }
   const systemPrompt = sysParts.join("\n");
 
   let userText = params.prompt;
   if (params.attachment?.extractedText) {
     userText += `\n\n[${params.attachment.filename}]\n${params.attachment.extractedText}`;
   }
+  const history = normalizeHistory(params.history);
 
   if (meta.isCLI) {
     const promptParts = [`SYSTEM INSTRUCTIONS:\n${systemPrompt}`];
@@ -567,6 +597,12 @@ export async function askAIBrain(params: {
       promptParts.push(
         `If the user asks to perform one of these Dots Companion actions, append a JSON block at the very end wrapped in \`\`\`pixie-actions ... \`\`\` as an array of {"name":"...","arguments":{...}} objects:\n${toolLines}`
       );
+    }
+    if (history.length > 0) {
+      const transcript = history
+        .map((h) => `${h.role === "assistant" ? "Assistant" : "User"}: ${h.text}`)
+        .join("\n");
+      promptParts.push(`CONVERSATION HISTORY:\n${transcript}`);
     }
     promptParts.push(`USER REQUEST:\n${userText}`);
     const customPath = params.config.providers[provider]?.baseURL?.trim() || null;
@@ -602,15 +638,15 @@ export async function askAIBrain(params: {
   }
 
   if (provider === "openai") {
-    return runOpenAIResponses(route, baseURL, apiKey!, systemPrompt, userText, params.attachment ?? null, tools, params.onStatus);
+    return runOpenAIResponses(route, baseURL, apiKey!, systemPrompt, history, userText, params.attachment ?? null, tools, params.onStatus);
   }
   if (provider === "claude") {
-    return runClaudeMessages(route, baseURL, apiKey!, systemPrompt, userText, params.attachment ?? null, tools, params.onStatus);
+    return runClaudeMessages(route, baseURL, apiKey!, systemPrompt, history, userText, params.attachment ?? null, tools, params.onStatus);
   }
   if (provider === "gemini") {
-    return runGeminiGenerate(route, baseURL, apiKey!, systemPrompt, userText, params.attachment ?? null, tools, params.onStatus);
+    return runGeminiGenerate(route, baseURL, apiKey!, systemPrompt, history, userText, params.attachment ?? null, tools, params.onStatus);
   }
-  return runOpenAIChat(route, baseURL, apiKey, systemPrompt, userText, params.attachment ?? null, tools, params.onStatus);
+  return runOpenAIChat(route, baseURL, apiKey, systemPrompt, history, userText, params.attachment ?? null, tools, params.onStatus);
 }
 
 async function postJsonOrThrow(url: string, headers: Record<string, string>, payload: unknown): Promise<any> {
@@ -631,6 +667,7 @@ async function runOpenAIResponses(
   baseURL: string,
   apiKey: string,
   systemPrompt: string,
+  history: AIChatTurn[],
   userText: string,
   attachment: AIFileAttachmentPayload | null,
   tools: ToolDef[],
@@ -640,7 +677,10 @@ async function runOpenAIResponses(
   if (attachment?.base64Data && attachment.mimeType.startsWith("image/")) {
     userParts.push({ type: "input_image", image_url: `data:${attachment.mimeType};base64,${attachment.base64Data}` });
   }
-  let nextInput: any[] = [{ role: "user", content: userParts }];
+  let nextInput: any[] = [
+    ...history.map((h) => ({ role: h.role, content: h.text })),
+    { role: "user", content: userParts },
+  ];
   let previousResponseId: string | undefined;
   const respTools = tools.map((t) => ({ type: "function", name: t.name, description: t.description, parameters: t.parameters }));
   const toolSummaries: string[] = [];
@@ -690,6 +730,7 @@ async function runOpenAIChat(
   baseURL: string,
   apiKey: string | null,
   systemPrompt: string,
+  history: AIChatTurn[],
   userText: string,
   attachment: AIFileAttachmentPayload | null,
   tools: ToolDef[],
@@ -705,6 +746,7 @@ async function runOpenAIChat(
 
   const messages: any[] = [
     { role: "system", content: systemPrompt },
+    ...history.map((h) => ({ role: h.role, content: h.text })),
     { role: "user", content: userContent },
   ];
   const openAITools = tools.map((t) => ({
@@ -754,6 +796,7 @@ async function runClaudeMessages(
   baseURL: string,
   apiKey: string,
   systemPrompt: string,
+  history: AIChatTurn[],
   userText: string,
   attachment: AIFileAttachmentPayload | null,
   tools: ToolDef[],
@@ -767,7 +810,12 @@ async function runClaudeMessages(
     });
   }
   userBlocks.push({ type: "text", text: userText });
-  const messages: any[] = [{ role: "user", content: userBlocks }];
+  const messages: any[] = history.map((h) => ({ role: h.role, content: [{ type: "text", text: h.text }] }));
+  if (messages.length > 0 && messages[messages.length - 1].role === "user") {
+    messages[messages.length - 1].content.push(...userBlocks);
+  } else {
+    messages.push({ role: "user", content: userBlocks });
+  }
   const claudeTools = tools.map((t) => ({ name: t.name, description: t.description, input_schema: t.parameters }));
   const headers = { "x-api-key": apiKey, "anthropic-version": "2023-06-01" };
   const toolSummaries: string[] = [];
@@ -802,6 +850,7 @@ async function runGeminiGenerate(
   baseURL: string,
   apiKey: string,
   systemPrompt: string,
+  history: AIChatTurn[],
   userText: string,
   attachment: AIFileAttachmentPayload | null,
   tools: ToolDef[],
@@ -812,7 +861,15 @@ async function runGeminiGenerate(
     userParts.push({ inlineData: { mimeType: attachment.mimeType, data: attachment.base64Data } });
   }
   userParts.push({ text: userText });
-  const contents: any[] = [{ role: "user", parts: userParts }];
+  const contents: any[] = history.map((h) => ({
+    role: h.role === "assistant" ? "model" : "user",
+    parts: [{ text: h.text }],
+  }));
+  if (contents.length > 0 && contents[contents.length - 1].role === "user") {
+    contents[contents.length - 1].parts.push(...userParts);
+  } else {
+    contents.push({ role: "user", parts: userParts });
+  }
   const url = `${baseURL}/models/${encodeURIComponent(route.model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
   const toolSummaries: string[] = [];
 

@@ -39,6 +39,11 @@ struct AIFileAttachment {
     var isPDF: Bool { mimeType == "application/pdf" }
 }
 
+struct AIChatTurn {
+    let role: String // "user" or "assistant"
+    let text: String
+}
+
 struct AIBrainResponse {
     let text: String
     let route: AIRouteBinding
@@ -697,8 +702,10 @@ final class AIBrainClient {
         role: AITaskRole,
         routeOverride: AIRouteBinding? = nil,
         attachment: AIFileAttachment? = nil,
+        history: [AIChatTurn] = [],
         enableTools: Bool = true,
         delegate: CompanionDelegate? = nil,
+        systemPromptExtra: String? = nil,
         onStatus: ((String) -> Void)? = nil
     ) async throws -> AIBrainResponse {
         let store = AIConfigStore.shared
@@ -713,41 +720,46 @@ final class AIBrainClient {
         let executor = AIToolExecutor(delegate: delegate)
         let tools = enableTools ? executor.toolDefinitions(includeGateway: store.config.enableGatewayTools) : []
 
-        let systemPrompt = buildSystemPrompt(custom: store.config.customSystemPrompt, hasTools: !tools.isEmpty)
+        var systemPrompt = buildSystemPrompt(custom: store.config.customSystemPrompt, hasTools: !tools.isEmpty)
+        if let extra = systemPromptExtra?.trimmingCharacters(in: .whitespacesAndNewlines), !extra.isEmpty {
+            systemPrompt += "\n\n" + extra
+        }
         var userText = prompt
         if let attachment, let extracted = attachment.extractedText, !extracted.isEmpty {
             userText += "\n\n[\(attachment.filename)]\n\(extracted)"
         }
+        let trimmedHistory = Self.normalizeHistory(history)
 
         switch provider {
         case .deepseek, .custom:
             return try await runOpenAIChatLoop(
                 route: route, baseURL: baseURL, apiKey: resolvedKey,
-                systemPrompt: systemPrompt, userText: userText, attachment: attachment,
+                systemPrompt: systemPrompt, history: trimmedHistory, userText: userText, attachment: attachment,
                 tools: tools, executor: executor, onStatus: onStatus
             )
         case .openai:
             return try await runOpenAIResponsesLoop(
                 route: route, baseURL: baseURL, apiKey: resolvedKey ?? "",
-                systemPrompt: systemPrompt, userText: userText, attachment: attachment,
+                systemPrompt: systemPrompt, history: trimmedHistory, userText: userText, attachment: attachment,
                 tools: tools, executor: executor, onStatus: onStatus
             )
         case .claude:
             return try await runClaudeLoop(
                 route: route, baseURL: baseURL, apiKey: resolvedKey ?? "",
-                systemPrompt: systemPrompt, userText: userText, attachment: attachment,
+                systemPrompt: systemPrompt, history: trimmedHistory, userText: userText, attachment: attachment,
                 tools: tools, executor: executor, onStatus: onStatus
             )
         case .gemini:
             return try await runGeminiLoop(
                 route: route, baseURL: baseURL, apiKey: resolvedKey ?? "",
-                systemPrompt: systemPrompt, userText: userText, attachment: attachment,
+                systemPrompt: systemPrompt, history: trimmedHistory, userText: userText, attachment: attachment,
                 tools: tools, executor: executor, onStatus: onStatus
             )
         case .agyCLI, .claudeCLI, .codexCLI:
             return try await runCLIProvider(
                 route: route,
                 systemPrompt: systemPrompt,
+                history: trimmedHistory,
                 userText: userText,
                 attachment: attachment,
                 tools: tools,
@@ -757,12 +769,30 @@ final class AIBrainClient {
         }
     }
 
+    private static func normalizeHistory(_ raw: [AIChatTurn]) -> [AIChatTurn] {
+        var merged: [AIChatTurn] = []
+        for item in raw.suffix(16) {
+            let text = item.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !text.isEmpty else { continue }
+            let clipped = String(text.prefix(4000))
+            let role = item.role == "assistant" ? "assistant" : "user"
+            if merged.isEmpty && role == "assistant" { continue }
+            if let last = merged.last, last.role == role {
+                merged[merged.count - 1] = AIChatTurn(role: role, text: last.text + "\n\n" + clipped)
+            } else {
+                merged.append(AIChatTurn(role: role, text: clipped))
+            }
+        }
+        return merged
+    }
+
     // MARK: - Local Subscription CLIs (AGY / Claude Code / Codex)
 
     @MainActor
     private func runCLIProvider(
         route: AIRouteBinding,
         systemPrompt: String,
+        history: [AIChatTurn],
         userText: String,
         attachment: AIFileAttachment?,
         tools: [AIToolDefinition],
@@ -803,6 +833,10 @@ final class AIBrainClient {
         }
         if let imagePath, provider != .codexCLI {
             promptParts.append("Attached image file path: \(imagePath)")
+        }
+        if !history.isEmpty {
+            let transcript = history.map { ($0.role == "assistant" ? "Assistant: " : "User: ") + $0.text }.joined(separator: "\n")
+            promptParts.append("CONVERSATION HISTORY:\n\(transcript)")
         }
         promptParts.append("USER REQUEST:\n\(userText)")
         let combinedPrompt = promptParts.joined(separator: "\n\n")
@@ -965,6 +999,7 @@ final class AIBrainClient {
         baseURL: String,
         apiKey: String,
         systemPrompt: String,
+        history: [AIChatTurn],
         userText: String,
         attachment: AIFileAttachment?,
         tools: [AIToolDefinition],
@@ -986,9 +1021,8 @@ final class AIBrainClient {
             ])
         }
 
-        var nextInput: [[String: Any]] = [
-            ["role": "user", "content": userParts]
-        ]
+        var nextInput: [[String: Any]] = history.map { ["role": $0.role, "content": $0.text] }
+        nextInput.append(["role": "user", "content": userParts])
         var previousResponseId: String? = nil
 
         let respTools: [[String: Any]] = tools.map { t in
@@ -1075,6 +1109,7 @@ final class AIBrainClient {
         baseURL: String,
         apiKey: String?,
         systemPrompt: String,
+        history: [AIChatTurn],
         userText: String,
         attachment: AIFileAttachment?,
         tools: [AIToolDefinition],
@@ -1096,10 +1131,11 @@ final class AIBrainClient {
             userContent = userText
         }
 
-        var messages: [[String: Any]] = [
-            ["role": "system", "content": systemPrompt],
-            ["role": "user", "content": userContent]
-        ]
+        var messages: [[String: Any]] = [["role": "system", "content": systemPrompt]]
+        for turn in history {
+            messages.append(["role": turn.role, "content": turn.text])
+        }
+        messages.append(["role": "user", "content": userContent])
 
         let openAITools: [[String: Any]] = tools.map { t in
             [
@@ -1186,6 +1222,7 @@ final class AIBrainClient {
         baseURL: String,
         apiKey: String,
         systemPrompt: String,
+        history: [AIChatTurn],
         userText: String,
         attachment: AIFileAttachment?,
         tools: [AIToolDefinition],
@@ -1209,9 +1246,17 @@ final class AIBrainClient {
         }
         userBlocks.append(["type": "text", "text": userText])
 
-        var messages: [[String: Any]] = [
-            ["role": "user", "content": userBlocks]
-        ]
+        var messages: [[String: Any]] = []
+        for turn in history {
+            messages.append(["role": turn.role, "content": [["type": "text", "text": turn.text]]])
+        }
+        if let last = messages.last, (last["role"] as? String) == "user",
+           var prevBlocks = last["content"] as? [[String: Any]] {
+            prevBlocks.append(contentsOf: userBlocks)
+            messages[messages.count - 1] = ["role": "user", "content": prevBlocks]
+        } else {
+            messages.append(["role": "user", "content": userBlocks])
+        }
 
         let claudeTools: [[String: Any]] = tools.map { t in
             [
@@ -1287,6 +1332,7 @@ final class AIBrainClient {
         baseURL: String,
         apiKey: String,
         systemPrompt: String,
+        history: [AIChatTurn],
         userText: String,
         attachment: AIFileAttachment?,
         tools: [AIToolDefinition],
@@ -1311,9 +1357,18 @@ final class AIBrainClient {
         }
         userParts.append(["text": userText])
 
-        var contents: [[String: Any]] = [
-            ["role": "user", "parts": userParts]
-        ]
+        var contents: [[String: Any]] = []
+        for turn in history {
+            let role = turn.role == "assistant" ? "model" : "user"
+            contents.append(["role": role, "parts": [["text": turn.text]]])
+        }
+        if let last = contents.last, (last["role"] as? String) == "user",
+           var prevParts = last["parts"] as? [[String: Any]] {
+            prevParts.append(contentsOf: userParts)
+            contents[contents.count - 1] = ["role": "user", "parts": prevParts]
+        } else {
+            contents.append(["role": "user", "parts": userParts])
+        }
 
         let declarations: [[String: Any]] = tools.map { t in
             [

@@ -11,6 +11,7 @@ import {
   resolveProviderKey,
   transcribeBlobWithCloud,
   type AIBrainConfig,
+  type AIChatTurn,
   type AIProviderKind,
   type AIRouteBinding,
   type AITaskRole,
@@ -25,13 +26,31 @@ import {
   type AIFileAttachmentPayload,
   type DetectedProviderKey,
 } from "../lib/tauri";
+import {
+  buildWorkerCatalog,
+  runAIOrchestrator,
+  type AIOrchestratorStep,
+} from "../lib/aiOrchestrator";
 import { addShelfText, type PetShelfItem } from "../lib/petShelf";
 import { t, useUiLanguage } from "../lib/i18n";
+import { WindowPinButton } from "./WindowPinButton";
 
 type QuickContext =
   | { kind: "plain" }
   | { kind: "clipboard"; text: string; sourceLabel: string }
   | { kind: "shelf"; item: PetShelfItem };
+
+interface QuickChatMessage {
+  id: string;
+  role: "user" | "assistant";
+  text: string;
+  routeLabel?: string;
+  toolSummaries?: string[];
+  orchestratorPlan?: string;
+  orchestratorSteps?: AIOrchestratorStep[];
+  showTrace?: boolean;
+  contextTag?: string;
+}
 
 function parseLaunchContext(payload: AIAskLaunchPayload): QuickContext {
   if (payload.mode === "clipboard" && payload.text?.trim()) {
@@ -61,15 +80,15 @@ export const AIQuickAskWindow: React.FC = () => {
   const [context, setContext] = useState<QuickContext>({ kind: "plain" });
   const [prompt, setPrompt] = useState("");
   const [deepMode, setDeepMode] = useState(false);
+  const [orchestratorMode, setOrchestratorMode] = useState(false);
+  const [messages, setMessages] = useState<QuickChatMessage[]>([]);
+  const [activeSteps, setActiveSteps] = useState<AIOrchestratorStep[]>([]);
   const [manualRoute, setManualRoute] = useState<AIRouteBinding | null>(null);
   const [busy, setBusy] = useState(false);
   const [statusText, setStatusText] = useState("");
-  const [reply, setReply] = useState("");
-  const [toolSummaries, setToolSummaries] = useState<string[]>([]);
-  const [routeLabel, setRouteLabel] = useState("");
   const [errorText, setErrorText] = useState("");
-  const [copied, setCopied] = useState(false);
-  const [savedToShelf, setSavedToShelf] = useState(false);
+  const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [savedId, setSavedId] = useState<string | null>(null);
 
   // Voice recording state
   const [listening, setListening] = useState(false);
@@ -78,14 +97,29 @@ export const AIQuickAskWindow: React.FC = () => {
   const mediaRecRef = useRef<MediaRecorder | null>(null);
   const audioChunksRef = useRef<Blob[]>([]);
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const messagesEndRef = useRef<HTMLDivElement | null>(null);
+  const messagesRef = useRef<QuickChatMessage[]>([]);
   const voiceTriggeredRef = useRef(false);
 
+  useEffect(() => {
+    messagesRef.current = messages;
+  }, [messages]);
+
+  useEffect(() => {
+    messagesEndRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
+  }, [messages.length, busy, activeSteps.length]);
+
   const currentRole: AITaskRole = useMemo(() => {
-    if (deepMode) return "deep";
+    if (orchestratorMode || deepMode) return "deep";
     if (context.kind === "clipboard") return "clipboard";
     if (context.kind === "shelf") return "vision";
     return "quickAsk";
-  }, [deepMode, context.kind]);
+  }, [orchestratorMode, deepMode, context.kind]);
+
+  const workerCatalogSummary = useMemo(
+    () => buildWorkerCatalog(config, externalKeys, cliBinaries).shortSummary,
+    [config, externalKeys, cliBinaries]
+  );
 
   const effectiveRoute: AIRouteBinding = useMemo(() => {
     return manualRoute ?? resolvedRouteFor(config, currentRole);
@@ -105,14 +139,10 @@ export const AIQuickAskWindow: React.FC = () => {
     stopVoice(false);
     const loaded = await reloadConfig();
     const nextCtx = parseLaunchContext(payload);
-    setContext(nextCtx);
-    setPrompt("");
-    setErrorText("");
-    setStatusText("");
     if (nextCtx.kind !== "plain") {
-      setReply("");
-      setToolSummaries([]);
+      setContext(nextCtx);
     }
+    setErrorText("");
     if (payload.mode === "clipboard" && !payload.text?.trim()) {
       setErrorText(t("Буфер обмена пуст."));
     }
@@ -120,6 +150,19 @@ export const AIQuickAskWindow: React.FC = () => {
     if (payload.mode === "voice") {
       startVoice(loaded.config, loaded.externalKeys);
     }
+  };
+
+  const handleNewChat = () => {
+    stopVoice(false);
+    setMessages([]);
+    setActiveSteps([]);
+    setContext({ kind: "plain" });
+    setPrompt("");
+    setErrorText("");
+    setStatusText("");
+    setCopiedId(null);
+    setSavedId(null);
+    setTimeout(() => inputRef.current?.focus(), 40);
   };
 
   useEffect(() => {
@@ -331,44 +374,97 @@ export const AIQuickAskWindow: React.FC = () => {
         : t("Коротко разбери содержимое этого файла и выдели главное."));
 
     stopVoice(false);
+    const historySnapshot: AIChatTurn[] = messagesRef.current.map((m) => ({
+      role: m.role,
+      text: m.text,
+    }));
+
+    let fullPrompt = userQuery;
+    let attachment: AIFileAttachmentPayload | null = null;
+    let enableTools = true;
+    let ctxTag: string | undefined;
+
+    if (context.kind === "clipboard") {
+      fullPrompt = `${userQuery}\n\n[${context.sourceLabel}]:\n${context.text.slice(0, 12000)}`;
+      enableTools = false;
+      ctxTag = context.sourceLabel;
+    } else if (context.kind === "shelf") {
+      attachment = await buildAttachmentFromShelf(context.item);
+      ctxTag = context.item.title;
+    }
+
+    const userMsgId = `u-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    const userMsg: QuickChatMessage = {
+      id: userMsgId,
+      role: "user",
+      text: userQuery,
+      contextTag: ctxTag,
+    };
+    setMessages((prev) => [...prev, userMsg]);
+    setPrompt("");
     setBusy(true);
     setErrorText("");
-    setReply("");
-    setToolSummaries([]);
-    setCopied(false);
-    setSavedToShelf(false);
-    setRouteLabel(`${activeMeta.shortName} · ${effectiveRoute.model}`);
+    setActiveSteps([]);
     setStatusText(`${t("Думает")} ${activeMeta.shortName}…`);
 
     const wasVoice = fromVoice || voiceTriggeredRef.current;
     voiceTriggeredRef.current = false;
 
-    let fullPrompt = userQuery;
-    let attachment: AIFileAttachmentPayload | null = null;
-    let enableTools = true;
-
-    if (context.kind === "clipboard") {
-      fullPrompt = `${userQuery}\n\n[${context.sourceLabel}]:\n${context.text.slice(0, 12000)}`;
-      enableTools = false;
-    } else if (context.kind === "shelf") {
-      attachment = await buildAttachmentFromShelf(context.item);
-    }
-
     try {
-      const res = await askAIBrain({
-        config,
-        externalKeys,
-        prompt: fullPrompt,
-        role: currentRole,
-        routeOverride: manualRoute,
-        attachment,
-        enableTools,
-        onStatus: (st) => setStatusText(st),
-      });
-      setReply(res.text);
-      setToolSummaries(res.toolSummaries);
-      setRouteLabel(`${getProviderMeta(res.route.provider).shortName} · ${res.route.model}`);
-      setPrompt("");
+      let res;
+      let planSummary = "";
+      let steps: AIOrchestratorStep[] = [];
+      let label: string;
+
+      if (orchestratorMode) {
+        const orch = await runAIOrchestrator({
+          config,
+          externalKeys,
+          cliBinaries,
+          prompt: fullPrompt,
+          routeOverride: manualRoute,
+          attachment,
+          history: historySnapshot,
+          enableTools,
+          onStatus: (st) => setStatusText(st),
+          onStepsUpdate: (st) => setActiveSteps(st),
+        });
+        res = orch.reply;
+        planSummary = orch.planSummary;
+        steps = orch.steps;
+        label =
+          orch.steps.length > 0
+            ? `${getProviderMeta(orch.orchestratorRoute.provider).shortName} · ${orch.orchestratorRoute.model} + ${orch.steps.length}`
+            : `${getProviderMeta(res.route.provider).shortName} · ${res.route.model}`;
+      } else {
+        res = await askAIBrain({
+          config,
+          externalKeys,
+          prompt: fullPrompt,
+          role: currentRole,
+          routeOverride: manualRoute,
+          attachment,
+          history: historySnapshot,
+          enableTools,
+          onStatus: (st) => setStatusText(st),
+        });
+        label = `${getProviderMeta(res.route.provider).shortName} · ${res.route.model}`;
+      }
+
+      const botMsg: QuickChatMessage = {
+        id: `a-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        role: "assistant",
+        text: res.text,
+        routeLabel: label,
+        toolSummaries: res.toolSummaries,
+        orchestratorPlan: planSummary,
+        orchestratorSteps: steps,
+        showTrace: false,
+      };
+      setMessages((prev) => [...prev, botMsg]);
+      if (context.kind !== "plain") {
+        setContext({ kind: "plain" });
+      }
 
       // Subtle mascot emotion without popping a duplicate card over the open modal
       const now = Date.now() / 1000;
@@ -389,31 +485,39 @@ export const AIQuickAskWindow: React.FC = () => {
       }
       await aiEmitCommands(cmds);
     } catch (err) {
+      setMessages((prev) => prev.filter((m) => m.id !== userMsgId));
+      setPrompt((cur) => (cur ? cur : userQuery));
       setErrorText(err instanceof Error ? err.message : String(err));
     } finally {
       setBusy(false);
       setStatusText("");
+      setActiveSteps([]);
+      setTimeout(() => inputRef.current?.focus(), 40);
     }
   };
 
-  const handleCopy = async () => {
-    if (!reply) return;
-    await navigator.clipboard.writeText(reply).catch(() => {});
-    setCopied(true);
-    setTimeout(() => setCopied(false), 1400);
+  const handleToggleTrace = (id: string) => {
+    setMessages((prev) => prev.map((m) => (m.id === id ? { ...m, showTrace: !m.showTrace } : m)));
   };
 
-  const handleSpeak = async () => {
-    if (!reply) return;
+  const handleCopy = async (msg: QuickChatMessage) => {
+    if (!msg.text) return;
+    await navigator.clipboard.writeText(msg.text).catch(() => {});
+    setCopiedId(msg.id);
+    setTimeout(() => setCopiedId((cur) => (cur === msg.id ? null : cur)), 1400);
+  };
+
+  const handleSpeak = async (msg: QuickChatMessage) => {
+    if (!msg.text) return;
     const now = Date.now() / 1000;
-    await aiEmitCommands([{ id: `ai-tts-${Date.now()}`, kind: "speak", text: reply, expiresAt: now + 30 }]);
+    await aiEmitCommands([{ id: `ai-tts-${Date.now()}`, kind: "speak", text: msg.text, expiresAt: now + 30 }]);
   };
 
-  const handleSaveToShelf = () => {
-    if (!reply) return;
-    addShelfText(reply);
-    setSavedToShelf(true);
-    setTimeout(() => setSavedToShelf(false), 1400);
+  const handleSaveToShelf = (msg: QuickChatMessage) => {
+    if (!msg.text) return;
+    addShelfText(msg.text);
+    setSavedId(msg.id);
+    setTimeout(() => setSavedId((cur) => (cur === msg.id ? null : cur)), 1400);
   };
 
   const readyProviders = AI_PROVIDERS.filter((p) => {
@@ -453,22 +557,180 @@ export const AIQuickAskWindow: React.FC = () => {
 
           <button
             type="button"
-            className={`aiask-chip ${deepMode ? "is-active-purple" : ""}`}
-            onClick={() => setDeepMode((v) => !v)}
+            className={`aiask-chip ${deepMode && !orchestratorMode ? "is-active-purple" : ""}`}
+            onClick={() => {
+              setDeepMode((v) => {
+                const next = !v;
+                if (next) setOrchestratorMode(false);
+                return next;
+              });
+            }}
           >
             {t("Глубже")}
           </button>
+
+          <button
+            type="button"
+            className={`aiask-chip ${orchestratorMode ? "is-active-cyan" : ""}`}
+            onClick={() => {
+              setOrchestratorMode((v) => {
+                const next = !v;
+                if (next) setDeepMode(false);
+                return next;
+              });
+            }}
+          >
+            {t("Оркестратор")}
+          </button>
         </div>
 
-        <button
-          type="button"
-          className="aiask-icon-btn"
-          title={t("Настройки нейросетей")}
-          onClick={() => void openControlTab("aibrain")}
-        >
-          ⚙
-        </button>
+        <div className="aiask-header-actions">
+          {(messages.length > 0 || busy) && (
+            <button
+              type="button"
+              className="aiask-icon-btn"
+              title={t("Новый чат")}
+              onClick={handleNewChat}
+            >
+              ✎
+            </button>
+          )}
+          <WindowPinButton storageKey="dots-pin-aiask" accent={activeMeta.accent} compact />
+          <button
+            type="button"
+            className="aiask-icon-btn"
+            title={t("Настройки нейросетей")}
+            onClick={() => void openControlTab("aibrain")}
+          >
+            ⚙
+          </button>
+        </div>
       </div>
+
+      {orchestratorMode && (
+        <div className="aiask-orch-banner">
+          <span className="aiask-orch-text">
+            {t("Оркестратор")}: {activeMeta.shortName} → {workerCatalogSummary}
+          </span>
+          <button
+            type="button"
+            className="aiask-orch-link"
+            onClick={() => void openControlTab("aibrain")}
+          >
+            {t("Модели")}
+          </button>
+        </div>
+      )}
+
+      {(messages.length > 0 || busy) && (
+        <div className="aiask-messages">
+          {messages.map((msg) =>
+            msg.role === "user" ? (
+              <div key={msg.id} className="aiask-msg-user">
+                {msg.contextTag && <div className="aiask-msg-tag">📎 {msg.contextTag}</div>}
+                <div className="aiask-msg-text">{msg.text}</div>
+              </div>
+            ) : (
+              <div key={msg.id} className="aiask-msg-assistant">
+                {msg.toolSummaries && msg.toolSummaries.length > 0 && (
+                  <div className="aiask-tools-row">
+                    {msg.toolSummaries.map((s, idx) => (
+                      <span key={`${s}-${idx}`} className="aiask-tool-badge">
+                        ✓ {s}
+                      </span>
+                    ))}
+                  </div>
+                )}
+                {msg.orchestratorSteps && msg.orchestratorSteps.length > 0 && (
+                  <div className="aiask-orch-trace">
+                    <button
+                      type="button"
+                      className="aiask-orch-trace-toggle"
+                      onClick={() => handleToggleTrace(msg.id)}
+                    >
+                      {msg.showTrace ? "▾" : "▸"} {t("Ход работы")} ({msg.orchestratorSteps.length})
+                    </button>
+                    {msg.showTrace && (
+                      <div className="aiask-orch-trace-body">
+                        {msg.orchestratorPlan && <div className="aiask-orch-plan">{msg.orchestratorPlan}</div>}
+                        {msg.orchestratorSteps.map((st) => (
+                          <div key={st.id} className="aiask-orch-trace-item">
+                            <div className="aiask-orch-trace-head">
+                              <span>{st.role}</span>
+                              <span className="aiask-orch-route">
+                                {st.routeLabel}
+                                {st.durationMs ? ` · ${(st.durationMs / 1000).toFixed(1)}s` : ""}
+                              </span>
+                            </div>
+                            <div className="aiask-orch-trace-out">
+                              {st.status === "failed" ? st.error : st.output.slice(0, 260)}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
+                <div className="aiask-msg-text">{msg.text}</div>
+                <div className="aiask-reply-footer">
+                  <span className="aiask-route-meta">{msg.routeLabel}</span>
+                  <div className="aiask-reply-actions">
+                    <button
+                      type="button"
+                      className={`aiask-msg-icon-btn ${copiedId === msg.id ? "is-done" : ""}`}
+                      title={copiedId === msg.id ? t("Скопировано") : t("Копировать")}
+                      onClick={() => void handleCopy(msg)}
+                    >
+                      {copiedId === msg.id ? "✓" : "⧉"}
+                    </button>
+                    <button
+                      type="button"
+                      className="aiask-msg-icon-btn"
+                      title={t("Озвучить")}
+                      onClick={() => void handleSpeak(msg)}
+                    >
+                      🔊
+                    </button>
+                    <button
+                      type="button"
+                      className={`aiask-msg-icon-btn ${savedId === msg.id ? "is-done" : ""}`}
+                      title={savedId === msg.id ? t("Готово") : t("В Полку")}
+                      onClick={() => handleSaveToShelf(msg)}
+                    >
+                      {savedId === msg.id ? "✓" : "↓"}
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )
+          )}
+
+          {busy && (
+            <div className="aiask-msg-assistant">
+              <div className="aiask-status-col">
+                <div className="aiask-status">
+                  <span className="aiask-spinner" />
+                  <span>{statusText || t("Думаю…")}</span>
+                </div>
+                {activeSteps.length > 0 && (
+                  <div className="aiask-orch-list">
+                    {activeSteps.map((st) => (
+                      <div key={st.id} className="aiask-orch-row">
+                        <span className={`aiask-orch-dot is-${st.status}`}>
+                          {st.status === "done" ? "✓" : st.status === "failed" ? "!" : "…"}
+                        </span>
+                        <span className="aiask-orch-role">{st.role}</span>
+                        <span className="aiask-orch-route">{st.routeLabel}</span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+          <div ref={messagesEndRef} />
+        </div>
+      )}
 
       {context.kind === "clipboard" && (
         <div className="aiask-context">
@@ -518,48 +780,12 @@ export const AIQuickAskWindow: React.FC = () => {
         </div>
       )}
 
-      <form
-        className="aiask-input-bar"
-        onSubmit={(e) => {
-          e.preventDefault();
-          void handleSubmit();
-        }}
-      >
-        <input
-          ref={inputRef}
-          className="aiask-input"
-          type="text"
-          value={prompt}
-          disabled={busy}
-          placeholder={t("Спроси Пикси или дай команду (таймер, помодоро, заметка)…")}
-          onChange={(e) => setPrompt(e.target.value)}
-        />
-        <button
-          type="button"
-          className={`aiask-mic-btn ${listening ? "is-listening" : ""}`}
-          title={t("Голосовой ввод (Ctrl+Alt+V)")}
-          onClick={() => startVoice()}
-        >
-          {listening ? "■" : "🎙"}
-        </button>
-        <button type="submit" className="aiask-send-btn" disabled={busy} title={t("Отправить")}>
-          ↑
-        </button>
-      </form>
-
       {listening && (
         <div className="aiask-listening">
           <span className="aiask-rec-dot" />
           <span className="aiask-listening-text">
             {liveTranscript || t("Слушаю… нажми ■ чтобы отправить")}
           </span>
-        </div>
-      )}
-
-      {busy && (
-        <div className="aiask-status">
-          <span className="aiask-spinner" />
-          <span>{statusText || t("Думаю…")}</span>
         </div>
       )}
 
@@ -574,34 +800,38 @@ export const AIQuickAskWindow: React.FC = () => {
         </div>
       )}
 
-      {reply && (
-        <div className="aiask-reply">
-          {toolSummaries.length > 0 && (
-            <div className="aiask-tools-row">
-              {toolSummaries.map((s, idx) => (
-                <span key={`${s}-${idx}`} className="aiask-tool-badge">
-                  ✓ {s}
-                </span>
-              ))}
-            </div>
-          )}
-          <div className="aiask-reply-text">{reply}</div>
-          <div className="aiask-reply-footer">
-            <span className="aiask-route-meta">{routeLabel}</span>
-            <div className="aiask-reply-actions">
-              <button type="button" className="aiask-chip" onClick={() => void handleCopy()}>
-                {copied ? t("Скопировано") : t("Копировать")}
-              </button>
-              <button type="button" className="aiask-chip" onClick={() => void handleSpeak()}>
-                {t("Озвучить")}
-              </button>
-              <button type="button" className="aiask-chip" onClick={handleSaveToShelf}>
-                {savedToShelf ? t("Готово") : t("В Полку")}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      <form
+        className="aiask-input-bar"
+        onSubmit={(e) => {
+          e.preventDefault();
+          void handleSubmit();
+        }}
+      >
+        <input
+          ref={inputRef}
+          className="aiask-input"
+          type="text"
+          value={prompt}
+          disabled={busy}
+          placeholder={
+            messages.length > 0
+              ? t("Напиши продолжение…")
+              : t("Спроси Пикси или дай команду (таймер, помодоро, заметка)…")
+          }
+          onChange={(e) => setPrompt(e.target.value)}
+        />
+        <button
+          type="button"
+          className={`aiask-mic-btn ${listening ? "is-listening" : ""}`}
+          title={t("Голосовой ввод (Ctrl+Alt+V)")}
+          onClick={() => startVoice()}
+        >
+          {listening ? "■" : "🎙"}
+        </button>
+        <button type="submit" className="aiask-send-btn" disabled={busy} title={t("Отправить")}>
+          ↑
+        </button>
+      </form>
     </div>
   );
 };
