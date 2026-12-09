@@ -16,6 +16,7 @@ let dotsIntegrationEnabledKey = "dots-integration-enabled"
 let companionChatOpenModeKey = "companion-chat-open-mode"
 let lidAwakeModuleEnabledKey = "module-lid-awake-enabled"
 let magSafeModuleEnabledKey = "module-magsafe-enabled"
+let macGatewayModuleEnabledKey = "module-mac-gateway-enabled"
 let quietCardsKey="quiet-cards-in-chatgpt"
 let quietCallsKey="quiet-cards-on-calls"
 let clickToMuteMicKey="click-to-mute-mic-on-call"
@@ -148,6 +149,11 @@ enum CompanionModulePrefs {
     static var magSafeEnabled: Bool {
         get { bool(forKey: magSafeModuleEnabledKey, defaultValue: true) }
         set { UserDefaults.standard.set(newValue, forKey: magSafeModuleEnabledKey) }
+    }
+
+    static var macGatewayEnabled: Bool {
+        get { bool(forKey: macGatewayModuleEnabledKey, defaultValue: true) }
+        set { UserDefaults.standard.set(newValue, forKey: macGatewayModuleEnabledKey) }
     }
 }
 

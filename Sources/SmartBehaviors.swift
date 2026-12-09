@@ -323,6 +323,11 @@ struct BehaviorTabView: View {
                         isOn: Binding(get: { model.magSafeModuleEnabled }, set: { model.setMagSafeModule($0) })
                     )
                     SwitchRow(
+                        title: LT("Модуль Шлюз Mac (DotsGateway)"),
+                        subtitle: LT("Нативный MCP-шлюз: Напоминания, Apple Music, файлы и диагностика Mac"),
+                        isOn: Binding(get: { model.macGatewayModuleEnabled }, set: { model.setMacGatewayModule($0) })
+                    )
+                    SwitchRow(
                         title: LT("Связь питомцев (Pet Link)"),
                         subtitle: LT("Реакции, карточки и мини-чат между питомцами на разных компьютерах"),
                         isOn: Binding(get: { model.petLink.enabled }, set: { model.setPetLinkEnabled($0) })

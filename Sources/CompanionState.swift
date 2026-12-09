@@ -226,6 +226,7 @@ struct InboxStamp: Equatable { let inode: UInt64; let second: Int64; let nanosec
 enum CompanionRuntime {
     static let defaultDir: URL = FileManager.default.homeDirectoryForCurrentUser
         .appendingPathComponent(".config/dots-companion")
+    static let gatewayDir: URL = defaultDir.appendingPathComponent("gateway")
     static let legacyGatewayDir: URL = FileManager.default.homeDirectoryForCurrentUser
         .appendingPathComponent("Developer/AlyaGateway/.runtime")
 
@@ -238,10 +239,6 @@ enum CompanionRuntime {
 
     static var primaryDir: URL {
         if let customDir { return customDir }
-        var isDir: ObjCBool = false
-        if FileManager.default.fileExists(atPath: legacyGatewayDir.path, isDirectory: &isDir), isDir.boolValue {
-            return legacyGatewayDir
-        }
         return defaultDir
     }
 
@@ -249,6 +246,7 @@ enum CompanionRuntime {
         var dirs: [URL] = []
         if let customDir { dirs.append(customDir) }
         dirs.append(defaultDir)
+        dirs.append(gatewayDir)
         dirs.append(legacyGatewayDir)
         var seen = Set<String>()
         var result: [String] = []

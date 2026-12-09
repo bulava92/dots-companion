@@ -12,6 +12,7 @@ enum ControlCenterTab: String, CaseIterable, Identifiable {
     case petLink
     case lidAwake
     case magSafe
+    case gateway
 
     var id: String { rawValue }
 
@@ -25,6 +26,7 @@ enum ControlCenterTab: String, CaseIterable, Identifiable {
         case .petLink: return LT("Питомцы")
         case .lidAwake: return "Lid Awake"
         case .magSafe: return "MagSafe LED"
+        case .gateway: return LT("Шлюз Mac")
         }
     }
 
@@ -38,6 +40,7 @@ enum ControlCenterTab: String, CaseIterable, Identifiable {
         case .petLink: return "bubble.left.and.bubble.right"
         case .lidAwake: return "laptopcomputer"
         case .magSafe: return "bolt.circle"
+        case .gateway: return "antenna.radiowaves.left.and.right"
         }
     }
 }
@@ -51,6 +54,7 @@ final class ControlCenterModel: ObservableObject {
     let pomodoroIntegration: PomodoroIntegrationController
     let healthMonitor: SystemHealthMonitor
     let petLink: PetLinkManager = .shared
+    let gateway: MacGatewayStore = .shared
 
     @Published var selectedTab: ControlCenterTab = .overview
     @Published var companionName: String = CompanionBranding.defaultName
@@ -58,6 +62,7 @@ final class ControlCenterModel: ObservableObject {
     @Published var chatOpenMode: CompanionChatOpenMode = .app
     @Published var lidAwakeModuleEnabled: Bool = true
     @Published var magSafeModuleEnabled: Bool = true
+    @Published var macGatewayModuleEnabled: Bool = true
     @Published var skin: BotSkin = .obsidian
     @Published var eyeColor: BotEyeColor = .ice
     @Published var hdrGlow: Bool = false
@@ -127,6 +132,11 @@ final class ControlCenterModel: ObservableObject {
                 .receive(on: DispatchQueue.main)
                 .sink { [weak self] _ in self?.objectWillChange.send() }
                 .store(in: &cancellables)
+            gateway.objectWillChange
+                .receive(on: DispatchQueue.main)
+                .sink { [weak self] _ in self?.objectWillChange.send() }
+                .store(in: &cancellables)
+            gateway.refresh()
         } else {
             cancellables.removeAll()
         }
@@ -137,6 +147,7 @@ final class ControlCenterModel: ObservableObject {
             switch tab {
             case .lidAwake: return lidAwakeModuleEnabled
             case .magSafe: return magSafeModuleEnabled
+            case .gateway: return macGatewayModuleEnabled
             default: return true
             }
         }
@@ -149,6 +160,7 @@ final class ControlCenterModel: ObservableObject {
         chatOpenMode = CompanionModulePrefs.chatOpenMode
         lidAwakeModuleEnabled = utilities.lidAwakeModuleEnabled
         magSafeModuleEnabled = utilities.magSafeModuleEnabled
+        macGatewayModuleEnabled = CompanionModulePrefs.macGatewayEnabled
         if !visibleTabs.contains(selectedTab) {
             selectedTab = .overview
         }
@@ -212,6 +224,12 @@ final class ControlCenterModel: ObservableObject {
         utilities.magSafeModuleEnabled = enabled
         magSafeModuleEnabled = enabled
         if !enabled && selectedTab == .magSafe { selectedTab = .overview }
+    }
+    func setMacGatewayModule(_ enabled: Bool) {
+        guard enabled != macGatewayModuleEnabled else { return }
+        CompanionModulePrefs.macGatewayEnabled = enabled
+        macGatewayModuleEnabled = enabled
+        if !enabled && selectedTab == .gateway { selectedTab = .overview }
     }
     func setPetLinkEnabled(_ enabled: Bool) {
         petLink.enabled = enabled
@@ -495,7 +513,7 @@ struct ControlCenterSidebarView: View {
             SidebarSection(id: "pet", title: LT("Питомец"), tabs: [.overview, .appearance, .behavior]),
             SidebarSection(id: "tools", title: LT("Инструменты"), tabs: [.voice, .pomodoro, .petLink])
         ]
-        let macTabs = model.visibleTabs.filter { $0 == .lidAwake || $0 == .magSafe }
+        let macTabs = model.visibleTabs.filter { $0 == .lidAwake || $0 == .magSafe || $0 == .gateway }
         if !macTabs.isEmpty {
             sections.append(SidebarSection(id: "mac", title: LT("Система Mac"), tabs: macTabs))
         }
@@ -590,6 +608,9 @@ struct ControlCenterSidebarView: View {
             {
                 model.utilities.refreshAll()
             }
+            if tab == .gateway {
+                model.gateway.refresh()
+            }
         }
     }
 
@@ -616,6 +637,8 @@ struct ControlCenterSidebarView: View {
         case .magSafe:
             guard model.utilities.magSafe.installed else { return nil }
             return model.utilities.magSafe.currentMode.tintColor
+        case .gateway:
+            return model.gateway.badgeColor
         }
     }
 
@@ -640,6 +663,8 @@ struct ControlCenterSidebarView: View {
             return model.utilities.lidAwake.installed ? model.utilities.lidAwake.shortStatusLabel : nil
         case .magSafe:
             return model.utilities.magSafe.installed ? model.utilities.magSafe.currentMode.shortTitle : nil
+        case .gateway:
+            return model.gateway.shortStatusLabel
         }
     }
 }
@@ -676,6 +701,8 @@ struct ControlCenterDetailView: View {
                         LidAwakeTabView(model: model)
                     case .magSafe:
                         MagSafeTabView(model: model)
+                    case .gateway:
+                        MacGatewayTabView(model: model)
                     }
                 }
                 .padding(.horizontal, 24)
