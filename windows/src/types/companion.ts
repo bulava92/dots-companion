@@ -75,6 +75,9 @@ export interface CardSnapshot {
   style: CardStyle;
   filename?: string | null;
   at: number; // unix seconds
+  senderName?: string | null;
+  reactionEffect?: string | null;
+  fromPeer?: boolean;
 }
 
 export interface AppSettings {

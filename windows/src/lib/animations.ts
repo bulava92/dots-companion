@@ -286,13 +286,14 @@ export function sampleOriginalMotion(kind: Effect, t: number): SampledPose {
       };
     }
     case "typing": {
-      const bob = Math.abs(Math.sin(t * 7 * Math.PI)) * fade;
+      const sf = fade * fade * (3 - 2 * fade);
+      const bob = (0.5 - 0.5 * Math.cos(t * 6 * Math.PI)) * sf;
       return {
         ...base,
-        mood: { type: "scan", t: t * 1.4 },
-        yaw: 10 * Math.sin(t * 4 * Math.PI) * fade,
-        pitch: 8 * fade + 4 * bob,
-        scaleY: 1 - 0.02 * bob,
+        mood: { type: "scan", t },
+        yaw: 6 * Math.sin(t * 2 * Math.PI) * sf,
+        pitch: 6 * sf + 2.2 * bob,
+        scaleY: 1 - 0.012 * bob,
       };
     }
     case "thinking": {

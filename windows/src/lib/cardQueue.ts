@@ -17,6 +17,7 @@ export interface ShowCardParams {
   senderIsDirect?: boolean;
   fromPeer?: boolean;
   tapTarget?: CardTapTarget;
+  reactionEffect?: string | null;
 }
 
 const MAX_CARD_QUEUE = 20;
@@ -85,6 +86,7 @@ export function useCardQueue(settingsRef: React.RefObject<AppSettings>) {
         senderIsDirect: Boolean(params.senderIsDirect),
         fromPeer: Boolean(params.fromPeer),
         tapTarget: params.tapTarget,
+        reactionEffect: params.reactionEffect ?? null,
       };
       activeCardRef.current = next;
       remainingMsRef.current = lifetimeMs;
@@ -97,6 +99,9 @@ export function useCardQueue(settingsRef: React.RefObject<AppSettings>) {
           style: params.style,
           filename: params.filename,
           at: postedAtMs / 1000,
+          senderName: params.senderName ?? null,
+          reactionEffect: params.reactionEffect ?? null,
+          fromPeer: Boolean(params.fromPeer),
         });
       }
 

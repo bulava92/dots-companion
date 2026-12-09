@@ -31,13 +31,10 @@ import IOKit.ps
     var cardToken: AnyCancellable?
     var workingToken: AnyCancellable?
     struct CardSnapshot: Codable, Equatable {
-        let id: UUID
-        let text: String
-        let style: CardStyle
-        let filename: String?
-        let at: Date
-        init(id: UUID = UUID(), text: String, style: CardStyle, filename: String?, at: Date = Date()) {
-            self.id = id; self.text = text; self.style = style; self.filename = filename; self.at = at
+        let id: UUID; let text: String; let style: CardStyle; let filename: String?; let at: Date
+        let senderName: String?; let reactionEffect: String?; let fromPeer: Bool?
+        init(id: UUID = UUID(), text: String, style: CardStyle, filename: String?, at: Date = Date(), senderName: String? = nil, reactionEffect: String? = nil, fromPeer: Bool? = nil) {
+            self.id = id; self.text = text; self.style = style; self.filename = filename; self.at = at; self.senderName = senderName; self.reactionEffect = reactionEffect; self.fromPeer = fromPeer
         }
     }
     var cardHistory: [CardSnapshot] = []
@@ -714,7 +711,8 @@ import IOKit.ps
                                           postedAt:announce ? Date() : lastPresentedCard?.at,
                                           senderName:figure.cardSenderName,
                                           showReplyButton:figure.cardFromPeer,
-                                          allowChatAction:CompanionModulePrefs.dotsEnabled))
+                                          allowChatAction:CompanionModulePrefs.dotsEnabled,
+                                          reactionEffect:figure.cardReactionEffect))
         host.dismiss={ [weak self] in
             guard let self else { return }
             if VoiceTTSManager.shared.activeText == text { VoiceTTSManager.shared.stop() }
@@ -769,14 +767,17 @@ import IOKit.ps
                 }
             }
         } else if figure.cardFromPeer {
-            let sender = figure.cardSenderName ?? LT("Питомец")
-            let senderPeerId = figure.cardSenderPeerId
-            let isDirect = figure.cardSenderIsDirect
+            let sender = figure.cardSenderName ?? LT("Питомец"); let senderPeerId = figure.cardSenderPeerId; let isDirect = figure.cardSenderIsDirect
+            host.rootView.motion.canReply = true; host.rootView.motion.canOpenChat = true
             host.showResult = { [weak self] in
                 guard let self else { return }
-                self.figure.dismissCurrentCard()
-                if self.figure.card == nil { self.bubble?.orderOut(nil) }
+                self.figure.dismissCurrentCard(); if self.figure.card == nil { self.bubble?.orderOut(nil) }
                 self.showQuickReplyPopup(recipientName: sender, recipientPeerId: senderPeerId, isDirect: isDirect)
+            }
+            host.openMiniChat = { [weak self] in
+                guard let self else { return }
+                self.figure.dismissCurrentCard(); if self.figure.card == nil { self.bubble?.orderOut(nil) }
+                self.openPetChatAction()
             }
         }
         host.layoutSubtreeIfNeeded()
@@ -798,7 +799,7 @@ import IOKit.ps
         b.alphaValue=animate ? 0.03 : 1
         b.orderFrontRegardless()
         if announce {
-            recordCard(CardSnapshot(text:text,style:figure.cardStyle,filename:figure.resultFile))
+            recordCard(CardSnapshot(text:text,style:figure.cardStyle,filename:figure.resultFile,senderName:figure.cardSenderName,reactionEffect:figure.cardReactionEffect,fromPeer:figure.cardFromPeer))
             playCardChime(CardChime.selected())
             let speakOverride = figure.cardSpeakOverride
             if speakOverride != false {
@@ -1034,8 +1035,8 @@ import IOKit.ps
             }
             if !quiet {
                 let title = PetLinkManager.reactions.first(where: { $0.effect == effectRaw })?.title ?? effectRaw
-                let body = (caption?.isEmpty == false) ? caption! : L("Прислал реакцию: \(title)", "Sent a reaction: \(title)")
-                self.figure.presentPeerCard(sender: fromName, peerId: fromPeerId, isDirect: isDirect, text: body, style: .praise, speak: false)
+                let body = (caption?.isEmpty == false) ? caption! : title
+                self.figure.presentPeerCard(sender: fromName, peerId: fromPeerId, isDirect: isDirect, text: body, style: .praise, speak: false, reactionEffect: effectRaw)
             }
         }
         link.onIncomingCard = { [weak self] fromPeerId, fromName, isDirect, title, text, style, speak in
@@ -1068,7 +1069,7 @@ import IOKit.ps
             self.figure.act(Command(id: UUID(), kind: .hop, text: nil, expiresAt: Date().timeIntervalSince1970 + 15))
             let sound = CardChime.selected() == .silent ? .glass : CardChime.selected()
             self.playCardChime(sound, volume: 0.40)
-            let body = (caption?.isEmpty == false) ? L("Прислал картинку: \(caption!)", "Sent an image: \(caption!)") : LT("Прислал картинку (сохранена в папку загрузок)")
+            let body = (caption?.isEmpty == false) ? caption! : LT("Картинка (сохранена в Загрузки)")
             self.figure.presentPeerCard(sender: fromName, peerId: fromPeerId, isDirect: isDirect, text: body, style: .praise, speak: false)
         }
         link.onIncomingFile = { [weak self] fromPeerId, fromName, fileName, _, fileSize, isDirect in
@@ -1080,10 +1081,10 @@ import IOKit.ps
             let sound = CardChime.selected() == .silent ? .glass : CardChime.selected()
             self.playCardChime(sound, volume: 0.40)
             let sz = PetLinkManager.formatByteCount(fileSize)
-            self.figure.presentPeerCard(sender: fromName, peerId: fromPeerId, isDirect: isDirect, text: L("Прислал файл: \(fileName) (\(sz))\nСохранён в папку загрузок", "Sent a file: \(fileName) (\(sz))\nSaved to Downloads"), style: .praise, speak: false)
+            self.figure.presentPeerCard(sender: fromName, peerId: fromPeerId, isDirect: isDirect, text: L("\(fileName) (\(sz))\nСохранён в Загрузки", "\(fileName) (\(sz))\nSaved to Downloads"), style: .praise, speak: false)
         }
         link.onPeerTyping = { [weak self] _, active in
-            guard let self, active, self.figure.active, !self.figure.isWorking else { return }
+            guard let self, active, self.figure.active, !self.figure.isWorking, !self.figure.originalMotionBusy, self.figure.signature == nil else { return }
             self.figure.act(Command(id: UUID(), kind: .typing, text: nil, expiresAt: Date().timeIntervalSince1970 + 4))
         }
         link.connectIfConfigured()

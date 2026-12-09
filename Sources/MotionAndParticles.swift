@@ -156,8 +156,9 @@ struct OriginalMotionFace: View {
             let eased = flip * flip * (3 - 2 * flip)
             return Pose(mood: .happy(arc), pitch: -360.0 * eased, scaleX: 1 - 0.04 * arc, scaleY: 1 + 0.05 * arc, dy: -0.18 * arc, earL: 0.45 * arc, earR: 0.45 * arc, armL: 0.80 * arc, armR: 0.80 * arc)
         case .typing:
-            let bob = abs(sin(t * 7 * .pi)) * fade
-            return Pose(mood: .scan(t * 1.4), yaw: 10 * sin(t * 4 * .pi) * fade, pitch: 8 * fade + 4 * bob, scaleY: 1 - 0.02 * bob)
+            let sf = fade * fade * (3 - 2 * fade)
+            let bob = (0.5 - 0.5 * cos(t * 6 * .pi)) * sf
+            return Pose(mood: .scan(t), yaw: 6 * sin(t * 2 * .pi) * sf, pitch: 6 * sf + 2.2 * bob, scaleY: 1 - 0.012 * bob)
         case .thinking:
             let a = sin(t * .pi)
             return Pose(mood: .thinking(t * 2.1), yaw: 20 * a, pitch: -12 * a, roll: 7 * a)
@@ -619,6 +620,10 @@ final class ResultCardMotion:ObservableObject {
     @Published var speakTextValue:String?=nil
     @Published var copied=false
     @Published var pressing=false
+    @Published var chatHovering=false
+    @Published var chatPressing=false
+    @Published var canReply=false
+    @Published var canOpenChat=false
     @Published var cardHovering=false
 }
 let resultInset:CGFloat=17
@@ -646,6 +651,7 @@ struct Bubble: View {
     var senderName:String?=nil
     var showReplyButton:Bool=false
     var allowChatAction:Bool=true
+    var reactionEffect:String?=nil
     var opensFinder:Bool {targetName != nil}
     var messageLines:(primary:String,secondary:String?) {
         let parts=text.split(separator:"\n",maxSplits:1,omittingEmptySubsequences:false)
@@ -744,7 +750,7 @@ struct Bubble: View {
         if style == .result {
             resultCard.accessibilityIdentifier("companion-card")
         } else {
-            NoteCardView(text:text,width:width,style:style,accent:ledAccent,lifetime:lifetime,postedAt:postedAt,senderName:senderName,showReplyButton:showReplyButton,motion:motion)
+            NoteCardView(text:text,width:width,style:style,accent:ledAccent,lifetime:lifetime,postedAt:postedAt,senderName:senderName,showReplyButton:showReplyButton,reactionEffect:reactionEffect,motion:motion)
                 .accessibilityIdentifier("companion-card")
         }
     }
@@ -800,42 +806,30 @@ final class CardHost: NSHostingView<Bubble> {
     var onCardTap:(() -> Void)?
     var onHoverChanged:((Bool) -> Void)?
     var showResult:(() -> Void)?
+    var openMiniChat:(() -> Void)?
     var copyText:(() -> Void)?
     var speakText:(() -> Void)?
     private var resultPressed=false
+    private var chatPressed=false
     private var bodyPressed=false
     private var buttonCursor=false
     private var hoverArea:NSTrackingArea?
     private var copiedResetTask:Task<Void,Never>?
-    private var closeRect:NSRect {
-        if rootView.style == .result {
-            let card=resultCardBounds(bounds,flipped:isFlipped,tail:rootView.motion.tail)
-            return NSRect(x:card.maxX-resultInset-22,
-                          y:isFlipped ? card.minY+resultInset : card.maxY-resultInset-22,width:22,height:22)
-        }
-        let card=resultCardBounds(bounds,flipped:isFlipped,tail:rootView.motion.tail)
-        return NSRect(x:card.maxX-14-22,
-                      y:isFlipped ? card.minY+12 : card.maxY-12-22,width:22,height:22)
+    private func headerSlotRect(_ slotFromRight: Int) -> NSRect {
+        let inset: CGFloat = rootView.style == .result ? resultInset : 14
+        let topInset: CGFloat = rootView.style == .result ? resultInset : 12
+        let card = resultCardBounds(bounds, flipped: isFlipped, tail: rootView.motion.tail)
+        let x = card.maxX - inset - 22 - CGFloat(slotFromRight) * 26
+        let y = isFlipped ? card.minY + topInset : card.maxY - topInset - 22
+        return NSRect(x: x, y: y, width: 22, height: 22)
     }
-    private var copyRect:NSRect {
-        if rootView.style == .result {
-            let card=resultCardBounds(bounds,flipped:isFlipped,tail:rootView.motion.tail)
-            return NSRect(x:card.maxX-resultInset-48,
-                          y:isFlipped ? card.minY+resultInset : card.maxY-resultInset-22,width:22,height:22)
-        }
-        let card=resultCardBounds(bounds,flipped:isFlipped,tail:rootView.motion.tail)
-        return NSRect(x:card.maxX-14-48,
-                      y:isFlipped ? card.minY+12 : card.maxY-12-22,width:22,height:22)
-    }
-    private var speakRect:NSRect {
-        if rootView.style == .result {
-            let card=resultCardBounds(bounds,flipped:isFlipped,tail:rootView.motion.tail)
-            return NSRect(x:card.maxX-resultInset-74,
-                          y:isFlipped ? card.minY+resultInset : card.maxY-resultInset-22,width:22,height:22)
-        }
-        let card=resultCardBounds(bounds,flipped:isFlipped,tail:rootView.motion.tail)
-        return NSRect(x:card.maxX-14-74,
-                      y:isFlipped ? card.minY+12 : card.maxY-12-22,width:22,height:22)
+    private var closeRect: NSRect { headerSlotRect(0) }
+    private var copyRect: NSRect { headerSlotRect(1) }
+    private var speakRect: NSRect { headerSlotRect(2) }
+    private var peerChatRect: NSRect { headerSlotRect(speakText != nil ? 3 : 2) }
+    private var peerReplyRect: NSRect {
+        let base = speakText != nil ? 3 : 2
+        return headerSlotRect(base + (openMiniChat != nil ? 1 : 0))
     }
     override func resetCursorRects() {
         super.resetCursorRects()
@@ -843,8 +837,9 @@ final class CardHost: NSHostingView<Bubble> {
         if copyText != nil { addCursorRect(copyRect,cursor:.pointingHand) }
         if showResult != nil || dismiss != nil { addCursorRect(closeRect,cursor:.pointingHand) }
         if onCardTap != nil { addCursorRect(resultCardBounds(bounds,flipped:isFlipped,tail:rootView.motion.tail),cursor:.pointingHand) }
+        if openMiniChat != nil && rootView.style != .result { addCursorRect(peerChatRect,cursor:.pointingHand) }
         guard showResult != nil else {return}
-        addCursorRect(resultFooterRect(bounds,flipped:isFlipped,tail:rootView.motion.tail),cursor:.pointingHand)
+        addCursorRect(rootView.style == .result ? resultFooterRect(bounds,flipped:isFlipped,tail:rootView.motion.tail) : peerReplyRect,cursor:.pointingHand)
     }
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
@@ -864,6 +859,7 @@ final class CardHost: NSHostingView<Bubble> {
             point=convert(window.convertPoint(fromScreen:screenPoint),from:nil)
         } else {point=nil}
         let onResult=point.map(targetsResult) ?? false
+        let onChat=point.map(targetsChat) ?? false
         let onClose=point.map(targetsClose) ?? false
         let onCopy=point.map(targetsCopy) ?? false
         let onSpeak=point.map(targetsSpeak) ?? false
@@ -873,10 +869,11 @@ final class CardHost: NSHostingView<Bubble> {
             onHoverChanged?(inside)
         }
         if rootView.motion.hovering != onResult {rootView.motion.hovering=onResult}
+        if rootView.motion.chatHovering != onChat {rootView.motion.chatHovering=onChat}
         if rootView.motion.closeHovering != onClose {rootView.motion.closeHovering=onClose}
         if rootView.motion.copyHovering != onCopy {rootView.motion.copyHovering=onCopy}
         if rootView.motion.speakHovering != onSpeak {rootView.motion.speakHovering=onSpeak}
-        if onResult || onClose || onCopy || onSpeak || (inside && onCardTap != nil) {
+        if onResult || onChat || onClose || onCopy || onSpeak || (inside && onCardTap != nil) {
             // Nonactivating panels do not reliably receive AppKit cursor updates.
             NSCursor.pointingHand.set()
             buttonCursor=true
@@ -888,8 +885,14 @@ final class CardHost: NSHostingView<Bubble> {
     func targetsClose(_ p:NSPoint)->Bool {(showResult != nil || dismiss != nil) && closeRect.contains(p)}
     func targetsCopy(_ p:NSPoint)->Bool {copyText != nil && copyRect.contains(p)}
     func targetsSpeak(_ p:NSPoint)->Bool {speakText != nil && speakRect.contains(p)}
+    func targetsChat(_ point:NSPoint) -> Bool {
+        openMiniChat != nil && rootView.style != .result && peerChatRect.contains(point)
+    }
     func targetsResult(_ point:NSPoint) -> Bool {
-        showResult != nil && resultFooterRect(bounds,flipped:isFlipped,tail:rootView.motion.tail).contains(point)
+        guard showResult != nil else { return false }
+        return rootView.style == .result
+            ? resultFooterRect(bounds,flipped:isFlipped,tail:rootView.motion.tail).contains(point)
+            : peerReplyRect.contains(point)
     }
     override func mouseDown(with event:NSEvent) {
         let pt=convert(event.locationInWindow,from:nil)
@@ -913,8 +916,10 @@ final class CardHost: NSHostingView<Bubble> {
             return
         }
         resultPressed=targetsResult(pt)
+        chatPressed = !resultPressed && targetsChat(pt)
         rootView.motion.pressing=resultPressed
-        bodyPressed = !resultPressed
+        rootView.motion.chatPressing=chatPressed
+        bodyPressed = !resultPressed && !chatPressed
         if bodyPressed && onCardTap == nil {
             bodyPressed=false
             restoreCursor()
@@ -923,9 +928,11 @@ final class CardHost: NSHostingView<Bubble> {
     }
     override func mouseUp(with event:NSEvent) {
         let wasBody = bodyPressed
-        defer {resultPressed=false;bodyPressed=false;rootView.motion.pressing=false}
+        let wasChat = chatPressed
+        defer {resultPressed=false;chatPressed=false;bodyPressed=false;rootView.motion.pressing=false;rootView.motion.chatPressing=false}
         let pt = convert(event.locationInWindow,from:nil)
         if resultPressed && targetsResult(pt) {restoreCursor();showResult?();return}
+        if wasChat && targetsChat(pt) {restoreCursor();openMiniChat?();return}
         if wasBody && resultCardBounds(bounds,flipped:isFlipped,tail:rootView.motion.tail).contains(pt) {
             restoreCursor()
             if let onCardTap { onCardTap() } else { dismiss?() }

@@ -253,8 +253,9 @@ export const OverlayApp: React.FC = () => {
     setTimerAlertLabel(null);
   }, []);
 
-  const playOriginal = useCallback((kind: Effect): boolean => {
+  const playOriginal = useCallback((kind: Effect, ifIdle = false): boolean => {
     if (!ORIGINAL_MOTIONS.has(kind)) return false;
+    if (ifIdle && (originalClipRef.current || signatureClipRef.current)) return false;
     const durationMs = getOriginalDuration(kind) * 1000;
     originalClipRef.current = { kind, startMs: performance.now(), durationMs };
     return true;
@@ -891,11 +892,27 @@ export const OverlayApp: React.FC = () => {
           const idx = Number(action.index ?? 0);
           const snap = settingsRef.current.cardHistory[idx];
           if (snap) {
+            const lower = (snap.text || "").trim().toLowerCase();
+            const inferredPeer =
+              snap.fromPeer ??
+              Boolean(
+                snap.senderName ||
+                  snap.reactionEffect ||
+                  lower.startsWith("прислал ") ||
+                  lower.startsWith("sent a ") ||
+                  lower.startsWith("sent an ") ||
+                  lower.includes("сохранён в загрузки") ||
+                  lower.includes("saved to downloads")
+              );
             showCard({
               id: snap.id,
               text: snap.text,
               style: snap.style,
               filename: snap.filename ?? null,
+              senderName: snap.senderName ?? null,
+              reactionEffect: snap.reactionEffect ?? null,
+              fromPeer: inferredPeer,
+              tapTarget: inferredPeer ? "miniChat" : undefined,
               recordHistory: false,
             });
           }

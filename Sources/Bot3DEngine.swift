@@ -588,13 +588,15 @@ enum Bot3DTextures {
 
         case .scan(let t):
             let cyan = CGColor(red: 0.45, green: 0.95, blue: 1.0, alpha: 1)
-            let sweep = CGFloat(sin(t * 2 * .pi * 1.4))
-            drawPill(cx: lx + sweep * 18, cy: ey, pw: pw * 0.90, ph: ph * 0.58, color: cyan, glow: cyan)
-            drawPill(cx: rx + sweep * 18, cy: ey, pw: pw * 0.90, ph: ph * 0.58, color: cyan, glow: cyan)
+            let sweep = CGFloat(sin(t * 2 * .pi))
+            drawPill(cx: lx + sweep * 14, cy: ey, pw: pw * 0.90, ph: ph * 0.62, color: cyan, glow: cyan)
+            drawPill(cx: rx + sweep * 14, cy: ey, pw: pw * 0.90, ph: ph * 0.62, color: cyan, glow: cyan)
             ctx.saveGState()
-            ctx.setShadow(offset: .zero, blur: 12, color: cyan)
-            ctx.setFillColor(CGColor(red: 0.45, green: 0.95, blue: 1.0, alpha: 0.55))
-            ctx.fill(CGRect(x: w / 2 + sweep * 80 - 3, y: 24, width: 6, height: 144))
+            ctx.setShadow(offset: .zero, blur: 14, color: cyan)
+            ctx.setFillColor(CGColor(red: 0.45, green: 0.95, blue: 1.0, alpha: 0.44))
+            let bar = CGPath(roundedRect: CGRect(x: w / 2 + sweep * 74 - 2, y: 28, width: 4, height: 136), cornerWidth: 2, cornerHeight: 2, transform: nil)
+            ctx.addPath(bar)
+            ctx.fillPath()
             ctx.restoreGState()
 
         case .thinking(let t):
@@ -734,7 +736,7 @@ final class Bot3DScene {
         case .sleepy(let v): return .sleepy((v * 12).rounded() / 12)
         case .heart(let v): return .heart((v * 12).rounded() / 12)
         case .music(let v): return .music((v * 12).rounded() / 12)
-        case .scan(let v): return .scan((v * 12).rounded() / 12)
+        case .scan(let v): return .scan((v * 40).rounded() / 40)
         case .thinking(let v): return .thinking((v * 12).rounded() / 12)
         case .rainbow(let v): return .rainbow((v * 12).rounded() / 12)
         }

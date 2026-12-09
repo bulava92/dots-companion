@@ -293,7 +293,7 @@ extension CompanionDelegate {
         cardRenderRevision+=1
         restoringLastCard=true
         manualCardVisible=true
-        figure.restoreCard(text:card.text,style:card.style,filename:card.filename)
+        figure.restoreCard(text:card.text,style:card.style,filename:card.filename,senderName:card.senderName,reactionEffect:card.reactionEffect,fromPeer:card.fromPeer)
         restoringLastCard=false
         renderCard(card.text)
     }

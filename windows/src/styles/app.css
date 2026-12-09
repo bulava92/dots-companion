@@ -146,6 +146,42 @@ body,
   z-index: 0;
 }
 
+.visor-rx-row {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+}
+
+.visor-rx-medallion {
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  border: 1px solid;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 17px;
+  line-height: 1;
+  flex-shrink: 0;
+}
+
+.visor-rx-texts {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.visor-rx-sub {
+  font-size: 11px;
+  font-weight: 500;
+  opacity: 0.92;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .visor-card-header,
 .visor-card-body,
 .visor-card-drain-track {
@@ -180,11 +216,18 @@ body,
 }
 
 .visor-card-title {
-  font-size: 10px;
-  font-weight: 700;
-  letter-spacing: 1.3px;
-  color: rgba(245, 247, 252, 0.78);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.1px;
+  color: rgba(245, 247, 252, 0.88);
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.visor-card-title.is-sender {
+  font-size: 11.5px;
+  color: rgba(245, 247, 252, 0.94);
 }
 
 .visor-card-right {

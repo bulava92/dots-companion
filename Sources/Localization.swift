@@ -866,7 +866,17 @@ final class AppLocalization: ObservableObject {
         "Твой выстрел!": "Your shot!",
         "Ход соперника…": "Opponent's turn…",
         "Свои питомцы": "Custom Pets",
-        "Базовый скин": "Standard Skin"
+        "Базовый скин": "Standard Skin",
+        "Быстрый просмотр": "Quick Look",
+        "Быстрый просмотр (Пробел)": "Quick Look (Space)",
+        "Открыть (Пробел — предпросмотр)": "Open (Space to preview)",
+        "Открыть файл (Пробел — предпросмотр)": "Open file (Space to preview)",
+        "Здорово": "Great",
+        "Отправлено": "Sent",
+        "Таймер": "Timer",
+        "Файл": "File",
+        "Сообщение": "Message",
+        "Картинка (сохранена в Загрузки)": "Image (saved to Downloads)"
     ]
 }
 

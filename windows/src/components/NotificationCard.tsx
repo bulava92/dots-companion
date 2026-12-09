@@ -29,6 +29,114 @@ export interface ActiveCard {
   senderIsDirect?: boolean;
   fromPeer?: boolean;
   tapTarget?: CardTapTarget;
+  reactionEffect?: string | null;
+}
+
+export interface ReactionCardTheme {
+  effect: string;
+  accent: string;
+  secondary: string;
+  emoji: string;
+  titleRu: string;
+  titleEn: string;
+}
+
+const REACTION_CARD_THEMES: Record<string, ReactionCardTheme> = {
+  heart: { effect: "heart", accent: "#ff578f", secondary: "#ff8fbd", emoji: "❤️", titleRu: "Сердечки", titleEn: "Hearts" },
+  wink: { effect: "wink", accent: "#ffb84d", secondary: "#ffdc7a", emoji: "😉", titleRu: "Подмигнуть", titleEn: "Wink" },
+  wave: { effect: "wave", accent: "#4dc3ff", secondary: "#7dd9ff", emoji: "👋", titleRu: "Помахать", titleEn: "Wave" },
+  hop: { effect: "hop", accent: "#4ade80", secondary: "#86efac", emoji: "✨", titleRu: "Попрыгать", titleEn: "Hop" },
+  pet: { effect: "pet", accent: "#f472b6", secondary: "#c084fc", emoji: "🫶", titleRu: "Погладить", titleEn: "Pet" },
+  doze: { effect: "doze", accent: "#818cf8", secondary: "#a5b4fc", emoji: "🌙", titleRu: "Сон", titleEn: "Doze" },
+  coffee: { effect: "coffee", accent: "#d98a4e", secondary: "#f5b971", emoji: "☕", titleRu: "Кофе", titleEn: "Coffee" },
+  comet: { effect: "comet", accent: "#38bdf8", secondary: "#a78bfa", emoji: "☄️", titleRu: "Комета", titleEn: "Comet" },
+  confetti: { effect: "confetti", accent: "#fb7185", secondary: "#fbbf24", emoji: "🎉", titleRu: "Конфетти", titleEn: "Confetti" },
+};
+
+export function resolveReactionTheme(effect?: string | null, fallbackText?: string, allowBareTitle = false): ReactionCardTheme | null {
+  if (effect && REACTION_CARD_THEMES[effect]) return REACTION_CARD_THEMES[effect];
+  if (!fallbackText) return null;
+  const lower = fallbackText.trim().toLowerCase();
+  const ruIdx = lower.indexOf("прислал реакцию:");
+  const enIdx = lower.indexOf("sent a reaction:");
+  const sub = ruIdx >= 0 ? lower.slice(ruIdx + 16).trim() : enIdx >= 0 ? lower.slice(enIdx + 16).trim() : allowBareTitle ? lower : "";
+  if (!sub) return null;
+  if (sub.includes("сердеч") || sub.includes("heart")) return REACTION_CARD_THEMES.heart;
+  if (sub.includes("подмиг") || sub.includes("wink")) return REACTION_CARD_THEMES.wink;
+  if (sub.includes("помах") || sub.includes("wave")) return REACTION_CARD_THEMES.wave;
+  if (sub.includes("попрыг") || sub.includes("hop")) return REACTION_CARD_THEMES.hop;
+  if (sub.includes("поглад") || sub.includes("pet")) return REACTION_CARD_THEMES.pet;
+  if (sub.includes("сон") || sub.includes("doze") || sub.includes("sleep")) return REACTION_CARD_THEMES.doze;
+  if (sub.includes("кофе") || sub.includes("coffee")) return REACTION_CARD_THEMES.coffee;
+  if (sub.includes("комет") || sub.includes("comet")) return REACTION_CARD_THEMES.comet;
+  if (sub.includes("конфетт") || sub.includes("confetti")) return REACTION_CARD_THEMES.confetti;
+  return null;
+}
+
+export function cleanReactionBody(rx: ReactionCardTheme, rawText: string, t: (ru: string, en?: string) => string) {
+  const trimmed = rawText.trim();
+  const lower = trimmed.toLowerCase();
+  let stripped = trimmed;
+  const ruIdx = lower.indexOf("прислал реакцию:");
+  const enIdx = lower.indexOf("sent a reaction:");
+  if (ruIdx >= 0) stripped = trimmed.slice(ruIdx + 16).trim();
+  else if (enIdx >= 0) stripped = trimmed.slice(enIdx + 16).trim();
+  const locTitle = t(rx.titleRu, rx.titleEn);
+  const sLow = stripped.toLowerCase();
+  if (!stripped || sLow === locTitle.toLowerCase() || sLow === rx.titleRu.toLowerCase() || sLow === rx.titleEn.toLowerCase() || sLow === rx.effect) {
+    return { primary: locTitle, subtitle: t("Реакция", "Reaction") };
+  }
+  return { primary: stripped, subtitle: locTitle };
+}
+
+function resolveCardPreset(
+  card: ActiveCard,
+  baseAccent: string,
+  companionName: string,
+  t: (ru: string, en?: string) => string
+): { title: string; emoji: string | null; accent: string; cleanedText: string } {
+  const trimmed = card.text.trim();
+  const lower = trimmed.toLowerCase();
+  if (lower.includes("перерыв окончен") || lower.includes("break is over") || lower.includes("break's over")) {
+    return { title: t("Помодоро", "Pomodoro"), emoji: "⏱", accent: "#fb7185", cleanedText: trimmed };
+  }
+  if (lower.startsWith("период ") || lower.startsWith("session ") || lower.startsWith("period ") || lower.includes("большой перерыв") || lower.includes("long break")) {
+    return { title: t("Помодоро", "Pomodoro"), emoji: "☕", accent: "#4ade80", cleanedText: trimmed };
+  }
+  if (lower.startsWith("время вышло") || lower.startsWith("time's up") || lower.includes("быстрый таймер") || lower.includes("quick timer")) {
+    return { title: t("Таймер", "Timer"), emoji: "⏰", accent: "#ffb84d", cleanedText: trimmed };
+  }
+  if (lower.startsWith("поймала ") || lower.startsWith("сохранила в кармашек") || lower.startsWith("caught ") || lower.startsWith("saved to pocket") || lower.startsWith("saved image") || lower.startsWith("ocr скопирован") || lower.startsWith("ocr copied")) {
+    return { title: t("Кармашек", "Pocket"), emoji: "📥", accent: "#a78bfa", cleanedText: trimmed };
+  }
+  if (!card.fromPeer && (lower.startsWith("отправила ") || lower.startsWith("sent "))) {
+    return { title: t("Отправлено", "Sent"), emoji: "✈️", accent: "#38bdf8", cleanedText: trimmed };
+  }
+  if (lower.startsWith("прислал картинку") || lower.startsWith("sent an image") || lower.startsWith("картинка:") || lower.startsWith("image:") || lower.startsWith("картинка (сохранена") || lower.startsWith("image (saved")) {
+    let clean = trimmed;
+    if (lower.startsWith("прислал картинку:")) clean = trimmed.slice(17).trim();
+    else if (lower.startsWith("sent an image:")) clean = trimmed.slice(14).trim();
+    else if (lower.startsWith("прислал картинку")) clean = t("Картинка (сохранена в Загрузки)", "Image (saved to Downloads)");
+    else if (lower.startsWith("sent an image")) clean = t("Картинка (сохранена в Загрузки)", "Image (saved to Downloads)");
+    return { title: t("Картинка", "Image"), emoji: "🖼", accent: "#60a5fa", cleanedText: clean };
+  }
+  if (lower.startsWith("прислал файл:") || lower.startsWith("sent a file:") || lower.includes("сохранён в загрузки") || lower.includes("сохранён в папку загрузок") || lower.includes("saved to downloads")) {
+    let clean = trimmed;
+    if (lower.startsWith("прислал файл:")) clean = trimmed.slice(13).trim();
+    else if (lower.startsWith("sent a file:")) clean = trimmed.slice(12).trim();
+    return { title: t("Файл", "File"), emoji: "📄", accent: "#2dd4bf", cleanedText: clean };
+  }
+  if (card.fromPeer || card.senderName?.trim()) {
+    return { title: t("Сообщение", "Message"), emoji: "💬", accent: baseAccent, cleanedText: trimmed };
+  }
+  const styleTitles: Record<CardStyle, string> = {
+    note: companionName,
+    praise: t("Здорово", "Great"),
+    reminder: t("Напоминание", "Reminder"),
+    important: t("Важно", "Important"),
+    result: t("Готово", "Done"),
+  };
+  return { title: styleTitles[card.style], emoji: null, accent: baseAccent, cleanedText: trimmed };
 }
 
 interface NotificationCardProps {
@@ -154,24 +262,32 @@ export const NotificationCard: React.FC<NotificationCardProps> = ({
   const { t } = useUiLanguage();
   const [hovering, setHovering] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [quickReplyOpen, setQuickReplyOpen] = useState(false);
   const [quickDraft, setQuickDraft] = useState("");
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [boxH, setBoxH] = useState(110);
 
   const eyeAccent = (EYE_COLORS.find((e) => e.id === eyeColor) ?? EYE_COLORS[0]).accent;
-  const accent =
+  const baseAccent =
     card.style === "note" || card.style === "result"
       ? eyeAccent
       : CARD_STYLE_META[card.style].accent;
-  const headerTitle = card.senderName?.trim()
-    ? card.senderName.trim().toUpperCase()
-    : card.style === "note"
-    ? companionName.toUpperCase()
-    : t(CARD_STYLE_META[card.style].label);
-  const emphasized = card.style === "important";
+  const rxTheme = resolveReactionTheme(card.reactionEffect, card.text);
+  const preset = resolveCardPreset(card, baseAccent, companionName, t);
+  const accent = rxTheme ? rxTheme.accent : preset.accent;
+  const hasSender = Boolean(card.senderName?.trim());
+  const headerTitle = hasSender
+    ? card.senderName!.trim()
+    : rxTheme
+    ? t("Реакция", "Reaction")
+    : preset.title;
+  const emphasized = card.style === "important" || rxTheme !== null;
+  const rxBody = rxTheme ? cleanReactionBody(rxTheme, card.text, t) : null;
 
   useEffect(() => {
     setNowMs(Date.now());
+    setQuickReplyOpen(false);
+    setQuickDraft("");
     const id = setInterval(() => setNowMs(Date.now()), 15000);
     return () => clearInterval(id);
   }, [card.id]);
@@ -189,7 +305,7 @@ export const NotificationCard: React.FC<NotificationCardProps> = ({
   const lines = card.text.split("\n");
   const primaryLine = lines[0] ?? card.text;
   const secondaryLine = lines.length > 1 ? lines.slice(1).join("\n") : null;
-  const showActions = hovering || copied || isSpeakingThis;
+  const showActions = hovering || copied || isSpeakingThis || quickReplyOpen;
   const svgPath = bubblePath(width, boxH, tailX, tailPointsDown);
 
   return (
@@ -229,46 +345,64 @@ export const NotificationCard: React.FC<NotificationCardProps> = ({
       >
         <defs>
           <linearGradient id={`bg-${card.id}`} x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stopColor="rgba(26, 28, 36, 0.94)" />
-            <stop offset="100%" stopColor="rgba(8, 9, 13, 0.97)" />
+            <stop offset="0%" stopColor="rgba(22, 24, 32, 0.94)" />
+            <stop offset="100%" stopColor="rgba(8, 9, 13, 0.98)" />
           </linearGradient>
-          <radialGradient id={`rad-${card.id}`} cx="0.12" cy="0.08" r="0.85">
-            <stop offset="0%" stopColor={accent} stopOpacity={emphasized ? 0.26 : 0.14} />
+          <radialGradient id={`rad-${card.id}`} cx="0.12" cy="0.30" r="0.78">
+            <stop offset="0%" stopColor={accent} stopOpacity={emphasized ? 0.24 : 0.13} />
             <stop offset="100%" stopColor={accent} stopOpacity={0} />
           </radialGradient>
+          {rxTheme && (
+            <radialGradient id={`rad2-${card.id}`} cx="0.92" cy="0.88" r="0.70">
+              <stop offset="0%" stopColor={rxTheme.secondary} stopOpacity={0.11} />
+              <stop offset="100%" stopColor={rxTheme.secondary} stopOpacity={0} />
+            </radialGradient>
+          )}
           <linearGradient id={`stroke-${card.id}`} x1="0" y1="0" x2="1" y2="1">
             <stop
               offset="0%"
-              stopColor={emphasized ? accent : "rgba(255,255,255,0.34)"}
-              stopOpacity={emphasized ? 0.85 : 1}
+              stopColor={emphasized ? accent : "rgba(255,255,255,0.28)"}
+              stopOpacity={emphasized ? 0.78 : 1}
             />
-            <stop offset="55%" stopColor={accent} stopOpacity={emphasized ? 0.4 : 0.25} />
-            <stop offset="100%" stopColor="rgba(255,255,255,0.1)" />
+            <stop offset="55%" stopColor={accent} stopOpacity={emphasized ? 0.36 : 0.24} />
+            <stop offset="100%" stopColor="rgba(255,255,255,0.08)" />
           </linearGradient>
         </defs>
         <path d={svgPath} fill={`url(#bg-${card.id})`} />
         <path d={svgPath} fill={`url(#rad-${card.id})`} />
+        {rxTheme && <path d={svgPath} fill={`url(#rad2-${card.id})`} />}
         <path
           d={svgPath}
           fill="none"
           stroke={`url(#stroke-${card.id})`}
-          strokeWidth={emphasized ? 1.25 : 0.9}
+          strokeWidth={emphasized ? 1.15 : 0.85}
         />
       </svg>
 
       {/* Header Row */}
       <div className="visor-card-header">
         <div className="visor-card-title-group">
+          {!rxTheme && (
+            <span
+              className="visor-card-icon-badge"
+              style={{
+                backgroundColor: `${accent}29`,
+                boxShadow: `0 0 8px ${accent}66`,
+              }}
+            >
+              {preset.emoji ? (
+                <span style={{ fontSize: 10, lineHeight: 1 }}>{preset.emoji}</span>
+              ) : (
+                <StyleIcon style={card.style} color={accent} />
+              )}
+            </span>
+          )}
           <span
-            className="visor-card-icon-badge"
-            style={{
-              backgroundColor: `${accent}29`,
-              boxShadow: `0 0 8px ${accent}66`,
-            }}
+            className={`visor-card-title ${hasSender ? "is-sender" : ""}`}
+            style={hasSender ? undefined : { color: accent }}
           >
-            <StyleIcon style={card.style} color={accent} />
+            {headerTitle}
           </span>
-          <span className="visor-card-title">{headerTitle}</span>
         </div>
 
         <div className="visor-card-right">
@@ -276,6 +410,32 @@ export const NotificationCard: React.FC<NotificationCardProps> = ({
             {formatRelativeTimeRu(card.postedAtMs, nowMs)}
           </span>
           <div className={`visor-card-actions ${showActions ? "is-visible" : ""}`}>
+            {card.fromPeer && onQuickReplyPeer && (
+              <button
+                type="button"
+                className={`hud-circle-btn ${quickReplyOpen ? "is-active" : ""}`}
+                title={t("Ответить")}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setQuickReplyOpen((v) => !v);
+                }}
+              >
+                <IconReply size={10} />
+              </button>
+            )}
+            {card.fromPeer && onReplyPeer && (
+              <button
+                type="button"
+                className="hud-circle-btn"
+                title={t("Открыть мини-чат")}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onReplyPeer();
+                }}
+              >
+                <IconChat size={10} />
+              </button>
+            )}
             {canSpeak && (
               <button
                 type="button"
@@ -335,52 +495,66 @@ export const NotificationCard: React.FC<NotificationCardProps> = ({
         </div>
       ) : (
         <div className="visor-card-body">
-          <div className="visor-card-primary">{card.text}</div>
-          {card.fromPeer && (onQuickReplyPeer || onReplyPeer) && (
+          {rxTheme && rxBody ? (
+            <div className="visor-rx-row">
+              <div
+                className="visor-rx-medallion"
+                style={{
+                  background: `linear-gradient(135deg, ${rxTheme.accent}4d, ${rxTheme.secondary}24)`,
+                  borderColor: `${rxTheme.accent}b3`,
+                  boxShadow: `0 0 12px ${rxTheme.accent}66`,
+                }}
+              >
+                <span>{rxTheme.emoji}</span>
+              </div>
+              <div className="visor-rx-texts">
+                <div className="visor-card-primary">{rxBody.primary}</div>
+                {rxBody.subtitle && (hasSender || rxBody.subtitle.toLowerCase() !== t("Реакция", "Reaction").toLowerCase()) && (
+                  <div className="visor-rx-sub" style={{ color: rxTheme.accent }}>
+                    {rxBody.subtitle}
+                  </div>
+                )}
+              </div>
+            </div>
+          ) : (
+            <div className="visor-card-primary">{preset.cleanedText}</div>
+          )}
+          {card.fromPeer && quickReplyOpen && onQuickReplyPeer && (
             <div className="visor-quick-reply-row" onClick={(e) => e.stopPropagation()}>
-              {onQuickReplyPeer && (
-                <div className="visor-quick-reply-box">
-                  <input
-                    className="visor-quick-reply-input"
-                    placeholder={t("Быстрый ответ…")}
-                    value={quickDraft}
-                    onFocus={() => onQuickReplyFocus?.(true)}
-                    onBlur={() => onQuickReplyFocus?.(false)}
-                    onChange={(e) => setQuickDraft(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter" && quickDraft.trim()) {
-                        onQuickReplyPeer(quickDraft.trim());
-                        setQuickDraft("");
-                      }
-                    }}
-                  />
-                  <button
-                    type="button"
-                    className="visor-quick-send-btn"
-                    disabled={!quickDraft.trim()}
-                    onClick={() => {
-                      if (!quickDraft.trim()) return;
+              <div className="visor-quick-reply-box">
+                <input
+                  autoFocus
+                  className="visor-quick-reply-input"
+                  placeholder={t("Быстрый ответ…")}
+                  value={quickDraft}
+                  onFocus={() => onQuickReplyFocus?.(true)}
+                  onBlur={() => onQuickReplyFocus?.(false)}
+                  onChange={(e) => setQuickDraft(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" && quickDraft.trim()) {
                       onQuickReplyPeer(quickDraft.trim());
                       setQuickDraft("");
-                    }}
-                    title={t("Отправить")}
-                  >
-                    <IconSend size={10} />
-                  </button>
-                </div>
-              )}
-              {onReplyPeer && (
+                      setQuickReplyOpen(false);
+                    } else if (e.key === "Escape") {
+                      setQuickReplyOpen(false);
+                    }
+                  }}
+                />
                 <button
                   type="button"
-                  className="visor-reply-btn"
-                  style={{ ["--btn-accent" as string]: accent }}
-                  onClick={onReplyPeer}
-                  title={t("Открыть мини-чат")}
+                  className="visor-quick-send-btn"
+                  disabled={!quickDraft.trim()}
+                  onClick={() => {
+                    if (!quickDraft.trim()) return;
+                    onQuickReplyPeer(quickDraft.trim());
+                    setQuickDraft("");
+                    setQuickReplyOpen(false);
+                  }}
+                  title={t("Отправить")}
                 >
-                  <IconReply size={11} />
-                  <span>{t("Чат")}</span>
+                  <IconSend size={10} />
                 </button>
-              )}
+              </div>
             </div>
           )}
         </div>

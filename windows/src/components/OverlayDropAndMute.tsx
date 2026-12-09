@@ -3,6 +3,7 @@ import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { ORIGINAL_MOTIONS, SIGNATURE_MOTIONS } from "../lib/animations";
 import { playChime } from "../lib/audio";
 import { formatByteCount, LONG_PASTE_FILE_THRESHOLD, PetLinkHost } from "../lib/petLink";
+import { PET_LINK_REACTIONS } from "../lib/petLinkBridge";
 import {
   addShelfFile,
   addShelfImage,
@@ -20,7 +21,7 @@ import type { ActiveCard, CardTapTarget } from "./NotificationCard";
 export function useOverlayPetLinkHost(params: {
   settings: AppSettings;
   settingsRef: React.RefObject<AppSettings>;
-  playOriginal: (k: Effect) => boolean;
+  playOriginal: (k: Effect, ifIdle?: boolean) => boolean;
   playSignature: (m: SignatureMotion) => void;
   showCard: (c: Omit<ActiveCard, "postedAtMs" | "lifetimeMs">) => void;
   setBurst: (v: boolean) => void;
@@ -57,9 +58,11 @@ export function useOverlayPetLinkHost(params: {
           if (!quiet) playChime("tink", 0.36);
         }
         if (!quiet) {
+          const rxMeta = PET_LINK_REACTIONS.find((r) => r.effect === effect);
+          const rxTitle = rxMeta ? t(rxMeta.title) : effect;
           showCard({
             id: crypto.randomUUID(),
-            text: caption || t(`Прислал реакцию: ${effect}`, `Sent a reaction: ${effect}`),
+            text: caption || rxTitle,
             style: "praise",
             filename: null,
             speakOverride: false,
@@ -67,6 +70,7 @@ export function useOverlayPetLinkHost(params: {
             senderPeerId: fromPeerId,
             senderIsDirect: isDirect,
             fromPeer: true,
+            reactionEffect: effect,
           });
         }
       },
@@ -118,7 +122,7 @@ export function useOverlayPetLinkHost(params: {
         playChime(cfg.chime !== "silent" ? cfg.chime : "glass", 0.4);
         showCard({
           id: crypto.randomUUID(),
-          text: caption ? t(`Картинка: ${caption}`, `Image: ${caption}`) : t("Прислал картинку (сохранена в папку загрузок)"),
+          text: caption || t("Картинка (сохранена в Загрузки)", "Image (saved to Downloads)"),
           style: "praise",
           filename: null,
           speakOverride: false,
@@ -137,8 +141,8 @@ export function useOverlayPetLinkHost(params: {
         showCard({
           id: crypto.randomUUID(),
           text: t(
-            `Прислал файл: ${fileName} (${formatByteCount(fileSize)})\nСохранён в папку загрузок`,
-            `Sent a file: ${fileName} (${formatByteCount(fileSize)})\nSaved to Downloads folder`
+            `${fileName} (${formatByteCount(fileSize)})\nСохранён в Загрузки`,
+            `${fileName} (${formatByteCount(fileSize)})\nSaved to Downloads`
           ),
           style: "praise",
           filename: null,
@@ -151,7 +155,7 @@ export function useOverlayPetLinkHost(params: {
       },
       onPeerTyping: (_fromName, active) => {
         if (active && settingsRef.current?.visible) {
-          playOriginal("typing");
+          playOriginal("typing", true);
         }
       },
     });

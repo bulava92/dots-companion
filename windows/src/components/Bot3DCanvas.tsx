@@ -353,14 +353,15 @@ function drawVisorCanvas(
     }
     case "scan": {
       const cyan = "#73f2ff";
-      const sweep = Math.sin(mood.t * 2 * Math.PI * 1.4);
-      drawPill(lx + sweep * 18, ey, pw * 0.9, ph * 0.58, cyan, cyan);
-      drawPill(rx + sweep * 18, ey, pw * 0.9, ph * 0.58, cyan, cyan);
+      const sweep = Math.sin(mood.t * 2 * Math.PI);
+      drawPill(lx + sweep * 14, ey, pw * 0.9, ph * 0.62, cyan, cyan);
+      drawPill(rx + sweep * 14, ey, pw * 0.9, ph * 0.62, cyan, cyan);
       ctx.save();
       ctx.shadowColor = cyan;
-      ctx.shadowBlur = 12;
-      ctx.fillStyle = "rgba(115, 242, 255, 0.55)";
-      ctx.fillRect(w / 2 + sweep * 80 - 3, 24, 6, 144);
+      ctx.shadowBlur = 14;
+      ctx.fillStyle = "rgba(115, 242, 255, 0.44)";
+      drawRoundedRectPath(ctx, w / 2 + sweep * 74 - 2, 28, 4, 136, 2);
+      ctx.fill();
       ctx.restore();
       break;
     }
@@ -1122,7 +1123,7 @@ export const Bot3DCanvas: React.FC<Bot3DCanvasProps> = ({ size, poseRef, customP
           ? `n:${Math.round(pose.mood.blink * 10)}:${Math.round(pose.mood.sly * 4)}`
           : "amount" in pose.mood
           ? `${pose.mood.type}:${Math.round(pose.mood.amount * 12)}`
-          : `${pose.mood.type}:${Math.round(pose.mood.t * 12)}`;
+          : `${pose.mood.type}:${Math.round(pose.mood.t * (pose.mood.type === "scan" ? 40 : 16))}`;
       const customVisorSig = effectiveCustom
         ? `${effectiveCustom.visor.eyeColor}|${effectiveCustom.visor.eyeGlow}|${effectiveCustom.visor.eyeStyle ?? "led"}|${effectiveCustom.visor.blush ? 1 : 0}`
         : "";

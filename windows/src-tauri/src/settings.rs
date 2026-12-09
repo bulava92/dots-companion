@@ -37,6 +37,12 @@ pub struct CardSnapshot {
     pub style: String,
     pub filename: Option<String>,
     pub at: f64,
+    #[serde(default)]
+    pub sender_name: Option<String>,
+    #[serde(default)]
+    pub reaction_effect: Option<String>,
+    #[serde(default)]
+    pub from_peer: Option<bool>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

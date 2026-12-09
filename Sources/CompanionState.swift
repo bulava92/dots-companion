@@ -136,7 +136,7 @@ struct MagSafeCommand: Codable, Equatable {
 }
 enum CardStyle: String, Codable {
     case note, praise, reminder, important, result
-    var label:String { switch self {case .note:return LT("АЛЯ");case .praise:return LT("ЗДОРОВО");case .reminder:return LT("НАПОМИНАНИЕ");case .important:return LT("ВАЖНО");case .result:return LT("ГОТОВО")} }
+    var label:String { switch self {case .note:return CompanionBranding.name();case .praise:return LT("Здорово");case .reminder:return LT("Напоминание");case .important:return LT("Важно");case .result:return LT("Готово")} }
     var icon:String { switch self {case .note:return "bubble.left";case .praise:return "sparkles";case .reminder:return "clock";case .important:return "exclamationmark.circle";case .result:return "checkmark.circle.fill"} }
     var tint:Color { switch self {case .note:return .purple;case .praise:return .green;case .reminder:return .blue;case .important:return .orange;case .result:return Color(red:0.79,green:0.69,blue:0.98)} }
 }
@@ -291,6 +291,7 @@ struct QueuedCard {
     let fromPeer: Bool
     let tapTarget: CardTapTarget
     let duration: TimeInterval?
+    var reactionEffect: String? = nil
 }
 
 @MainActor final class Companion: ObservableObject {
@@ -304,6 +305,7 @@ struct QueuedCard {
     var cardSenderIsDirect: Bool = false
     var cardFromPeer: Bool = false
     var cardTapTarget: CardTapTarget = .none
+    var cardReactionEffect: String? = nil
     private var cardQueue: [QueuedCard] = []
     private var cardHovered: Bool = false
     private var cardRemaining: TimeInterval? = nil
@@ -609,6 +611,7 @@ struct QueuedCard {
         cardSenderIsDirect = item.senderIsDirect
         cardFromPeer = item.fromPeer
         cardTapTarget = item.tapTarget
+        cardReactionEffect = item.reactionEffect
         card = item.text
         if let dur = item.duration, !cardHovered {
             scheduleCardTimer(dur)
@@ -655,7 +658,7 @@ struct QueuedCard {
             card = nil
         }
     }
-    func presentPeerCard(sender: String, peerId: String? = nil, isDirect: Bool = false, text: String, style: CardStyle, speak: Bool?) {
+    func presentPeerCard(sender: String, peerId: String? = nil, isDirect: Bool = false, text: String, style: CardStyle, speak: Bool?, reactionEffect: String? = nil) {
         if !active { setVisible?(true) }
         enqueueOrShowCard(QueuedCard(
             text: text,
@@ -667,10 +670,11 @@ struct QueuedCard {
             senderIsDirect: isDirect,
             fromPeer: true,
             tapTarget: .miniChat,
-            duration: 10
+            duration: 10,
+            reactionEffect: reactionEffect
         ))
     }
-    func restoreCard(text:String,style:CardStyle,filename:String?) {
+    func restoreCard(text:String,style:CardStyle,filename:String?,senderName:String?=nil,reactionEffect:String?=nil,fromPeer:Bool?=nil) {
         cardTimerTask?.cancel()
         cardTimerTask = nil
         cardRemaining = nil
@@ -679,11 +683,13 @@ struct QueuedCard {
         cardStyle=style
         resultFile=filename
         cardSpeakOverride=nil
-        cardSenderName=nil
+        cardSenderName=senderName
         cardSenderPeerId=nil
         cardSenderIsDirect=false
-        cardFromPeer=false
-        cardTapTarget = .none
+        let isPeer = fromPeer ?? CardVisualPreset.isPeerContent(text: text, reactionEffect: reactionEffect, senderName: senderName)
+        cardFromPeer=isPeer
+        cardTapTarget = isPeer ? .miniChat : .none
+        cardReactionEffect = reactionEffect
         card=text
     }
     func preview(_ effect: Effect) {
