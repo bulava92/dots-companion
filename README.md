@@ -47,19 +47,21 @@ A lightweight floating 3D desktop companion for **macOS** (`NSPanel`, Apple Sili
 | `Sources/VoiceTTS.swift` | Optional Voice TTS engine (`VoiceTTSManager`) supporting OpenAI (`gpt-4o-mini-tts` / `tts-1` / `tts-1-hd`), Google Gemini TTS, and offline macOS `AVSpeechSynthesizer`, 24-entry audio cache, call/DND suppression, and **Voice & Sound** tab (`VoiceAndSoundTabView`). |
 | `Sources/SystemUtilitiesBridge.swift` | Autonomous **Lid Awake** & **MagSafe 3 LED** engines (`IOKit` lid/power/thermal sensors, `CoreGraphics` external display check, native screen lock, weekly schedule engine, Unix socket daemon client, one-click helper/CLI installer). |
 | `Sources/SystemMonitorsAndIntegrations.swift` | Global `CoreAudio` mic mute (`⌃⌥M` and optional single-click on pet while mic is active — sets both `Mute = 1` and `VolumeScalar = 0` with saved volume restore), Pomodoro ↔ Auto-DND & MagSafe LED sync, and event-driven system health monitor (`NWPathMonitor` network, VPN tunnel drop, macOS thermal state alerts). |
-| `Sources/ControlCenterWindow.swift`, `Sources/NativeWindowStyle.swift`, `Sources/ControlCenterTabs.swift`, `Sources/CompanionMenus.swift` | Native macOS Control Center window (`NSSplitViewController` sidebar, `NSToolbar`, translucent windows, live 3D mascot preview, Overview, Appearance & Custom Pets, Behavior, Voice & Sound, Pets, Pomodoro, Lid Awake, MagSafe LED tabs) and compact menu bar / context menus. |
+| `Sources/ControlCenterWindow.swift`, `Sources/NativeWindowStyle.swift`, `Sources/ControlCenterTabs.swift`, `Sources/CompanionMenus.swift` | Native macOS Control Center window (`NSSplitViewController` sidebar, `NSToolbar`, translucent windows, live 3D mascot preview, Overview, Appearance & Custom Pets, Behavior, Voice & Sound, Pets, Pomodoro, Lid Awake, MagSafe LED, Mac Gateway tabs) and compact menu bar / context menus. |
 | `Sources/ControlCenterUtilitiesViews.swift` | Control Center tabs for **Lid Awake** and **MagSafe LED** (stylized MagSafe 3 LED preview, timers, Codex CLI profiles, diagnostics sheet). |
+| `Sources/MacGatewaySection.swift` | Control Center **Mac Gateway** tab (`MacGatewayStore` / `MacGatewayTabView`): live `/health` & OpenAI Tunnel polling, interactive Apple Reminders list toggles, 8 read-only folder toggles, one-click install/rebuild/uninstall, and macOS TCC permission actions. |
 | `Sources/ScheduleEditorSheet.swift` | Built-in SwiftUI weekly schedule editor sheet (day chips, midnight-crossing intervals, fallback actions) shared by Lid Awake and MagSafe LED. |
 | `Sources/CompanionDelegate.swift` | App lifecycle, `FloatingFigure`, menu bar `NSStatusItem`, compact menu, `InboxWatcher`, cursor gaze tracking with `latencyCritical` battery saving, and Apple Music / Spotify listeners. |
 | `Sources/AppUpdater.swift` | Automatic & manual update checker against GitHub Releases (`bulava92/dots-companion`), download progress bar, `ditto` extraction, quarantine removal, atomic `.app` swap & relaunch, and Control Center update badge/banner. |
 | `Sources/Localization.swift` | Lightweight built-in **RU / EN** UI localization (`AppLanguage`: `Auto` / `Русский` / `English`, live SwiftUI updates without restart). |
 | `Sources/MainAndSelfTest.swift` | `@main struct AlyaApp` entry point (respecting Dock icon policy) and built-in `--self-test` suite (300-frame 3D benchmark, Lid Awake/MagSafe policies, schedules, Pomodoro, DND, hotkeys). |
 | `Daemon/` | Unified privileged helper (`dots-system-daemon.swift` + `SMCHelper.c/h`) serving `/var/run/dots-companion.sock` for `pmset disablesleep` and AppleSMC `ACLC` MagSafe LED control. |
-| `scripts/` | `install-daemon.sh`, `uninstall-daemon.sh`, and CLI wrappers `dots-led` & `codex-led` (also bundled in `Dots Companion.app/Contents/Helpers/`). |
-| `Sources/PetLink.swift`, `Sources/PetLinkLAN.swift`, `Sources/PetLinkGames.swift`, `Sources/PetChatWindow.swift`, `Sources/PetChatGamesView.swift`, `Sources/PetGameSounds.swift`, `Sources/PetQuickReply.swift` | Cross-platform **Pet Link** client (`URLSessionWebSocketTask`, LAN P2P direct delivery, `CryptoKit` AES-256-GCM E2EE), standalone **Pet Mini-Chat** window (chat, 4 real-time mini-games with tactile sounds, 9 reactions, visor cards, presence statuses, typing indicator, unread counter), and floating quick-reply popup. |
+| `gateway/` | Native Swift **DotsGateway** macOS MCP server (`DotsGateway.app`, `EventKitAdapter`, `MusicNative`, `ReminderCore`, `ReminderMapping`, `helper/reminderkit_tree.m`) exposing Apple Reminders, Apple Music, read-only files, diagnostics, and all 18 Dots Companion tools on `127.0.0.1:18766`. |
+| `scripts/` | `install-daemon.sh`, `uninstall-daemon.sh`, `install-gateway.sh`, `uninstall-gateway.sh`, and CLI wrappers `dots-led` & `codex-led`. |
+| `Sources/PetLink.swift`, `Sources/PetLinkLAN.swift`, `Sources/PetLinkGames.swift`, `Sources/PetChatWindow.swift`, `Sources/PetChatGamesView.swift`, `Sources/PetGameSounds.swift`, `Sources/PetQuickReply.swift` | Cross-platform **Pet Link** client (`URLSessionWebSocketTask`, LAN P2P direct delivery, `CryptoKit` AES-256-GCM E2EE), standalone **Pet Mini-Chat** window (chat, 4 real-time mini-games with tactile sounds, 9 reactions, visor cards, presence statuses, typing indicator, unread counter), and inline quick-reply input directly inside visor notification cards. |
 | `relay/` | Zero-dependency Node.js WebSocket relay (`server.mjs`, `test.mjs`, `README.md`) for connecting pets across macOS and Windows. |
 | `windows/` | Native Windows 10/11 port (Tauri v2 + Rust + React + Three.js PBR mascot & 3D Pet Studio, HDR mode, platform-aware GitHub Releases updater `updater.rs`/`updater.ts`, native Windows DWM dark-titlebar Control Center, standalone Pet Mini-Chat window with mini-games & Web Audio sounds, Pet Shelf). |
-| `docs/CUSTOM_PETS.md` | Guide and `pet.json` schema for the 3D Pet Studio, AI subscription import, and MCP `companion_save_pet`. |
+| `docs/CUSTOM_PETS.md`, `docs/MAC_GATEWAY.md` | Guides for the 3D Pet Studio (`pet.json` schema, AI import) and the native macOS **DotsGateway** MCP module. |
 | `relay.mjs`, `relay-test.mjs` | Local Node.js HTTP relay prototype (`/enqueue` + `/api/companion/v1/poll` with Bearer auth and rate limiting) and its 17 tests (`node relay-test.mjs`). |
 
 > Compiled binaries (`Dots Companion.app/Contents/MacOS/AlyaCompanion`, `_CodeSignature/`, local backups) are excluded via `.gitignore`.
@@ -81,7 +83,7 @@ All settings live in a native macOS **Control Center** window (`⌘,` from the m
 - **Behavior & Modules**:
   - **Cursor Gaze**: radius mode (default) + optional **Follow Across Entire Screen** child toggle with smooth nonlinear clamp and CPU-friendly polling.
   - **Optional Dots / MCP**: disable to run as a fully standalone desktop companion (stops `companion-inbox.json` watcher, hides Dots chat & working indicators). Configurable chat launch mode (**App** vs **Website (Browser)**) on both macOS and Windows.
-  - **Optional Lid Awake & MagSafe LED** (macOS): disable unused modules to hide their tabs/menus and stop background polling without altering system settings.
+  - **Optional Lid Awake, MagSafe LED & Mac Gateway** (macOS): disable unused modules to hide their tabs/menus and stop background polling without altering system settings.
   - **4-Edge Docking**, **Auto-Dock on Calls**, **Click-to-Mute Mic on Calls**, **Battery Reactions**, **Music Reaction** (Apple Music / Spotify), **Global Hotkeys**, **Launch at Login**, **Do Not Disturb**, and **System Health Monitor**.
 - **Voice & Sound**: **14 chime presets** (Silent + 13 system/synthesized sounds: Pop, Tink, Glass, Purr, Ping, Hero, Submarine, Bottle, Blow, Morse, Frog, Funk, Basso) + optional **Voice TTS** (`OpenAI`, `Google Gemini`, or offline OS speech).
 - **Auto-Updates (macOS & Windows)**: checks GitHub Releases automatically on launch and every 12 hours, plus manual check from the Control Center header or menu; downloads verified release assets (`DotsCompanion-macOS.zip` / `DotsCompanion-win-x64.exe` / `DotsCompanion-win-arm64.exe`) and installs with one click.
@@ -121,6 +123,12 @@ Direct AppleSMC (`ACLC`) control for Apple Silicon MacBooks with MagSafe 3:
     dots-led run --working blink-slow --success green --error blink-fast -- ./deploy.sh
     ```
   - Optional toggle to mirror the companion's `working` status to the MagSafe LED.
+
+### 7. Mac Gateway (`DotsGateway.app`, macOS)
+Native Swift Streamable HTTP MCP daemon (`guru.shd.dots.gateway` on `127.0.0.1:18766`) running as an isolated background helper (`~/.config/dots-companion/gateway/DotsGateway.app`, `LSUIElement = true`) so updating Dots Companion never resets macOS TCC permissions:
+- **46 MCP tools** with independent per-scope Bearer tokens: **Apple Reminders** (read/write/subtasks/flags/tags/attachments & two-step confirmed deletion), **Apple Music** (status/play/pause/next in already-open Music.app), **Local Files** (read-only metadata/search/UTF-8 text in approved folders without hydrating iCloud files), **Mac Diagnostics** (CoreAudio output class & bounded event counts), and **all 18 Dots Companion tools**.
+- **Control Center → Mac Gateway**: live daemon & OpenAI Tunnel (`guru.shd.dots.tunnel`) status, one-click install/rebuild/uninstall (`scripts/install-gateway.sh`), macOS permission buttons, live **Read/Write** toggles per Apple Reminders list, and live toggles for the 8 read-only folders.
+- Full reference: [docs/MAC_GATEWAY.md](docs/MAC_GATEWAY.md).
 
 ---
 
@@ -183,13 +191,17 @@ swiftc -O -parse-as-library -target arm64-apple-macosx14.0 \
   -framework AppKit -framework AVFoundation -framework SwiftUI -framework Combine \
   -framework ImageIO -framework ServiceManagement -framework QuartzCore \
   -framework CoreAudio -framework Carbon -framework SceneKit \
-  -framework Metal -framework IOKit -framework Network \
+  -framework Metal -framework MetalKit -framework IOKit -framework Network \
+  -framework Vision -framework QuickLookUI \
   Sources/*.swift -o "Dots Companion.app/Contents/MacOS/AlyaCompanion"
 
 codesign --force --deep --sign - "Dots Companion.app"
 
 # 3. Run full self-test
 "./Dots Companion.app/Contents/MacOS/AlyaCompanion" --self-test
+
+# 4. (Optional) Build & install the native Mac Gateway helper (DotsGateway.app)
+./scripts/install-gateway.sh
 ```
 
 Install the autonomous system helper & CLI tools (`dots-companion-daemon`, `dots-led`, `codex-led`) either **in one click** inside **Control Center → Lid Awake / MagSafe LED**, or from Terminal:

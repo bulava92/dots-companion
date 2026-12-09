@@ -28,17 +28,19 @@
 | `Sources/VoiceTTS.swift` | Опциональная озвучка TTS (`VoiceTTSManager`: OpenAI `gpt-4o-mini-tts` / `tts-1` / `tts-1-hd`, Google Gemini TTS, встроенный офлайн macOS `AVSpeechSynthesizer`), кэш на 24 реплики, глушение на звонках/DND и вкладка **Звук и голос** (`VoiceAndSoundTabView`). |
 | `Sources/SystemUtilitiesBridge.swift` | Автономные движки **Lid Awake** и **MagSafe 3 LED** (`IOKit`-датчики крышки/питания/нагрева, проверка внешнего монитора, нативная блокировка экрана, движок недельных расписаний, клиент Unix-сокета демона, установка помощника и CLI в 1 клик). |
 | `Sources/SystemMonitorsAndIntegrations.swift` | Глобальный Mute микрофона через `CoreAudio` (`⌃⌥M`), связка Помодоро с авто-DND и MagSafe LED, событийный монитор перегрева, отключения VPN и потери сети (`NWPathMonitor`). |
-| `Sources/ControlCenterWindow.swift`, `Sources/NativeWindowStyle.swift`, `Sources/ControlCenterTabs.swift`, `Sources/CompanionMenus.swift` | Нативное окно **Панели управления** (`NSSplitViewController` + `NSToolbar` в стиле Системных настроек, живой 3D-превью маскота, вкладки Обзор, Внешность и свои питомцы, Поведение, Звук и голос, Питомцы, Помодоро, Lid Awake, MagSafe LED) и компактные меню в строке меню / ПКМ. |
+| `Sources/ControlCenterWindow.swift`, `Sources/NativeWindowStyle.swift`, `Sources/ControlCenterTabs.swift`, `Sources/CompanionMenus.swift` | Нативное окно **Панели управления** (`NSSplitViewController` + `NSToolbar` в стиле Системных настроек, живой 3D-превью маскота, вкладки Обзор, Внешность и свои питомцы, Поведение, Звук и голос, Питомцы, Помодоро, Lid Awake, MagSafe LED, Шлюз Mac) и компактные меню в строке меню / ПКМ. |
 | `Sources/ControlCenterUtilitiesViews.swift` | Вкладки Панели управления для **Lid Awake** и **MagSafe LED** (визуальный разъём MagSafe 3 с LED, таймеры, профили Codex CLI, окно диагностики). |
+| `Sources/MacGatewaySection.swift` | Вкладка **Шлюз Mac** (`MacGatewayStore` / `MacGatewayTabView`): живой статус `DotsGateway.app` и OpenAI-туннеля, интерактивные переключатели списков Apple Напоминаний (Чтение/Запись), тумблеры 8 папок, установка/пересборка/удаление в один клик и кнопки прав macOS. |
 | `Sources/ScheduleEditorSheet.swift` | Встроенный SwiftUI-редактор недельных расписаний (выбор дней недели, интервалы с переходом через полночь, действие вне интервалов) для Lid Awake и MagSafe LED. |
 | `Sources/CompanionDelegate.swift` | Жизненный цикл, `FloatingFigure`, иконка в menu bar (`NSStatusItem`), компактное меню, `InboxWatcher`, слежение за курсором с энергосбережением `latencyCritical`, подписки на Apple Music / Spotify. |
 | `Sources/MainAndSelfTest.swift` | Точка входа `@main struct AlyaApp` (с учётом настройки иконки в Dock) и автотесты `--self-test` (300-кадровый бенчмарк 3D-рендера, политики Lid Awake/MagSafe, расписания, Помодоро, DND, хоткеи). |
 | `Daemon/` | Единый привилегированный помощник (`dots-system-daemon.swift` + `SMCHelper.c/h`) на `/var/run/dots-companion.sock` для `pmset disablesleep` и управления диодом MagSafe 3 через AppleSMC `ACLC`. |
-| `scripts/` | `install-daemon.sh`, `uninstall-daemon.sh` и CLI-обёртки `dots-led` / `codex-led` (также вшиваются в `Dots Companion.app/Contents/Helpers/`). |
-| `Sources/PetLink.swift`, `Sources/PetLinkLAN.swift`, `Sources/PetLinkGames.swift`, `Sources/PetChatWindow.swift`, `Sources/PetChatGamesView.swift`, `Sources/PetGameSounds.swift`, `Sources/PetQuickReply.swift` | Кроссплатформенный клиент **Связи питомцев** (`URLSessionWebSocketTask`, прямой LAN P2P, `CryptoKit` AES-256-GCM E2EE), отдельное окно **«Мини-чат питомцев»** (чат, 4 мини-игры со звуками, 9 реакций, карточки, статусы, индикатор «печатает…», счётчик непрочитанных) и всплывающая капсула быстрого ответа. |
+| `gateway/` | Нативный Swift-шлюз **DotsGateway** (`DotsGateway.app`, `EventKitAdapter`, `MusicNative`, `ReminderCore`, `ReminderMapping`, `helper/reminderkit_tree.m`) — единый Streamable HTTP MCP-демон на `127.0.0.1:18766` для Apple Напоминаний, Apple Music, локальных файлов, диагностики и всех 18 команд Пикси. |
+| `scripts/` | `install-daemon.sh`, `uninstall-daemon.sh`, `install-gateway.sh`, `uninstall-gateway.sh` и CLI-обёртки `dots-led` / `codex-led`. |
+| `Sources/PetLink.swift`, `Sources/PetLinkLAN.swift`, `Sources/PetLinkGames.swift`, `Sources/PetChatWindow.swift`, `Sources/PetChatGamesView.swift`, `Sources/PetGameSounds.swift`, `Sources/PetQuickReply.swift` | Кроссплатформенный клиент **Связи питомцев** (`URLSessionWebSocketTask`, прямой LAN P2P, `CryptoKit` AES-256-GCM E2EE), отдельное окно **«Мини-чат питомцев»** (чат, 4 мини-игры со звуками, 9 реакций, карточки, статусы, индикатор «печатает…», счётчик непрочитанных) и встроенное поле быстрого ответа прямо внутри карточки уведомления. |
 | `relay/` | Лёгкий WebSocket-релей на Node.js без зависимостей (`server.mjs`, `test.mjs`, `README.md`) для связи питомцев между macOS и Windows. |
 | `windows/` | Порт под Windows 10/11 (Tauri v2 + Rust + React + Three.js PBR-маскот и 3D-студия, нативные окна Windows с тёмным DWM-заголовком, платформенный апдейтер GitHub Releases `updater.rs`/`updater.ts`, отдельное окно мини-чата с мини-играми и Web Audio звуками, Кармашек). |
-| `docs/CUSTOM_PETS.md` | Документация и формат `pet.json` для 3D-студии, генерации скинов через ИИ по подписке и MCP `companion_save_pet`. |
+| `docs/CUSTOM_PETS.md`, `docs/MAC_GATEWAY.md` | Документация для 3D-студии питомцев (`pet.json`) и нативного модуля **Шлюз Mac (`DotsGateway.app`)**. |
 | `relay.mjs`, `relay-test.mjs` | Локальный Node.js HTTP-прототип релея (`/enqueue` + `/api/companion/v1/poll` с Bearer-токеном и rate-limit) и его 17 автотестов (`node relay-test.mjs`). |
 
 > Бинарник `Dots Companion.app/Contents/MacOS/AlyaCompanion`, `_CodeSignature/` и локальные бэкапы исключены через `.gitignore`.
@@ -60,7 +62,7 @@
 - **Поведение и модули**:
   - **Слежение за курсором**: стандартный радиус вокруг питомца + дочерняя настройка **«Следить по всему экрану»** с плавным нелинейным ограничением углов и щадящей частотой опроса.
   - **Опциональный Dots / MCP**: при отключении останавливает чтение `companion-inbox.json` и скрывает чат/статус Dots, превращая питомца в полностью автономного компаньона. Настраиваемый способ открытия чата (**Приложение** или **Сайт (браузер)**) на macOS и Windows.
-  - **Опциональные Lid Awake и MagSafe LED** (macOS): отключённые модули полностью скрываются из меню и сайдбара и не опрашиваются в фоне, не трогая системные настройки.
+  - **Опциональные Lid Awake, MagSafe LED и Шлюз Mac** (macOS): отключённые модули полностью скрываются из меню и сайдбара и не опрашиваются в фоне, не трогая системные настройки.
   - Прятки у 4 краёв экрана, авто-док на созвонах, реакции на батарею и музыку, глобальные хоткеи, автозапуск, **Не беспокоить** и **Монитор системы**.
 - **Звук и голос**: **14 звуковых пресетов** (Без звука + 13 звуков: Щелчок, Колокольчик, Стекло, Мурчание, Сигнал, Триумф, Глубина, Бутылочка, Ветерок, Морзе, Квак, Фанк, Бас) + опциональная **озвучка TTS** (`OpenAI`, `Google Gemini` или офлайн-голос системы).
 
@@ -99,6 +101,12 @@
     dots-led run --working blink-slow --success green --error blink-fast -- ./deploy.sh
     ```
   - Опциональный переключатель дублирования статуса «В работе» компаньона на MagSafe LED.
+
+### 7. Шлюз Mac (`DotsGateway.app`, macOS)
+Нативный Swift Streamable HTTP MCP-демон (`guru.shd.dots.gateway` на `127.0.0.1:18766`), работающий отдельным фоновым хелпером (`~/.config/dots-companion/gateway/DotsGateway.app`, `LSUIElement = true`), чтобы пересборка и обновления Dots Companion не сбрасывали системные права macOS:
+- **46 MCP-инструментов** с раздельными Bearer-токенами на скоуп: **Apple Напоминания** (чтение/запись, подзадачи/флаги/теги/вложения и двухшаговое удаление), **Apple Music** (статус, пауза, плей и следующий трек в открытом Music.app), **Локальные файлы** (только чтение в разрешённых папках без докачки iCloud-файлов), **Диагностика Mac** (класс аудиовыхода и агрегированные счётчики событий без сырых логов) и **все 18 команд Dots Companion**.
+- **Панель управления → Шлюз Mac**: живой статус демона и OpenAI-туннеля (`guru.shd.dots.tunnel`), установка/пересборка/удаление в один клик (`scripts/install-gateway.sh`), кнопки запроса прав macOS, живые переключатели **Чтение / Запись** по спискам Apple Напоминаний и тумблеры 8 папок.
+- Подробная документация: [docs/MAC_GATEWAY.md](docs/MAC_GATEWAY.md).
 
 ---
 
@@ -161,13 +169,17 @@ swiftc -O -parse-as-library -target arm64-apple-macosx14.0 \
   -framework AppKit -framework AVFoundation -framework SwiftUI -framework Combine \
   -framework ImageIO -framework ServiceManagement -framework QuartzCore \
   -framework CoreAudio -framework Carbon -framework SceneKit \
-  -framework Metal -framework IOKit -framework Network \
+  -framework Metal -framework MetalKit -framework IOKit -framework Network \
+  -framework Vision -framework QuickLookUI \
   Sources/*.swift -o "Dots Companion.app/Contents/MacOS/AlyaCompanion"
 
 codesign --force --deep --sign - "Dots Companion.app"
 
 # 3. Полный self-test
 "./Dots Companion.app/Contents/MacOS/AlyaCompanion" --self-test
+
+# 4. (Опционально) Сборка и установка нативного шлюза DotsGateway.app
+./scripts/install-gateway.sh
 ```
 
 Установка автономного системного помощника и CLI (`dots-companion-daemon`, `dots-led`, `codex-led`) — либо **в один клик** внутри **Панели управления → Lid Awake / MagSafe LED**, либо из терминала:
