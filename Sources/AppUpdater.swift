@@ -431,34 +431,31 @@ struct UpdateTopBarBadge: View {
                         .font(.system(size: 11, weight: .medium))
                         .foregroundStyle(.secondary)
                 }
-                .padding(.horizontal, 9)
-                .padding(.vertical, 3.5)
-                .background(Color.primary.opacity(0.055), in: Capsule())
-                .overlay(Capsule().strokeBorder(Color.primary.opacity(0.09), lineWidth: 0.75))
+                .padding(.horizontal, 10)
+                .padding(.vertical, 5)
+                .background(
+                    RoundedRectangle(cornerRadius: DotsHoverTokens.cornerRadius, style: .continuous)
+                        .fill(Color.primary.opacity(0.055))
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: DotsHoverTokens.cornerRadius, style: .continuous)
+                        .strokeBorder(Color.primary.opacity(0.10), lineWidth: 1)
+                )
 
             case .available(let release):
-                Button {
+                PillButton(
+                    title: L("Обновить до v\(release.version)", "Update to v\(release.version)"),
+                    symbol: "arrow.down.circle.fill",
+                    active: true,
+                    tint: accent,
+                    compact: true
+                ) {
                     if updater.bannerDismissed {
                         updater.bannerDismissed = false
                     } else {
                         updater.downloadAndInstall(release)
                     }
-                } label: {
-                    HStack(spacing: 5) {
-                        Image(systemName: "arrow.down.circle.fill")
-                            .font(.system(size: 11))
-                        Text(L("Обновить до v\(release.version)", "Update to v\(release.version)"))
-                            .font(.system(size: 11, weight: .semibold))
-                    }
-                    .foregroundStyle(accent)
-                    .padding(.horizontal, 9)
-                    .padding(.vertical, 3.5)
-                    .background(accent.opacity(hovered ? 0.22 : 0.14), in: Capsule())
-                    .overlay(Capsule().strokeBorder(accent.opacity(hovered ? 0.55 : 0.36), lineWidth: 0.85))
                 }
-                .buttonStyle(.plain)
-                .focusEffectDisabled()
-                .onHover { hovered = $0 }
                 .help(L("Доступно обновление v\(release.version)", "Update v\(release.version) available"))
 
             case .downloading(_, let progress):
@@ -470,10 +467,16 @@ struct UpdateTopBarBadge: View {
                         .font(.system(size: 11, weight: .medium, design: .monospaced))
                         .foregroundStyle(accent)
                 }
-                .padding(.horizontal, 9)
-                .padding(.vertical, 3.5)
-                .background(accent.opacity(0.12), in: Capsule())
-                .overlay(Capsule().strokeBorder(accent.opacity(0.30), lineWidth: 0.75))
+                .padding(.horizontal, 10)
+                .padding(.vertical, 5)
+                .background(
+                    RoundedRectangle(cornerRadius: DotsHoverTokens.cornerRadius, style: .continuous)
+                        .fill(accent.opacity(0.14))
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: DotsHoverTokens.cornerRadius, style: .continuous)
+                        .strokeBorder(accent.opacity(0.40), lineWidth: 1)
+                )
 
             case .installing:
                 HStack(spacing: 5) {
@@ -484,52 +487,37 @@ struct UpdateTopBarBadge: View {
                         .font(.system(size: 11, weight: .medium))
                         .foregroundStyle(accent)
                 }
-                .padding(.horizontal, 9)
-                .padding(.vertical, 3.5)
-                .background(accent.opacity(0.12), in: Capsule())
-                .overlay(Capsule().strokeBorder(accent.opacity(0.30), lineWidth: 0.75))
+                .padding(.horizontal, 10)
+                .padding(.vertical, 5)
+                .background(
+                    RoundedRectangle(cornerRadius: DotsHoverTokens.cornerRadius, style: .continuous)
+                        .fill(accent.opacity(0.14))
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: DotsHoverTokens.cornerRadius, style: .continuous)
+                        .strokeBorder(accent.opacity(0.40), lineWidth: 1)
+                )
 
             case .upToDate:
-                Button {
+                PillButton(
+                    title: "\(LT("Актуально")) ✓",
+                    symbol: "checkmark.circle.fill",
+                    tint: .green,
+                    compact: true
+                ) {
                     updater.triggerManualCheck()
-                } label: {
-                    HStack(spacing: 5) {
-                        Image(systemName: "checkmark.circle.fill")
-                            .font(.system(size: 10.5))
-                            .foregroundStyle(.green)
-                        Text("\(LT("Актуально")) ✓")
-                            .font(.system(size: 11, weight: .medium))
-                            .foregroundStyle(.secondary)
-                    }
-                    .padding(.horizontal, 9)
-                    .padding(.vertical, 3.5)
-                    .background(Color.primary.opacity(hovered ? 0.09 : 0.055), in: Capsule())
-                    .overlay(Capsule().strokeBorder(Color.primary.opacity(hovered ? 0.16 : 0.09), lineWidth: 0.75))
                 }
-                .buttonStyle(.plain)
-                .focusEffectDisabled()
-                .onHover { hovered = $0 }
                 .help(LT("Установлена последняя версия. Нажми, чтобы проверить снова."))
 
             case .idle, .error:
-                Button {
+                PillButton(
+                    title: LT("Проверить обновления"),
+                    symbol: "arrow.clockwise",
+                    tint: accent,
+                    compact: true
+                ) {
                     updater.triggerManualCheck()
-                } label: {
-                    HStack(spacing: 5) {
-                        Image(systemName: "arrow.clockwise")
-                            .font(.system(size: 10, weight: .semibold))
-                        Text(LT("Проверить обновления"))
-                            .font(.system(size: 11, weight: .medium))
-                    }
-                    .foregroundStyle(hovered ? .primary : .secondary)
-                    .padding(.horizontal, 9)
-                    .padding(.vertical, 3.5)
-                    .background(Color.primary.opacity(hovered ? 0.10 : 0.06), in: Capsule())
-                    .overlay(Capsule().strokeBorder(Color.primary.opacity(hovered ? 0.18 : 0.10), lineWidth: 0.75))
                 }
-                .buttonStyle(.plain)
-                .focusEffectDisabled()
-                .onHover { hovered = $0 }
                 .help(LT("Проверить обновления"))
             }
         }

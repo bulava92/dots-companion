@@ -270,8 +270,10 @@ struct QuickTimerInputView: View {
                         .foregroundStyle(text.isEmpty ? muted.opacity(0.5) : accent)
                         .frame(width: 22, height: 22)
                         .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                        .dotsInteractiveHover(tint: accent, cornerRadius: 6, scale: DotsHoverTokens.iconScale)
                 }
                 .buttonStyle(.plain)
+                .focusEffectDisabled()
             }
             .padding(.horizontal, 10)
             .padding(.vertical, 7)
@@ -294,10 +296,12 @@ struct QuickTimerInputView: View {
                             .foregroundStyle(ink.opacity(0.88))
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 4.5)
-                            .background(Color.white.opacity(0.08), in: Capsule(style: .continuous))
-                            .overlay(Capsule(style: .continuous).strokeBorder(Color.white.opacity(0.12), lineWidth: 0.7))
+                            .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: DotsHoverTokens.cornerRadius, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: DotsHoverTokens.cornerRadius, style: .continuous).strokeBorder(Color.white.opacity(0.12), lineWidth: 0.9))
+                            .dotsInteractiveHover(tint: accent, cornerRadius: DotsHoverTokens.cornerRadius, scale: DotsHoverTokens.buttonScale)
                     }
                     .buttonStyle(.plain)
+                    .focusEffectDisabled()
                 }
             }
         }
@@ -598,7 +602,8 @@ final class QuickTimerManager {
             Task { @MainActor in self?.closeInput() }
         }
 
-        NSApp.activate(ignoringOtherApps: true)
+        p.hidesOnDeactivate = false
+        NSRunningApplication.current.activate(options: [])
         p.makeKeyAndOrderFront(nil)
     }
 

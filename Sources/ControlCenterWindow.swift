@@ -8,6 +8,7 @@ enum ControlCenterTab: String, CaseIterable, Identifiable {
     case appearance
     case behavior
     case voice
+    case aiBrain
     case pomodoro
     case petLink
     case lidAwake
@@ -22,6 +23,7 @@ enum ControlCenterTab: String, CaseIterable, Identifiable {
         case .appearance: return LT("Внешность")
         case .behavior: return LT("Поведение")
         case .voice: return LT("Звук и голос")
+        case .aiBrain: return LT("Нейросети")
         case .pomodoro: return LT("Помодоро")
         case .petLink: return LT("Питомцы")
         case .lidAwake: return "Lid Awake"
@@ -36,6 +38,7 @@ enum ControlCenterTab: String, CaseIterable, Identifiable {
         case .appearance: return "paintbrush.pointed"
         case .behavior: return "slider.horizontal.3"
         case .voice: return "waveform"
+        case .aiBrain: return "brain.head.profile"
         case .pomodoro: return "timer"
         case .petLink: return "bubble.left.and.bubble.right"
         case .lidAwake: return "laptopcomputer"
@@ -63,6 +66,7 @@ final class ControlCenterModel: ObservableObject {
     @Published var lidAwakeModuleEnabled: Bool = true
     @Published var magSafeModuleEnabled: Bool = true
     @Published var macGatewayModuleEnabled: Bool = true
+    @Published var aiBrainModuleEnabled: Bool = true
     @Published var skin: BotSkin = .obsidian
     @Published var eyeColor: BotEyeColor = .ice
     @Published var hdrGlow: Bool = false
@@ -73,6 +77,7 @@ final class ControlCenterModel: ObservableObject {
     @Published var statusItemEnabled: Bool = true
     @Published var dockIconEnabled: Bool = false
     @Published var hotKeysEnabled: Bool = true
+    @Published var cursorShakeSummon: Bool = true
     @Published var musicReaction: Bool = true
     @Published var loginItemEnabled: Bool = false
     @Published var dndUntil: Double = 0
@@ -108,10 +113,17 @@ final class ControlCenterModel: ObservableObject {
     func setObserving(_ active: Bool) {
         if active {
             guard cancellables.isEmpty else { return }
-            companion.objectWillChange
-                .receive(on: DispatchQueue.main)
-                .sink { [weak self] _ in self?.objectWillChange.send() }
-                .store(in: &cancellables)
+            // Subscribe only to low-frequency status fields on Companion (avoid 50Hz gaze/blink redraws)
+            Publishers.MergeMany([
+                companion.$active.removeDuplicates().map { _ in () }.eraseToAnyPublisher(),
+                companion.$isWorking.removeDuplicates().map { _ in () }.eraseToAnyPublisher(),
+                companion.$nightVisorActive.removeDuplicates().map { _ in () }.eraseToAnyPublisher(),
+                companion.$micMuted.removeDuplicates().map { _ in () }.eraseToAnyPublisher(),
+                companion.$onCallIndicator.removeDuplicates().map { _ in () }.eraseToAnyPublisher()
+            ])
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.objectWillChange.send() }
+            .store(in: &cancellables)
             pomodoro.objectWillChange
                 .receive(on: DispatchQueue.main)
                 .sink { [weak self] _ in self?.objectWillChange.send() }
@@ -136,7 +148,9 @@ final class ControlCenterModel: ObservableObject {
                 .receive(on: DispatchQueue.main)
                 .sink { [weak self] _ in self?.objectWillChange.send() }
                 .store(in: &cancellables)
-            gateway.refresh()
+            DispatchQueue.main.async { [weak self] in
+                self?.gateway.refresh()
+            }
         } else {
             cancellables.removeAll()
         }
@@ -148,6 +162,7 @@ final class ControlCenterModel: ObservableObject {
             case .lidAwake: return lidAwakeModuleEnabled
             case .magSafe: return magSafeModuleEnabled
             case .gateway: return macGatewayModuleEnabled
+            case .aiBrain: return aiBrainModuleEnabled
             default: return true
             }
         }
@@ -161,6 +176,7 @@ final class ControlCenterModel: ObservableObject {
         lidAwakeModuleEnabled = utilities.lidAwakeModuleEnabled
         magSafeModuleEnabled = utilities.magSafeModuleEnabled
         macGatewayModuleEnabled = CompanionModulePrefs.macGatewayEnabled
+        aiBrainModuleEnabled = CompanionModulePrefs.aiBrainEnabled
         if !visibleTabs.contains(selectedTab) {
             selectedTab = .overview
         }
@@ -174,6 +190,7 @@ final class ControlCenterModel: ObservableObject {
         statusItemEnabled = d.object(forKey: statusItemEnabledKey) == nil ? true : d.bool(forKey: statusItemEnabledKey)
         dockIconEnabled = d.bool(forKey: CompanionBranding.dockIconEnabledKey)
         hotKeysEnabled = d.object(forKey: globalHotKeysEnabledKey) == nil ? true : d.bool(forKey: globalHotKeysEnabledKey)
+        cursorShakeSummon = CursorShakePrefs.enabled
         musicReaction = d.object(forKey: musicReactionEnabledKey) == nil ? true : d.bool(forKey: musicReactionEnabledKey)
         loginItemEnabled = SMAppService.mainApp.status == .enabled
         dndUntil = d.double(forKey: dndUntilKey)
@@ -231,6 +248,12 @@ final class ControlCenterModel: ObservableObject {
         macGatewayModuleEnabled = enabled
         if !enabled && selectedTab == .gateway { selectedTab = .overview }
     }
+    func setAIBrainModule(_ enabled: Bool) {
+        guard enabled != aiBrainModuleEnabled else { return }
+        CompanionModulePrefs.aiBrainEnabled = enabled
+        aiBrainModuleEnabled = enabled
+        if !enabled && selectedTab == .aiBrain { selectedTab = .overview }
+    }
     func setPetLinkEnabled(_ enabled: Bool) {
         petLink.enabled = enabled
     }
@@ -257,6 +280,7 @@ final class ControlCenterModel: ObservableObject {
     func setEdgeDock(_ enabled: Bool) { guard enabled != edgeDock else { return }; delegate.toggleEdgeDock(); syncFromDelegate() }
     func setStatusItem(_ enabled: Bool) { guard enabled != statusItemEnabled else { return }; delegate.toggleStatusItemFromUI(); syncFromDelegate() }
     func setHotKeys(_ enabled: Bool) { guard enabled != hotKeysEnabled else { return }; delegate.toggleGlobalHotKeysFromUI(); syncFromDelegate() }
+    func setCursorShakeSummon(_ enabled: Bool) { CursorShakePrefs.enabled = enabled; cursorShakeSummon = enabled; CursorShakeSummonManager.shared.syncMonitoring() }
     func setMusicReaction(_ enabled: Bool) { guard enabled != musicReaction else { return }; delegate.toggleMusicReactionFromUI(); syncFromDelegate() }
     func setLoginItem(_ enabled: Bool) { guard enabled != loginItemEnabled else { return }; delegate.toggleLoginItem(); syncFromDelegate() }
     func setDND(until: Double) { delegate.applyDNDFromUI(until: until); syncFromDelegate() }
@@ -453,18 +477,16 @@ struct ControlCenterToolbarView: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            Button {
+            DotsIconButton(
+                symbol: model.companion.active ? "eye.slash" : "eye",
+                tint: uiAccent,
+                active: model.companion.active,
+                size: 26,
+                iconSize: 12,
+                helpText: model.companion.active ? LT("Спрятать питомца") : LT("Показать питомца")
+            ) {
                 model.toggleVisibility()
-            } label: {
-                Image(systemName: model.companion.active ? "eye.slash" : "eye")
-                    .font(.system(size: 13, weight: .medium))
             }
-            .buttonStyle(.borderless)
-            .help(
-                model.companion.active
-                    ? LT("Спрятать питомца")
-                    : LT("Показать питомца")
-            )
 
             UpdateTopBarBadge(accent: uiAccent)
 
@@ -472,7 +494,7 @@ struct ControlCenterToolbarView: View {
                 storageKey: ControlCenterWindowController.pinKey,
                 accent: uiAccent,
                 styleDark: false,
-                size: 20,
+                size: 26,
                 onToggle: onTogglePin
             )
         }
@@ -486,20 +508,11 @@ struct ControlCenterToolbarView: View {
 struct ControlCenterSidebarView: View {
     @ObservedObject var model: ControlCenterModel
     @ObservedObject private var loc = AppLocalization.shared
+    @ObservedObject private var aiConfig = AIConfigStore.shared
     @Environment(\.colorScheme) private var colorScheme
 
     private var uiAccent: Color {
         model.eyeColor.uiAccent(for: colorScheme)
-    }
-
-    private var sidebarSelection: Binding<ControlCenterTab?> {
-        Binding(
-            get: { model.selectedTab },
-            set: { newTab in
-                guard let newTab else { return }
-                model.selectedTab = newTab
-            }
-        )
     }
 
     private struct SidebarSection: Identifiable {
@@ -511,7 +524,7 @@ struct ControlCenterSidebarView: View {
     private var sidebarSections: [SidebarSection] {
         var sections: [SidebarSection] = [
             SidebarSection(id: "pet", title: LT("Питомец"), tabs: [.overview, .appearance, .behavior]),
-            SidebarSection(id: "tools", title: LT("Инструменты"), tabs: [.voice, .pomodoro, .petLink])
+            SidebarSection(id: "tools", title: LT("Инструменты"), tabs: model.visibleTabs.filter { $0 == .aiBrain || $0 == .voice || $0 == .pomodoro || $0 == .petLink })
         ]
         let macTabs = model.visibleTabs.filter { $0 == .lidAwake || $0 == .magSafe || $0 == .gateway }
         if !macTabs.isEmpty {
@@ -521,8 +534,8 @@ struct ControlCenterSidebarView: View {
     }
 
     var body: some View {
-        List(selection: sidebarSelection) {
-            Section {
+        ScrollView(.vertical, showsIndicators: false) {
+            VStack(alignment: .leading, spacing: 14) {
                 HStack(spacing: 10) {
                     BotBodyFace(
                         size: 36,
@@ -556,43 +569,70 @@ struct ControlCenterSidebarView: View {
                     }
                     Spacer(minLength: 0)
                 }
-                .padding(.vertical, 4)
-            }
+                .padding(.horizontal, 8)
+                .padding(.top, 6)
 
-            ForEach(sidebarSections) { section in
-                Section(section.title) {
-                    ForEach(section.tabs) { tab in
-                        HStack(spacing: 9) {
-                            Image(systemName: tab.symbol)
-                                .font(.system(size: 13, weight: .medium))
-                                .foregroundStyle(model.selectedTab == tab ? uiAccent : .secondary)
-                                .frame(width: 20)
+                ForEach(sidebarSections) { section in
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(section.title)
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, 10)
+                            .padding(.bottom, 2)
 
-                            VStack(alignment: .leading, spacing: 1) {
-                                Text(tab.title)
-                                    .font(.system(size: 13, weight: model.selectedTab == tab ? .semibold : .regular))
-                                    .lineLimit(1)
-                                if let subtitle = badgeSubtitle(for: tab), !subtitle.isEmpty {
-                                    Text(subtitle)
-                                        .font(.system(size: 10))
-                                        .foregroundStyle(.secondary)
-                                        .lineLimit(1)
+                        ForEach(section.tabs) { tab in
+                            let selected = model.selectedTab == tab
+                            Button {
+                                model.selectedTab = tab
+                            } label: {
+                                HStack(spacing: 9) {
+                                    Image(systemName: tab.symbol)
+                                        .font(.system(size: 13, weight: .medium))
+                                        .foregroundStyle(selected ? uiAccent : .secondary)
+                                        .frame(width: 20)
+
+                                    VStack(alignment: .leading, spacing: 1) {
+                                        Text(tab.title)
+                                            .font(.system(size: 13, weight: selected ? .semibold : .regular))
+                                            .foregroundStyle(.primary)
+                                            .lineLimit(1)
+                                        if let subtitle = badgeSubtitle(for: tab), !subtitle.isEmpty {
+                                            Text(subtitle)
+                                                .font(.system(size: 10))
+                                                .foregroundStyle(.secondary)
+                                                .lineLimit(1)
+                                        }
+                                    }
+                                    Spacer(minLength: 4)
+                                    if let dot = badgeColor(for: tab) {
+                                        Circle()
+                                            .fill(dot)
+                                            .frame(width: 6, height: 6)
+                                    }
                                 }
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 6.5)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .background(
+                                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                        .fill(selected ? uiAccent.opacity(0.16) : Color.clear)
+                                )
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                        .strokeBorder(selected ? uiAccent.opacity(0.45) : Color.clear, lineWidth: 1)
+                                )
+                                .contentShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+                                .dotsInteractiveHover(tint: uiAccent, cornerRadius: 9, scale: DotsHoverTokens.tileScale)
                             }
-                            Spacer(minLength: 4)
-                            if let dot = badgeColor(for: tab) {
-                                Circle()
-                                    .fill(dot)
-                                    .frame(width: 6, height: 6)
-                            }
+                            .buttonStyle(.plain)
+                            .focusEffectDisabled()
                         }
-                        .padding(.vertical, 2)
-                        .tag(tab)
                     }
                 }
             }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 8)
         }
-        .listStyle(.sidebar)
         .frame(minWidth: 240, maxWidth: 240, maxHeight: .infinity)
         .id(loc.language)
         .environment(\.controlAccent, uiAccent)
@@ -600,16 +640,11 @@ struct ControlCenterSidebarView: View {
         .onChange(of: model.selectedTab) { _, tab in
             DispatchQueue.main.async {
                 NSApp.keyWindow?.makeFirstResponder(nil)
-            }
-            model.syncFromDelegate()
-            if (tab == .lidAwake && model.lidAwakeModuleEnabled)
-                || (tab == .magSafe && model.magSafeModuleEnabled)
-                || (tab == .overview && model.utilities.anyModuleEnabled)
-            {
-                model.utilities.refreshAll()
-            }
-            if tab == .gateway {
-                model.gateway.refresh()
+                if (tab == .lidAwake && model.lidAwakeModuleEnabled)
+                    || (tab == .magSafe && model.magSafeModuleEnabled)
+                {
+                    model.utilities.refreshAll()
+                }
             }
         }
     }
@@ -626,6 +661,8 @@ struct ControlCenterSidebarView: View {
         case .voice:
             if model.isDNDNow { return .orange }
             return VoiceTTSPrefs.enabled ? .green : nil
+        case .aiBrain:
+            return AIConfigStore.shared.anyProviderReady ? .green : .orange
         case .pomodoro:
             return model.pomodoro.isActive ? model.pomodoro.phase.accentColor : nil
         case .petLink:
@@ -653,6 +690,9 @@ struct ControlCenterSidebarView: View {
         case .voice:
             if model.isDNDNow { return LT("Тихо") }
             return VoiceTTSPrefs.enabled ? VoiceTTSPrefs.provider.title : LT("Выкл")
+        case .aiBrain:
+            let route = AIConfigStore.shared.config.defaultRoute
+            return AIConfigStore.shared.isProviderReady(route.provider) ? route.provider.shortName : LT("Настроить")
         case .pomodoro:
             return model.pomodoro.isActive ? model.pomodoro.formattedTime : "\(model.pomodoro.config.workMinutes)/\(model.pomodoro.config.breakMinutes) \(LT("мин"))"
         case .petLink:
@@ -693,6 +733,8 @@ struct ControlCenterDetailView: View {
                         BehaviorTabView(model: model)
                     case .voice:
                         VoiceAndSoundTabView(model: model)
+                    case .aiBrain:
+                        AIBrainSection(model: model)
                     case .pomodoro:
                         PomodoroTabView(model: model)
                     case .petLink:
@@ -875,6 +917,7 @@ struct CompactSegmentedPicker<Option: Hashable & Identifiable>: View {
                             RoundedRectangle(cornerRadius: 7, style: .continuous)
                                 .strokeBorder(isSelected ? accent.opacity(0.45) : Color.clear, lineWidth: 1)
                         )
+                        .dotsInteractiveHover(tint: accent, cornerRadius: 7, scale: DotsHoverTokens.buttonScale)
                 }
                 .buttonStyle(.plain)
                 .focusEffectDisabled()
@@ -912,6 +955,9 @@ struct PillButton: View {
     var fullWidth: Bool = false
     let action: () -> Void
 
+    @State private var hovered = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     var body: some View {
         Button(action: action) {
             HStack(spacing: 5) {
@@ -920,7 +966,7 @@ struct PillButton: View {
                         .font(.system(size: compact ? 11 : 12, weight: .semibold))
                 }
                 Text(title)
-                    .font(.system(size: compact ? 11.5 : 12.5, weight: active ? .semibold : .medium))
+                    .font(.system(size: compact ? 11.5 : 12.5, weight: (active || hovered) ? .semibold : .medium))
                     .lineLimit(1)
             }
             .padding(.horizontal, compact ? 10 : 12)
@@ -928,16 +974,32 @@ struct PillButton: View {
             .frame(maxWidth: fullWidth ? .infinity : nil)
             .background(
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(active ? tint.opacity(0.22) : Color.primary.opacity(0.055))
+                    .fill(
+                        active
+                            ? tint.opacity(hovered ? 0.30 : 0.22)
+                            : (hovered ? tint.opacity(0.14) : Color.primary.opacity(0.055))
+                    )
             )
             .overlay(
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .strokeBorder(active ? tint.opacity(0.75) : Color.primary.opacity(0.08), lineWidth: 1)
+                    .strokeBorder(
+                        active
+                            ? tint.opacity(hovered ? 0.90 : 0.75)
+                            : (hovered ? tint.opacity(0.50) : Color.primary.opacity(0.08)),
+                        lineWidth: 1
+                    )
             )
-            .foregroundStyle(active ? tint : .primary)
+            .foregroundStyle(active || hovered ? tint : .primary)
+            .scaleEffect(hovered && !reduceMotion ? 1.02 : 1.0)
+            .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
         }
         .buttonStyle(.plain)
         .focusEffectDisabled()
+        .onHover { inside in
+            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.14)) { hovered = inside }
+            if inside { NSCursor.pointingHand.push() } else { NSCursor.pop() }
+        }
+        .onDisappear { if hovered { hovered = false; NSCursor.pop() } }
     }
 }
 
@@ -1006,6 +1068,7 @@ private struct StatusTile: View {
                 RoundedRectangle(cornerRadius: 12, style: .continuous)
                     .strokeBorder(Color.primary.opacity(0.08), lineWidth: 1)
             )
+            .dotsInteractiveHover(tint: tint == .secondary ? .accentColor : tint, cornerRadius: 12, scale: DotsHoverTokens.tileScale)
         }
         .buttonStyle(.plain)
         .focusEffectDisabled()
@@ -1168,8 +1231,10 @@ private struct OverviewTabView: View {
                                     RoundedRectangle(cornerRadius: 8, style: .continuous)
                                         .fill(Color.primary.opacity(0.045))
                                 )
+                                .dotsInteractiveHover(tint: model.eyeColor.swiftUIColor, cornerRadius: 8, scale: DotsHoverTokens.tileScale)
                             }
                             .buttonStyle(.plain)
+                            .focusEffectDisabled()
                         }
                     }
                 }

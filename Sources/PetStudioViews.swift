@@ -265,12 +265,13 @@ struct PetStudioSheetView: View {
                                             .padding(.horizontal, 7)
                                             .padding(.vertical, 2.5)
                                             .background(
-                                                Capsule().fill(
+                                                RoundedRectangle(cornerRadius: DotsHoverTokens.cornerRadius, style: .continuous).fill(
                                                     abs(yawAngle.truncatingRemainder(dividingBy: 360) - deg) < 12
                                                         ? eyeColor.opacity(0.32)
                                                         : Color.white.opacity(0.08)
                                                 )
                                             )
+                                            .dotsInteractiveHover(tint: eyeColor, cornerRadius: DotsHoverTokens.cornerRadius, scale: DotsHoverTokens.buttonScale)
                                     }
                                     .buttonStyle(.plain)
                                     .focusEffectDisabled()
@@ -318,6 +319,7 @@ struct PetStudioSheetView: View {
                                             .strokeBorder(active ? eyeColor.opacity(0.75) : Color.white.opacity(0.09), lineWidth: 1)
                                     )
                                     .foregroundStyle(active ? eyeColor : .white.opacity(0.78))
+                                    .dotsInteractiveHover(tint: eyeColor, cornerRadius: 7, scale: DotsHoverTokens.buttonScale)
                             }
                             .buttonStyle(.plain)
                             .focusEffectDisabled()
@@ -352,6 +354,7 @@ struct PetStudioSheetView: View {
                                         .padding(.vertical, 6)
                                         .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.primary.opacity(0.055)))
                                         .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Color.primary.opacity(0.08), lineWidth: 1))
+                                        .dotsInteractiveHover(tint: eyeColor, cornerRadius: 8, scale: DotsHoverTokens.tileScale)
                                     }
                                     .buttonStyle(.plain)
                                     .focusEffectDisabled()
@@ -672,6 +675,7 @@ struct PetStudioSheetView: View {
                         .padding(.vertical, 7)
                         .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.primary.opacity(0.055)))
                         .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Color.primary.opacity(0.08), lineWidth: 1))
+                        .dotsInteractiveHover(tint: eyeColor, cornerRadius: 8, scale: DotsHoverTokens.buttonScale)
                     }
                     .buttonStyle(.plain)
                     .focusEffectDisabled()

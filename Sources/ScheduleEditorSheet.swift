@@ -56,13 +56,13 @@ struct ScheduleEditorSheet: View {
                 Text(LT("Вне настроенных интервалов:"))
                     .font(.system(size: 12.5))
                 Spacer()
-                Picker("", selection: $draft.fallbackAction) {
-                    ForEach(options) { opt in
-                        Text(opt.title).tag(opt.rawValue)
-                    }
-                }
-                .labelsHidden()
-                .frame(width: 200)
+                DotsDropdownPicker(
+                    options: options.map(\.rawValue),
+                    selection: $draft.fallbackAction,
+                    titleFor: { raw in options.first(where: { $0.rawValue == raw })?.title ?? raw },
+                    width: 200,
+                    tint: accent
+                )
             }
             .padding(10)
             .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.primary.opacity(0.05)))
@@ -101,6 +101,7 @@ struct ScheduleEditorSheet: View {
                                             .strokeBorder(active ? accent.opacity(0.8) : Color.clear, lineWidth: 1)
                                     )
                                     .foregroundStyle(active ? accent : .secondary)
+                                    .dotsInteractiveHover(tint: accent, cornerRadius: 6, scale: DotsHoverTokens.buttonScale)
                                 }
                                 Spacer()
                                 Button {
@@ -109,8 +110,11 @@ struct ScheduleEditorSheet: View {
                                     Image(systemName: "trash")
                                         .font(.system(size: 12))
                                         .foregroundStyle(.secondary)
+                                        .frame(width: 24, height: 24)
+                                        .dotsInteractiveHover(tint: .red, cornerRadius: 6, scale: DotsHoverTokens.iconScale)
                                 }
                                 .buttonStyle(.plain)
+                                .focusEffectDisabled()
                                 .help(LT("Удалить интервал"))
                             }
 
@@ -120,13 +124,13 @@ struct ScheduleEditorSheet: View {
                                 Text(LT("до")).font(.system(size: 12)).foregroundStyle(.secondary)
                                 timePicker(minute: $window.endMinute)
                                 Spacer()
-                                Picker("", selection: $window.action) {
-                                    ForEach(options) { opt in
-                                        Text(opt.title).tag(opt.rawValue)
-                                    }
-                                }
-                                .labelsHidden()
-                                .frame(width: 185)
+                                DotsDropdownPicker(
+                                    options: options.map(\.rawValue),
+                                    selection: $window.action,
+                                    titleFor: { raw in options.first(where: { $0.rawValue == raw })?.title ?? raw },
+                                    width: 185,
+                                    tint: accent
+                                )
                             }
                         }
                         .padding(12)
@@ -170,17 +174,21 @@ struct ScheduleEditorSheet: View {
             set: { minute.wrappedValue = ((minute.wrappedValue / 60) % 24) * 60 + $0 }
         )
         return HStack(spacing: 3) {
-            Picker("", selection: hourBinding) {
-                ForEach(0..<24, id: \.self) { h in Text(String(format: "%02d", h)).tag(h) }
-            }
-            .labelsHidden()
-            .frame(width: 54)
+            DotsDropdownPicker(
+                options: Array(0..<24),
+                selection: hourBinding,
+                titleFor: { String(format: "%02d", $0) },
+                width: 60,
+                tint: accent
+            )
             Text(":").font(.system(size: 12, weight: .semibold, design: .monospaced))
-            Picker("", selection: minBinding) {
-                ForEach([0, 15, 30, 45], id: \.self) { m in Text(String(format: "%02d", m)).tag(m) }
-            }
-            .labelsHidden()
-            .frame(width: 54)
+            DotsDropdownPicker(
+                options: [0, 15, 30, 45],
+                selection: minBinding,
+                titleFor: { String(format: "%02d", $0) },
+                width: 60,
+                tint: accent
+            )
         }
     }
 }

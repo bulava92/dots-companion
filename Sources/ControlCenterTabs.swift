@@ -102,6 +102,7 @@ struct AppearanceTabView: View {
                                     RoundedRectangle(cornerRadius: 8, style: .continuous)
                                         .strokeBorder(model.eyeColor == color ? color.swiftUIColor.opacity(0.85) : Color.primary.opacity(0.08), lineWidth: 1)
                                 )
+                                .dotsInteractiveHover(tint: color.swiftUIColor, cornerRadius: 8, scale: DotsHoverTokens.buttonScale)
                             }
                             .buttonStyle(.plain)
                             .focusEffectDisabled()
@@ -151,6 +152,7 @@ struct AppearanceTabView: View {
                                     RoundedRectangle(cornerRadius: 9, style: .continuous)
                                         .strokeBorder(isStockSelected ? uiAccent.opacity(0.6) : Color.primary.opacity(0.06), lineWidth: 1)
                                 )
+                                .dotsInteractiveHover(tint: uiAccent, cornerRadius: 9, scale: DotsHoverTokens.tileScale)
                             }
                             .buttonStyle(.plain)
                             .focusEffectDisabled()
@@ -179,6 +181,7 @@ struct AppearanceTabView: View {
                                     RoundedRectangle(cornerRadius: 8, style: .continuous)
                                         .strokeBorder(model.sizeIndex == idx ? uiAccent.opacity(0.65) : Color.clear, lineWidth: 1)
                                 )
+                                .dotsInteractiveHover(tint: uiAccent, cornerRadius: 8, scale: DotsHoverTokens.buttonScale)
                             }
                             .buttonStyle(.plain)
                             .focusEffectDisabled()
@@ -351,14 +354,11 @@ struct AppearanceTabView: View {
                     HStack(spacing: 8) {
                         Text(L("Язык / Language", "Language / Язык"))
                         Spacer()
-                        Picker("", selection: $loc.language) {
-                            ForEach(AppLanguage.allCases) { lang in
-                                Text(lang.title).tag(lang)
-                            }
-                        }
-                        .labelsHidden()
-                        .pickerStyle(.segmented)
-                        .frame(width: 220)
+                        CompactSegmentedPicker(
+                            options: AppLanguage.allCases,
+                            titleFor: { $0.title },
+                            selection: $loc.language
+                        )
                     }
                     Divider().opacity(0.5)
                     SwitchRow(title: LT("Показывать иконку в Dock"), isOn: Binding(get: { model.dockIconEnabled }, set: { model.setDockIcon($0) }))
@@ -486,26 +486,28 @@ struct PomodoroTabView: View {
                             HStack {
                                 Text(LT("LED во время фокуса")).font(.system(size: 12.5))
                                 Spacer()
-                                Picker("", selection: Binding(
-                                    get: { model.pomodoroIntegration.workLEDMode },
-                                    set: { model.pomodoroIntegration.workLEDMode = $0 }
-                                )) {
-                                    ForEach(MagSafeLEDMode.allCases) { m in Text(m.title).tag(m.rawValue) }
-                                }
-                                .labelsHidden()
-                                .fixedSize()
+                                DotsDropdownPicker(
+                                    options: MagSafeLEDMode.allCases.map(\.rawValue),
+                                    selection: Binding(
+                                        get: { model.pomodoroIntegration.workLEDMode },
+                                        set: { model.pomodoroIntegration.workLEDMode = $0 }
+                                    ),
+                                    titleFor: { raw in MagSafeLEDMode(rawValue: raw)?.title ?? raw },
+                                    minWidth: 150
+                                )
                             }
                             HStack {
                                 Text(LT("LED во время перерыва")).font(.system(size: 12.5))
                                 Spacer()
-                                Picker("", selection: Binding(
-                                    get: { model.pomodoroIntegration.breakLEDMode },
-                                    set: { model.pomodoroIntegration.breakLEDMode = $0 }
-                                )) {
-                                    ForEach(MagSafeLEDMode.allCases) { m in Text(m.title).tag(m.rawValue) }
-                                }
-                                .labelsHidden()
-                                .fixedSize()
+                                DotsDropdownPicker(
+                                    options: MagSafeLEDMode.allCases.map(\.rawValue),
+                                    selection: Binding(
+                                        get: { model.pomodoroIntegration.breakLEDMode },
+                                        set: { model.pomodoroIntegration.breakLEDMode = $0 }
+                                    ),
+                                    titleFor: { raw in MagSafeLEDMode(rawValue: raw)?.title ?? raw },
+                                    minWidth: 150
+                                )
                             }
                         }
                     }
@@ -517,26 +519,28 @@ struct PomodoroTabView: View {
                     HStack {
                         Text(LT("Звук начала работы")).font(.system(size: 12.5))
                         Spacer()
-                        Picker("", selection: Binding(
-                            get: { p.config.workSound },
-                            set: { next in p.updateConfig { $0.workSound = next }; model.previewSound(next) }
-                        )) {
-                            ForEach(CardChime.allCases, id: \.rawValue) { c in Text(c.title).tag(c) }
-                        }
-                        .labelsHidden()
-                        .fixedSize()
+                        DotsDropdownPicker(
+                            options: CardChime.allCases,
+                            selection: Binding(
+                                get: { p.config.workSound },
+                                set: { next in p.updateConfig { $0.workSound = next }; model.previewSound(next) }
+                            ),
+                            titleFor: { $0.title },
+                            minWidth: 140
+                        )
                     }
                     HStack {
                         Text(LT("Звук перерыва")).font(.system(size: 12.5))
                         Spacer()
-                        Picker("", selection: Binding(
-                            get: { p.config.breakSound },
-                            set: { next in p.updateConfig { $0.breakSound = next }; model.previewSound(next) }
-                        )) {
-                            ForEach(CardChime.allCases, id: \.rawValue) { c in Text(c.title).tag(c) }
-                        }
-                        .labelsHidden()
-                        .fixedSize()
+                        DotsDropdownPicker(
+                            options: CardChime.allCases,
+                            selection: Binding(
+                                get: { p.config.breakSound },
+                                set: { next in p.updateConfig { $0.breakSound = next }; model.previewSound(next) }
+                            ),
+                            titleFor: { $0.title },
+                            minWidth: 140
+                        )
                     }
                 }
             }

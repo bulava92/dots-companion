@@ -220,6 +220,7 @@ struct PetStudioPartsEditorView: View {
                         .foregroundStyle(.secondary)
                 }
                 .contentShape(Rectangle())
+                .dotsPointerHover()
             }
             .buttonStyle(.plain)
             .focusEffectDisabled()
@@ -231,6 +232,7 @@ struct PetStudioPartsEditorView: View {
                     .font(.system(size: 11, weight: .medium))
                     .foregroundStyle(parts.count >= 24 ? Color.secondary.opacity(0.35) : Color.secondary)
                     .frame(width: 24, height: 24)
+                    .dotsInteractiveHover(tint: eyeColor, cornerRadius: 6, scale: DotsHoverTokens.iconScale)
             }
             .buttonStyle(.plain)
             .focusEffectDisabled()
@@ -244,6 +246,7 @@ struct PetStudioPartsEditorView: View {
                     .font(.system(size: 11, weight: .medium))
                     .foregroundStyle(Color.red.opacity(0.8))
                     .frame(width: 24, height: 24)
+                    .dotsInteractiveHover(tint: .red, cornerRadius: 6, scale: DotsHoverTokens.iconScale)
             }
             .buttonStyle(.plain)
             .focusEffectDisabled()
@@ -324,6 +327,7 @@ struct PetStudioPartsEditorView: View {
                         .buttonStyle(.plain)
                         .font(.system(size: 10.5, weight: .medium))
                         .foregroundStyle(eyeColor)
+                        .dotsPointerHover()
                     }
                     axisSlider(label: "X", value: vecBinding(idx, keyPath: \.pos, axis: 0, fallback: 0), range: -1.5...1.5, format: "%+.2f")
                     axisSlider(label: "Y", value: vecBinding(idx, keyPath: \.pos, axis: 1, fallback: 0), range: -1.5...1.5, format: "%+.2f")
@@ -364,6 +368,7 @@ struct PetStudioPartsEditorView: View {
                         .buttonStyle(.plain)
                         .font(.system(size: 10.5, weight: .medium))
                         .foregroundStyle(eyeColor)
+                        .dotsPointerHover()
                     }
                     degreeSlider(label: "X", value: rotDegreesBinding(idx, axis: 0))
                     degreeSlider(label: "Y", value: rotDegreesBinding(idx, axis: 1))

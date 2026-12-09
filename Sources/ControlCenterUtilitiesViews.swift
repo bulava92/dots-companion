@@ -209,30 +209,28 @@ struct LidAwakeTabView: View {
                     HStack {
                         Text(LT("Отключать при заряде батареи"))
                         Spacer()
-                        Picker("", selection: Binding(
-                            get: { lid.settings.batteryLimit },
-                            set: { v in model.utilities.lidAwakeUpdateSettings { $0.batteryLimit = v } }
-                        )) {
-                            ForEach(batteryOptions, id: \.self) { p in
-                                Text(p == 0 ? LT("Выкл") : "\(p)%").tag(p)
-                            }
-                        }
-                        .labelsHidden()
-                        .fixedSize()
+                        DotsDropdownPicker(
+                            options: batteryOptions,
+                            selection: Binding(
+                                get: { lid.settings.batteryLimit },
+                                set: { v in model.utilities.lidAwakeUpdateSettings { $0.batteryLimit = v } }
+                            ),
+                            titleFor: { p in p == 0 ? LT("Выкл") : "\(p)%" },
+                            minWidth: 110
+                        )
                     }
                     HStack {
                         Text(LT("Макс. длительность таймера"))
                         Spacer()
-                        Picker("", selection: Binding(
-                            get: { lid.settings.maxDuration },
-                            set: { v in model.utilities.lidAwakeUpdateSettings { $0.maxDuration = v } }
-                        )) {
-                            ForEach(maxDurationOptions, id: \.0) { sec, label in
-                                Text(label).tag(sec)
-                            }
-                        }
-                        .labelsHidden()
-                        .fixedSize()
+                        DotsDropdownPicker(
+                            options: maxDurationOptions.map(\.0),
+                            selection: Binding(
+                                get: { lid.settings.maxDuration },
+                                set: { v in model.utilities.lidAwakeUpdateSettings { $0.maxDuration = v } }
+                            ),
+                            titleFor: { sec in maxDurationOptions.first(where: { $0.0 == sec })?.1 ?? "\(sec)" },
+                            minWidth: 140
+                        )
                     }
                 }
                 .toggleStyle(.switch)
@@ -404,6 +402,7 @@ struct MagSafeTabView: View {
                                 RoundedRectangle(cornerRadius: 9, style: .continuous)
                                     .strokeBorder(ms.currentMode == mode ? mode.tintColor.opacity(0.8) : Color.primary.opacity(0.06), lineWidth: 1)
                             )
+                            .dotsInteractiveHover(tint: mode.tintColor, cornerRadius: 9, scale: DotsHoverTokens.buttonScale)
                         }
                         .buttonStyle(.plain)
                         .focusEffectDisabled()
@@ -425,11 +424,12 @@ struct MagSafeTabView: View {
                     HStack {
                         Text(LT("Режим для таймера")).font(.system(size: 12.5))
                         Spacer()
-                        Picker("", selection: $timerMode) {
-                            ForEach(MagSafeLEDMode.allCases) { m in Text(m.title).tag(m) }
-                        }
-                        .labelsHidden()
-                        .fixedSize()
+                        DotsDropdownPicker(
+                            options: MagSafeLEDMode.allCases,
+                            selection: $timerMode,
+                            titleFor: { $0.title },
+                            minWidth: 150
+                        )
                     }
                     HStack(spacing: 6) {
                         ForEach([(900, LT("15м")), (1800, LT("30м")), (3600, LT("1ч")), (7200, LT("2ч")), (28800, LT("8ч"))], id: \.0) { sec, label in
@@ -500,14 +500,15 @@ struct MagSafeTabView: View {
                         GridRow {
                             Text(LT("При работе"))
                                 .frame(maxWidth: .infinity, alignment: .leading)
-                            Picker("", selection: Binding(
-                                get: { ms.workingMode },
-                                set: { model.utilities.magSafeUpdateCodexSettings(workingMode: $0) }
-                            )) {
-                                ForEach(MagSafeLEDMode.allCases) { m in Text(m.title).tag(m.rawValue) }
-                            }
-                            .labelsHidden()
-                            .fixedSize()
+                            DotsDropdownPicker(
+                                options: MagSafeLEDMode.allCases.map(\.rawValue),
+                                selection: Binding(
+                                    get: { ms.workingMode },
+                                    set: { model.utilities.magSafeUpdateCodexSettings(workingMode: $0) }
+                                ),
+                                titleFor: { raw in MagSafeLEDMode(rawValue: raw)?.title ?? raw },
+                                width: 155
+                            )
                             Text(LT("пока идёт"))
                                 .font(.system(size: 11.5))
                                 .foregroundStyle(.secondary)
@@ -516,43 +517,47 @@ struct MagSafeTabView: View {
                         GridRow {
                             Text(LT("При успехе"))
                                 .frame(maxWidth: .infinity, alignment: .leading)
-                            Picker("", selection: Binding(
-                                get: { ms.successMode },
-                                set: { model.utilities.magSafeUpdateCodexSettings(successMode: $0) }
-                            )) {
-                                ForEach(MagSafeLEDMode.allCases) { m in Text(m.title).tag(m.rawValue) }
-                            }
-                            .labelsHidden()
-                            .fixedSize()
-                            Picker("", selection: Binding(
-                                get: { ms.successSeconds },
-                                set: { model.utilities.magSafeUpdateCodexSettings(successSeconds: $0) }
-                            )) {
-                                ForEach(codexDurationOptions, id: \.self) { s in Text(L("\(s) с", "\(s) s")).tag(s) }
-                            }
-                            .labelsHidden()
-                            .fixedSize()
+                            DotsDropdownPicker(
+                                options: MagSafeLEDMode.allCases.map(\.rawValue),
+                                selection: Binding(
+                                    get: { ms.successMode },
+                                    set: { model.utilities.magSafeUpdateCodexSettings(successMode: $0) }
+                                ),
+                                titleFor: { raw in MagSafeLEDMode(rawValue: raw)?.title ?? raw },
+                                width: 155
+                            )
+                            DotsDropdownPicker(
+                                options: codexDurationOptions,
+                                selection: Binding(
+                                    get: { ms.successSeconds },
+                                    set: { model.utilities.magSafeUpdateCodexSettings(successSeconds: $0) }
+                                ),
+                                titleFor: { s in L("\(s) с", "\(s) s") },
+                                width: 78
+                            )
                         }
 
                         GridRow {
                             Text(LT("При ошибке"))
                                 .frame(maxWidth: .infinity, alignment: .leading)
-                            Picker("", selection: Binding(
-                                get: { ms.errorMode },
-                                set: { model.utilities.magSafeUpdateCodexSettings(errorMode: $0) }
-                            )) {
-                                ForEach(MagSafeLEDMode.allCases) { m in Text(m.title).tag(m.rawValue) }
-                            }
-                            .labelsHidden()
-                            .fixedSize()
-                            Picker("", selection: Binding(
-                                get: { ms.errorSeconds },
-                                set: { model.utilities.magSafeUpdateCodexSettings(errorSeconds: $0) }
-                            )) {
-                                ForEach(codexDurationOptions, id: \.self) { s in Text(L("\(s) с", "\(s) s")).tag(s) }
-                            }
-                            .labelsHidden()
-                            .fixedSize()
+                            DotsDropdownPicker(
+                                options: MagSafeLEDMode.allCases.map(\.rawValue),
+                                selection: Binding(
+                                    get: { ms.errorMode },
+                                    set: { model.utilities.magSafeUpdateCodexSettings(errorMode: $0) }
+                                ),
+                                titleFor: { raw in MagSafeLEDMode(rawValue: raw)?.title ?? raw },
+                                width: 155
+                            )
+                            DotsDropdownPicker(
+                                options: codexDurationOptions,
+                                selection: Binding(
+                                    get: { ms.errorSeconds },
+                                    set: { model.utilities.magSafeUpdateCodexSettings(errorSeconds: $0) }
+                                ),
+                                titleFor: { s in L("\(s) с", "\(s) s") },
+                                width: 78
+                            )
                         }
                     }
 

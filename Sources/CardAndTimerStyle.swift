@@ -241,7 +241,7 @@ struct HudCircleButton: View {
                     Circle().stroke(tint.opacity(hovered ? 0.80 : 0.12), lineWidth: 1)
                 )
                 .shadow(color: tint.opacity(hovered ? 0.55 : 0), radius: 4.5)
-                .scaleEffect(hovered && !reduceMotion ? 1.08 : 1.0)
+                .scaleEffect(hovered && !reduceMotion ? DotsHoverTokens.iconScale : 1.0)
                 .contentShape(Circle())
         }
         .buttonStyle(.plain)
@@ -291,7 +291,7 @@ struct CardActionButtons: View {
                 Circle().stroke(glowTint.opacity(hovered ? 0.70 : (active ? 0.45 : 0.08)), lineWidth: 0.9)
             )
             .shadow(color: glowTint.opacity(hovered ? 0.45 : (active ? 0.30 : 0)), radius: 4)
-            .scaleEffect(hovered && !reduceMotion ? 1.08 : 1.0)
+            .scaleEffect(hovered && !reduceMotion ? DotsHoverTokens.iconScale : 1.0)
             .accessibilityLabel(label)
     }
 

@@ -986,32 +986,9 @@ struct PetChatWindowView: View {
                     }
                     .padding(.horizontal, 14)
                     .padding(.top, 6)
-                    .padding(.bottom, 16)
+                    .padding(.bottom, 8)
                 }
                 .defaultScrollAnchor(.bottom)
-                .overlay(alignment: .bottomLeading) {
-                    if !link.typingPeers.isEmpty {
-                        let names = Array(link.typingPeers.values).sorted().joined(separator: ", ")
-                        HStack(spacing: 5) {
-                            Image(systemName: "ellipsis.bubble.fill")
-                                .font(.system(size: 10))
-                                .foregroundStyle(accent)
-                            Text(L("\(names) печатает…", "\(names) is typing…"))
-                                .font(.system(size: 10.5, weight: .medium))
-                                .foregroundStyle(.primary.opacity(0.85))
-                                .lineLimit(1)
-                        }
-                        .padding(.horizontal, 9)
-                        .padding(.vertical, 4)
-                        .background(Capsule().fill(.ultraThinMaterial))
-                        .overlay(Capsule().strokeBorder(accent.opacity(0.28), lineWidth: 0.8))
-                        .padding(.leading, 14)
-                        .padding(.bottom, 6)
-                        .allowsHitTesting(false)
-                        .transition(.opacity)
-                    }
-                }
-                .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: link.typingPeers.isEmpty)
                 .onAppear {
                     scrollToBottom(proxy, animated: false)
                 }
@@ -1027,6 +1004,24 @@ struct PetChatWindowView: View {
                     replyingTo = nil
                 }
             }
+
+            HStack(spacing: 5) {
+                if !link.typingPeers.isEmpty {
+                    let names = Array(link.typingPeers.values).sorted().joined(separator: ", ")
+                    Image(systemName: "ellipsis.bubble.fill")
+                        .font(.system(size: 10))
+                        .foregroundStyle(accent)
+                    Text(L("\(names) печатает…", "\(names) is typing…"))
+                        .font(.system(size: 10.5, weight: .medium))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 16)
+            .frame(height: 20)
+            .opacity(link.typingPeers.isEmpty ? 0 : 1)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: link.typingPeers.isEmpty)
 
             if !link.activeTransfers.isEmpty {
                 VStack(spacing: 5) {
