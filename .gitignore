@@ -14,3 +14,21 @@ Dots Companion.app/Contents/_CodeSignature/
 # Внешние ассеты и временные рендер-харнесы (не публикуются в репо)
 OriginalAvatarResources/
 OriginalRenderTest/
+
+# Mac Gateway локальные сборки, кэш и приватный рантайм
+gateway/.build/
+gateway/.swiftpm/
+gateway/.runtime/
+gateway/.env*
+!gateway/.env.example
+__pycache__/
+*.py[cod]
+.pytest_cache/
+*.sqlite*
+*.db*
+*.pem
+*.key
+*.p12
+*.pfx
+*.token
+*.crt
