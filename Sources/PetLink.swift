@@ -199,6 +199,7 @@ final class PetLinkManager: ObservableObject {
     var onIncomingImage: ((_ fromPeerId: String, _ fromName: String, _ imageData: Data, _ caption: String?, _ isDirect: Bool) -> Void)?
     var onIncomingFile: ((_ fromPeerId: String, _ fromName: String, _ fileName: String, _ savedURL: URL, _ fileSize: Int, _ isDirect: Bool) -> Void)?
     var onPeerTyping: ((_ fromName: String, _ active: Bool) -> Void)?
+    var onOutgoingTransferProgress: ((Double?) -> Void)?
     var profileProvider: (() -> (name: String, skin: String, eyeColor: String))?
 
     private var session: URLSession?

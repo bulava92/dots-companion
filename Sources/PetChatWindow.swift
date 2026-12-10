@@ -912,6 +912,8 @@ struct PetChatWindowView: View {
                                         PetChatReactionPillsView(reactions: rx, myPeerId: link.peerId, accent: accent, isOut: isOut) { emoji in
                                             link.toggleMessageReaction(messageId: msg.id, emoji: emoji)
                                         }
+                                        .padding(.top, -10)
+                                        .padding(.horizontal, 8)
                                     }
                                     }
                                     if !isOut { Spacer(minLength: msg.kind == "game" ? 10 : 42) }

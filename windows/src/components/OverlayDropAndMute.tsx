@@ -3,7 +3,7 @@ import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { ORIGINAL_MOTIONS, SIGNATURE_MOTIONS } from "../lib/animations";
 import { playChime } from "../lib/audio";
 import { formatByteCount, LONG_PASTE_FILE_THRESHOLD, PetLinkHost } from "../lib/petLink";
-import { PET_LINK_REACTIONS } from "../lib/petLinkBridge";
+import { CHANNEL_NAME, PET_LINK_REACTIONS, type ActiveFileTransfer } from "../lib/petLinkBridge";
 import {
   addShelfFile,
   addShelfImage,
@@ -204,10 +204,66 @@ export const DropRingOverlay: React.FC<{
   mascotX?: number;
   mascotY?: number;
 }> = ({ size, active, sendMode, badgeText, mascotX = 190, mascotY = 310 }) => {
+  const [transferProgress, setTransferProgress] = useState<number | null>(null);
+  useEffect(() => {
+    if (typeof BroadcastChannel === "undefined") return;
+    const ch = new BroadcastChannel(CHANNEL_NAME);
+    ch.onmessage = (ev: MessageEvent) => {
+      const msg = ev.data as { type?: string; snapshot?: { activeTransfers?: ActiveFileTransfer[] } };
+      if (msg?.type !== "state") return;
+      const out = msg.snapshot?.activeTransfers?.find((tr) => tr.direction === "out");
+      if (!out || out.totalBytes <= 0) {
+        setTransferProgress(null);
+      } else {
+        setTransferProgress(Math.min(1, Math.max(0, out.transferredBytes / out.totalBytes)));
+      }
+    };
+    return () => ch.close();
+  }, []);
+
+  const ringSize = Math.round(size * 1.12);
+  if (!active && transferProgress !== null) {
+    const remaining = Math.max(0, Math.min(1, 1 - transferProgress));
+    const sw = 3;
+    const r = (ringSize - sw) / 2;
+    const c = 2 * Math.PI * r;
+    return (
+      <div
+        style={{
+          position: "absolute",
+          inset: 0,
+          pointerEvents: "none",
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "center",
+          zIndex: 10,
+        }}
+      >
+        <svg
+          width={ringSize}
+          height={ringSize}
+          style={{ overflow: "visible", transform: "rotate(-90deg)", filter: "drop-shadow(0 0 8px rgba(56,189,248,0.75))" }}
+        >
+          <circle cx={ringSize / 2} cy={ringSize / 2} r={r} fill="none" stroke="rgba(56,189,248,0.16)" strokeWidth={2} />
+          <circle
+            cx={ringSize / 2}
+            cy={ringSize / 2}
+            r={r}
+            fill="none"
+            stroke="#38bdf8"
+            strokeWidth={sw}
+            strokeLinecap="round"
+            strokeDasharray={c}
+            strokeDashoffset={c * (1 - remaining)}
+            style={{ transition: "stroke-dashoffset 0.14s ease-out" }}
+          />
+        </svg>
+      </div>
+    );
+  }
   if (!active) return null;
   const ringColor = sendMode ? "#38bdf8" : "#fbbf24";
   const ringTint = sendMode ? "rgba(56,189,248,0.18)" : "rgba(251,191,36,0.18)";
-  const ringSize = Math.round(size * 1.12);
   const placeBelow = mascotY - size / 2 < 46;
   const shiftX = mascotX < 76 ? 76 - mascotX : mascotX > 304 ? 304 - mascotX : 0;
   return (

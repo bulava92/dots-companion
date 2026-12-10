@@ -467,21 +467,28 @@ extension PetLinkManager {
         }
     }
 
+    private func notifyOutgoingTransferProgress() {
+        onOutgoingTransferProgress?(activeTransfers.first(where: { $0.direction == "out" })?.progress)
+    }
+
     private func upsertTransfer(_ item: ActiveFileTransfer) {
         if let idx = activeTransfers.firstIndex(where: { $0.id == item.id }) {
             activeTransfers[idx] = item
         } else {
             activeTransfers.append(item)
         }
+        notifyOutgoingTransferProgress()
     }
 
     private func updateTransferProgress(id: String, bytes: Int64) {
         if let idx = activeTransfers.firstIndex(where: { $0.id == id }) {
             activeTransfers[idx].transferredBytes = bytes
+            notifyOutgoingTransferProgress()
         }
     }
 
     private func removeTransfer(id: String) {
         activeTransfers.removeAll { $0.id == id }
+        notifyOutgoingTransferProgress()
     }
 }

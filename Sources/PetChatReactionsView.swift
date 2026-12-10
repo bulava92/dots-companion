@@ -34,28 +34,33 @@ struct PetChatReactionPillsView: View {
                     Button {
                         onToggle(item.emoji)
                     } label: {
-                        HStack(spacing: 3) {
+                        HStack(spacing: 2.5) {
                             Text(item.emoji)
-                                .font(.system(size: 11.5))
+                                .font(.system(size: 12))
                             if item.peers.count > 1 {
                                 Text("\(item.peers.count)")
-                                    .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                                    .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
                                     .foregroundStyle(reactedByMe ? accent : .secondary)
                             }
                         }
-                        .padding(.horizontal, 6.5)
-                        .padding(.vertical, 2.5)
-                        .background(
+                        .padding(.horizontal, item.peers.count > 1 ? 6 : 4.5)
+                        .padding(.vertical, 2)
+                        .background {
                             Capsule()
-                                .fill(reactedByMe ? accent.opacity(0.22) : Color.primary.opacity(0.075))
-                        )
+                                .fill(Color(nsColor: .windowBackgroundColor).opacity(0.92))
+                                .overlay(
+                                    Capsule()
+                                        .fill(reactedByMe ? accent.opacity(0.18) : Color.primary.opacity(0.06))
+                                )
+                        }
                         .overlay(
                             Capsule()
                                 .strokeBorder(
-                                    reactedByMe ? accent.opacity(0.68) : Color.primary.opacity(0.14),
-                                    lineWidth: 0.9
+                                    reactedByMe ? accent.opacity(0.52) : Color.primary.opacity(0.14),
+                                    lineWidth: 0.75
                                 )
                         )
+                        .shadow(color: Color.black.opacity(0.24), radius: 3.5, y: 1.5)
                     }
                     .buttonStyle(.plain)
                     .focusEffectDisabled()

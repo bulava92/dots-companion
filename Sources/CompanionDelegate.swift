@@ -1063,6 +1063,7 @@ import IOKit.ps
             guard let self, active, self.figure.active, !self.figure.isWorking, !self.figure.originalMotionBusy, self.figure.signature == nil else { return }
             self.figure.act(Command(id: UUID(), kind: .typing, text: nil, expiresAt: Date().timeIntervalSince1970 + 4))
         }
+        link.onOutgoingTransferProgress = { [weak self] progress in self?.figure.transferRingProgress = progress }
         link.connectIfConfigured()
     }
 
@@ -1104,10 +1105,14 @@ import IOKit.ps
         if !isDNDCurrentlyActive() { playCardChime(.tink, volume: 0.34) }
 
         switch payload {
-        case .image(let img, let title):
+        case .image(let img, let title, let sourceURL):
             if canPushToPeer {
-                _ = link.sendImage(image: img, caption: nil)
-                figure.act(Command(id: UUID(), kind: .card, text: L("Отправила картинку \(targetDesc)", "Sent image \(targetDesc)"), expiresAt: Date().timeIntervalSince1970 + 20, style: .praise), cardTarget: .miniChat)
+                if let sourceURL {
+                    sendFileToPetLinkWithCard(sourceURL, targetDesc: targetDesc)
+                } else {
+                    _ = link.sendImage(image: img, caption: nil)
+                    figure.act(Command(id: UUID(), kind: .card, text: L("Отправила картинку \(targetDesc)", "Sent image \(targetDesc)"), expiresAt: Date().timeIntervalSince1970 + 20, style: .praise), cardTarget: .miniChat)
+                }
             } else {
                 ingestImageWithOCR(img, title: title)
             }
@@ -1189,10 +1194,14 @@ import IOKit.ps
         let optionHeld = NSEvent.modifierFlags.contains(.option)
 
         switch payload {
-        case .image(let img, let title):
+        case .image(let img, let title, let sourceURL):
             if canPush {
-                _ = link.sendImage(image: img, caption: nil)
-                figure.act(Command(id: UUID(), kind: .card, text: L("Отправила картинку \(targetDesc)", "Sent image \(targetDesc)"), expiresAt: Date().timeIntervalSince1970 + 22, style: .praise), cardTarget: .miniChat)
+                if let sourceURL {
+                    sendFileToPetLinkWithCard(sourceURL, targetDesc: targetDesc)
+                } else {
+                    _ = link.sendImage(image: img, caption: nil)
+                    figure.act(Command(id: UUID(), kind: .card, text: L("Отправила картинку \(targetDesc)", "Sent image \(targetDesc)"), expiresAt: Date().timeIntervalSince1970 + 22, style: .praise), cardTarget: .miniChat)
+                }
             } else {
                 maybeTriggerSmartDrop(ingestImageWithOCR(img, title: title), optionHeld: optionHeld)
             }

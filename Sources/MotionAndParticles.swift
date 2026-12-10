@@ -464,6 +464,24 @@ struct OverlayView: View {
                                 .offset(y: ringCenterY - ringDiameter * 0.5 - 17)
                                 .transition(.opacity.combined(with: .scale(scale: 0.88)))
                             }
+                        } else if let progress = app.transferRingProgress {
+                            let ringColor = Color(red: 0.22, green: 0.74, blue: 1.0)
+                            let ringDiameter = app.size * hoverScale * 1.10
+                            let ringCenterY = hoverLift - (hoverScale - 1.0) * app.size * 0.5
+                            let remaining = max(0.0, min(1.0, 1.0 - progress))
+                            ZStack {
+                                Circle()
+                                    .stroke(ringColor.opacity(0.14), lineWidth: 2.0)
+                                Circle()
+                                    .trim(from: 0, to: remaining)
+                                    .stroke(ringColor.opacity(0.92), style: StrokeStyle(lineWidth: 3.0, lineCap: .round))
+                                    .rotationEffect(.degrees(-90))
+                                    .shadow(color: ringColor.opacity(0.75), radius: 12)
+                                    .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: remaining)
+                            }
+                            .frame(width: ringDiameter, height: ringDiameter)
+                            .offset(y: ringCenterY)
+                            .transition(.opacity)
                         }
                         if app.burst { Confetti(size: app.size).offset(y: -app.size * 0.12) }
                         if app.petHearts { PetHearts(size: app.size).offset(y: -app.size * 0.22) }
@@ -521,26 +539,46 @@ final class DragHost: NSHostingView<OverlayView> {
     override func hitTest(_ point: NSPoint) -> NSView? { self }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
+    private var suppressedActivationForDrag = false
+
+    private func beginDragActivationGuard() {
+        guard !suppressedActivationForDrag, !NSApp.isActive, NSApp.activationPolicy() == .accessory else { return }
+        if NSApp.setActivationPolicy(.prohibited) {
+            suppressedActivationForDrag = true
+        }
+    }
+
+    private func endDragActivationGuard() {
+        guard suppressedActivationForDrag else { return }
+        suppressedActivationForDrag = false
+        _ = NSApp.setActivationPolicy(.accessory)
+    }
+
     override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
+        beginDragActivationGuard()
         onDropHoverChanged?(true)
         return .copy
     }
 
     override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
+        beginDragActivationGuard()
         onDropHoverChanged?(true)
         return .copy
     }
 
     override func draggingExited(_ sender: NSDraggingInfo?) {
+        endDragActivationGuard()
         onDropHoverChanged?(false)
     }
 
     override func draggingEnded(_ sender: NSDraggingInfo) {
+        endDragActivationGuard()
         onDropHoverChanged?(false)
     }
 
     override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
         let handled = onDropPasteboard?(sender.draggingPasteboard) ?? false
+        endDragActivationGuard()
         onDropHoverChanged?(false)
         return handled
     }

@@ -316,6 +316,7 @@ struct QueuedCard {
     @Published var dropTargeted = false
     @Published var dropSendMode = false
     @Published var dropBadgeText = ""
+    @Published var transferRingProgress: Double? = nil
     let gaze = GazeState()
     @Published var dragTilt = 0.0
     @Published var landingBounce = false

@@ -398,7 +398,7 @@ final class HoverPasteHotKey {
 // MARK: - Pasteboard Ingestion Helpers
 
 enum PetPastePayload {
-    case image(NSImage, title: String)
+    case image(NSImage, title: String, sourceURL: URL? = nil)
     case url(URL)
     case file(URL)
     case text(String)
@@ -409,12 +409,12 @@ enum PetPastePayload {
            let first = urls.first {
             let ext = first.pathExtension.lowercased()
             if imageExts.contains(ext), let img = NSImage(contentsOf: first) {
-                return .image(img, title: first.lastPathComponent)
+                return .image(img, title: first.lastPathComponent, sourceURL: first)
             }
             return .file(first)
         }
         if let img = NSImage(pasteboard: pb), img.size.width > 1, img.size.height > 1 {
-            return .image(img, title: LT("Скриншот из буфера"))
+            return .image(img, title: LT("Скриншот из буфера"), sourceURL: nil)
         }
         if let urls = pb.readObjects(forClasses: [NSURL.self], options: nil) as? [URL],
            let first = urls.first,
