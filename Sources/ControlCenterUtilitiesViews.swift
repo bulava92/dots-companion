@@ -256,18 +256,20 @@ struct LidAwakeTabView: View {
                         set: { v in model.utilities.lidAwakeUpdateSettings { $0.soundOnLidClose = v } }
                     ))
                     if lid.settings.soundOnLidClose {
-                        HStack {
-                            Text(L("Громкость звука: \(lid.settings.lidCloseSoundVolume)%", "Sound volume: \(lid.settings.lidCloseSoundVolume)%"))
-                                .font(.system(size: 12))
-                                .foregroundStyle(.secondary)
-                            Slider(
-                                value: Binding(
-                                    get: { Double(lid.settings.lidCloseSoundVolume) },
-                                    set: { v in model.utilities.lidAwakeUpdateSettings { $0.lidCloseSoundVolume = Int((v / 5).rounded() * 5) } }
-                                ),
-                                in: 0...100
-                            )
-                            .controlSize(.small)
+                        NestedOptionContainer {
+                            HStack {
+                                Text(L("Громкость звука: \(lid.settings.lidCloseSoundVolume)%", "Sound volume: \(lid.settings.lidCloseSoundVolume)%"))
+                                    .font(.system(size: 12))
+                                    .foregroundStyle(.secondary)
+                                Slider(
+                                    value: Binding(
+                                        get: { Double(lid.settings.lidCloseSoundVolume) },
+                                        set: { v in model.utilities.lidAwakeUpdateSettings { $0.lidCloseSoundVolume = Int((v / 5).rounded() * 5) } }
+                                    ),
+                                    in: 0...100
+                                )
+                                .controlSize(.small)
+                            }
                         }
                     }
                 }

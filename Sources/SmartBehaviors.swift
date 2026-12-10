@@ -369,6 +369,20 @@ struct BehaviorTabView: View {
                         isOn: Binding(get: { model.cursorShakeSummon }, set: { model.setCursorShakeSummon($0) })
                     )
                     SwitchRow(
+                        title: LT("Скриншоты сразу в буфер обмена"),
+                        subtitle: LT("Автоматически копировать новые системные скриншоты в буфер, чтобы сразу вставлять по ⌘V"),
+                        isOn: Binding(get: { model.screenshotToClipboard }, set: { model.setScreenshotToClipboard($0) })
+                    )
+                    if model.screenshotToClipboard {
+                        NestedOptionContainer {
+                            SwitchRow(
+                                title: LT("Удалять файл скриншота после копирования"),
+                                subtitle: LT("Убирать сохранённый файл с диска, как только картинка попала в буфер"),
+                                isOn: Binding(get: { model.screenshotDeleteOriginal }, set: { model.setScreenshotDeleteOriginal($0) })
+                            )
+                        }
+                    }
+                    SwitchRow(
                         title: model.dotsEnabled
                             ? LT("Глобальные хоткеи (⌃⌥A чат / ⌃⌥H скрыть / ⌃⌥M микрофон / ⌃⌥T таймер)")
                             : LT("Глобальные хоткеи (⌃⌥H скрыть / ⌃⌥M микрофон / ⌃⌥T таймер)"),

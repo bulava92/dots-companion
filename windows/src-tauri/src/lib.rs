@@ -2,6 +2,7 @@ mod ai_brain;
 mod clean_mode;
 mod pet_extras;
 mod protocol;
+mod screenshot_clipboard;
 mod settings;
 mod tray;
 mod updater;
@@ -657,6 +658,7 @@ pub fn run() {
                 state.dots_enabled.clone(),
             );
             start_cursor_tracker(handle, state.inner.clone());
+            screenshot_clipboard::start_screenshot_watcher(state.inner.clone());
 
             Ok(())
         })

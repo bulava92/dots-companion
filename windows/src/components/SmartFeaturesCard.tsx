@@ -28,6 +28,22 @@ export const SmartFeaturesCard: React.FC<Props> = ({ settings, patchSettings }) 
           onChange={(v) => void patchSettings({ cursorShakeSummon: v })}
         />
         <SwitchRow
+          title={t("Скриншоты сразу в буфер обмена")}
+          subtitle={t("Автоматически копировать новые скриншоты из Pictures\\Screenshots в буфер (для Win+PrtSc и др.)")}
+          checked={settings.screenshotToClipboard ?? false}
+          onChange={(v) => void patchSettings({ screenshotToClipboard: v })}
+        />
+        {settings.screenshotToClipboard && (
+          <div className="cc-sub-panel">
+            <SwitchRow
+              title={t("Удалять файл скриншота после копирования")}
+              subtitle={t("Убирать сохранённый файл с диска, как только картинка попала в буфер")}
+              checked={settings.screenshotDeleteOriginal ?? false}
+              onChange={(v) => void patchSettings({ screenshotDeleteOriginal: v })}
+            />
+          </div>
+        )}
+        <SwitchRow
           title={t("Авто-парковка во время звонка")}
           subtitle={t("Прячется к краю экрана при активном микрофоне, возвращается после звонка")}
           checked={settings.autoDockOnCalls ?? true}

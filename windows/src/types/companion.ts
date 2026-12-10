@@ -109,6 +109,8 @@ export interface AppSettings {
   clickToMuteMic?: boolean;
   edgeDockEnabled?: boolean;
   cursorShakeSummon?: boolean;
+  screenshotToClipboard?: boolean;
+  screenshotDeleteOriginal?: boolean;
   autoDockOnCalls?: boolean;
   musicReactionEnabled?: boolean;
   healthMonitorEnabled?: boolean;

@@ -566,6 +566,7 @@ import IOKit.ps
         syncStatusItem()
         syncHotKeys()
         CursorShakeSummonManager.shared.bind(to: self)
+        ScreenshotClipboardWatcher.shared.syncMonitoring()
         scheduleDNDTimer()
         AppUpdater.shared.startBackgroundChecks()
         cardToken=figure.$card.sink { [weak self] text in
@@ -1308,6 +1309,7 @@ import IOKit.ps
         hotKeys?.unregister()
         hotKeys = nil
         CursorShakeSummonManager.shared.stop()
+        ScreenshotClipboardWatcher.shared.stop()
         hoverPasteHotKey?.disarm()
         hoverPasteHotKey = nil
         healthMonitor.stop()

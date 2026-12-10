@@ -78,6 +78,8 @@ final class ControlCenterModel: ObservableObject {
     @Published var dockIconEnabled: Bool = false
     @Published var hotKeysEnabled: Bool = true
     @Published var cursorShakeSummon: Bool = true
+    @Published var screenshotToClipboard: Bool = false
+    @Published var screenshotDeleteOriginal: Bool = false
     @Published var musicReaction: Bool = true
     @Published var loginItemEnabled: Bool = false
     @Published var dndUntil: Double = 0
@@ -191,6 +193,8 @@ final class ControlCenterModel: ObservableObject {
         dockIconEnabled = d.bool(forKey: CompanionBranding.dockIconEnabledKey)
         hotKeysEnabled = d.object(forKey: globalHotKeysEnabledKey) == nil ? true : d.bool(forKey: globalHotKeysEnabledKey)
         cursorShakeSummon = CursorShakePrefs.enabled
+        screenshotToClipboard = ScreenshotClipboardPrefs.enabled
+        screenshotDeleteOriginal = ScreenshotClipboardPrefs.deleteOriginal
         musicReaction = d.object(forKey: musicReactionEnabledKey) == nil ? true : d.bool(forKey: musicReactionEnabledKey)
         loginItemEnabled = SMAppService.mainApp.status == .enabled
         dndUntil = d.double(forKey: dndUntilKey)
@@ -281,6 +285,8 @@ final class ControlCenterModel: ObservableObject {
     func setStatusItem(_ enabled: Bool) { guard enabled != statusItemEnabled else { return }; delegate.toggleStatusItemFromUI(); syncFromDelegate() }
     func setHotKeys(_ enabled: Bool) { guard enabled != hotKeysEnabled else { return }; delegate.toggleGlobalHotKeysFromUI(); syncFromDelegate() }
     func setCursorShakeSummon(_ enabled: Bool) { CursorShakePrefs.enabled = enabled; cursorShakeSummon = enabled; CursorShakeSummonManager.shared.syncMonitoring() }
+    func setScreenshotToClipboard(_ enabled: Bool) { ScreenshotClipboardPrefs.enabled = enabled; screenshotToClipboard = enabled; ScreenshotClipboardWatcher.shared.syncMonitoring() }
+    func setScreenshotDeleteOriginal(_ enabled: Bool) { ScreenshotClipboardPrefs.deleteOriginal = enabled; screenshotDeleteOriginal = enabled }
     func setMusicReaction(_ enabled: Bool) { guard enabled != musicReaction else { return }; delegate.toggleMusicReactionFromUI(); syncFromDelegate() }
     func setLoginItem(_ enabled: Bool) { guard enabled != loginItemEnabled else { return }; delegate.toggleLoginItem(); syncFromDelegate() }
     func setDND(until: Double) { delegate.applyDNDFromUI(until: until); syncFromDelegate() }

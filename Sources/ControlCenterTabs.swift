@@ -207,22 +207,23 @@ struct AppearanceTabView: View {
                     }
 
                     if model.hdrGlow {
-                        HStack(alignment: .center, spacing: 10) {
-                            Text(LT("Яркость HDR"))
-                                .font(.system(size: 11.5, weight: .medium))
-                                .foregroundStyle(.secondary)
-                            Slider(
-                                value: Binding(get: { model.hdrIntensity }, set: { model.setHDRIntensity($0) }),
-                                in: 0.5...2.0,
-                                step: 0.05
-                            )
-                            .tint(uiAccent)
-                            Text("\(Int((model.hdrIntensity * 100).rounded()))%")
-                                .font(.system(size: 11, weight: .semibold).monospacedDigit())
-                                .foregroundStyle(.secondary)
-                                .frame(width: 40, alignment: .trailing)
+                        NestedOptionContainer {
+                            HStack(alignment: .center, spacing: 10) {
+                                Text(LT("Яркость HDR"))
+                                    .font(.system(size: 11.5, weight: .medium))
+                                    .foregroundStyle(.secondary)
+                                Slider(
+                                    value: Binding(get: { model.hdrIntensity }, set: { model.setHDRIntensity($0) }),
+                                    in: 0.5...2.0,
+                                    step: 0.05
+                                )
+                                .tint(uiAccent)
+                                Text("\(Int((model.hdrIntensity * 100).rounded()))%")
+                                    .font(.system(size: 11, weight: .semibold).monospacedDigit())
+                                    .foregroundStyle(.secondary)
+                                    .frame(width: 40, alignment: .trailing)
+                            }
                         }
-                        .padding(.top, 2)
                     }
                 }
             }
@@ -472,31 +473,35 @@ struct PomodoroTabView: View {
                             set: { model.pomodoroIntegration.syncMagSafeLED = $0 }
                         ))
                         if model.pomodoroIntegration.syncMagSafeLED {
-                            HStack {
-                                Text(LT("LED во время фокуса")).font(.system(size: 12.5))
-                                Spacer()
-                                DotsDropdownPicker(
-                                    options: MagSafeLEDMode.allCases.map(\.rawValue),
-                                    selection: Binding(
-                                        get: { model.pomodoroIntegration.workLEDMode },
-                                        set: { model.pomodoroIntegration.workLEDMode = $0 }
-                                    ),
-                                    titleFor: { raw in MagSafeLEDMode(rawValue: raw)?.title ?? raw },
-                                    minWidth: 150
-                                )
-                            }
-                            HStack {
-                                Text(LT("LED во время перерыва")).font(.system(size: 12.5))
-                                Spacer()
-                                DotsDropdownPicker(
-                                    options: MagSafeLEDMode.allCases.map(\.rawValue),
-                                    selection: Binding(
-                                        get: { model.pomodoroIntegration.breakLEDMode },
-                                        set: { model.pomodoroIntegration.breakLEDMode = $0 }
-                                    ),
-                                    titleFor: { raw in MagSafeLEDMode(rawValue: raw)?.title ?? raw },
-                                    minWidth: 150
-                                )
+                            NestedOptionContainer {
+                                VStack(spacing: 8) {
+                                    HStack {
+                                        Text(LT("LED во время фокуса")).font(.system(size: 12.5))
+                                        Spacer()
+                                        DotsDropdownPicker(
+                                            options: MagSafeLEDMode.allCases.map(\.rawValue),
+                                            selection: Binding(
+                                                get: { model.pomodoroIntegration.workLEDMode },
+                                                set: { model.pomodoroIntegration.workLEDMode = $0 }
+                                            ),
+                                            titleFor: { raw in MagSafeLEDMode(rawValue: raw)?.title ?? raw },
+                                            minWidth: 150
+                                        )
+                                    }
+                                    HStack {
+                                        Text(LT("LED во время перерыва")).font(.system(size: 12.5))
+                                        Spacer()
+                                        DotsDropdownPicker(
+                                            options: MagSafeLEDMode.allCases.map(\.rawValue),
+                                            selection: Binding(
+                                                get: { model.pomodoroIntegration.breakLEDMode },
+                                                set: { model.pomodoroIntegration.breakLEDMode = $0 }
+                                            ),
+                                            titleFor: { raw in MagSafeLEDMode(rawValue: raw)?.title ?? raw },
+                                            minWidth: 150
+                                        )
+                                    }
+                                }
                             }
                         }
                     }

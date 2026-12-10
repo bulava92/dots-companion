@@ -50,6 +50,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   petLinkDownloadDir: "",
   clickToMuteMic: true,
   edgeDockEnabled: true,
+  screenshotToClipboard: false,
+  screenshotDeleteOriginal: false,
   autoDockOnCalls: true,
   musicReactionEnabled: true,
   healthMonitorEnabled: true,
