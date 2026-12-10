@@ -426,9 +426,10 @@ struct PetChatWindowView: View {
             if link.otherPeers.count == 1, let peer = link.otherPeers.first {
                 let st = link.peerStatuses[peer.peerId] ?? .free
                 let isLAN = link.lanPeerIds.contains(peer.peerId)
+                let isTyping = link.typingPeers[peer.peerId] != nil
                 HStack(spacing: 6) {
                     Circle()
-                        .fill(st.color)
+                        .fill(isTyping ? accent : st.color)
                         .frame(width: 6.5, height: 6.5)
                     Text(peer.name)
                         .font(.system(size: 11.5, weight: .medium))
@@ -436,9 +437,21 @@ struct PetChatWindowView: View {
                         .lineLimit(1)
                     Text("·")
                         .foregroundStyle(.tertiary)
-                    Text(st.shortTitle)
-                        .font(.system(size: 11, weight: .regular))
-                        .foregroundStyle(.secondary)
+                    if isTyping {
+                        HStack(spacing: 4) {
+                            Image(systemName: "ellipsis.bubble.fill")
+                                .font(.system(size: 9.5, weight: .semibold))
+                            Text(L("печатает…", "typing…"))
+                                .font(.system(size: 11, weight: .medium))
+                        }
+                        .foregroundStyle(accent)
+                        .transition(.opacity)
+                    } else {
+                        Text(st.shortTitle)
+                            .font(.system(size: 11, weight: .regular))
+                            .foregroundStyle(.secondary)
+                            .transition(.opacity)
+                    }
                     if isLAN {
                         Image(systemName: "bolt.fill")
                             .font(.system(size: 9, weight: .semibold))
@@ -447,6 +460,7 @@ struct PetChatWindowView: View {
                     }
                     Spacer(minLength: 0)
                 }
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: isTyping)
                 .padding(.horizontal, 14)
                 .padding(.top, 1)
                 .padding(.bottom, 8)
@@ -476,13 +490,14 @@ struct PetChatWindowView: View {
                             let selected = link.selectedTargetPeerId == peer.peerId
                             let isHovered = hoveredPeerChip == peer.peerId
                             let isLAN = link.lanPeerIds.contains(peer.peerId)
+                            let isTyping = link.typingPeers[peer.peerId] != nil
                             let dup = link.hasDuplicateName(peer)
                             Button {
                                 link.selectedTargetPeerId = selected ? nil : peer.peerId
                             } label: {
                                 HStack(spacing: 5) {
                                     Circle()
-                                        .fill(st.color)
+                                        .fill(isTyping ? accent : st.color)
                                         .frame(width: 6, height: 6)
                                     Text(dup ? "\(peer.name) · \(peer.platform == "windows" ? "Win" : "Mac")" : peer.name)
                                         .font(.system(size: 11, weight: selected ? .semibold : .medium))
@@ -492,9 +507,9 @@ struct PetChatWindowView: View {
                                             .font(.system(size: 8.5, weight: .bold))
                                             .foregroundStyle(.green)
                                     }
-                                    Text(st.shortTitle)
-                                        .font(.system(size: 10))
-                                        .foregroundStyle(.secondary)
+                                    Text(isTyping ? L("печатает…", "typing…") : st.shortTitle)
+                                        .font(.system(size: 10, weight: isTyping ? .medium : .regular))
+                                        .foregroundStyle(isTyping ? accent : .secondary)
                                 }
                                 .padding(.horizontal, 9)
                                 .padding(.vertical, 3.5)
@@ -998,25 +1013,6 @@ struct PetChatWindowView: View {
                     replyingTo = nil
                 }
             }
-
-            HStack(spacing: 5) {
-                if !link.typingPeers.isEmpty {
-                    let names = Array(link.typingPeers.values).sorted().joined(separator: ", ")
-                    Image(systemName: "ellipsis.bubble.fill")
-                        .font(.system(size: 10))
-                        .foregroundStyle(accent)
-                    Text(L("\(names) печатает…", "\(names) is typing…"))
-                        .font(.system(size: 10.5, weight: .medium))
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                }
-                Spacer(minLength: 0)
-            }
-            .padding(.horizontal, 16)
-            .frame(height: link.typingPeers.isEmpty ? 0 : 20)
-            .clipped()
-            .opacity(link.typingPeers.isEmpty ? 0 : 1)
-            .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: link.typingPeers.isEmpty)
 
             if !link.activeTransfers.isEmpty {
                 VStack(spacing: 5) {

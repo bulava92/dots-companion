@@ -398,12 +398,15 @@ export const PetChatWindow: React.FC = () => {
         const stMeta =
           PET_LINK_STATUSES.find((s) => s.id === stId) ?? PET_LINK_STATUSES[0];
         const isLan = lanPeerSet.has(peer.peerId);
+        const isTyping = Boolean(petSnap.typingPeers?.[peer.peerId]);
         return (
           <div className="pc-peer-single">
-            <span className="pc-peer-dot" style={{ background: stMeta.color }} />
+            <span className="pc-peer-dot" style={{ background: isTyping ? accent : stMeta.color }} />
             <span className="pc-peer-single-name">{peer.name}</span>
             <span className="pc-peer-single-sep">·</span>
-            <span className="pc-peer-single-status">{t(stMeta.shortTitle)}</span>
+            <span className={`pc-peer-single-status ${isTyping ? "pc-peer-typing" : ""}`}>
+              {isTyping ? t("печатает…", "typing…") : t(stMeta.shortTitle)}
+            </span>
             {isLan && (
               <span className="pc-peer-lan" title={t("Напрямую по локальной сети (LAN P2P)")}>
                 ⚡
@@ -429,6 +432,7 @@ export const PetChatWindow: React.FC = () => {
               PET_LINK_STATUSES.find((s) => s.id === stId) ?? PET_LINK_STATUSES[0];
             const isSelected = petSnap.selectedTargetPeerId === peer.peerId;
             const isLan = lanPeerSet.has(peer.peerId);
+            const isTyping = Boolean(petSnap.typingPeers?.[peer.peerId]);
             const label = hasDupName(peer.name)
               ? `${peer.name} · ${peer.platform === "macos" ? "Mac" : "Win"}`
               : peer.name;
@@ -447,10 +451,12 @@ export const PetChatWindow: React.FC = () => {
                       )
                 }
               >
-                <span className="pc-peer-dot" style={{ background: stMeta.color }} />
+                <span className="pc-peer-dot" style={{ background: isTyping ? accent : stMeta.color }} />
                 {label}
                 {isLan && <span className="pc-peer-lan">⚡</span>}
-                <span className="pc-peer-plat">{t(stMeta.shortTitle)}</span>
+                <span className={`pc-peer-plat ${isTyping ? "pc-peer-typing" : ""}`}>
+                  {isTyping ? t("печатает…", "typing…") : t(stMeta.shortTitle)}
+                </span>
               </button>
             );
           })}
@@ -790,19 +796,6 @@ export const PetChatWindow: React.FC = () => {
             )}
             <div ref={chatEndRef} />
           </div>
-          </div>
-
-          <div
-            className={`pc-typing-slot ${
-              petSnap.typingPeers && Object.keys(petSnap.typingPeers).length > 0 ? "is-visible" : ""
-            }`}
-          >
-            {petSnap.typingPeers && Object.keys(petSnap.typingPeers).length > 0
-              ? t(
-                  `${Object.values(petSnap.typingPeers).join(", ")} печатает…`,
-                  `${Object.values(petSnap.typingPeers).join(", ")} typing…`
-                )
-              : ""}
           </div>
 
           {petSnap.activeTransfers && petSnap.activeTransfers.length > 0 && (

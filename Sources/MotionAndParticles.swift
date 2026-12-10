@@ -433,10 +433,13 @@ struct OverlayView: View {
                             let ringColor = app.dropSendMode
                                 ? Color(red: 0.22, green: 0.74, blue: 1.0)
                                 : Color(red: 1.0, green: 0.72, blue: 0.24)
+                            let ringDiameter = app.size * hoverScale * 1.10
+                            let ringCenterY = hoverLift - (hoverScale - 1.0) * app.size * 0.5
                             Circle()
                                 .strokeBorder(ringColor.opacity(0.92), style: StrokeStyle(lineWidth: app.dropSendMode ? 3.0 : 2.2, dash: app.dropSendMode ? [] : [6, 4]))
-                                .frame(width: app.size * 1.14, height: app.size * 1.14)
+                                .frame(width: ringDiameter, height: ringDiameter)
                                 .shadow(color: ringColor.opacity(0.75), radius: app.dropSendMode ? 14 : 10)
+                                .offset(y: ringCenterY)
                                 .transition(.scale(scale: 0.82).combined(with: .opacity))
                             if !app.dropBadgeText.isEmpty {
                                 HStack(spacing: 4) {
@@ -458,7 +461,7 @@ struct OverlayView: View {
                                 )
                                 .overlay(Capsule().strokeBorder(ringColor.opacity(0.92), lineWidth: 1.2))
                                 .shadow(color: ringColor.opacity(0.50), radius: 7)
-                                .offset(y: -(app.size * 0.62 + 12))
+                                .offset(y: ringCenterY - ringDiameter * 0.5 - 17)
                                 .transition(.opacity.combined(with: .scale(scale: 0.88)))
                             }
                         }
