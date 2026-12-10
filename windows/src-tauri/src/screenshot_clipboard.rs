@@ -5,7 +5,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use notify::{EventKind, RecommendedWatcher, RecursiveMode, Watcher};
 
-use crate::RuntimeInner;
+use crate::window_ctrl::InnerState;
 
 fn candidate_screenshot_dirs() -> Vec<PathBuf> {
     let mut dirs_out: Vec<PathBuf> = Vec::new();
@@ -71,11 +71,11 @@ fn wait_for_stable_file(path: &Path) -> Option<Vec<u8>> {
 fn copy_image_bytes_to_clipboard(bytes: &[u8], is_png: bool) -> bool {
     use std::ptr::copy_nonoverlapping;
     use windows::core::PCWSTR;
-    use windows::Win32::Foundation::{HANDLE, HGLOBAL};
+    use windows::Win32::Foundation::{GlobalFree, HANDLE, HGLOBAL};
     use windows::Win32::System::DataExchange::{
         CloseClipboard, EmptyClipboard, OpenClipboard, RegisterClipboardFormatW, SetClipboardData,
     };
-    use windows::Win32::System::Memory::{GlobalAlloc, GlobalFree, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
+    use windows::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
 
     const CF_DIB: u32 = 8;
 
@@ -177,7 +177,7 @@ fn copy_image_bytes_to_clipboard(_bytes: &[u8], _is_png: bool) -> bool {
     false
 }
 
-pub fn start_screenshot_watcher(inner: Arc<Mutex<RuntimeInner>>) {
+pub fn start_screenshot_watcher(inner: Arc<Mutex<InnerState>>) {
     std::thread::spawn(move || {
         let dirs_to_watch = candidate_screenshot_dirs();
         if dirs_to_watch.is_empty() {
