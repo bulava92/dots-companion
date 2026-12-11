@@ -387,6 +387,7 @@ extension View {
 }
 struct OverlayView: View {
     @ObservedObject var app: Companion
+    @ObservedObject private var petLink = PetLinkManager.shared
     let regions: ([String: CGRect]) -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var body: some View {
@@ -490,6 +491,25 @@ struct OverlayView: View {
                 }
                 .animation(.spring(response: 0.24, dampingFraction: 0.72), value: app.dropTargeted)
                 .animation(.spring(response: 0.22, dampingFraction: 0.74), value: app.dropSendMode)
+                if petLink.unreadCount > 0 && !app.dropTargeted && app.transferRingProgress == nil {
+                    let badgeH: CGFloat = app.size <= 48 ? 16 : (app.size <= 76 ? 19 : 22)
+                    let label = petLink.unreadCount > 9 ? "9+" : "\(petLink.unreadCount)"
+                    let badgeY = hoverLift - (hoverScale - 1.0) * app.size * 0.5 - app.size + badgeH * 0.85
+                    Text(label)
+                        .font(.system(size: badgeH * 0.58, weight: .bold, design: .rounded))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, label.count > 1 ? 5 : 0)
+                        .frame(minWidth: badgeH, minHeight: badgeH)
+                        .background(
+                            Capsule()
+                                .fill(Color(red: 1.0, green: 0.28, blue: 0.36))
+                        )
+                        .overlay(Capsule().stroke(Color.white.opacity(0.90), lineWidth: 1.5))
+                        .shadow(color: Color(red: 1.0, green: 0.28, blue: 0.36).opacity(0.68), radius: 7, y: 1)
+                        .offset(x: 2, y: badgeY)
+                        .allowsHitTesting(false)
+                        .transition(.scale(scale: 0.55).combined(with: .opacity))
+                }
                 if app.micMuted {
                     let badgeSize: CGFloat = app.size <= 48 ? 16 : (app.size <= 76 ? 19 : 22)
                     ZStack {
@@ -508,6 +528,7 @@ struct OverlayView: View {
                 }
             }.frame(width:max(150,app.size+24),height:max(138,app.size+12),alignment:.bottomTrailing)
             .animation(.spring(response: 0.24, dampingFraction: 0.72), value: app.micMuted)
+            .animation(.spring(response: 0.24, dampingFraction: 0.68), value: petLink.unreadCount)
         }.padding(.trailing,83).padding(.bottom,35)
         .frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.bottomTrailing)
         .coordinateSpace(name:"overlay")

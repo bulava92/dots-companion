@@ -146,8 +146,8 @@ enum GatewayToolSchemas {
         return [
             tool("file_metadata", "Read metadata and local/iCloud residency for one relative path inside an approved folder alias.", properties: ["requestID": uuidProp, "alias": s, "path": s], required: ["requestID", "alias", "path"], readOnly: true),
             tool("file_find", "Find literal matching names inside an approved folder alias.", properties: ["requestID": uuidProp, "alias": s, "query": s, "folder": s], required: ["requestID", "alias", "query"], readOnly: true),
-            tool("file_search", "Recursively search basenames under one approved folder alias.", properties: ["requestID": uuidProp, "alias": s, "query": s, "folder": s], required: ["requestID", "alias", "query"], readOnly: true),
-            tool("file_search_all", "Recursively search file names across all approved folder aliases.", properties: ["requestID": uuidProp, "query": s], required: ["requestID", "query"], readOnly: true),
+            tool("file_search", "Recursively search file and folder names under one approved folder alias (folders end with /).", properties: ["requestID": uuidProp, "alias": s, "query": s, "folder": s], required: ["requestID", "alias", "query"], readOnly: true),
+            tool("file_search_all", "Recursively search file and folder names across all approved folder aliases (folders end with /).", properties: ["requestID": uuidProp, "query": s], required: ["requestID", "query"], readOnly: true),
             tool("file_read_text", "Read a small local UTF-8 text file (up to 48 KiB) from an approved folder alias.", properties: ["requestID": uuidProp, "alias": s, "path": s], required: ["requestID", "alias", "path"], readOnly: true)
         ]
     }

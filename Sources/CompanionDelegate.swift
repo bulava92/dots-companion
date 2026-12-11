@@ -777,7 +777,13 @@ import IOKit.ps
         b.orderFrontRegardless()
         if announce {
             recordCard(CardSnapshot(text:text,style:figure.cardStyle,filename:figure.resultFile,senderName:figure.cardSenderName,reactionEffect:figure.cardReactionEffect,fromPeer:figure.cardFromPeer))
-            playCardChime(CardChime.selected())
+            let pickedChime = CardChime.selected()
+            if figure.cardFromPeer {
+                let peerChime: CardChime = (pickedChime == .silent) ? .glass : pickedChime
+                playCardChime(peerChime, volume: 0.85)
+            } else {
+                playCardChime(pickedChime)
+            }
             let speakOverride = figure.cardSpeakOverride
             if speakOverride != false {
                 VoiceTTSManager.shared.speak(text, automatic: true, requireAutoSpeak: speakOverride != true)
@@ -1023,8 +1029,6 @@ import IOKit.ps
             if self.isTucked { self.moveDock(tucked: false, animated: true) }
             let motion: Effect = (style == .important) ? .confetti : .hop
             self.figure.act(Command(id: UUID(), kind: motion, text: nil, expiresAt: Date().timeIntervalSince1970 + 15))
-            let sound = CardChime.selected() == .silent ? (style == .important ? .hero : .glass) : CardChime.selected()
-            self.playCardChime(sound, volume: 0.42)
             let fullText = title.map { "\($0)\n\(text)" } ?? text
             self.figure.presentPeerCard(sender: fromName, peerId: fromPeerId, isDirect: isDirect, text: fullText, style: style, speak: speak)
         }
@@ -1034,8 +1038,6 @@ import IOKit.ps
             if !self.figure.active { self.revealPet() }
             if self.isTucked { self.moveDock(tucked: false, animated: true) }
             self.figure.act(Command(id: UUID(), kind: .hop, text: nil, expiresAt: Date().timeIntervalSince1970 + 15))
-            let sound = CardChime.selected() == .silent ? .tink : CardChime.selected()
-            self.playCardChime(sound, volume: 0.40)
             self.figure.presentPeerCard(sender: fromName, peerId: fromPeerId, isDirect: isDirect, text: text, style: .praise, speak: false)
         }
         link.onIncomingImage = { [weak self] fromPeerId, fromName, _, caption, isDirect in
@@ -1044,8 +1046,6 @@ import IOKit.ps
             if !self.figure.active { self.revealPet() }
             if self.isTucked { self.moveDock(tucked: false, animated: true) }
             self.figure.act(Command(id: UUID(), kind: .hop, text: nil, expiresAt: Date().timeIntervalSince1970 + 15))
-            let sound = CardChime.selected() == .silent ? .glass : CardChime.selected()
-            self.playCardChime(sound, volume: 0.40)
             let body = (caption?.isEmpty == false) ? caption! : LT("Картинка (сохранена в Загрузки)")
             self.figure.presentPeerCard(sender: fromName, peerId: fromPeerId, isDirect: isDirect, text: body, style: .praise, speak: false)
         }
@@ -1055,8 +1055,6 @@ import IOKit.ps
             if !self.figure.active { self.revealPet() }
             if self.isTucked { self.moveDock(tucked: false, animated: true) }
             self.figure.act(Command(id: UUID(), kind: .hop, text: nil, expiresAt: Date().timeIntervalSince1970 + 15))
-            let sound = CardChime.selected() == .silent ? .glass : CardChime.selected()
-            self.playCardChime(sound, volume: 0.40)
             let sz = PetLinkManager.formatByteCount(fileSize)
             self.figure.presentPeerCard(sender: fromName, peerId: fromPeerId, isDirect: isDirect, text: L("\(fileName) (\(sz))\nСохранён в Загрузки", "\(fileName) (\(sz))\nSaved to Downloads"), style: .praise, speak: false)
         }

@@ -280,7 +280,8 @@ final class AIToolExecutor {
         ]
 
         let gatewayAvailable = MacGatewayStore.shared.snapshot.runningCount > 0
-            || FileManager.default.fileExists(atPath: CompanionRuntime.gatewayDir.appendingPathComponent("env").path)
+            || FileManager.default.fileExists(atPath: CompanionRuntime.gatewayDir.appendingPathComponent("mcp-rich-token").path)
+            || FileManager.default.fileExists(atPath: CompanionRuntime.gatewayDir.appendingPathComponent("mcp-token").path)
         if includeGateway && gatewayAvailable {
             defs.append(contentsOf: [
                 AIToolDefinition(
@@ -322,14 +323,27 @@ final class AIToolExecutor {
                 ),
                 AIToolDefinition(
                     name: "mac_files_find",
-                    description: "Search files by filename inside allowed read-only folders on this Mac.",
+                    description: "Recursively search files and folders by name inside allowed folders on this Mac. Returns relative paths (folders end with /). Use root=\"all\" to search all allowed folders at once.",
                     parameters: [
                         "type": "object",
                         "properties": [
-                            "root": ["type": "string", "enum": ["downloads", "documents", "desktop", "pictures", "developer", "icloud"]],
+                            "root": ["type": "string", "enum": ["all", "downloads", "documents", "desktop", "pictures", "music", "movies", "developer", "icloud"]],
                             "query": ["type": "string"]
                         ],
-                        "required": ["root", "query"]
+                        "required": ["query"]
+                    ]
+                ),
+                AIToolDefinition(
+                    name: "mac_open_path",
+                    description: "Open a folder in Finder (or open/reveal a file) inside an allowed folder on this Mac. Pass the alias as root and the relative path returned by mac_files_find (or omit path to open the root folder itself).",
+                    parameters: [
+                        "type": "object",
+                        "properties": [
+                            "root": ["type": "string", "enum": ["downloads", "documents", "desktop", "pictures", "music", "movies", "developer", "icloud"]],
+                            "path": ["type": "string", "description": "Relative path inside root (optional)"],
+                            "reveal": ["type": "boolean", "description": "If true, reveal a file in Finder instead of opening it"]
+                        ],
+                        "required": ["root"]
                     ]
                 )
             ])
@@ -430,46 +444,38 @@ final class AIToolExecutor {
             return ("{\"ok\":false}", "Empty text")
 
         case "mac_reminders_list":
-            var toolArgs: [String: Any] = ["status": "open", "limit": (args["limit"] as? Int) ?? 15]
-            if let listName = args["list_name"] as? String, !listName.isEmpty { toolArgs["list_name"] = listName }
-            let out = await callGatewayMCP(tool: "reminders_list", arguments: toolArgs, scope: "reminders")
+            let out = await MacGatewayToolBridge.shared.remindersList(
+                listName: args["list_name"] as? String,
+                limit: (args["limit"] as? Int) ?? 15
+            )
             return (out, LT("Проверила Напоминания"))
 
         case "mac_reminders_create":
             let title = args["title"] as? String ?? ""
-            var toolArgs: [String: Any] = ["title": title]
-            if let listName = args["list_name"] as? String, !listName.isEmpty { toolArgs["list_name"] = listName }
-            if let notes = args["notes"] as? String, !notes.isEmpty { toolArgs["notes"] = notes }
-            if let due = args["due_iso"] as? String, !due.isEmpty { toolArgs["due_iso"] = due }
-            let out = await callGatewayMCP(tool: "reminders_create", arguments: toolArgs, scope: "reminders")
+            let out = await MacGatewayToolBridge.shared.remindersCreate(
+                title: title,
+                listName: args["list_name"] as? String,
+                notes: args["notes"] as? String
+            )
             return (out, L("Напоминание: \(title)", "Reminder: \(title)"))
 
         case "mac_music":
             let action = (args["action"] as? String ?? "status").lowercased()
-            let mcpTool: String
-            var toolArgs: [String: Any] = [:]
-            switch action {
-            case "play":
-                if let q = args["query"] as? String, !q.isEmpty {
-                    mcpTool = "music_play"
-                    toolArgs["query"] = q
-                } else {
-                    mcpTool = "music_playback"
-                    toolArgs["action"] = "play"
-                }
-            case "pause": mcpTool = "music_playback"; toolArgs["action"] = "pause"
-            case "next": mcpTool = "music_playback"; toolArgs["action"] = "next"
-            case "previous": mcpTool = "music_playback"; toolArgs["action"] = "previous"
-            default: mcpTool = "music_status"
-            }
-            let out = await callGatewayMCP(tool: mcpTool, arguments: toolArgs, scope: "music")
+            let out = await MacGatewayToolBridge.shared.musicControl(action: action)
             return (out, "Apple Music (\(action))")
 
         case "mac_files_find":
-            let root = args["root"] as? String ?? "downloads"
+            let root = (args["root"] as? String)?.lowercased() ?? "all"
             let query = args["query"] as? String ?? ""
-            let out = await callGatewayMCP(tool: "file_find", arguments: ["root": root, "query": query, "limit": 12], scope: "files")
-            return (out, L("Поиск в \(root)", "Search in \(root)"))
+            let out = await MacGatewayToolBridge.shared.findFiles(root: root, query: query)
+            let label = root == "all" ? LT("Поиск по файлам") : L("Поиск в \(root)", "Search in \(root)")
+            return (out, label)
+
+        case "mac_open_path":
+            let root = args["root"] as? String ?? ""
+            let path = args["path"] as? String
+            let reveal = (args["reveal"] as? Bool) ?? false
+            return await MacGatewayToolBridge.shared.openInFinder(root: root, relativePath: path, reveal: reveal)
 
         default:
             return ("{\"ok\":false,\"error\":\"unknown tool\"}", call.name)
@@ -486,64 +492,6 @@ final class AIToolExecutor {
             return "\(seconds / 60)м"
         }
         return "\(seconds)с"
-    }
-
-    private func callGatewayMCP(tool: String, arguments: [String: Any], scope: String) async -> String {
-        let env = Self.loadGatewayEnv()
-        guard let url = URL(string: "http://127.0.0.1:18766/mcp") else { return "{\"ok\":false}" }
-        var req = URLRequest(url: url)
-        req.httpMethod = "POST"
-        req.timeoutInterval = 12
-        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        if let token = env["MCP_BEARER_TOKEN"], !token.isEmpty {
-            req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-        }
-        if scope == "music", let t = env["MCP_MUSIC_BEARER_TOKEN"], !t.isEmpty {
-            req.setValue("Bearer \(t)", forHTTPHeaderField: "X-Alya-Music-Authorization")
-        } else if scope == "files", let t = env["MCP_FILES_BEARER_TOKEN"], !t.isEmpty {
-            req.setValue("Bearer \(t)", forHTTPHeaderField: "X-Alya-Files-Authorization")
-        }
-        let body: [String: Any] = [
-            "jsonrpc": "2.0",
-            "id": 1,
-            "method": "tools/call",
-            "params": ["name": tool, "arguments": arguments]
-        ]
-        req.httpBody = try? JSONSerialization.data(withJSONObject: body)
-        let cfg = URLSessionConfiguration.ephemeral
-        cfg.connectionProxyDictionary = [:]
-        let session = URLSession(configuration: cfg)
-        defer { session.finishTasksAndInvalidate() }
-        do {
-            let (data, _) = try await session.data(for: req)
-            if let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-               let res = obj["result"] as? [String: Any],
-               let content = res["content"] as? [[String: Any]],
-               let text = content.first?["text"] as? String {
-                return String(text.prefix(4000))
-            }
-            return String(data: data, encoding: .utf8).map { String($0.prefix(2000)) } ?? "{\"ok\":false}"
-        } catch {
-            return "{\"ok\":false,\"error\":\"\(error.localizedDescription)\"}"
-        }
-    }
-
-    private static func loadGatewayEnv() -> [String: String] {
-        let url = CompanionRuntime.gatewayDir.appendingPathComponent("env")
-        guard let content = try? String(contentsOf: url, encoding: .utf8) else { return [:] }
-        var out: [String: String] = [:]
-        for line in content.split(separator: "\n") {
-            let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
-            if trimmed.isEmpty || trimmed.hasPrefix("#") { continue }
-            guard let eq = trimmed.firstIndex(of: "=") else { continue }
-            let k = String(trimmed[..<eq]).trimmingCharacters(in: .whitespaces)
-            var v = String(trimmed[trimmed.index(after: eq)...]).trimmingCharacters(in: .whitespaces)
-            if (v.hasPrefix("\"") && v.hasSuffix("\"")) || (v.hasPrefix("'") && v.hasSuffix("'")) {
-                v = String(v.dropFirst().dropLast())
-            }
-            out[k] = v
-        }
-        return out
     }
 }
 

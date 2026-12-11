@@ -156,6 +156,10 @@ enum NativeFiles {
                         guard st.st_uid==getuid(), st.st_dev==rootDevice, st.st_mode&0o022==0 else { continue }
                         if st.st_flags&dataless != 0 { reasons.insert("cloud_directory");continue }
                         if relative.count>budget.depth { reasons.insert("depth");continue }
+                        if fold(n).contains(wanted) {
+                            if matched.count+local.count>=budget.hits { reasons.insert("results");break }
+                            local.append(path + "/")
+                        }
                         childDirectories.append(relative)
                     } else if (try? object(st,rootDevice)) != nil && fold(n).contains(wanted) {
                         if matched.count+local.count>=budget.hits { reasons.insert("results");break }

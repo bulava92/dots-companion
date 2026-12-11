@@ -85,7 +85,7 @@ export function useOverlayPetLinkHost(params: {
           window.setTimeout(() => setBurst(false), 1750);
         }
         playOriginal("hop");
-        playChime(cfg.chime !== "silent" ? cfg.chime : style === "important" ? "hero" : "glass", 0.42);
+        playChime(cfg.chime !== "silent" ? cfg.chime : style === "important" ? "hero" : "glass", 0.78);
         showCard({
           id: crypto.randomUUID(),
           text: title ? `${title}\n${text}` : text,
@@ -103,7 +103,7 @@ export function useOverlayPetLinkHost(params: {
         if (isDndActive(cfg) || host.isChatWindowActive()) return;
         if (!cfg.visible) void setMascotVisible(true);
         playOriginal("hop");
-        playChime(cfg.chime !== "silent" ? cfg.chime : "tink", 0.4);
+        playChime(cfg.chime !== "silent" ? cfg.chime : "glass", 0.78);
         showCard({
           id: crypto.randomUUID(),
           text,
@@ -205,12 +205,14 @@ export const DropRingOverlay: React.FC<{
   mascotY?: number;
 }> = ({ size, active, sendMode, badgeText, mascotX = 190, mascotY = 310 }) => {
   const [transferProgress, setTransferProgress] = useState<number | null>(null);
+  const [unreadCount, setUnreadCount] = useState<number>(0);
   useEffect(() => {
     if (typeof BroadcastChannel === "undefined") return;
     const ch = new BroadcastChannel(CHANNEL_NAME);
     ch.onmessage = (ev: MessageEvent) => {
-      const msg = ev.data as { type?: string; snapshot?: { activeTransfers?: ActiveFileTransfer[] } };
+      const msg = ev.data as { type?: string; snapshot?: { activeTransfers?: ActiveFileTransfer[]; unreadCount?: number } };
       if (msg?.type !== "state") return;
+      setUnreadCount(Math.max(0, msg.snapshot?.unreadCount ?? 0));
       const out = msg.snapshot?.activeTransfers?.find((tr) => tr.direction === "out");
       if (!out || out.totalBytes <= 0) {
         setTransferProgress(null);
@@ -222,6 +224,35 @@ export const DropRingOverlay: React.FC<{
   }, []);
 
   const ringSize = Math.round(size * 1.12);
+  if (!active && transferProgress === null && unreadCount > 0) {
+    const badgeH = size <= 48 ? 16 : size <= 76 ? 19 : 22;
+    const label = unreadCount > 9 ? "9+" : String(unreadCount);
+    return (
+      <div
+        style={{
+          position: "absolute",
+          top: Math.max(0, Math.round(badgeH * 0.08)),
+          right: Math.max(0, Math.round(badgeH * 0.08)),
+          minWidth: badgeH,
+          height: badgeH,
+          padding: label.length > 1 ? "0 5px" : "0",
+          borderRadius: 999,
+          background: "#ff475c",
+          border: "1.5px solid rgba(255,255,255,0.90)",
+          boxShadow: "0 1px 8px rgba(255,71,92,0.70)",
+          color: "#ffffff",
+          fontSize: Math.round(badgeH * 0.58),
+          fontWeight: 700,
+          lineHeight: `${badgeH - 3}px`,
+          textAlign: "center",
+          pointerEvents: "none",
+          zIndex: 12,
+        }}
+      >
+        {label}
+      </div>
+    );
+  }
   if (!active && transferProgress !== null) {
     const remaining = Math.max(0, Math.min(1, 1 - transferProgress));
     const sw = 3;

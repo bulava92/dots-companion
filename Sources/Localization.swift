@@ -1040,7 +1040,11 @@ final class AppLocalization: ObservableObject {
         "Модуль Нейросети (Мозг Пикси)": "AI Brain Module (Pixie AI)",
         "Позвать Пикси встряхиванием курсора": "Summon Pixie by shaking cursor",
         "Быстро помаши мышкой влево-вправо — Пикси прилетит к курсору, даже если была спрятана": "Quickly shake the mouse left-right to summon Pixie to your cursor, even when hidden",
-        "DeepSeek, GPT, Gemini, Claude: быстрый запрос ⌃⌥Space, голос ⌃⌥V, буфер ⌃⌥E, умный дроп и хуки": "DeepSeek, GPT, Gemini, Claude: quick ask ⌃⌥Space, voice ⌃⌥V, clipboard ⌃⌥E, smart drop & hooks"
+        "DeepSeek, GPT, Gemini, Claude: быстрый запрос ⌃⌥Space, голос ⌃⌥V, буфер ⌃⌥E, умный дроп и хуки": "DeepSeek, GPT, Gemini, Claude: quick ask ⌃⌥Space, voice ⌃⌥V, clipboard ⌃⌥E, smart drop & hooks",
+        "Поиск по файлам": "Search files",
+        "Недопустимый путь": "Invalid path",
+        "Путь вне разрешённой папки": "Path outside approved folder",
+        "Путь не найден": "Path not found"
     ]
 }
 
