@@ -573,6 +573,11 @@ final class DragHost: NSHostingView<OverlayView> {
         guard suppressedActivationForDrag else { return }
         suppressedActivationForDrag = false
         _ = NSApp.setActivationPolicy(.accessory)
+        if let w = window {
+            w.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
+            w.level = .petOverlay
+            w.orderFrontRegardless()
+        }
     }
 
     override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {

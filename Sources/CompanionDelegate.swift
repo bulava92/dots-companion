@@ -230,14 +230,18 @@ import IOKit.ps
             if ambientAllowed { restartAmbient() } else { stopAmbient() }
         }
     }
+    @objc private func ensureOverlayOnScreen(_ note:Notification? = nil) {
+        guard figure.active, !screenLocked, let p = panel else { return }
+        p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]; p.level = .petOverlay
+        if !p.isVisible || !p.isOnActiveSpace { p.orderFrontRegardless() }
+    }
     @objc private func screenLockChanged(_ note:Notification) {
         screenLocked = note.name.rawValue == "com.apple.screenIsLocked" || note.name == NSWorkspace.screensDidSleepNotification
         restartAmbient()
-        if screenLocked {
-            stopMouseTracking()
-        } else if panel?.isVisible == true {
-            startMouseTracking()
-            updateTracking()
+        if screenLocked { stopMouseTracking() } else {
+            ensureOverlayOnScreen()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in self?.ensureOverlayOnScreen() }
+            if panel?.isVisible == true { startMouseTracking(); updateTracking() }
         }
     }
     @objc private func motionPreferenceChanged(_ note:Notification) { restartAmbient() }
@@ -486,6 +490,8 @@ import IOKit.ps
         let ws=NSWorkspace.shared.notificationCenter
         ws.addObserver(self,selector:#selector(screenLockChanged(_:)),name:NSWorkspace.screensDidSleepNotification,object:nil)
         ws.addObserver(self,selector:#selector(screenLockChanged(_:)),name:NSWorkspace.screensDidWakeNotification,object:nil)
+        ws.addObserver(self,selector:#selector(ensureOverlayOnScreen(_:)),name:NSWorkspace.activeSpaceDidChangeNotification,object:nil)
+        NotificationCenter.default.addObserver(self,selector:#selector(ensureOverlayOnScreen(_:)),name:NSApplication.didChangeScreenParametersNotification,object:nil)
         ws.addObserver(self,selector:#selector(motionPreferenceChanged(_:)),
                        name:NSWorkspace.accessibilityDisplayOptionsDidChangeNotification,object:nil)
         NSWorkspace.shared.notificationCenter.addObserver(self,selector:#selector(frontApplicationChanged(_:)),
