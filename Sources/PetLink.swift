@@ -260,6 +260,9 @@ final class PetLinkManager: ObservableObject {
         lanTransport.onIncomingEnvelope = { [weak self] env in
             self?.handleIncomingRelay(env, viaLAN: true)
         }
+        lanTransport.onLocalEndpointReady = { [weak self] _, _ in
+            self?.announceLocalLANEndpointIfReady()
+        }
     }
 
     // MARK: - Multi-Room Management
@@ -500,7 +503,7 @@ final class PetLinkManager: ObservableObject {
     func broadcastMyStatus() {
         guard isConnected else { return }
         for room in rooms where !room.code.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            sendEphemeralRelay(["kind": "status", "status": myStatus.rawValue], room: room, targetOverride: nil)
+            sendEphemeralRelay(statusRelayBody(for: room), room: room, targetOverride: nil)
         }
     }
 
@@ -756,7 +759,7 @@ final class PetLinkManager: ObservableObject {
             status = .connected
             if let wid = json["room"] as? String, let room = localRoom(forWireId: wid) {
                 joinedRoomIds.insert(room.id)
-                sendEphemeralRelay(["kind": "status", "status": myStatus.rawValue], room: room, targetOverride: nil)
+                sendEphemeralRelay(statusRelayBody(for: room), room: room, targetOverride: nil)
             } else {
                 broadcastMyStatus()
             }
@@ -791,9 +794,12 @@ final class PetLinkManager: ObservableObject {
                     pruneSelectedTargetIfOffline()
                 }
                 let nextIds = Set(parsed.map(\.peerId))
+                if targetRoomId == activeRoomId {
+                    lanTransport.pruneHintedPeers(keeping: nextIds)
+                }
                 if !nextIds.subtracting(prevIds).isEmpty,
                    let room = rooms.first(where: { $0.id == targetRoomId }) {
-                    sendEphemeralRelay(["kind": "status", "status": myStatus.rawValue], room: room, targetOverride: nil)
+                    sendEphemeralRelay(statusRelayBody(for: room), room: room, targetOverride: nil)
                 }
             }
         case "error":
@@ -1107,6 +1113,7 @@ final class PetLinkManager: ObservableObject {
                     peerStatuses = map
                 }
             }
+            handleIncomingLANHint(from: body, peerId: fromPeerId, name: fromName, platform: fromPlatform, roomId: targetRoomId)
 
         case "msg_reaction":
             handleIncomingMessageReaction(body: body, fromPeerId: fromPeerId, roomId: targetRoomId)

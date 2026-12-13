@@ -1,14 +1,8 @@
 import type { CardStyle, PetLinkMessage, PetLinkPeer, PetLinkStatus, PetReplyRef } from "../types/companion";
 import { t } from "./i18n";
 import {
-  CHANNEL_NAME,
-  formatByteCount,
-  PET_LINK_REACTIONS,
-  type ActiveFileTransfer,
-  type PetLinkConfig,
-  type PetLinkHandlers,
-  type PetLinkPresenceStatus,
-  type PetLinkSnapshot,
+  buildStatusRelayBody, CHANNEL_NAME, formatByteCount, PET_LINK_REACTIONS, probeLanHintFromBody,
+  type ActiveFileTransfer, type PetLinkConfig, type PetLinkHandlers, type PetLinkPresenceStatus, type PetLinkSnapshot,
 } from "./petLinkBridge";
 import {
   decryptPayload,
@@ -42,16 +36,8 @@ import {
 import { dispatchGameAction, type GameDispatchContext } from "./petChatGames";
 import { streamSendFilePath, streamSendTextAsFile, type StreamSendContext } from "./petLinkStreams";
 import {
-  lanSend,
-  lanStart,
-  lanStop,
-  LanPeerInfo,
-  listenLanIncoming,
-  listenLanPeers,
-  saveReceivedFile,
-  streamFinishWrite,
-  streamOpenWrite,
-  streamWriteChunk,
+  lanPruneHinted, lanSend, lanStart, lanStop, type LanLocalInfo, type LanPeerInfo,
+  listenLanIncoming, listenLanPeers, saveReceivedFile, streamFinishWrite, streamOpenWrite, streamWriteChunk,
 } from "./tauri";
 
 export * from "./petLinkBridge";
@@ -81,6 +67,7 @@ export class PetLinkHost {
   private peersByRoom: Record<string, PetLinkPeer[]> = {};
   private peers: PetLinkPeer[] = [];
   private lanPeers: LanPeerInfo[] = [];
+  private localLanInfo: LanLocalInfo | null = null;
   private selectedTargetPeerId: string | null = null;
   private seenIds: string[] = [];
   private unlistenLanPeers: (() => void) | null = null;
@@ -322,12 +309,17 @@ export class PetLinkHost {
     const cfg = this.config;
     const active = this.getActiveRoom();
     if (!cfg?.enabled || !active || !active.code.trim()) {
+      this.localLanInfo = null;
       await lanStop();
       return;
     }
     const tag = await this.wireRoomIdFor(active);
     if (tag) {
-      await lanStart(tag.slice(0, 16), this.peerId, cfg.name || "Dots");
+      const info = await lanStart(tag.slice(0, 16), this.peerId, cfg.name || "Dots");
+      this.localLanInfo = info && info.port > 0 ? info : null;
+      if (this.localLanInfo && this.status === "connected" && this.peers.some((p) => p.peerId !== this.peerId)) {
+        void this.sendEphemeralRelay(buildStatusRelayBody(this.myStatus, true, this.localLanInfo), active, null);
+      }
     }
   }
 
@@ -532,7 +524,7 @@ export class PetLinkHost {
     }
     for (const room of this.rooms) {
       if (room.code.trim()) {
-        void this.sendEphemeralRelay({ kind: "status", status: next }, room, null);
+        void this.sendEphemeralRelay(buildStatusRelayBody(next, room.id === this.activeRoomId, this.localLanInfo), room, null);
       }
     }
     this.broadcastState();
@@ -674,6 +666,7 @@ export class PetLinkHost {
     this.reconnectAttempt = 0;
     this.teardownSocket();
     void lanStop();
+    this.localLanInfo = null;
     this.joinedRoomIds.clear();
     this.peersByRoom = {};
     this.peers = [];
@@ -788,7 +781,7 @@ export class PetLinkHost {
       const room = await this.resolveLocalRoom(wid);
       if (room) {
         this.joinedRoomIds.add(room.id);
-        void this.sendEphemeralRelay({ kind: "status", status: this.myStatus }, room, null);
+        void this.sendEphemeralRelay(buildStatusRelayBody(this.myStatus, room.id === this.activeRoomId, this.localLanInfo), room, null);
       }
       this.broadcastState();
     } else if (msg.type === "left") {
@@ -810,9 +803,10 @@ export class PetLinkHost {
       if (room.id === this.activeRoomId) {
         this.peers = nextPeers;
         this.pruneSelectedTarget();
+        void lanPruneHinted(nextPeers.map((p) => p.peerId));
       }
       if (nextPeers.some((p) => !prevIds.has(p.peerId))) {
-        void this.sendEphemeralRelay({ kind: "status", status: this.myStatus }, room, null);
+        void this.sendEphemeralRelay(buildStatusRelayBody(this.myStatus, room.id === this.activeRoomId, this.localLanInfo), room, null);
       }
       this.broadcastState();
     } else if (msg.type === "error") {
@@ -1100,6 +1094,7 @@ export class PetLinkHost {
         }
         this.broadcastState();
       }
+      probeLanHintFromBody(body, fromPeerId, fromName, fromPlatform, targetRoomId === this.activeRoomId);
     } else if (body.kind === "msg_reaction") {
       const targetId = typeof body.targetMessageId === "string" ? body.targetMessageId : "";
       const emoji = typeof body.emoji === "string" ? body.emoji : "";

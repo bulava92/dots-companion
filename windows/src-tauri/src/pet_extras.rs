@@ -1,8 +1,8 @@
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::{Read, Write};
-use std::net::{SocketAddr, TcpListener, TcpStream, UdpSocket};
+use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpListener, TcpStream, UdpSocket};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 #[cfg(target_os = "windows")]
@@ -40,14 +40,29 @@ pub struct LanPeerInfo {
     pub port: u16,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LanLocalInfo {
+    pub port: u16,
+    pub addrs: Vec<String>,
+}
+
 struct LanPeerEntry {
     info: LanPeerInfo,
     last_seen: Instant,
+    hinted: bool,
 }
 
 struct LanState {
     running: Arc<AtomicBool>,
     peers: Arc<Mutex<HashMap<String, LanPeerEntry>>>,
+    probing: Arc<Mutex<HashSet<String>>>,
+    room_tag: String,
+    peer_id: String,
+    display_name: String,
+    tcp_port: u16,
+    app: AppHandle,
+    udp_handle: Option<std::thread::JoinHandle<()>>,
 }
 
 static LAN_STATE: OnceLock<Mutex<Option<LanState>>> = OnceLock::new();
@@ -66,12 +81,175 @@ struct LanBeacon {
     port: u16,
 }
 
+#[derive(Serialize, Deserialize)]
+struct LanProbePacket {
+    #[serde(rename = "type")]
+    kind: String,
+    r: String,
+    p: String,
+    n: String,
+    pl: String,
+    port: u16,
+}
+
+fn emit_lan_peers(app: &AppHandle, peers: &Arc<Mutex<HashMap<String, LanPeerEntry>>>) {
+    if let Ok(map) = peers.lock() {
+        let list: Vec<LanPeerInfo> = map.values().map(|v| v.info.clone()).collect();
+        let _ = app.emit("petlink://lan-peers", list);
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn spawn_probe_candidates(
+    running: Arc<AtomicBool>,
+    peers: Arc<Mutex<HashMap<String, LanPeerEntry>>>,
+    probing: Arc<Mutex<HashSet<String>>>,
+    app: AppHandle,
+    room_tag: String,
+    my_peer_id: String,
+    my_name: String,
+    my_tcp_port: u16,
+    target_peer_id: String,
+    target_name: String,
+    target_platform: String,
+    addrs: Vec<String>,
+    target_port: u16,
+) {
+    if target_peer_id.is_empty() || target_peer_id == my_peer_id || target_port == 0 {
+        return;
+    }
+    if let Ok(map) = peers.lock() {
+        if let Some(existing) = map.get(&target_peer_id) {
+            if !existing.hinted {
+                return;
+            }
+            if existing.info.port == target_port && addrs.iter().any(|a| a == &existing.info.addr) {
+                return;
+            }
+        }
+    }
+    let mut valid_ips: Vec<Ipv4Addr> = Vec::new();
+    for raw in addrs {
+        if let Ok(ip) = raw.trim().parse::<Ipv4Addr>() {
+            if win_monitors::is_private_ipv4(ip) && !valid_ips.contains(&ip) {
+                valid_ips.push(ip);
+                if valid_ips.len() >= 6 {
+                    break;
+                }
+            }
+        }
+    }
+    if valid_ips.is_empty() {
+        return;
+    }
+    if let Ok(mut set) = probing.lock() {
+        if !set.insert(target_peer_id.clone()) {
+            return;
+        }
+    } else {
+        return;
+    }
+
+    std::thread::spawn(move || {
+        let probe_bytes = serde_json::to_vec(&LanProbePacket {
+            kind: "lan_probe".to_string(),
+            r: room_tag.clone(),
+            p: my_peer_id,
+            n: my_name,
+            pl: "windows".to_string(),
+            port: my_tcp_port,
+        })
+        .unwrap_or_default();
+
+        if !probe_bytes.is_empty() {
+            let hdr = (probe_bytes.len() as u32).to_be_bytes();
+            for ip in valid_ips {
+                if !running.load(Ordering::Relaxed) {
+                    break;
+                }
+                let sock_addr = SocketAddr::new(IpAddr::V4(ip), target_port);
+                let Ok(mut stream) = TcpStream::connect_timeout(&sock_addr, Duration::from_millis(1200)) else {
+                    continue;
+                };
+                let _ = stream.set_write_timeout(Some(Duration::from_millis(1500)));
+                let _ = stream.set_read_timeout(Some(Duration::from_millis(1500)));
+                if stream.write_all(&hdr).is_err() || stream.write_all(&probe_bytes).is_err() {
+                    continue;
+                }
+                let _ = stream.flush();
+                let mut resp_hdr = [0u8; 4];
+                if stream.read_exact(&mut resp_hdr).is_err() {
+                    continue;
+                }
+                let resp_len = u32::from_be_bytes(resp_hdr) as usize;
+                if resp_len == 0 || resp_len > 4096 {
+                    continue;
+                }
+                let mut resp_buf = vec![0u8; resp_len];
+                if stream.read_exact(&mut resp_buf).is_err() {
+                    continue;
+                }
+                let Ok(ack) = serde_json::from_slice::<LanProbePacket>(&resp_buf) else {
+                    continue;
+                };
+                if ack.kind == "lan_probe_ack" && ack.r == room_tag && ack.p == target_peer_id {
+                    if running.load(Ordering::Relaxed) {
+                        let mut changed = false;
+                        if let Ok(mut map) = peers.lock() {
+                            let dominated_by_live = map.get(&target_peer_id).map(|e| !e.hinted).unwrap_or(false);
+                            if !dominated_by_live {
+                                let name = if !ack.n.is_empty() {
+                                    ack.n
+                                } else if !target_name.is_empty() {
+                                    target_name.clone()
+                                } else {
+                                    "Dots".to_string()
+                                };
+                                let platform = if !ack.pl.is_empty() {
+                                    ack.pl
+                                } else if !target_platform.is_empty() {
+                                    target_platform.clone()
+                                } else {
+                                    "unknown".to_string()
+                                };
+                                map.insert(
+                                    target_peer_id.clone(),
+                                    LanPeerEntry {
+                                        info: LanPeerInfo {
+                                            peer_id: target_peer_id.clone(),
+                                            name,
+                                            platform,
+                                            addr: ip.to_string(),
+                                            port: target_port,
+                                        },
+                                        last_seen: Instant::now(),
+                                        hinted: true,
+                                    },
+                                );
+                                changed = true;
+                            }
+                        }
+                        if changed {
+                            emit_lan_peers(&app, &peers);
+                        }
+                    }
+                    break;
+                }
+            }
+        }
+
+        if let Ok(mut set) = probing.lock() {
+            set.remove(&target_peer_id);
+        }
+    });
+}
+
 #[tauri::command]
-pub fn lan_start(app: AppHandle, room_tag: String, peer_id: String, display_name: String) -> Result<(), String> {
+pub fn lan_start(app: AppHandle, room_tag: String, peer_id: String, display_name: String) -> Result<LanLocalInfo, String> {
     lan_stop();
     let clean_tag: String = room_tag.chars().take(16).collect();
     if clean_tag.is_empty() || peer_id.is_empty() {
-        return Ok(());
+        return Ok(LanLocalInfo { port: 0, addrs: Vec::new() });
     }
 
     let listener = TcpListener::bind("0.0.0.0:0").map_err(|e| e.to_string())?;
@@ -80,25 +258,32 @@ pub fn lan_start(app: AppHandle, room_tag: String, peer_id: String, display_name
 
     let running = Arc::new(AtomicBool::new(true));
     let peers: Arc<Mutex<HashMap<String, LanPeerEntry>>> = Arc::new(Mutex::new(HashMap::new()));
+    let probing: Arc<Mutex<HashSet<String>>> = Arc::new(Mutex::new(HashSet::new()));
+    let my_name: String = display_name.chars().take(32).collect();
 
-    if let Ok(mut guard) = lan_slot().lock() {
-        *guard = Some(LanState {
-            running: running.clone(),
-            peers: peers.clone(),
-        });
-    }
-
-    // 1. TCP incoming server (4-byte big-endian length + JSON envelope)
+    // 1. TCP incoming server (4-byte big-endian length + JSON envelope or lan_probe handshake)
     {
         let running_tcp = running.clone();
+        let peers_tcp = peers.clone();
+        let probing_tcp = probing.clone();
         let app_tcp = app.clone();
+        let tag_tcp = clean_tag.clone();
+        let my_peer_tcp = peer_id.clone();
+        let my_name_tcp = my_name.clone();
         std::thread::spawn(move || {
             while running_tcp.load(Ordering::Relaxed) {
                 match listener.accept() {
-                    Ok((mut stream, _)) => {
+                    Ok((mut stream, remote_addr)) => {
                         let _ = stream.set_nonblocking(false);
                         let _ = stream.set_read_timeout(Some(Duration::from_secs(8)));
+                        let _ = stream.set_write_timeout(Some(Duration::from_secs(3)));
                         let app_inner = app_tcp.clone();
+                        let running_inner = running_tcp.clone();
+                        let peers_inner = peers_tcp.clone();
+                        let probing_inner = probing_tcp.clone();
+                        let tag_inner = tag_tcp.clone();
+                        let my_peer_inner = my_peer_tcp.clone();
+                        let my_name_inner = my_name_tcp.clone();
                         std::thread::spawn(move || {
                             let mut hdr = [0u8; 4];
                             if stream.read_exact(&mut hdr).is_err() {
@@ -112,13 +297,56 @@ pub fn lan_start(app: AppHandle, room_tag: String, peer_id: String, display_name
                             if stream.read_exact(&mut buf).is_err() {
                                 return;
                             }
+                            if len <= 4096 {
+                                if let Ok(pkt) = serde_json::from_slice::<LanProbePacket>(&buf) {
+                                    if pkt.kind == "lan_probe" {
+                                        if pkt.r == tag_inner && !pkt.p.is_empty() && pkt.p != my_peer_inner {
+                                            if let Ok(ack_bytes) = serde_json::to_vec(&LanProbePacket {
+                                                kind: "lan_probe_ack".to_string(),
+                                                r: tag_inner.clone(),
+                                                p: my_peer_inner.clone(),
+                                                n: my_name_inner.clone(),
+                                                pl: "windows".to_string(),
+                                                port: tcp_port,
+                                            }) {
+                                                let ack_hdr = (ack_bytes.len() as u32).to_be_bytes();
+                                                let _ = stream.write_all(&ack_hdr);
+                                                let _ = stream.write_all(&ack_bytes);
+                                                let _ = stream.flush();
+                                            }
+                                            if pkt.port > 0 {
+                                                if let IpAddr::V4(v4) = remote_addr.ip() {
+                                                    if win_monitors::is_private_ipv4(v4) {
+                                                        spawn_probe_candidates(
+                                                            running_inner,
+                                                            peers_inner,
+                                                            probing_inner,
+                                                            app_inner,
+                                                            tag_inner,
+                                                            my_peer_inner,
+                                                            my_name_inner,
+                                                            tcp_port,
+                                                            pkt.p,
+                                                            pkt.n,
+                                                            pkt.pl,
+                                                            vec![v4.to_string()],
+                                                            pkt.port,
+                                                        );
+                                                    }
+                                                }
+                                            }
+                                        }
+                                        return;
+                                    }
+                                }
+                            }
                             if let Ok(text) = String::from_utf8(buf) {
                                 let _ = app_inner.emit("petlink://lan-incoming", text);
                             }
                         });
                     }
                     Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock => {
-                        std::thread::sleep(Duration::from_millis(60));
+                        std::thread::sleep(Duration::from_millis(50));
                     }
                     Err(_) => break,
                 }
@@ -126,17 +354,25 @@ pub fn lan_start(app: AppHandle, room_tag: String, peer_id: String, display_name
         });
     }
 
-    // 2. UDP broadcast discovery (beacon + listener on LAN_UDP_PORT)
-    {
+    // 2. UDP broadcast discovery (per-interface directed broadcast + 255.255.255.255 + listener on LAN_UDP_PORT)
+    let udp_handle = {
         let running_udp = running.clone();
         let peers_udp = peers.clone();
         let app_udp = app.clone();
         let my_peer = peer_id.clone();
-        let my_name: String = display_name.chars().take(32).collect();
+        let my_name_udp = my_name.clone();
+        let tag_udp = clean_tag.clone();
         std::thread::spawn(move || {
-            let recv_sock = UdpSocket::bind(format!("0.0.0.0:{LAN_UDP_PORT}")).ok();
-            if let Some(ref s) = recv_sock {
-                let _ = s.set_nonblocking(true);
+            let mut recv_sock = None;
+            for attempt in 0..3 {
+                if let Ok(s) = UdpSocket::bind(format!("0.0.0.0:{LAN_UDP_PORT}")) {
+                    let _ = s.set_nonblocking(true);
+                    recv_sock = Some(s);
+                    break;
+                }
+                if attempt < 2 && running_udp.load(Ordering::Relaxed) {
+                    std::thread::sleep(Duration::from_millis(40));
+                }
             }
             let send_sock = UdpSocket::bind("0.0.0.0:0").ok();
             if let Some(ref s) = send_sock {
@@ -145,22 +381,37 @@ pub fn lan_start(app: AppHandle, room_tag: String, peer_id: String, display_name
 
             let beacon_bytes = serde_json::to_vec(&LanBeacon {
                 t: "dots-lan".to_string(),
-                r: clean_tag.clone(),
+                r: tag_udp.clone(),
                 p: my_peer.clone(),
-                n: my_name,
+                n: my_name_udp,
                 pl: "windows".to_string(),
                 port: tcp_port,
             })
             .unwrap_or_default();
 
+            let mut ifaces: Vec<(Ipv4Addr, Ipv4Addr)> = Vec::new();
+            let mut last_iface_scan = Instant::now() - Duration::from_secs(30);
             let mut last_beacon = Instant::now() - Duration::from_secs(10);
             let mut last_prune = Instant::now();
             let mut buf = [0u8; 1024];
 
             while running_udp.load(Ordering::Relaxed) {
+                if last_iface_scan.elapsed() >= Duration::from_secs(15) {
+                    last_iface_scan = Instant::now();
+                    ifaces = win_monitors::local_ipv4_interfaces();
+                }
+
                 if last_beacon.elapsed() >= Duration::from_secs(3) {
                     last_beacon = Instant::now();
-                    if let Some(ref s) = send_sock {
+                    if !ifaces.is_empty() {
+                        for (local_ip, bcast_ip) in &ifaces {
+                            if let Ok(s) = UdpSocket::bind(SocketAddr::new(IpAddr::V4(*local_ip), 0)) {
+                                let _ = s.set_broadcast(true);
+                                let _ = s.send_to(&beacon_bytes, SocketAddr::new(IpAddr::V4(*bcast_ip), LAN_UDP_PORT));
+                                let _ = s.send_to(&beacon_bytes, SocketAddr::new(IpAddr::V4(Ipv4Addr::BROADCAST), LAN_UDP_PORT));
+                            }
+                        }
+                    } else if let Some(ref s) = send_sock {
                         let _ = s.send_to(&beacon_bytes, format!("255.255.255.255:{LAN_UDP_PORT}"));
                     }
                 }
@@ -169,10 +420,13 @@ pub fn lan_start(app: AppHandle, room_tag: String, peer_id: String, display_name
                 if let Some(ref s) = recv_sock {
                     while let Ok((n, src)) = s.recv_from(&mut buf) {
                         if let Ok(b) = serde_json::from_slice::<LanBeacon>(&buf[..n]) {
-                            if b.t == "dots-lan" && b.r == clean_tag && b.p != my_peer && b.port > 0 {
+                            if b.t == "dots-lan" && b.r == tag_udp && b.p != my_peer && b.port > 0 {
                                 if let Ok(mut map) = peers_udp.lock() {
                                     let addr = src.ip().to_string();
-                                    let is_new = !map.contains_key(&b.p);
+                                    let is_changed = match map.get(&b.p) {
+                                        None => true,
+                                        Some(prev) => prev.info.addr != addr || prev.info.port != b.port,
+                                    };
                                     map.insert(
                                         b.p.clone(),
                                         LanPeerEntry {
@@ -184,9 +438,10 @@ pub fn lan_start(app: AppHandle, room_tag: String, peer_id: String, display_name
                                                 port: b.port,
                                             },
                                             last_seen: Instant::now(),
+                                            hinted: false,
                                         },
                                     );
-                                    if is_new {
+                                    if is_changed {
                                         changed = true;
                                     }
                                 }
@@ -199,7 +454,7 @@ pub fn lan_start(app: AppHandle, room_tag: String, peer_id: String, display_name
                     last_prune = Instant::now();
                     if let Ok(mut map) = peers_udp.lock() {
                         let before = map.len();
-                        map.retain(|_, v| v.last_seen.elapsed() < Duration::from_secs(12));
+                        map.retain(|_, v| v.hinted || v.last_seen.elapsed() < Duration::from_secs(12));
                         if map.len() != before {
                             changed = true;
                         }
@@ -207,42 +462,120 @@ pub fn lan_start(app: AppHandle, room_tag: String, peer_id: String, display_name
                 }
 
                 if changed {
-                    if let Ok(map) = peers_udp.lock() {
-                        let list: Vec<LanPeerInfo> = map.values().map(|v| v.info.clone()).collect();
-                        let _ = app_udp.emit("petlink://lan-peers", list);
-                    }
+                    emit_lan_peers(&app_udp, &peers_udp);
                 }
 
-                std::thread::sleep(Duration::from_millis(120));
+                std::thread::sleep(Duration::from_millis(50));
             }
+        })
+    };
+
+    if let Ok(mut guard) = lan_slot().lock() {
+        *guard = Some(LanState {
+            running,
+            peers,
+            probing,
+            room_tag: clean_tag,
+            peer_id,
+            display_name: my_name,
+            tcp_port,
+            app,
+            udp_handle: Some(udp_handle),
         });
     }
 
-    Ok(())
+    Ok(LanLocalInfo {
+        port: tcp_port,
+        addrs: win_monitors::local_private_ipv4_addrs(),
+    })
 }
 
 #[tauri::command]
 pub fn lan_stop() {
-    if let Ok(mut guard) = lan_slot().lock() {
-        if let Some(st) = guard.take() {
-            st.running.store(false, Ordering::Relaxed);
-            if let Ok(mut map) = st.peers.lock() {
-                map.clear();
-            }
+    let old = lan_slot().lock().ok().and_then(|mut guard| guard.take());
+    if let Some(mut st) = old {
+        st.running.store(false, Ordering::Relaxed);
+        if let Ok(mut map) = st.peers.lock() {
+            map.clear();
+        }
+        if let Some(handle) = st.udp_handle.take() {
+            let _ = handle.join();
+        }
+    }
+}
+
+#[tauri::command]
+pub fn lan_probe_candidates(
+    peer_id: String,
+    name: String,
+    platform: String,
+    addrs: Vec<String>,
+    port: u16,
+) {
+    let snapshot = lan_slot().lock().ok().and_then(|guard| {
+        guard.as_ref().map(|st| {
+            (
+                st.running.clone(),
+                st.peers.clone(),
+                st.probing.clone(),
+                st.app.clone(),
+                st.room_tag.clone(),
+                st.peer_id.clone(),
+                st.display_name.clone(),
+                st.tcp_port,
+            )
+        })
+    });
+    if let Some((running, peers, probing, app, room_tag, my_peer_id, my_name, my_tcp_port)) = snapshot {
+        spawn_probe_candidates(
+            running,
+            peers,
+            probing,
+            app,
+            room_tag,
+            my_peer_id,
+            my_name,
+            my_tcp_port,
+            peer_id,
+            name,
+            platform,
+            addrs,
+            port,
+        );
+    }
+}
+
+#[tauri::command]
+pub fn lan_prune_hinted(online_peer_ids: Vec<String>) {
+    let online: HashSet<String> = online_peer_ids.into_iter().collect();
+    let target = lan_slot()
+        .lock()
+        .ok()
+        .and_then(|guard| guard.as_ref().map(|st| (st.app.clone(), st.peers.clone())));
+    if let Some((app, peers)) = target {
+        let mut changed = false;
+        if let Ok(mut map) = peers.lock() {
+            let before = map.len();
+            map.retain(|k, v| !v.hinted || online.contains(k));
+            changed = map.len() != before;
+        }
+        if changed {
+            emit_lan_peers(&app, &peers);
         }
     }
 }
 
 #[tauri::command]
 pub fn lan_send(to_peer_id: String, envelope_json: String) -> bool {
-    let target: Option<LanPeerInfo> = lan_slot()
-        .lock()
-        .ok()
-        .and_then(|g| {
-            g.as_ref()
-                .and_then(|st| st.peers.lock().ok().and_then(|m| m.get(&to_peer_id).map(|e| e.info.clone())))
-        });
-    let Some(peer) = target else {
+    let target = lan_slot().lock().ok().and_then(|g| {
+        g.as_ref().and_then(|st| {
+            st.peers
+                .lock()
+                .ok()
+                .and_then(|m| m.get(&to_peer_id).map(|e| (e.info.clone(), e.hinted, st.app.clone(), st.peers.clone())))
+        })
+    });
+    let Some((peer, was_hinted, app, peers)) = target else {
         return false;
     };
     let bytes = envelope_json.as_bytes();
@@ -252,17 +585,32 @@ pub fn lan_send(to_peer_id: String, envelope_json: String) -> bool {
     let Ok(addr) = format!("{}:{}", peer.addr, peer.port).parse::<SocketAddr>() else {
         return false;
     };
-    let Ok(mut stream) = TcpStream::connect_timeout(&addr, Duration::from_millis(1800)) else {
-        return false;
-    };
-    let timeout = if bytes.len() > 512_000 { 8 } else { 3 };
-    let _ = stream.set_write_timeout(Some(Duration::from_secs(timeout)));
-    let header = (bytes.len() as u32).to_be_bytes();
-    if stream.write_all(&header).is_err() || stream.write_all(bytes).is_err() {
-        return false;
+    let send_ok = (|| -> bool {
+        let Ok(mut stream) = TcpStream::connect_timeout(&addr, Duration::from_millis(1800)) else {
+            return false;
+        };
+        let timeout = if bytes.len() > 512_000 { 8 } else { 3 };
+        let _ = stream.set_write_timeout(Some(Duration::from_secs(timeout)));
+        let header = (bytes.len() as u32).to_be_bytes();
+        if stream.write_all(&header).is_err() || stream.write_all(bytes).is_err() {
+            return false;
+        }
+        let _ = stream.flush();
+        true
+    })();
+    if !send_ok && was_hinted {
+        let mut removed = false;
+        if let Ok(mut map) = peers.lock() {
+            if map.get(&to_peer_id).map(|e| e.hinted).unwrap_or(false) {
+                map.remove(&to_peer_id);
+                removed = true;
+            }
+        }
+        if removed {
+            emit_lan_peers(&app, &peers);
+        }
     }
-    let _ = stream.flush();
-    true
+    send_ok
 }
 
 // MARK: - Files, Folders (Auto-ZIP), Received Files & Base64

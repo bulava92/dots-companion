@@ -1,6 +1,7 @@
 import type { CardStyle, PetLinkMessage, PetLinkPeer, PetLinkStatus, PetReplyRef } from "../types/companion";
 import { isEnglishUi } from "./i18n";
 import type { PetLinkRoom } from "./petLinkCrypto";
+import { lanProbeCandidates, type LanLocalInfo } from "./tauri";
 
 export interface ActiveFileTransfer {
   id: string;
@@ -87,6 +88,35 @@ export interface PetLinkHandlers {
   onFile?: (fromPeerId: string, fromName: string, fileName: string, savedPath: string | null, fileSize: number, isDirect: boolean) => void;
   onPeerTyping?: (fromName: string, active: boolean) => void;
   onUnreadChange?: (count: number) => void;
+}
+
+export function buildStatusRelayBody(
+  status: PetLinkPresenceStatus,
+  isActiveRoom: boolean,
+  lanInfo: LanLocalInfo | null
+): Record<string, unknown> {
+  const body: Record<string, unknown> = { kind: "status", status };
+  if (isActiveRoom && lanInfo && lanInfo.port > 0 && lanInfo.addrs.length > 0) {
+    body.lanPort = lanInfo.port;
+    body.lanAddrs = lanInfo.addrs;
+  }
+  return body;
+}
+
+export function probeLanHintFromBody(
+  body: Record<string, unknown>,
+  peerId: string,
+  name: string,
+  platform: string,
+  isActiveRoom: boolean
+): void {
+  if (!isActiveRoom || !peerId) return;
+  const port = typeof body.lanPort === "number" ? Math.floor(body.lanPort) : 0;
+  const rawAddrs = Array.isArray(body.lanAddrs) ? body.lanAddrs : [];
+  const addrs = rawAddrs.filter((a): a is string => typeof a === "string" && a.trim().length > 0);
+  if (port > 0 && port <= 65535 && addrs.length > 0) {
+    void lanProbeCandidates(peerId, name, platform, addrs, port);
+  }
 }
 
 /**

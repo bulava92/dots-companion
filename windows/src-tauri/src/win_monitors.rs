@@ -256,3 +256,144 @@ pub fn is_vpn_active() -> bool {
 pub fn is_vpn_active() -> bool {
     false
 }
+
+pub fn is_private_ipv4(ip: std::net::Ipv4Addr) -> bool {
+    let [a, b, _, _] = ip.octets();
+    a == 10 || (a == 172 && (16..=31).contains(&b)) || (a == 192 && b == 168)
+}
+
+#[cfg(target_os = "windows")]
+const VIRTUAL_LAN_KEYWORDS: &[&str] = &[
+    "vethernet",
+    "hyper-v",
+    "wsl",
+    "docker",
+    "virtualbox",
+    "vmware",
+    "loopback",
+    "bluetooth",
+    "npcap",
+];
+
+/// Returns active non-loopback, non-VPN IPv4 interfaces as `(local_ip, directed_broadcast)`.
+#[cfg(target_os = "windows")]
+pub fn local_ipv4_interfaces() -> Vec<(std::net::Ipv4Addr, std::net::Ipv4Addr)> {
+    use std::net::Ipv4Addr;
+    use windows::Win32::Foundation::{ERROR_BUFFER_OVERFLOW, NO_ERROR};
+    use windows::Win32::NetworkManagement::IpHelper::{
+        GetAdaptersAddresses, GAA_FLAG_SKIP_ANYCAST, GAA_FLAG_SKIP_DNS_SERVER,
+        GAA_FLAG_SKIP_MULTICAST, IP_ADAPTER_ADDRESSES_LH,
+    };
+    use windows::Win32::NetworkManagement::Ndis::IfOperStatusUp;
+    use windows::Win32::Networking::WinSock::{AF_INET, SOCKADDR_IN};
+
+    let flags = GAA_FLAG_SKIP_ANYCAST | GAA_FLAG_SKIP_MULTICAST | GAA_FLAG_SKIP_DNS_SERVER;
+    let mut size: u32 = 16 * 1024;
+    let mut buf: Vec<u8> = vec![0u8; size as usize];
+
+    let status = unsafe {
+        GetAdaptersAddresses(
+            AF_INET.0 as u32,
+            flags,
+            None,
+            Some(buf.as_mut_ptr() as *mut IP_ADAPTER_ADDRESSES_LH),
+            &mut size,
+        )
+    };
+    let status = if status == ERROR_BUFFER_OVERFLOW.0 {
+        buf.resize(size as usize, 0);
+        unsafe {
+            GetAdaptersAddresses(
+                AF_INET.0 as u32,
+                flags,
+                None,
+                Some(buf.as_mut_ptr() as *mut IP_ADAPTER_ADDRESSES_LH),
+                &mut size,
+            )
+        }
+    } else {
+        status
+    };
+
+    if status != NO_ERROR.0 {
+        return Vec::new();
+    }
+
+    let mut primary: Vec<(Ipv4Addr, Ipv4Addr)> = Vec::new();
+    let mut secondary: Vec<(Ipv4Addr, Ipv4Addr)> = Vec::new();
+    let mut ptr = buf.as_ptr() as *const IP_ADAPTER_ADDRESSES_LH;
+    let _keep_alive = &buf as *const Vec<u8> as *const c_void;
+
+    while !ptr.is_null() {
+        let adapter = unsafe { &*ptr };
+        if adapter.OperStatus == IfOperStatusUp && adapter.IfType != 24 {
+            let desc = unsafe { adapter.Description.to_string() }
+                .unwrap_or_default()
+                .to_ascii_lowercase();
+            let friendly = unsafe { adapter.FriendlyName.to_string() }
+                .unwrap_or_default()
+                .to_ascii_lowercase();
+            let is_vpn = VPN_KEYWORDS
+                .iter()
+                .any(|kw| desc.contains(kw) || friendly.contains(kw));
+            if !is_vpn {
+                let is_virtual = VIRTUAL_LAN_KEYWORDS
+                    .iter()
+                    .any(|kw| desc.contains(kw) || friendly.contains(kw));
+                let mut u_ptr = adapter.FirstUnicastAddress;
+                while !u_ptr.is_null() {
+                    let unicast = unsafe { &*u_ptr };
+                    let lp_sa = unicast.Address.lpSockaddr;
+                    if !lp_sa.is_null() && unsafe { (*lp_sa).sa_family } == AF_INET {
+                        let sin = unsafe { &*(lp_sa as *const SOCKADDR_IN) };
+                        let raw = unsafe { sin.sin_addr.S_un.S_addr };
+                        let ip = Ipv4Addr::from(raw.to_ne_bytes());
+                        let prefix = unicast.OnLinkPrefixLength;
+                        if !ip.is_loopback()
+                            && !ip.is_link_local()
+                            && !ip.is_unspecified()
+                            && (1..=31).contains(&prefix)
+                        {
+                            let mask = !0u32 << (32 - prefix);
+                            let bcast = Ipv4Addr::from((u32::from(ip) & mask) | !mask);
+                            let pair = (ip, bcast);
+                            if is_virtual {
+                                if !secondary.contains(&pair) {
+                                    secondary.push(pair);
+                                }
+                            } else if !primary.contains(&pair) {
+                                primary.push(pair);
+                            }
+                        }
+                    }
+                    u_ptr = unicast.Next;
+                }
+            }
+        }
+        ptr = adapter.Next;
+    }
+
+    primary.extend(secondary);
+    primary
+}
+
+#[cfg(not(target_os = "windows"))]
+pub fn local_ipv4_interfaces() -> Vec<(std::net::Ipv4Addr, std::net::Ipv4Addr)> {
+    Vec::new()
+}
+
+pub fn local_private_ipv4_addrs() -> Vec<String> {
+    let mut out = Vec::new();
+    for (ip, _) in local_ipv4_interfaces() {
+        if is_private_ipv4(ip) {
+            let s = ip.to_string();
+            if !out.contains(&s) {
+                out.push(s);
+                if out.len() >= 6 {
+                    break;
+                }
+            }
+        }
+    }
+    out
+}

@@ -688,6 +688,8 @@ pub fn run() {
             mark_seen_ids,
             pet_extras::lan_start,
             pet_extras::lan_stop,
+            pet_extras::lan_probe_candidates,
+            pet_extras::lan_prune_hinted,
             pet_extras::lan_send,
             pet_extras::prepare_file_for_transfer,
             pet_extras::save_received_file,

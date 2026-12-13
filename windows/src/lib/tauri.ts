@@ -206,12 +206,17 @@ export interface LanPeerInfo {
   port: number;
 }
 
-export async function lanStart(roomTag: string, peerId: string, displayName: string): Promise<void> {
-  if (!isTauriEnv()) return;
+export interface LanLocalInfo {
+  port: number;
+  addrs: string[];
+}
+
+export async function lanStart(roomTag: string, peerId: string, displayName: string): Promise<LanLocalInfo | null> {
+  if (!isTauriEnv()) return null;
   try {
-    await invoke("lan_start", { roomTag, peerId, displayName });
+    return await invoke<LanLocalInfo>("lan_start", { roomTag, peerId, displayName });
   } catch {
-    // non-fatal
+    return null;
   }
 }
 
@@ -219,6 +224,30 @@ export async function lanStop(): Promise<void> {
   if (!isTauriEnv()) return;
   try {
     await invoke("lan_stop");
+  } catch {
+    // non-fatal
+  }
+}
+
+export async function lanProbeCandidates(
+  peerId: string,
+  name: string,
+  platform: string,
+  addrs: string[],
+  port: number
+): Promise<void> {
+  if (!isTauriEnv() || !peerId || port <= 0 || addrs.length === 0) return;
+  try {
+    await invoke("lan_probe_candidates", { peerId, name, platform, addrs, port });
+  } catch {
+    // non-fatal
+  }
+}
+
+export async function lanPruneHinted(onlinePeerIds: string[]): Promise<void> {
+  if (!isTauriEnv()) return;
+  try {
+    await invoke("lan_prune_hinted", { onlinePeerIds });
   } catch {
     // non-fatal
   }
