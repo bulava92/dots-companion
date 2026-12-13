@@ -707,6 +707,8 @@ pub fn run() {
             pet_extras::get_system_mic_state,
             pet_extras::toggle_system_mic_mute,
             pet_extras::get_system_media_playing,
+            pet_extras::get_fullscreen_video_active,
+            pet_extras::set_fullscreen_video_hidden,
             pet_extras::get_system_health,
             updater::get_update_platform,
             updater::download_and_install_update,

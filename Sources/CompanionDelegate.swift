@@ -419,9 +419,10 @@ import IOKit.ps
                 playCardChime(.purr, volume: 0.22)
             }
         }
-        let shouldArmPaste = figure.hoveringFace && !interacting && !figure.dragging && !isTucked && !screenLocked && figure.active
+        let fsHidden = SmartBehaviorRuntime.shared.hiddenForFullscreenVideo
+        let shouldArmPaste = !fsHidden && figure.hoveringFace && !interacting && !figure.dragging && !isTucked && !screenLocked && figure.active
         hoverPasteHotKey?.setArmed(shouldArmPaste)
-        let ignore = !onFace && !figure.dropTargeted
+        let ignore = fsHidden || (!onFace && !figure.dropTargeted)
         if p.ignoresMouseEvents != ignore {p.ignoresMouseEvents=ignore}
         for hud in [pomodoroWindow, QuickTimerManager.shared.hudWindow].compactMap({ $0 }) where hud.isVisible {
             let hit = visualHUDRect(for: hud).insetBy(dx: -4, dy: -4).contains(pointer)

@@ -1,12 +1,14 @@
 import { useEffect, useRef, useState } from "react";
 import {
   EdgeDockState,
+  getFullscreenVideoActive,
   getSystemHealth,
   getSystemMediaPlaying,
   getSystemMicState,
   isTauriEnv,
   listenEdgeState,
   setEdgeDockState,
+  setFullscreenVideoHidden,
   updateSettings,
 } from "./tauri";
 import type { AppSettings, CardStyle, PomodoroPhase, SignatureMotion } from "../types/companion";
@@ -26,6 +28,7 @@ export function useSmartMonitors(params: {
   const [edgeState, setEdgeState] = useState<EdgeDockState>({ edge: null, tucked: false });
   const autoDndOwnedRef = useRef(false);
   const autoDockedForCallRef = useRef(false);
+  const hiddenForFullscreenRef = useRef(false);
   const wasPlayingMusicRef = useRef(false);
   const prevNetRef = useRef<boolean | null>(null);
   const prevVpnRef = useRef<boolean | null>(null);
@@ -94,6 +97,30 @@ export function useSmartMonitors(params: {
     const id = window.setInterval(() => void tick(), 6500);
     return () => window.clearInterval(id);
   }, [settings.autoDockOnCalls]);
+
+  // 3b. Auto-Hide during fullscreen video (media players & browsers with audio)
+  useEffect(() => {
+    if (!isTauriEnv() || !(settings.hideOnFullscreenVideo ?? true)) {
+      if (hiddenForFullscreenRef.current) {
+        hiddenForFullscreenRef.current = false;
+        if (settingsRef.current?.visible) void setFullscreenVideoHidden(false);
+      }
+      return;
+    }
+    const tick = async () => {
+      if (!settingsRef.current?.visible) return;
+      const active = await getFullscreenVideoActive();
+      if (active && !hiddenForFullscreenRef.current) {
+        hiddenForFullscreenRef.current = true;
+        void setFullscreenVideoHidden(true);
+      } else if (!active && hiddenForFullscreenRef.current) {
+        hiddenForFullscreenRef.current = false;
+        if (settingsRef.current?.visible) void setFullscreenVideoHidden(false);
+      }
+    };
+    const id = window.setInterval(() => void tick(), 2000);
+    return () => window.clearInterval(id);
+  }, [settings.hideOnFullscreenVideo, settingsRef]);
 
   // 4. Music Reaction (Windows SMTC)
   useEffect(() => {

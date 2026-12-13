@@ -397,3 +397,107 @@ pub fn local_private_ipv4_addrs() -> Vec<String> {
     }
     out
 }
+
+#[cfg(target_os = "windows")]
+static LAST_FULLSCREEN_VIDEO_PID: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+#[cfg(target_os = "windows")]
+const WIN_VIDEO_PLAYERS: &[&str] = &[
+    "vlc.exe", "mpv.exe", "mpc-hc64.exe", "mpc-hc.exe", "mpc-be64.exe",
+    "potplayermini64.exe", "potplayermini.exe", "wmplayer.exe", "video.ui.exe",
+    "kodi.exe", "plex.exe", "stremio.exe", "netflix.exe", "kinopoisk.exe",
+];
+
+#[cfg(target_os = "windows")]
+const WIN_BROWSERS: &[&str] = &[
+    "chrome.exe", "msedge.exe", "firefox.exe", "brave.exe", "opera.exe",
+    "vivaldi.exe", "yandex.exe", "arc.exe", "zen.exe", "waterfox.exe", "floorp.exe",
+];
+
+/// Returns true when the foreground window is a fullscreen video player or a fullscreen browser playing media.
+#[cfg(target_os = "windows")]
+pub fn is_fullscreen_video_active() -> bool {
+    use windows::core::PWSTR;
+    use windows::Win32::Foundation::{CloseHandle, RECT};
+    use windows::Win32::System::Threading::{
+        OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32,
+        PROCESS_QUERY_LIMITED_INFORMATION,
+    };
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GetClassNameW, GetForegroundWindow, GetSystemMetrics, GetWindowRect,
+        GetWindowThreadProcessId, SM_CXSCREEN, SM_CYSCREEN,
+    };
+
+    let hwnd = unsafe { GetForegroundWindow() };
+    if hwnd.0.is_null() {
+        LAST_FULLSCREEN_VIDEO_PID.store(0, Ordering::Relaxed);
+        return false;
+    }
+
+    let mut cls_buf = [0u16; 128];
+    let cls_len = unsafe { GetClassNameW(hwnd, &mut cls_buf) };
+    if cls_len > 0 {
+        let cls = String::from_utf16_lossy(&cls_buf[..cls_len as usize]);
+        if cls == "Progman" || cls == "WorkerW" || cls == "Shell_TrayWnd" {
+            LAST_FULLSCREEN_VIDEO_PID.store(0, Ordering::Relaxed);
+            return false;
+        }
+    }
+
+    let mut rect = RECT::default();
+    if unsafe { GetWindowRect(hwnd, &mut rect) }.is_err() {
+        LAST_FULLSCREEN_VIDEO_PID.store(0, Ordering::Relaxed);
+        return false;
+    }
+    let sw = unsafe { GetSystemMetrics(SM_CXSCREEN) };
+    let sh = unsafe { GetSystemMetrics(SM_CYSCREEN) };
+    let width = rect.right - rect.left;
+    let height = rect.bottom - rect.top;
+    if sw <= 0 || sh <= 0 || width < sw - 2 || height < sh - 2 {
+        LAST_FULLSCREEN_VIDEO_PID.store(0, Ordering::Relaxed);
+        return false;
+    }
+
+    let mut pid: u32 = 0;
+    unsafe { GetWindowThreadProcessId(hwnd, Some(&mut pid)) };
+    if pid == 0 || pid == std::process::id() {
+        LAST_FULLSCREEN_VIDEO_PID.store(0, Ordering::Relaxed);
+        return false;
+    }
+
+    let exe_name = unsafe {
+        let Ok(handle) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else {
+            LAST_FULLSCREEN_VIDEO_PID.store(0, Ordering::Relaxed);
+            return false;
+        };
+        let mut buf = [0u16; 512];
+        let mut len = buf.len() as u32;
+        let ok = QueryFullProcessImageNameW(handle, PROCESS_NAME_WIN32, PWSTR(buf.as_mut_ptr()), &mut len).is_ok();
+        let _ = CloseHandle(handle);
+        if !ok || len == 0 {
+            LAST_FULLSCREEN_VIDEO_PID.store(0, Ordering::Relaxed);
+            return false;
+        }
+        let full = String::from_utf16_lossy(&buf[..len as usize]).to_ascii_lowercase();
+        full.rsplit('\\').next().unwrap_or("").to_string()
+    };
+
+    if WIN_VIDEO_PLAYERS.iter().any(|p| *p == exe_name) {
+        LAST_FULLSCREEN_VIDEO_PID.store(pid, Ordering::Relaxed);
+        return true;
+    }
+    if WIN_BROWSERS.iter().any(|b| *b == exe_name) {
+        if LAST_FULLSCREEN_VIDEO_PID.load(Ordering::Relaxed) == pid || is_media_playing() {
+            LAST_FULLSCREEN_VIDEO_PID.store(pid, Ordering::Relaxed);
+            return true;
+        }
+    }
+
+    LAST_FULLSCREEN_VIDEO_PID.store(0, Ordering::Relaxed);
+    false
+}
+
+#[cfg(not(target_os = "windows"))]
+pub fn is_fullscreen_video_active() -> bool {
+    false
+}

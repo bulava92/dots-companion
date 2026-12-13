@@ -695,6 +695,8 @@ final class AppLocalization: ObservableObject {
         "Ночной режим визора (23:00–07:00)": "Night Visor Mode (23:00–07:00)",
         "Сейчас ночь: включён мягкий тёплый янтарь": "Night mode active: soft warm amber",
         "Прятаться в край экрана на созвонах": "Hide at Screen Edge on Calls",
+        "Прятаться при полноэкранном видео": "Hide During Fullscreen Video",
+        "Полностью скрывается в полноэкранном плеере или браузере со звуком и возвращается при выходе": "Fully hides in fullscreen media players or browsers with audio and reappears on exit",
         "Реакции на зарядку и низкий заряд (≤ 15%)": "Charging & Low Battery Reactions (≤ 15%)",
         "Поведение и система": "Behavior & System",
         "Умные реакции, прятки у края, хоткеи и мониторинг Mac": "Smart reactions, edge hiding, hotkeys, and Mac health monitor",

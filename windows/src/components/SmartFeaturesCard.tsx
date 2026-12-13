@@ -50,6 +50,12 @@ export const SmartFeaturesCard: React.FC<Props> = ({ settings, patchSettings }) 
           onChange={(v) => void patchSettings({ autoDockOnCalls: v })}
         />
         <SwitchRow
+          title={t("Прятаться при полноэкранном видео")}
+          subtitle={t("Полностью скрывается в полноэкранном плеере или браузере со звуком и возвращается при выходе")}
+          checked={settings.hideOnFullscreenVideo ?? true}
+          onChange={(v) => void patchSettings({ hideOnFullscreenVideo: v })}
+        />
+        <SwitchRow
           title={t("Реакция на музыку (SMTC)")}
           subtitle={t("Надевает наушники и качается в такт при воспроизведении музыки на ПК")}
           checked={settings.musicReactionEnabled ?? true}

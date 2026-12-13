@@ -112,6 +112,7 @@ export interface AppSettings {
   screenshotToClipboard?: boolean;
   screenshotDeleteOriginal?: boolean;
   autoDockOnCalls?: boolean;
+  hideOnFullscreenVideo?: boolean;
   musicReactionEnabled?: boolean;
   healthMonitorEnabled?: boolean;
   pomodoroAutoDnd?: boolean;

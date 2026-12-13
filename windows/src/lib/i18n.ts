@@ -364,6 +364,9 @@ export const RU_TO_EN: Record<string, string> = {
   "Авто-парковка во время звонка": "Auto-Dock During Calls",
   "Прячется к краю экрана при активном микрофоне, возвращается после звонка":
     "Tucks to the screen edge when microphone is active, returns after the call",
+  "Прятаться при полноэкранном видео": "Hide During Fullscreen Video",
+  "Полностью скрывается в полноэкранном плеере или браузере со звуком и возвращается при выходе":
+    "Fully hides in fullscreen media players or browsers with audio and reappears on exit",
   "Реакция на музыку (SMTC)": "Music Reaction (SMTC)",
   "Надевает наушники и качается в такт при воспроизведении музыки на ПК":
     "Puts on headphones and grooves along when music plays on PC",

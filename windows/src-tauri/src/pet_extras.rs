@@ -24,7 +24,7 @@ fn hidden_command(program: &str) -> Command {
 use crate::win_monitors;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
-use tauri::{AppHandle, Emitter};
+use tauri::{AppHandle, Emitter, Manager};
 use uuid::Uuid;
 
 const LAN_UDP_PORT: u16 = 41877;
@@ -1223,6 +1223,24 @@ pub async fn get_system_media_playing() -> bool {
     tauri::async_runtime::spawn_blocking(win_monitors::is_media_playing)
         .await
         .unwrap_or(false)
+}
+
+#[tauri::command]
+pub async fn get_fullscreen_video_active() -> bool {
+    tauri::async_runtime::spawn_blocking(win_monitors::is_fullscreen_video_active)
+        .await
+        .unwrap_or(false)
+}
+
+#[tauri::command]
+pub fn set_fullscreen_video_hidden(app: AppHandle, hidden: bool) {
+    if let Some(win) = app.get_webview_window("main") {
+        if hidden {
+            let _ = win.hide();
+        } else {
+            let _ = win.show();
+        }
+    }
 }
 
 #[derive(Debug, Serialize)]

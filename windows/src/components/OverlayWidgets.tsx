@@ -53,6 +53,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   screenshotToClipboard: false,
   screenshotDeleteOriginal: false,
   autoDockOnCalls: true,
+  hideOnFullscreenVideo: true,
   musicReactionEnabled: true,
   healthMonitorEnabled: true,
   pomodoroAutoDnd: false,

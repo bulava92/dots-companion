@@ -573,6 +573,16 @@ export async function aiEmitCommands(commands: unknown[]): Promise<void> {
   await invoke("ai_emit_commands", { commands });
 }
 
+export async function getFullscreenVideoActive(): Promise<boolean> {
+  if (!isTauriEnv()) return false;
+  return invoke<boolean>("get_fullscreen_video_active").catch(() => false);
+}
+
+export async function setFullscreenVideoHidden(hidden: boolean): Promise<void> {
+  if (!isTauriEnv()) return;
+  await invoke("set_fullscreen_video_hidden", { hidden }).catch(() => {});
+}
+
 export async function aiDetectCliBinaries(): Promise<Record<string, string>> {
   if (!isTauriEnv()) return {};
   return invoke<Record<string, string>>("ai_detect_cli_binaries").catch(() => ({}));

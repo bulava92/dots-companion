@@ -1,8 +1,10 @@
 import AppKit
+import CoreAudio
 import SwiftUI
 import IOKit.ps
 
 let autoDockOnCallsKey = "auto-dock-on-calls"
+let hideOnFullscreenVideoKey = "hide-on-fullscreen-video"
 let batteryReactionsKey = "battery-reactions-enabled"
 let nightVisorEnabledKey = "night-visor-enabled"
 let gazeTrackingEnabledKey = "gaze-tracking-enabled"
@@ -19,6 +21,11 @@ enum SmartBehaviorPrefs {
     static var autoDockOnCalls: Bool {
         get { bool(forKey: autoDockOnCallsKey, defaultValue: true) }
         set { UserDefaults.standard.set(newValue, forKey: autoDockOnCallsKey) }
+    }
+
+    static var hideOnFullscreenVideo: Bool {
+        get { bool(forKey: hideOnFullscreenVideoKey, defaultValue: true) }
+        set { UserDefaults.standard.set(newValue, forKey: hideOnFullscreenVideoKey) }
     }
 
     static var batteryReactions: Bool {
@@ -91,9 +98,183 @@ final class SmartBehaviorRuntime {
     var autoDockedForCall = false
     var callPreDockOrigin: CGPoint?
     var createdDockForCall = false
+    var hiddenForFullscreenVideo = false
+    var fullscreenVideoOwnerPID: pid_t?
+    var fullscreenMonitorTask: Task<Void, Never>?
+    var spaceObserver: NSObjectProtocol?
+}
+
+private let fullscreenVideoPlayerTokens = [
+    "iina", "vlc", "quicktime", "com.apple.tv", "infuse", "plex", "mpv",
+    "movist", "elmedia", "kodi", "netflix", "kinopoisk", "stremio", "jellyfin",
+    "mplayer", "okko", "ivi", "wink", "disney", "primevideo", "appletv"
+]
+
+private let fullscreenBrowserTokens = [
+    "safari", "chrome", "chromium", "arc", "brave", "firefox", "msedge", "edge",
+    "opera", "vivaldi", "yandex", "orion", "zen", "dia", "comet", "floorp",
+    "waterfox", "telegram", "discord", "twitch", "youtube"
+]
+
+private let fullscreenIgnoredSystemBundles: Set<String> = [
+    "com.apple.finder",
+    "com.apple.dock",
+    "com.apple.windowmanager",
+    "com.apple.controlcenter",
+    "com.apple.notificationcenterui",
+    "com.apple.systemuiserver",
+    "com.apple.wallpaper.agent",
+    "com.apple.spotlight"
+]
+
+private func isSystemAudioOutputRunning() -> Bool {
+    var propAddr = AudioObjectPropertyAddress(
+        mSelector: kAudioHardwarePropertyDevices,
+        mScope: kAudioObjectPropertyScopeGlobal,
+        mElement: kAudioObjectPropertyElementMain
+    )
+    var dataSize: UInt32 = 0
+    guard AudioObjectGetPropertyDataSize(AudioObjectID(kAudioObjectSystemObject), &propAddr, 0, nil, &dataSize) == noErr,
+          dataSize > 0 else { return false }
+    let count = Int(dataSize) / MemoryLayout<AudioDeviceID>.size
+    var devices = [AudioDeviceID](repeating: AudioDeviceID(kAudioObjectUnknown), count: count)
+    guard AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &propAddr, 0, nil, &dataSize, &devices) == noErr else {
+        return false
+    }
+    for dev in devices where dev != kAudioObjectUnknown {
+        var streamAddr = AudioObjectPropertyAddress(
+            mSelector: kAudioDevicePropertyStreams,
+            mScope: kAudioDevicePropertyScopeOutput,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        var streamSize: UInt32 = 0
+        guard AudioObjectGetPropertyDataSize(dev, &streamAddr, 0, nil, &streamSize) == noErr,
+              streamSize > 0 else { continue }
+        var running: UInt32 = 0
+        var runSize = UInt32(MemoryLayout<UInt32>.size)
+        var runAddr = AudioObjectPropertyAddress(
+            mSelector: kAudioDevicePropertyDeviceIsRunningSomewhere,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        if AudioObjectGetPropertyData(dev, &runAddr, 0, nil, &runSize, &running) == noErr, running != 0 {
+            return true
+        }
+    }
+    return false
+}
+
+private func detectFullscreenVideoOwnerPID(on screen: NSScreen, rememberedPID: pid_t?) -> pid_t? {
+    guard let screenNum = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber else {
+        return nil
+    }
+    let displayBounds = CGDisplayBounds(CGDirectDisplayID(screenNum.uint32Value))
+    guard displayBounds.width > 100, displayBounds.height > 100 else { return nil }
+    let notchTop = max(screen.safeAreaInsets.top, screen.auxiliaryTopLeftArea?.height ?? 0)
+    guard let infoList = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else {
+        return nil
+    }
+    let selfPID = ProcessInfo.processInfo.processIdentifier
+    var audioChecked: Bool?
+
+    for info in infoList {
+        guard let layer = info[kCGWindowLayer as String] as? Int, layer >= 0, layer <= 1000,
+              let pidNum = info[kCGWindowOwnerPID as String] as? NSNumber else { continue }
+        let pid = pid_t(pidNum.int32Value)
+        if pid == selfPID { continue }
+        guard let boundsDict = info[kCGWindowBounds as String] as? NSDictionary,
+              let bounds = CGRect(dictionaryRepresentation: boundsDict) else { continue }
+        let coversDisplay =
+            abs(bounds.minX - displayBounds.minX) <= 6 &&
+            bounds.minY >= displayBounds.minY - 6 &&
+            bounds.minY <= displayBounds.minY + notchTop + 6 &&
+            bounds.width >= displayBounds.width - 6 &&
+            bounds.height >= displayBounds.height - notchTop - 6
+        guard coversDisplay else { continue }
+
+        guard let app = NSRunningApplication(processIdentifier: pid) else { continue }
+        let bid = (app.bundleIdentifier ?? "").lowercased()
+        let name = (app.localizedName ?? "").lowercased()
+        if fullscreenIgnoredSystemBundles.contains(bid) { continue }
+
+        if fullscreenVideoPlayerTokens.contains(where: { bid.contains($0) || name.contains($0) }) {
+            return pid
+        }
+        if fullscreenBrowserTokens.contains(where: { bid.contains($0) || name.contains($0) }) {
+            if pid == rememberedPID { return pid }
+            let playing = audioChecked ?? {
+                let v = isSystemAudioOutputRunning()
+                audioChecked = v
+                return v
+            }()
+            if playing { return pid }
+        }
+    }
+    return nil
 }
 
 extension CompanionDelegate {
+    func startFullscreenVideoMonitorIfNeeded() {
+        let rt = SmartBehaviorRuntime.shared
+        if rt.spaceObserver == nil {
+            rt.spaceObserver = NSWorkspace.shared.notificationCenter.addObserver(
+                forName: NSWorkspace.activeSpaceDidChangeNotification,
+                object: nil,
+                queue: .main
+            ) { [weak self] _ in
+                Task { @MainActor in self?.updateFullscreenVideoHide() }
+            }
+        }
+        guard rt.fullscreenMonitorTask == nil else { return }
+        rt.fullscreenMonitorTask = Task { @MainActor [weak self] in
+            while !Task.isCancelled {
+                self?.updateFullscreenVideoHide()
+                try? await Task.sleep(nanoseconds: 1_500_000_000)
+            }
+        }
+    }
+
+    func updateFullscreenVideoHide() {
+        let rt = SmartBehaviorRuntime.shared
+        let enabled = SmartBehaviorPrefs.hideOnFullscreenVideo
+        let shouldHide: Bool
+        if enabled, figure.active, let p = panel, p.isVisible,
+           let targetScreen = p.screen ?? NSScreen.main {
+            let pid = detectFullscreenVideoOwnerPID(on: targetScreen, rememberedPID: rt.fullscreenVideoOwnerPID)
+            rt.fullscreenVideoOwnerPID = pid
+            shouldHide = (pid != nil)
+        } else {
+            rt.fullscreenVideoOwnerPID = nil
+            shouldHide = false
+        }
+        guard shouldHide != rt.hiddenForFullscreenVideo else { return }
+        rt.hiddenForFullscreenVideo = shouldHide
+        let targetAlpha: CGFloat = shouldHide ? 0.0 : 1.0
+        panel?.ignoresMouseEvents = shouldHide
+        if shouldHide { bubble?.ignoresMouseEvents = true }
+        let animate = !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        if animate {
+            NSAnimationContext.runAnimationGroup { ctx in
+                ctx.duration = 0.20
+                ctx.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+                panel?.animator().alphaValue = targetAlpha
+                bubble?.animator().alphaValue = targetAlpha
+                edgePeekWindow?.animator().alphaValue = targetAlpha
+            } completionHandler: { [weak self] in
+                Task { @MainActor [weak self] in
+                    if !SmartBehaviorRuntime.shared.hiddenForFullscreenVideo {
+                        self?.bubble?.ignoresMouseEvents = false
+                    }
+                }
+            }
+        } else {
+            panel?.alphaValue = targetAlpha
+            bubble?.alphaValue = targetAlpha
+            edgePeekWindow?.alphaValue = targetAlpha
+            if !shouldHide { bubble?.ignoresMouseEvents = false }
+        }
+    }
+
     func syncNightVisorState(now: Date = Date()) {
         let active = SmartBehaviorPrefs.nightVisorEnabled && SmartBehaviorPrefs.isNightHour(now)
         if figure.nightVisorActive != active {
@@ -104,6 +285,7 @@ extension CompanionDelegate {
     func evaluateSmartBehaviors(callActive: Bool) {
         let rt = SmartBehaviorRuntime.shared
         syncNightVisorState()
+        startFullscreenVideoMonitorIfNeeded()
 
         // 1. Live battery & charger reactions
         if let snap = readBatterySnapshot() {
@@ -200,8 +382,10 @@ extension CompanionDelegate {
 
 struct SmartBehaviorCardView: View {
     let onNightVisorToggle: () -> Void
+    let onFullscreenVideoToggle: () -> Void
     @State private var nightVisor = SmartBehaviorPrefs.nightVisorEnabled
     @State private var autoDockCalls = SmartBehaviorPrefs.autoDockOnCalls
+    @State private var hideFullscreenVideo = SmartBehaviorPrefs.hideOnFullscreenVideo
     @State private var batteryReactions = SmartBehaviorPrefs.batteryReactions
     @State private var gazeTracking = SmartBehaviorPrefs.gazeTracking
     @State private var gazeEverywhere = SmartBehaviorPrefs.gazeFollowEverywhere
@@ -272,6 +456,18 @@ struct SmartBehaviorCardView: View {
                     )
                 )
                 SwitchRow(
+                    title: LT("Прятаться при полноэкранном видео"),
+                    subtitle: LT("Полностью скрывается в полноэкранном плеере или браузере со звуком и возвращается при выходе"),
+                    isOn: Binding(
+                        get: { hideFullscreenVideo },
+                        set: { val in
+                            hideFullscreenVideo = val
+                            SmartBehaviorPrefs.hideOnFullscreenVideo = val
+                            onFullscreenVideoToggle()
+                        }
+                    )
+                )
+                SwitchRow(
                     title: LT("Реакции на зарядку и низкий заряд (≤ 15%)"),
                     isOn: Binding(
                         get: { batteryReactions },
@@ -297,7 +493,10 @@ struct BehaviorTabView: View {
                 subtitle: LT("Умные реакции, прятки у края, хоткеи и мониторинг Mac")
             )
 
-            SmartBehaviorCardView(onNightVisorToggle: { model.delegate.syncNightVisorState() })
+            SmartBehaviorCardView(
+                onNightVisorToggle: { model.delegate.syncNightVisorState() },
+                onFullscreenVideoToggle: { model.delegate.updateFullscreenVideoHide() }
+            )
 
             PetGesturesCardView()
 
