@@ -129,14 +129,7 @@ function resolveCardPreset(
   if (card.fromPeer || card.senderName?.trim()) {
     return { title: t("Сообщение", "Message"), emoji: "💬", accent: baseAccent, cleanedText: trimmed };
   }
-  const styleTitles: Record<CardStyle, string> = {
-    note: companionName,
-    praise: t("Здорово", "Great"),
-    reminder: t("Напоминание", "Reminder"),
-    important: t("Важно", "Important"),
-    result: t("Готово", "Done"),
-  };
-  return { title: styleTitles[card.style], emoji: null, accent: baseAccent, cleanedText: trimmed };
+  return { title: companionName, emoji: null, accent: baseAccent, cleanedText: trimmed };
 }
 
 interface NotificationCardProps {

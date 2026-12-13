@@ -423,17 +423,12 @@ pub fn open_pet_chat_window(app: &AppHandle) {
             apply_native_dark_titlebar(&win, (22, 21, 23));
             let win_clone = win.clone();
             let app_clone = handle.clone();
-            win.on_window_event(move |event| match event {
-                tauri::WindowEvent::CloseRequested { api, .. } => {
-                    api.prevent_close();
-                    let _ = win_clone.hide();
-                }
-                tauri::WindowEvent::Focused(true) => {
+            win.on_window_event(move |event| {
+                if let tauri::WindowEvent::Focused(true) = event {
                     if win_clone.is_always_on_top().unwrap_or(false) {
                         raise_main_above_topmost(&app_clone);
                     }
                 }
-                _ => {}
             });
         }
     });
@@ -472,17 +467,12 @@ pub fn open_pet_shelf_window(app: &AppHandle) {
             apply_native_dark_titlebar(&win, (22, 21, 23));
             let win_clone = win.clone();
             let app_clone = handle.clone();
-            win.on_window_event(move |event| match event {
-                tauri::WindowEvent::CloseRequested { api, .. } => {
-                    api.prevent_close();
-                    let _ = win_clone.hide();
-                }
-                tauri::WindowEvent::Focused(true) => {
+            win.on_window_event(move |event| {
+                if let tauri::WindowEvent::Focused(true) = event {
                     if win_clone.is_always_on_top().unwrap_or(false) {
                         raise_main_above_topmost(&app_clone);
                     }
                 }
-                _ => {}
             });
         }
     });
@@ -523,17 +513,11 @@ pub fn open_ai_ask_window(app: &AppHandle, payload: crate::ai_brain::AIAskLaunch
         .build()
         {
             apply_native_dark_titlebar(&win, (22, 21, 23));
-            let win_clone = win.clone();
             let app_clone = handle.clone();
-            win.on_window_event(move |event| match event {
-                tauri::WindowEvent::CloseRequested { api, .. } => {
-                    api.prevent_close();
-                    let _ = win_clone.hide();
-                }
-                tauri::WindowEvent::Focused(true) => {
+            win.on_window_event(move |event| {
+                if let tauri::WindowEvent::Focused(true) = event {
                     raise_main_above_topmost(&app_clone);
                 }
-                _ => {}
             });
         }
     });

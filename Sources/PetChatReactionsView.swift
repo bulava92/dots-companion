@@ -199,17 +199,21 @@ struct PetChatComposerView: View {
 
     var body: some View {
         let canSend = isConnected && !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        HStack(alignment: .center, spacing: 8) {
+        HStack(alignment: .bottom, spacing: 8) {
             PetChatGamesLauncherButton(accent: accent, isConnected: isConnected)
-            HStack(alignment: .center, spacing: 8) {
-                TextField(placeholder, text: $draft)
+                .padding(.bottom, 3)
+            HStack(alignment: .bottom, spacing: 8) {
+                TextField(placeholder, text: $draft, axis: .vertical)
                     .textFieldStyle(.plain)
                     .font(.system(size: 13))
                     .foregroundStyle(.primary)
+                    .lineLimit(1...4)
                     .focused($focused)
                     .onChange(of: draft) { _, val in onTypingChanged(!val.trimmingCharacters(in: .whitespaces).isEmpty) }
                     .onSubmit(submit)
-                    .frame(minHeight: 28)
+                    .frame(maxWidth: .infinity, minHeight: 20, alignment: .leading)
+                    .padding(.vertical, 4)
+                    .padding(.trailing, 4)
 
                 Button(action: submit) {
                     Image(systemName: "arrow.up")
@@ -229,8 +233,8 @@ struct PetChatComposerView: View {
             .padding(.leading, 14)
             .padding(.trailing, 4)
             .padding(.vertical, 4)
-            .background(Capsule().fill(Color(nsColor: .controlBackgroundColor).opacity(colorScheme == .dark ? 0.65 : 0.78)))
-            .overlay(Capsule().strokeBorder(focused ? accent.opacity(0.55) : Color.primary.opacity(0.12), lineWidth: 1))
+            .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Color(nsColor: .controlBackgroundColor).opacity(colorScheme == .dark ? 0.65 : 0.78)))
+            .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(focused ? accent.opacity(0.55) : Color.primary.opacity(0.12), lineWidth: 1))
         }
         .padding(.horizontal, 14)
         .padding(.top, 4)

@@ -527,9 +527,9 @@ struct PetChatWindowView: View {
                         }
                     }
                     .padding(.horizontal, 14)
+                    .padding(.vertical, 4)
                 }
-                .padding(.top, 1)
-                .padding(.bottom, 8)
+                .padding(.bottom, 4)
             }
         }
         .overlay(alignment: .bottom) {
@@ -1091,9 +1091,8 @@ struct PetChatWindowView: View {
                     }
                 }
                 .padding(.horizontal, 14)
+                .padding(.vertical, 7)
             }
-            .padding(.top, 6)
-            .padding(.bottom, 6)
 
             if let toast = pasteToast {
                 HStack(spacing: 6) {

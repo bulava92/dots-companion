@@ -56,14 +56,17 @@ struct InlineCardReplyField: View {
     @FocusState private var focused: Bool
 
     var body: some View {
-        HStack(spacing: 6) {
-            TextField(LT("Быстрый ответ…"), text: $draft)
+        HStack(alignment: .bottom, spacing: 6) {
+            TextField(LT("Быстрый ответ…"), text: $draft, axis: .vertical)
                 .textFieldStyle(.plain)
                 .font(.system(size: 12, weight: .regular, design: .rounded))
                 .foregroundStyle(cardInk)
+                .lineLimit(1...3)
                 .focused($focused)
                 .onSubmit(submit)
+                .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.leading, 10)
+                .padding(.trailing, 4)
                 .padding(.vertical, 5)
 
             let canSend = !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -79,9 +82,10 @@ struct InlineCardReplyField: View {
             .disabled(!canSend)
             .dotsInteractiveHover(tint: accent, scale: canSend ? DotsHoverTokens.buttonScale : 1.0, isCircle: true)
             .padding(.trailing, 3)
+            .padding(.bottom, 3)
         }
-        .background(Capsule().fill(Color.white.opacity(0.07)))
-        .overlay(Capsule().strokeBorder(accent.opacity(0.45), lineWidth: 0.9))
+        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.white.opacity(0.07)))
+        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(accent.opacity(0.45), lineWidth: 0.9))
         .preferredColorScheme(.dark)
         .onAppear {
             focused = true

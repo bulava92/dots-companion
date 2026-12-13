@@ -140,16 +140,7 @@ struct CardVisualPreset {
             let icon = style == .important ? "exclamationmark.circle.fill" : (style == .reminder ? "clock.fill" : "bubble.left.fill")
             return .init(title: LT("Сообщение"), icon: icon, accent: baseAccent, cleanedText: trimmed)
         }
-        let defaultTitle: String = {
-            switch style {
-            case .note: return CompanionBranding.name()
-            case .praise: return LT("Здорово")
-            case .reminder: return LT("Напоминание")
-            case .important: return LT("Важно")
-            case .result: return LT("Готово")
-            }
-        }()
-        return .init(title: defaultTitle, icon: style.icon, accent: baseAccent, cleanedText: trimmed)
+        return .init(title: CompanionBranding.name(), icon: style.icon, accent: baseAccent, cleanedText: trimmed)
     }
 }
 

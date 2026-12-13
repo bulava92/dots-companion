@@ -1,4 +1,4 @@
-import React, { useEffect, useRef } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import * as THREE from "three";
 import {
   EYE_COLORS,
@@ -428,6 +428,7 @@ export const Bot3DCanvas: React.FC<Bot3DCanvasProps> = ({ size, poseRef, customP
   const cameraRef = useRef<THREE.PerspectiveCamera | null>(null);
   const customOverrideRef = useRef<CustomPetSpec | null | undefined>(customPetOverride);
   customOverrideRef.current = customPetOverride;
+  const [contextKey, setContextKey] = useState(0);
 
   useEffect(() => {
     const host = hostRef.current;
@@ -436,10 +437,10 @@ export const Bot3DCanvas: React.FC<Bot3DCanvasProps> = ({ size, poseRef, customP
     const renderer = new THREE.WebGLRenderer({
       alpha: true,
       antialias: true,
-      powerPreference: "high-performance",
+      powerPreference: "default",
       premultipliedAlpha: true,
     });
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2.5));
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     renderer.setClearColor(0x000000, 0);
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -1272,8 +1273,39 @@ export const Bot3DCanvas: React.FC<Bot3DCanvasProps> = ({ size, poseRef, customP
     renderer.domElement.style.width = `${initSide}px`;
     renderer.domElement.style.height = `${initSide}px`;
 
+    let contextLost = false;
+    let recoverTimerId = 0;
+    const onContextLost = (e: Event) => {
+      e.preventDefault();
+      contextLost = true;
+      if (rafId) {
+        cancelAnimationFrame(rafId);
+        rafId = 0;
+      }
+      if (idleTimerId) {
+        window.clearTimeout(idleTimerId);
+        idleTimerId = 0;
+      }
+      if (!recoverTimerId) {
+        recoverTimerId = window.setTimeout(() => {
+          recoverTimerId = 0;
+          setContextKey((k) => k + 1);
+        }, 1500);
+      }
+    };
+    const onContextRestored = () => {
+      contextLost = false;
+      if (recoverTimerId) {
+        window.clearTimeout(recoverTimerId);
+        recoverTimerId = 0;
+      }
+      setContextKey((k) => k + 1);
+    };
+    renderer.domElement.addEventListener("webglcontextlost", onContextLost, false);
+    renderer.domElement.addEventListener("webglcontextrestored", onContextRestored, false);
+
     const onVisibilityChange = () => {
-      if (!document.hidden && rafId === 0) {
+      if (!document.hidden && !contextLost && rafId === 0) {
         rafId = requestAnimationFrame(renderFrame);
       }
     };
@@ -1282,10 +1314,13 @@ export const Bot3DCanvas: React.FC<Bot3DCanvasProps> = ({ size, poseRef, customP
     rafId = requestAnimationFrame(renderFrame);
 
     return () => {
+      renderer.domElement.removeEventListener("webglcontextlost", onContextLost, false);
+      renderer.domElement.removeEventListener("webglcontextrestored", onContextRestored, false);
       document.removeEventListener("visibilitychange", onVisibilityChange);
       unsubCustom();
       if (rafId) cancelAnimationFrame(rafId);
       if (idleTimerId) window.clearTimeout(idleTimerId);
+      if (recoverTimerId) window.clearTimeout(recoverTimerId);
       rendererRef.current = null;
       scene.traverse((obj) => {
         const mesh = obj as THREE.Mesh;
@@ -1306,7 +1341,7 @@ export const Bot3DCanvas: React.FC<Bot3DCanvasProps> = ({ size, poseRef, customP
         host.removeChild(renderer.domElement);
       }
     };
-  }, [poseRef]);
+  }, [poseRef, contextKey]);
 
   useEffect(() => {
     const r = rendererRef.current;
@@ -1322,7 +1357,7 @@ export const Bot3DCanvas: React.FC<Bot3DCanvasProps> = ({ size, poseRef, customP
       cam.fov = (2 * Math.atan(Math.tan(baseHalfRad) * ratio) * 180) / Math.PI;
       cam.updateProjectionMatrix();
     }
-  }, [size]);
+  }, [size, contextKey]);
 
   const canvasSide = Math.max(96, Math.round(size * 1.52));
   return (

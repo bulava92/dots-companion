@@ -718,18 +718,23 @@ struct AIQuickAskView: View {
     }
 
     private var inputBar: some View {
-        HStack(spacing: 8) {
+        HStack(alignment: .bottom, spacing: 8) {
             TextField(
                 vm.messages.isEmpty
                     ? LT("Спроси Пикси или дай команду (таймер, напоминание, музыка)…")
                     : LT("Напиши продолжение…"),
-                text: $vm.promptText
+                text: $vm.promptText,
+                axis: .vertical
             )
             .textFieldStyle(.plain)
             .font(.system(size: 13))
+            .lineLimit(1...4)
             .focused($inputFocused)
             .onSubmit { vm.submit() }
             .disabled(vm.isBusy)
+            .frame(maxWidth: .infinity, minHeight: 22, alignment: .leading)
+            .padding(.vertical, 4)
+            .padding(.trailing, 4)
 
             Button {
                 vm.startVoiceInput()
