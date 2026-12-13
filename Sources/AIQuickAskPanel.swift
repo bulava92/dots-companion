@@ -732,8 +732,7 @@ struct AIQuickAskView: View {
             .focused($inputFocused)
             .onSubmit { vm.submit() }
             .disabled(vm.isBusy)
-            .frame(maxWidth: .infinity, minHeight: 22, alignment: .leading)
-            .padding(.vertical, 4)
+            .frame(maxWidth: .infinity, minHeight: 30, alignment: .leading)
             .padding(.trailing, 4)
 
             Button {
@@ -1293,8 +1292,15 @@ final class AIQuickAskWindowController: NSObject, NSWindowDelegate {
     func close() {
         pendingRefit?.cancel()
         pendingRefit = nil
+        sizeCancellables.removeAll()
         AIVoiceInputController.shared.cancel()
-        panel?.orderOut(nil)
+        if let p = panel {
+            p.delegate = nil
+            p.contentViewController = nil
+            p.orderOut(nil)
+            panel = nil
+        }
+        hosting = nil
     }
 
     private func resolvedTargetHeight(for panel: NSWindow) -> CGFloat {

@@ -134,6 +134,7 @@ final class HDRMetalBotView: NSView {
         metalLayer.colorspace = CGColorSpace(name: CGColorSpace.extendedLinearDisplayP3)
         metalLayer.wantsExtendedDynamicRangeContent = true
         metalLayer.framebufferOnly = false
+        metalLayer.maximumDrawableCount = 2
         metalLayer.presentsWithTransaction = true
         metalLayer.minificationFilter = .linear
         metalLayer.magnificationFilter = .linear
@@ -146,9 +147,9 @@ final class HDRMetalBotView: NSView {
         let baseW = Int((bounds.width * scale).rounded())
         let baseH = Int((bounds.height * scale).rounded())
         guard baseW > 4, baseH > 4 else { return (0, 0) }
-        let ss = scale < 3.0 ? 2 : 1
-        let w = min(1024, max(256, baseW * ss))
-        let h = min(1024, max(256, baseH * ss))
+        let ss = scale < 2.0 ? 2 : 1
+        let w = min(768, max(256, baseW * ss))
+        let h = min(768, max(256, baseH * ss))
         return (w, h)
     }
 
@@ -298,6 +299,10 @@ private struct HDRBotPoseView: NSViewRepresentable {
 
     func updateNSView(_ nsView: NSView, context: Context) {
         (nsView as? HDRMetalBotView)?.render(pose: pose, customPet: customPet, intensity: intensity)
+    }
+
+    static func dismantleNSView(_ nsView: NSView, coordinator: ()) {
+        (nsView as? HDRMetalBotView)?.releaseAttachments()
     }
 }
 

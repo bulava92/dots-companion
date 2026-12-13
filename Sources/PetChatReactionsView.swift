@@ -201,7 +201,6 @@ struct PetChatComposerView: View {
         let canSend = isConnected && !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         HStack(alignment: .bottom, spacing: 8) {
             PetChatGamesLauncherButton(accent: accent, isConnected: isConnected)
-                .padding(.bottom, 3)
             HStack(alignment: .bottom, spacing: 8) {
                 TextField(placeholder, text: $draft, axis: .vertical)
                     .textFieldStyle(.plain)
@@ -211,8 +210,7 @@ struct PetChatComposerView: View {
                     .focused($focused)
                     .onChange(of: draft) { _, val in onTypingChanged(!val.trimmingCharacters(in: .whitespaces).isEmpty) }
                     .onSubmit(submit)
-                    .frame(maxWidth: .infinity, minHeight: 20, alignment: .leading)
-                    .padding(.vertical, 4)
+                    .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
                     .padding(.trailing, 4)
 
                 Button(action: submit) {

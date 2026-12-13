@@ -7,6 +7,7 @@ import SwiftUI
 @MainActor
 final class PetChatWindowController: NSObject, NSWindowDelegate {
     private var window: NSWindow?
+    private var savedFrame: NSRect?
     private var keyMonitor: Any?
     private let onOpenSettings: () -> Void
 
@@ -55,7 +56,7 @@ final class PetChatWindowController: NSObject, NSWindowDelegate {
                 pinKey: Self.pinKey
             )
             win.contentViewController = hosting
-            win.center()
+            if let f = savedFrame { win.setFrame(f, display: false) } else { win.center() }
             win.delegate = self
             window = win
         }
@@ -92,20 +93,23 @@ final class PetChatWindowController: NSObject, NSWindowDelegate {
         }
     }
 
-    func hide() {
+    private func teardownWindow() {
         removeKeyMonitor()
         PetChatQuickLookController.shared.closeIfOpen()
-        window?.orderOut(nil)
+        if let w = window {
+            savedFrame = w.frame
+            w.delegate = nil
+            w.contentViewController = nil
+            w.orderOut(nil)
+            window = nil
+        }
         PetLinkManager.shared.isChatWindowVisible = false
         PetLinkManager.shared.isChatWindowActive = false
     }
 
-    func windowWillClose(_ notification: Notification) {
-        removeKeyMonitor()
-        PetChatQuickLookController.shared.closeIfOpen()
-        PetLinkManager.shared.isChatWindowVisible = false
-        PetLinkManager.shared.isChatWindowActive = false
-    }
+    func hide() { teardownWindow() }
+
+    func windowWillClose(_ notification: Notification) { teardownWindow() }
 
     func windowDidBecomeKey(_ notification: Notification) {
         syncChatVisibility()

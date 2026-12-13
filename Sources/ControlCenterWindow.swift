@@ -313,6 +313,7 @@ final class ControlCenterModel: ObservableObject {
 @MainActor
 final class ControlCenterWindowController: NSObject, NSWindowDelegate, NSToolbarDelegate {
     private var window: NSWindow?
+    private var savedFrame: NSRect?
     private var splitController: FixedSidebarSplitViewController?
     private var titleCancellable: AnyCancellable?
     private let model: ControlCenterModel
@@ -385,7 +386,7 @@ final class ControlCenterWindowController: NSObject, NSWindowDelegate, NSToolbar
             win.toolbar = toolbar
             win.toolbarStyle = .unified
 
-            win.center()
+            if let f = savedFrame { win.setFrame(f, display: false) } else { win.center() }
             win.delegate = self
             window = win
 
@@ -444,16 +445,25 @@ final class ControlCenterWindowController: NSObject, NSWindowDelegate, NSToolbar
         return nil
     }
 
-    func hide() {
-        window?.orderOut(nil)
+    private func teardownWindow() {
+        titleCancellable?.cancel()
+        titleCancellable = nil
+        if let w = window {
+            savedFrame = w.frame
+            w.delegate = nil
+            w.toolbar = nil
+            w.contentViewController = nil
+            w.orderOut(nil)
+            window = nil
+        }
+        splitController = nil
         model.setObserving(false)
         model.utilities.stopPolling()
     }
 
-    func windowWillClose(_ notification: Notification) {
-        model.setObserving(false)
-        model.utilities.stopPolling()
-    }
+    func hide() { teardownWindow() }
+
+    func windowWillClose(_ notification: Notification) { teardownWindow() }
 
     var isVisible: Bool { window?.isVisible == true }
 }
