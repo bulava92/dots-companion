@@ -1,6 +1,7 @@
 import AppKit
 import SwiftUI
 import Combine
+import CoreText
 import QuartzCore
 import SceneKit
 import Metal
@@ -8,8 +9,12 @@ import Metal
 enum BotHDRMode {
     static let key = "bot-hdr-glow"
     static let intensityKey = "bot-hdr-intensity"
+    static let unreadBadgeKey = "bot-hdr-unread-badge"
     static func isEnabled(in defaults: UserDefaults = .standard) -> Bool {
         defaults.bool(forKey: key)
+    }
+    static func isUnreadBadgeEnabled(in defaults: UserDefaults = .standard) -> Bool {
+        defaults.bool(forKey: unreadBadgeKey)
     }
     static func intensity(in defaults: UserDefaults = .standard) -> Double {
         guard defaults.object(forKey: intensityKey) != nil else { return 1.0 }
@@ -283,6 +288,257 @@ final class HDRMetalBotView: NSView {
         cmd.waitUntilScheduled()
         drawable.present()
         return true
+    }
+}
+
+@MainActor
+final class Bot3DMetalSnapshotRenderer {
+    static let shared: Bot3DMetalSnapshotRenderer? = Bot3DMetalSnapshotRenderer()
+
+    private let device: MTLDevice
+    private let commandQueue: MTLCommandQueue
+    private let renderer: SCNRenderer
+    private let bot = Bot3DScene()
+    private let colorSpace = CGColorSpace(name: CGColorSpace.sRGB)!
+    private var lastSide: Int = 0
+    private var msaaColorTex: MTLTexture?
+    private var msaaDepthTex: MTLTexture?
+    private var resolveTex: MTLTexture?
+
+    private init?() {
+        guard let dev = MTLCreateSystemDefaultDevice(),
+              let queue = dev.makeCommandQueue() else { return nil }
+        self.device = dev
+        self.commandQueue = queue
+        self.renderer = SCNRenderer(device: dev, options: nil)
+        self.renderer.scene = bot.scene
+    }
+
+    private func ensureTextures(side: Int) {
+        if lastSide == side && resolveTex != nil { return }
+        lastSide = side
+        let samples = device.supportsTextureSampleCount(2) ? 2 : 1
+        let transientStorage: MTLStorageMode = device.supportsFamily(.apple4) ? .memoryless : .private
+
+        if samples > 1 {
+            let cDesc = MTLTextureDescriptor.texture2DDescriptor(
+                pixelFormat: .bgra8Unorm_srgb,
+                width: side,
+                height: side,
+                mipmapped: false
+            )
+            cDesc.textureType = .type2DMultisample
+            cDesc.sampleCount = samples
+            cDesc.usage = .renderTarget
+            cDesc.storageMode = transientStorage
+            msaaColorTex = device.makeTexture(descriptor: cDesc)
+        } else {
+            msaaColorTex = nil
+        }
+
+        let dDesc = MTLTextureDescriptor.texture2DDescriptor(
+            pixelFormat: .depth32Float,
+            width: side,
+            height: side,
+            mipmapped: false
+        )
+        if samples > 1 {
+            dDesc.textureType = .type2DMultisample
+            dDesc.sampleCount = samples
+        }
+        dDesc.usage = .renderTarget
+        dDesc.storageMode = transientStorage
+        msaaDepthTex = device.makeTexture(descriptor: dDesc)
+
+        let rDesc = MTLTextureDescriptor.texture2DDescriptor(
+            pixelFormat: .bgra8Unorm_srgb,
+            width: side,
+            height: side,
+            mipmapped: false
+        )
+        rDesc.usage = .renderTarget
+        rDesc.storageMode = .shared
+        resolveTex = device.makeTexture(descriptor: rDesc)
+    }
+
+    func render(pose: Bot3DPose, side: Int, customPet: CustomPetSpec?) -> CGImage? {
+        let clamped = max(32, min(1024, side))
+        ensureTextures(side: clamped)
+        guard let target = resolveTex,
+              let depth = msaaDepthTex,
+              let cmd = commandQueue.makeCommandBuffer() else { return nil }
+
+        bot.apply(pose, customPet: customPet)
+
+        let rp = MTLRenderPassDescriptor()
+        if let msaa = msaaColorTex {
+            rp.colorAttachments[0].texture = msaa
+            rp.colorAttachments[0].resolveTexture = target
+            rp.colorAttachments[0].storeAction = .multisampleResolve
+        } else {
+            rp.colorAttachments[0].texture = target
+            rp.colorAttachments[0].storeAction = .store
+        }
+        rp.colorAttachments[0].loadAction = .clear
+        rp.colorAttachments[0].clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 0)
+        rp.depthAttachment.texture = depth
+        rp.depthAttachment.loadAction = .clear
+        rp.depthAttachment.clearDepth = 1.0
+        rp.depthAttachment.storeAction = .dontCare
+
+        renderer.render(
+            atTime: CACurrentMediaTime(),
+            viewport: CGRect(x: 0, y: 0, width: clamped, height: clamped),
+            commandBuffer: cmd,
+            passDescriptor: rp
+        )
+        cmd.commit()
+        cmd.waitUntilCompleted()
+
+        let bpr = clamped * 4
+        var bytes = Data(count: bpr * clamped)
+        bytes.withUnsafeMutableBytes { raw in
+            guard let base = raw.baseAddress else { return }
+            target.getBytes(base, bytesPerRow: bpr, from: MTLRegionMake2D(0, 0, clamped, clamped), mipmapLevel: 0)
+        }
+        guard let provider = CGDataProvider(data: bytes as CFData) else { return nil }
+        let bitmapInfo = CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)
+        return CGImage(
+            width: clamped,
+            height: clamped,
+            bitsPerComponent: 8,
+            bitsPerPixel: 32,
+            bytesPerRow: bpr,
+            space: colorSpace,
+            bitmapInfo: bitmapInfo,
+            provider: provider,
+            decode: nil,
+            shouldInterpolate: true,
+            intent: .defaultIntent
+        )
+    }
+}
+
+struct HDRUnreadBadgeView: NSViewRepresentable {
+    let label: String
+    let badgeH: CGFloat
+    let intensity: Double
+    let nightDim: Bool
+
+    static let glowPad: CGFloat = 14
+
+    static func badgeWidth(label: String, badgeH: CGFloat) -> CGFloat {
+        label.count > 1 ? max(badgeH, badgeH + 7) : badgeH
+    }
+
+    final class BadgeHostView: NSView {
+        private var lastKey: String = ""
+
+        override init(frame frameRect: NSRect) {
+            super.init(frame: frameRect)
+            wantsLayer = true
+            layer?.wantsExtendedDynamicRangeContent = true
+            layer?.contentsFormat = .RGBA16Float
+            layer?.backgroundColor = CGColor.clear
+            layer?.isOpaque = false
+        }
+
+        required init?(coder: NSCoder) { nil }
+
+        func update(label: String, badgeH: CGFloat, intensity: Double, nightDim: Bool) {
+            let scale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2.0
+            let screen = window?.screen ?? NSScreen.main
+            let screenEDR = Double(screen?.maximumExtendedDynamicRangeColorComponentValue ?? 1.0)
+            let clamped = min(2.0, max(0.5, intensity))
+            let desiredGain = nightDim ? 1.0 : (1.0 + 1.45 * clamped)
+            let gain = nightDim ? 1.0 : min(max(1.0, screenEDR), min(3.8, desiredGain))
+            let key = "\(label)|\(Int(badgeH))|\(Int((gain * 20).rounded()))|\(Int(scale))"
+            if key == lastKey { return }
+            lastKey = key
+
+            let pad = HDRUnreadBadgeView.glowPad
+            let capW = HDRUnreadBadgeView.badgeWidth(label: label, badgeH: badgeH)
+            let totalW = capW + pad * 2
+            let totalH = badgeH + pad * 2
+            let pxW = max(1, Int((totalW * scale).rounded()))
+            let pxH = max(1, Int((totalH * scale).rounded()))
+
+            guard let cs = CGColorSpace(name: CGColorSpace.extendedLinearDisplayP3),
+                  let ctx = CGContext(
+                    data: nil,
+                    width: pxW,
+                    height: pxH,
+                    bitsPerComponent: 32,
+                    bytesPerRow: pxW * 16,
+                    space: cs,
+                    bitmapInfo: CGBitmapInfo.floatComponents.rawValue | CGImageAlphaInfo.premultipliedLast.rawValue
+                  ) else { return }
+
+            ctx.scaleBy(x: scale, y: scale)
+            let capRect = CGRect(x: pad, y: pad, width: capW, height: badgeH)
+            let radius = badgeH * 0.5
+            let path = CGPath(roundedRect: capRect, cornerWidth: radius, cornerHeight: radius, transform: nil)
+
+            let g = CGFloat(gain)
+            let redFill = CGColor(colorSpace: cs, components: [1.0 * g, 0.075 * g, 0.12 * g, 1.0])!
+            let redGlow = CGColor(colorSpace: cs, components: [1.0 * g, 0.07 * g, 0.11 * g, 0.80])!
+            let ringGain = CGFloat(min(gain, 2.3))
+            let whiteRing = CGColor(colorSpace: cs, components: [0.92 * ringGain, 0.92 * ringGain, 0.92 * ringGain, 0.96])!
+            let textGain = CGFloat(min(gain, 2.6))
+            let whiteText = CGColor(colorSpace: cs, components: [1.0 * textGain, 1.0 * textGain, 1.0 * textGain, 1.0])!
+
+            ctx.saveGState()
+            ctx.setShadow(offset: CGSize(width: 0, height: -1), blur: 8, color: redGlow)
+            ctx.addPath(path)
+            ctx.setFillColor(redFill)
+            ctx.fillPath()
+            ctx.restoreGState()
+
+            ctx.saveGState()
+            ctx.addPath(path)
+            ctx.setStrokeColor(whiteRing)
+            ctx.setLineWidth(1.5)
+            ctx.strokePath()
+            ctx.restoreGState()
+
+            let fontSize = badgeH * 0.58
+            let baseDesc = NSFont.systemFont(ofSize: fontSize, weight: .bold).fontDescriptor
+            let font = baseDesc.withDesign(.rounded).flatMap { NSFont(descriptor: $0, size: fontSize) }
+                ?? NSFont.systemFont(ofSize: fontSize, weight: .bold)
+            let attrs: [NSAttributedString.Key: Any] = [
+                .font: font,
+                NSAttributedString.Key(kCTForegroundColorAttributeName as String): whiteText,
+            ]
+            let attrStr = NSAttributedString(string: label, attributes: attrs)
+            let line = CTLineCreateWithAttributedString(attrStr)
+            let glyphBounds = CTLineGetBoundsWithOptions(line, .useGlyphPathBounds)
+            let tx = capRect.midX - glyphBounds.midX
+            let ty = capRect.midY - glyphBounds.midY
+            ctx.saveGState()
+            ctx.textPosition = CGPoint(x: tx, y: ty)
+            CTLineDraw(line, ctx)
+            ctx.restoreGState()
+
+            if let cg = ctx.makeImage(), let layer = self.layer {
+                CATransaction.begin()
+                CATransaction.setDisableActions(true)
+                layer.wantsExtendedDynamicRangeContent = true
+                layer.contentsFormat = .RGBA16Float
+                layer.contentsScale = scale
+                layer.contents = cg
+                CATransaction.commit()
+            }
+        }
+    }
+
+    func makeNSView(context: Context) -> BadgeHostView {
+        let v = BadgeHostView(frame: .zero)
+        v.update(label: label, badgeH: badgeH, intensity: intensity, nightDim: nightDim)
+        return v
+    }
+
+    func updateNSView(_ nsView: BadgeHostView, context: Context) {
+        nsView.update(label: label, badgeH: badgeH, intensity: intensity, nightDim: nightDim)
     }
 }
 

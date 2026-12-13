@@ -495,20 +495,38 @@ struct OverlayView: View {
                     let badgeH: CGFloat = app.size <= 48 ? 16 : (app.size <= 76 ? 19 : 22)
                     let label = petLink.unreadCount > 9 ? "9+" : "\(petLink.unreadCount)"
                     let badgeY = hoverLift - (hoverScale - 1.0) * app.size * 0.5 - app.size + badgeH * 0.85
-                    Text(label)
-                        .font(.system(size: badgeH * 0.58, weight: .bold, design: .rounded))
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, label.count > 1 ? 5 : 0)
-                        .frame(minWidth: badgeH, minHeight: badgeH)
-                        .background(
-                            Capsule()
-                                .fill(Color(red: 1.0, green: 0.28, blue: 0.36))
-                        )
-                        .overlay(Capsule().stroke(Color.white.opacity(0.90), lineWidth: 1.5))
-                        .shadow(color: Color(red: 1.0, green: 0.28, blue: 0.36).opacity(0.68), radius: 7, y: 1)
-                        .offset(x: 2, y: badgeY)
-                        .allowsHitTesting(false)
-                        .transition(.scale(scale: 0.55).combined(with: .opacity))
+                    Group {
+                        if app.hdrUnreadBadge && !app.nightVisorActive {
+                            let badgeW = HDRUnreadBadgeView.badgeWidth(label: label, badgeH: badgeH)
+                            let pad = HDRUnreadBadgeView.glowPad
+                            Color.clear
+                                .frame(width: badgeW, height: badgeH)
+                                .overlay {
+                                    HDRUnreadBadgeView(
+                                        label: label,
+                                        badgeH: badgeH,
+                                        intensity: app.hdrIntensity,
+                                        nightDim: app.nightVisorActive
+                                    )
+                                    .frame(width: badgeW + pad * 2, height: badgeH + pad * 2)
+                                }
+                        } else {
+                            Text(label)
+                                .font(.system(size: badgeH * 0.58, weight: .bold, design: .rounded))
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, label.count > 1 ? 5 : 0)
+                                .frame(minWidth: badgeH, minHeight: badgeH)
+                                .background(
+                                    Capsule()
+                                        .fill(Color(red: 1.0, green: 0.28, blue: 0.36))
+                                )
+                                .overlay(Capsule().stroke(Color.white.opacity(0.90), lineWidth: 1.5))
+                                .shadow(color: Color(red: 1.0, green: 0.28, blue: 0.36).opacity(0.68), radius: 7, y: 1)
+                        }
+                    }
+                    .offset(x: 2, y: badgeY)
+                    .allowsHitTesting(false)
+                    .transition(.scale(scale: 0.55).combined(with: .opacity))
                 }
                 if app.micMuted {
                     let badgeSize: CGFloat = app.size <= 48 ? 16 : (app.size <= 76 ? 19 : 22)

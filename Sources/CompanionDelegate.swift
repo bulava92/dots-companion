@@ -1143,12 +1143,13 @@ import IOKit.ps
                 figure.act(Command(id: UUID(), kind: .card, text: L("Сохранила в кармашек: «\(preview)»", "Saved to Pocket: \"\(preview)\""), expiresAt: Date().timeIntervalSince1970 + 20, style: .note), cardTarget: .shelf)
             }
         case .file(let url):
-            if canPushToPeer {
-                sendFileToPetLinkWithCard(url, targetDesc: targetDesc)
-            } else {
+            if canPushToPeer { sendFileToPetLinkWithCard(url, targetDesc: targetDesc) }
+            else {
                 PetShelfStore.shared.addFile(url)
                 figure.act(Command(id: UUID(), kind: .card, text: L("Положила в кармашек: \(url.lastPathComponent)", "Saved to Pocket: \(url.lastPathComponent)"), expiresAt: Date().timeIntervalSince1970 + 20, style: .note), cardTarget: .shelf)
             }
+        case .files(let urls):
+            if canPushToPeer { sendMultipleFilesToPetLink(urls, targetDesc: targetDesc) } else { saveMultipleFilesToShelf(urls) }
         }
     }
 
@@ -1220,9 +1221,8 @@ import IOKit.ps
                 maybeTriggerSmartDrop(item, optionHeld: optionHeld)
             }
         case .file(let url):
-            if canPush {
-                sendFileToPetLinkWithCard(url, targetDesc: targetDesc)
-            } else {
+            if canPush { sendFileToPetLinkWithCard(url, targetDesc: targetDesc) }
+            else {
                 let item = PetShelfStore.shared.addFile(url)
                 var isDir: ObjCBool = false
                 let isFolder = FileManager.default.fileExists(atPath: url.path, isDirectory: &isDir) && isDir.boolValue
@@ -1230,6 +1230,8 @@ import IOKit.ps
                 figure.act(Command(id: UUID(), kind: .card, text: L("Поймала \(label) в кармашек: \(url.lastPathComponent)", "Caught \(label) in Pocket: \(url.lastPathComponent)"), expiresAt: Date().timeIntervalSince1970 + 20, style: .praise), cardTarget: .shelf)
                 if !isFolder { maybeTriggerSmartDrop(item, optionHeld: optionHeld) }
             }
+        case .files(let urls):
+            if canPush { sendMultipleFilesToPetLink(urls, targetDesc: targetDesc) } else { saveMultipleFilesToShelf(urls) }
         case .text(let text):
             let preview = String(text.prefix(90))
             if canPush {
@@ -1249,15 +1251,10 @@ import IOKit.ps
     }
 
     private func sendFileToPetLinkWithCard(_ url: URL, targetDesc: String) {
-        PetLinkManager.shared.sendFile(url: url) { [weak self] result in
-            self?.presentFileSendResultCard(result, targetDesc: targetDesc)
-        }
+        PetLinkManager.shared.sendFile(url: url) { [weak self] result in self?.presentFileSendResultCard(result, targetDesc: targetDesc) }
     }
-
     private func sendLongTextAsFileToPetLinkWithCard(_ text: String, targetDesc: String) {
-        PetLinkManager.shared.sendTextAsFile(text) { [weak self] result in
-            self?.presentFileSendResultCard(result, targetDesc: targetDesc)
-        }
+        PetLinkManager.shared.sendTextAsFile(text) { [weak self] result in self?.presentFileSendResultCard(result, targetDesc: targetDesc) }
     }
 
     private func presentFileSendResultCard(_ result: Result<String, Error>, targetDesc: String) {

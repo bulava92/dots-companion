@@ -206,7 +206,22 @@ struct AppearanceTabView: View {
                             .tint(uiAccent)
                     }
 
-                    if model.hdrGlow {
+                    HStack(alignment: .center, spacing: 12) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(LT("HDR-метка непрочитанных"))
+                                .font(.system(size: 12.5, weight: .medium))
+                            Text(LT("Счётчик новых сообщений на Пикси светится в HDR ярче белого (работает отдельно от 3D HDR)"))
+                                .font(.system(size: 11))
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Toggle("", isOn: Binding(get: { model.hdrUnreadBadge }, set: { model.setHDRUnreadBadge($0) }))
+                            .labelsHidden()
+                            .toggleStyle(.switch)
+                            .tint(uiAccent)
+                    }
+
+                    if model.hdrGlow || model.hdrUnreadBadge {
                         NestedOptionContainer {
                             HStack(alignment: .center, spacing: 10) {
                                 Text(LT("Яркость HDR"))

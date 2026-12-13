@@ -360,7 +360,7 @@ enum Bot3DTextures {
 
     static func visor(mood: VisorMood, eyeColor: BotEyeColor = .ice, label: String? = nil, customVisor: CustomPetVisor? = nil) -> CGImage {
         let w: CGFloat = 256, h: CGFloat = 192
-        let texScale: CGFloat = 2
+        let texScale: CGFloat = 1
         let ctx = CGContext(data: nil, width: Int(w * texScale), height: Int(h * texScale), bitsPerComponent: 8, bytesPerRow: 0,
                             space: CGColorSpace(name: CGColorSpace.sRGB)!,
                             bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
@@ -723,7 +723,7 @@ final class Bot3DScene {
     private var lastVisorKey: (VisorMood, BotEyeColor, String?, String)?
     private var visorCache: [String: CGImage] = [:]
     private var visorCacheOrder: [String] = []
-    private let maxVisorCacheEntries = 8
+    private let maxVisorCacheEntries = 6
     private func quantizeMood(_ mood: VisorMood) -> VisorMood {
         switch mood {
         case .neutral(let b, _, _, let s):
@@ -1430,19 +1430,12 @@ final class Bot3DScene {
         let side: Int
         let customSig: String
     }
-    private static let sharedBot = Bot3DScene()
-    private static let sharedRenderer: SCNRenderer? = {
-        guard let device = MTLCreateSystemDefaultDevice() else { return nil }
-        let r = SCNRenderer(device: device, options: nil)
-        r.scene = sharedBot.scene
-        return r
-    }()
     private static var cache: [CacheKey: CGImage] = [:]
     private static var cacheOrder: [CacheKey] = []
-    private static let maxCacheEntries = 6
+    private static let maxCacheEntries = 4
     private static var uiCache: [CacheKey: CGImage] = [:]
     private static var uiCacheOrder: [CacheKey] = []
-    private static let maxUICacheEntries = 6
+    private static let maxUICacheEntries = 4
     static var cacheHitCount: Int = 0
     static var cacheMissCount: Int = 0
 
@@ -1454,12 +1447,10 @@ final class Bot3DScene {
             cacheHitCount += 1
             return hit
         }
-        guard let r = sharedRenderer else { return nil }
+        guard let renderer = Bot3DMetalSnapshotRenderer.shared else { return nil }
         cacheMissCount += 1
         let cg: CGImage? = autoreleasepool {
-            sharedBot.apply(pose, customPet: effectiveCustom)
-            let img = r.snapshot(atTime: 0, with: CGSize(width: side, height: side), antialiasingMode: .multisampling4X)
-            return img.cgImage(forProposedRect: nil, context: nil, hints: nil)
+            renderer.render(pose: pose, side: side, customPet: effectiveCustom)
         }
         guard let cg else { return nil }
         if isUIThumb {
@@ -1478,5 +1469,5 @@ final class Bot3DScene {
         return cg
     }
 
-    static let neutralPicture: CGImage? = render(side: 512)
+    static var neutralPicture: CGImage? { render(side: 512) }
 }

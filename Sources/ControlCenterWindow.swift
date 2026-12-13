@@ -70,6 +70,7 @@ final class ControlCenterModel: ObservableObject {
     @Published var skin: BotSkin = .obsidian
     @Published var eyeColor: BotEyeColor = .ice
     @Published var hdrGlow: Bool = false
+    @Published var hdrUnreadBadge: Bool = false
     @Published var hdrIntensity: Double = BotHDRMode.intensity()
     @Published var sizeIndex: Int = 2
     @Published var cardChime: CardChime = .tink
@@ -185,6 +186,7 @@ final class ControlCenterModel: ObservableObject {
         skin = BotSkin.selected(in: d)
         eyeColor = BotEyeColor.selected(in: d)
         hdrGlow = BotHDRMode.isEnabled(in: d)
+        hdrUnreadBadge = BotHDRMode.isUnreadBadgeEnabled(in: d)
         hdrIntensity = BotHDRMode.intensity(in: d)
         sizeIndex = CompanionDelegate.sizes.firstIndex(of: companion.size) ?? 2
         cardChime = CardChime.selected(in: d)
@@ -273,6 +275,7 @@ final class ControlCenterModel: ObservableObject {
     func pickSkin(_ next: BotSkin) { CustomPetStore.shared.select(id: nil); delegate.applySkin(next); syncFromDelegate(); petLink.refreshProfileOnServer() }
     func pickEyeColor(_ next: BotEyeColor) { delegate.applyEyeColor(next); syncFromDelegate(); petLink.refreshProfileOnServer() }
     func setHDRGlow(_ enabled: Bool) { guard enabled != hdrGlow else { return }; delegate.applyHDRGlow(enabled); syncFromDelegate() }
+    func setHDRUnreadBadge(_ enabled: Bool) { guard enabled != hdrUnreadBadge else { return }; delegate.applyHDRUnreadBadge(enabled); syncFromDelegate() }
     func setHDRIntensity(_ value: Double) {
         let clamped = min(2.0, max(0.5, value))
         guard abs(clamped - hdrIntensity) > 0.001 else { return }
@@ -1394,6 +1397,11 @@ extension CompanionDelegate {
     func applyHDRGlow(_ enabled: Bool) {
         UserDefaults.standard.set(enabled, forKey: BotHDRMode.key)
         figure.hdrGlow = enabled
+    }
+
+    func applyHDRUnreadBadge(_ enabled: Bool) {
+        UserDefaults.standard.set(enabled, forKey: BotHDRMode.unreadBadgeKey)
+        figure.hdrUnreadBadge = enabled
     }
 
     func applyHDRIntensity(_ value: Double) {

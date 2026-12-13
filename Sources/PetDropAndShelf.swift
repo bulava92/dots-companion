@@ -401,17 +401,29 @@ enum PetPastePayload {
     case image(NSImage, title: String, sourceURL: URL? = nil)
     case url(URL)
     case file(URL)
+    case files([URL])
     case text(String)
 
     static func extract(from pb: NSPasteboard) -> PetPastePayload? {
         let imageExts: Set<String> = ["png", "jpg", "jpeg", "webp", "heic", "tiff", "tif", "bmp", "gif"]
-        if let urls = pb.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL],
-           let first = urls.first {
-            let ext = first.pathExtension.lowercased()
-            if imageExts.contains(ext), let img = NSImage(contentsOf: first) {
-                return .image(img, title: first.lastPathComponent, sourceURL: first)
+        if let rawUrls = pb.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL],
+           !rawUrls.isEmpty {
+            var unique: [URL] = []
+            var seen = Set<String>()
+            for u in rawUrls {
+                let key = u.standardizedFileURL.path
+                if seen.insert(key).inserted { unique.append(u) }
             }
-            return .file(first)
+            if unique.count > 1 {
+                return .files(unique)
+            }
+            if let first = unique.first {
+                let ext = first.pathExtension.lowercased()
+                if imageExts.contains(ext), let img = NSImage(contentsOf: first) {
+                    return .image(img, title: first.lastPathComponent, sourceURL: first)
+                }
+                return .file(first)
+            }
         }
         if let img = NSImage(pasteboard: pb), img.size.width > 1, img.size.height > 1 {
             return .image(img, title: LT("Скриншот из буфера"), sourceURL: nil)
@@ -439,6 +451,57 @@ enum PetPastePayload {
 }
 
 // MARK: - Long Paste as .txt File
+
+extension CompanionDelegate {
+    func sendMultipleFilesToPetLink(_ urls: [URL], targetDesc: String) {
+        let total = urls.count
+        guard total > 0 else { return }
+        func step(index: Int, sent: Int, firstError: String?) {
+            guard index < total else {
+                let text: String
+                let style: CardStyle
+                if sent == total {
+                    text = L("Отправила файлы (\(sent) шт.) \(targetDesc)", "Sent \(sent) files \(targetDesc)")
+                    style = .praise
+                } else if sent > 0 {
+                    text = L("Отправила \(sent) из \(total) файлов \(targetDesc)", "Sent \(sent) of \(total) files \(targetDesc)")
+                    style = .note
+                } else {
+                    text = L("Не удалось отправить файлы: \(firstError ?? "ошибка")", "Failed to send files: \(firstError ?? "error")")
+                    style = .important
+                }
+                figure.act(Command(id: UUID(), kind: .card, text: text, expiresAt: Date().timeIntervalSince1970 + 22, style: style), cardTarget: .miniChat)
+                return
+            }
+            PetLinkManager.shared.sendFile(url: urls[index]) { [weak self] result in
+                guard self != nil else { return }
+                switch result {
+                case .success:
+                    step(index: index + 1, sent: sent + 1, firstError: firstError)
+                case .failure(let err):
+                    step(index: index + 1, sent: sent, firstError: firstError ?? err.localizedDescription)
+                }
+            }
+        }
+        step(index: 0, sent: 0, firstError: nil)
+    }
+
+    func saveMultipleFilesToShelf(_ urls: [URL]) {
+        for url in urls {
+            PetShelfStore.shared.addFile(url)
+        }
+        figure.act(
+            Command(
+                id: UUID(),
+                kind: .card,
+                text: L("Положила в кармашек: \(urls.count) файлов", "Saved \(urls.count) files to Pocket"),
+                expiresAt: Date().timeIntervalSince1970 + 20,
+                style: .praise
+            ),
+            cardTarget: .shelf
+        )
+    }
+}
 
 extension PetLinkManager {
     static let longPasteFileThreshold = 1000

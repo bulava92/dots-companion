@@ -105,6 +105,7 @@ final class PetChatWindowController: NSObject, NSWindowDelegate {
         }
         PetLinkManager.shared.isChatWindowVisible = false
         PetLinkManager.shared.isChatWindowActive = false
+        PetChatWindowView.clearImageCache()
     }
 
     func hide() { teardownWindow() }
@@ -126,11 +127,13 @@ final class PetChatWindowController: NSObject, NSWindowDelegate {
     func windowWillMiniaturize(_ notification: Notification) {
         PetLinkManager.shared.isChatWindowVisible = false
         PetLinkManager.shared.isChatWindowActive = false
+        PetChatWindowView.clearImageCache()
     }
 
     func windowDidMiniaturize(_ notification: Notification) {
         PetLinkManager.shared.isChatWindowVisible = false
         PetLinkManager.shared.isChatWindowActive = false
+        PetChatWindowView.clearImageCache()
     }
 
     func windowDidDeminiaturize(_ notification: Notification) {
@@ -209,9 +212,13 @@ struct PetChatWindowView: View {
 
     private static let imageCache: NSCache<NSString, NSImage> = {
         let c = NSCache<NSString, NSImage>()
-        c.countLimit = 48
+        c.countLimit = 24
         return c
     }()
+
+    static func clearImageCache() {
+        imageCache.removeAllObjects()
+    }
 
     private static func cachedImage(id: String, base64: String) -> NSImage? {
         let key = id as NSString

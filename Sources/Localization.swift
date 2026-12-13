@@ -248,6 +248,8 @@ final class AppLocalization: ObservableObject {
         "Нажми, чтобы сменить эмоцию": "Click to change expression",
         "Скин корпуса и размер": "Body Skin & Size",
         "HDR-режим (EDR)": "HDR Mode (EDR)",
+        "HDR-метка непрочитанных": "HDR Unread Badge",
+        "Счётчик новых сообщений на Пикси светится в HDR ярче белого (работает отдельно от 3D HDR)": "Makes the unread counter on Pixie glow above SDR white on XDR displays (works independently of 3D HDR)",
         "Яркость HDR": "HDR Intensity",
         "Поверх всех окон": "Always on Top",
         "Открепить окно": "Unpin Window",
