@@ -237,6 +237,11 @@ struct PetChatComposerView: View {
         .padding(.horizontal, 14)
         .padding(.top, 4)
         .padding(.bottom, 14)
+        .onAppear {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
+                focused = true
+            }
+        }
     }
 
     private func submit() {
@@ -244,6 +249,9 @@ struct PetChatComposerView: View {
         guard !clean.isEmpty, isConnected else { return }
         onSend(clean)
         draft = ""
+        DispatchQueue.main.async {
+            focused = true
+        }
     }
 }
 

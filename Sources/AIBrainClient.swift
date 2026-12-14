@@ -187,6 +187,9 @@ enum AIBrainAttachments {
 @MainActor
 final class AIToolExecutor {
     weak var delegate: CompanionDelegate?
+    private var mcpExposure: AIMCPToolExposure = .empty
+
+    var mcpSystemPromptFragment: String { mcpExposure.systemPromptFragment }
 
     init(delegate: CompanionDelegate?) {
         self.delegate = delegate
@@ -348,6 +351,9 @@ final class AIToolExecutor {
                 )
             ])
         }
+        let reserved = Set(defs.map(\.name))
+        mcpExposure = AIMCPManager.shared.buildToolExposure(reservedNames: reserved)
+        defs.append(contentsOf: mcpExposure.definitions)
         return defs
     }
 
@@ -478,6 +484,9 @@ final class AIToolExecutor {
             return await MacGatewayToolBridge.shared.openInFinder(root: root, relativePath: path, reveal: reveal)
 
         default:
+            if let mcpRes = await AIMCPManager.shared.executeTool(call: call, exposure: mcpExposure) {
+                return mcpRes
+            }
             return ("{\"ok\":false,\"error\":\"unknown tool\"}", call.name)
         }
     }
@@ -669,6 +678,9 @@ final class AIBrainClient {
         let tools = enableTools ? executor.toolDefinitions(includeGateway: store.config.enableGatewayTools) : []
 
         var systemPrompt = buildSystemPrompt(custom: store.config.customSystemPrompt, hasTools: !tools.isEmpty)
+        if !executor.mcpSystemPromptFragment.isEmpty {
+            systemPrompt += "\n\n" + executor.mcpSystemPromptFragment
+        }
         if let extra = systemPromptExtra?.trimmingCharacters(in: .whitespacesAndNewlines), !extra.isEmpty {
             systemPrompt += "\n\n" + extra
         }
@@ -983,7 +995,7 @@ final class AIBrainClient {
         }
 
         var toolSummaries: [String] = []
-        for step in 0..<5 {
+        for step in 0..<8 {
             var payload: [String: Any] = [
                 "model": route.model,
                 "instructions": systemPrompt,
@@ -1018,7 +1030,7 @@ final class AIBrainClient {
                 }
             }
 
-            if fnCalls.isEmpty || step == 4 {
+            if fnCalls.isEmpty || step == 7 {
                 let final = textParts.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
                 if !final.isEmpty {
                     return AIBrainResponse(text: final, route: route, toolSummaries: toolSummaries)
@@ -1097,7 +1109,7 @@ final class AIBrainClient {
         }
 
         var toolSummaries: [String] = []
-        for step in 0..<5 {
+        for step in 0..<8 {
             var payload: [String: Any] = [
                 "model": route.model,
                 "messages": messages
@@ -1117,7 +1129,7 @@ final class AIBrainClient {
 
             let text = extractOpenAIText(msg["content"])
             let rawToolCalls = msg["tool_calls"] as? [[String: Any]] ?? []
-            if rawToolCalls.isEmpty || step == 4 {
+            if rawToolCalls.isEmpty || step == 7 {
                 let final = text.trimmingCharacters(in: .whitespacesAndNewlines)
                 if !final.isEmpty {
                     return AIBrainResponse(text: final, route: route, toolSummaries: toolSummaries)
@@ -1221,7 +1233,7 @@ final class AIBrainClient {
         ]
 
         var toolSummaries: [String] = []
-        for step in 0..<5 {
+        for step in 0..<8 {
             var payload: [String: Any] = [
                 "model": route.model,
                 "max_tokens": 1200,
@@ -1241,7 +1253,7 @@ final class AIBrainClient {
             let textParts = blocks.compactMap { ($0["type"] as? String) == "text" ? ($0["text"] as? String) : nil }
             let toolUses = blocks.filter { ($0["type"] as? String) == "tool_use" }
 
-            if toolUses.isEmpty || step == 4 {
+            if toolUses.isEmpty || step == 7 {
                 let final = textParts.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
                 if !final.isEmpty {
                     return AIBrainResponse(text: final, route: route, toolSummaries: toolSummaries)
@@ -1319,15 +1331,19 @@ final class AIBrainClient {
         }
 
         let declarations: [[String: Any]] = tools.map { t in
-            [
+            var decl: [String: Any] = [
                 "name": t.name,
-                "description": t.description,
-                "parameters": t.parameters
+                "description": t.description
             ]
+            let sanitized = AIMCPManager.sanitizeSchemaForGemini(t.parameters)
+            if sanitized["properties"] != nil {
+                decl["parameters"] = sanitized
+            }
+            return decl
         }
 
         var toolSummaries: [String] = []
-        for step in 0..<5 {
+        for step in 0..<8 {
             var payload: [String: Any] = [
                 "systemInstruction": ["parts": [["text": systemPrompt]]],
                 "contents": contents
@@ -1348,7 +1364,7 @@ final class AIBrainClient {
             let textParts = parts.compactMap { $0["text"] as? String }
             let fnCalls = parts.compactMap { $0["functionCall"] as? [String: Any] }
 
-            if fnCalls.isEmpty || step == 4 {
+            if fnCalls.isEmpty || step == 7 {
                 let final = textParts.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
                 if !final.isEmpty {
                     return AIBrainResponse(text: final, route: route, toolSummaries: toolSummaries)

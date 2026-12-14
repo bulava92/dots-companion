@@ -35,6 +35,7 @@ final class AIQuickAskViewModel: ObservableObject {
     @Published var promptText: String = ""
     @Published var deepMode: Bool = false
     @Published var orchestratorMode: Bool = false
+    @Published var showMCPTab: Bool = false
     @Published var messages: [AIQuickChatMessage] = []
     @Published var activeOrchestratorSteps: [AIOrchestratorStep] = []
     @Published var context: AIQuickContext = .plain
@@ -48,6 +49,7 @@ final class AIQuickAskViewModel: ObservableObject {
     weak var delegate: CompanionDelegate?
     var onClose: (() -> Void)?
     private var activeTask: Task<Void, Never>?
+    private var activeRequestID = UUID()
     private var initiatedByVoice: Bool = false
 
     var currentRole: AITaskRole {
@@ -77,6 +79,7 @@ final class AIQuickAskViewModel: ObservableObject {
     func startNewChat() {
         AIVoiceInputController.shared.cancel()
         activeTask?.cancel()
+        activeRequestID = UUID()
         isBusy = false
         statusText = ""
         errorText = ""
@@ -120,6 +123,8 @@ final class AIQuickAskViewModel: ObservableObject {
 
         AIVoiceInputController.shared.cancel()
         activeTask?.cancel()
+        let reqID = UUID()
+        activeRequestID = reqID
 
         let historySnapshot = messages.map { AIChatTurn(role: $0.isUser ? "user" : "assistant", text: $0.text) }
         var fullPrompt = userQuery
@@ -156,9 +161,11 @@ final class AIQuickAskViewModel: ObservableObject {
         activeTask = Task { @MainActor [weak self] in
             guard let self else { return }
             defer {
-                self.isBusy = false
-                self.statusText = ""
-                self.activeOrchestratorSteps = []
+                if self.activeRequestID == reqID {
+                    self.isBusy = false
+                    self.statusText = ""
+                    self.activeOrchestratorSteps = []
+                }
             }
             do {
                 let res: AIBrainResponse
@@ -176,12 +183,14 @@ final class AIQuickAskViewModel: ObservableObject {
                         delegate: self.delegate,
                         onStatus: { [weak self] st in
                             Task { @MainActor [weak self] in
-                                self?.statusText = st
+                                guard let self, self.activeRequestID == reqID else { return }
+                                self.statusText = st
                             }
                         },
                         onStepsUpdate: { [weak self] updated in
                             Task { @MainActor [weak self] in
-                                self?.activeOrchestratorSteps = updated
+                                guard let self, self.activeRequestID == reqID else { return }
+                                self.activeOrchestratorSteps = updated
                             }
                         }
                     )
@@ -203,13 +212,14 @@ final class AIQuickAskViewModel: ObservableObject {
                         delegate: self.delegate,
                         onStatus: { [weak self] st in
                             Task { @MainActor [weak self] in
-                                self?.statusText = st
+                                guard let self, self.activeRequestID == reqID else { return }
+                                self.statusText = st
                             }
                         }
                     )
                     routeLabel = "\(res.route.provider.shortName) · \(res.route.model)"
                 }
-                guard !Task.isCancelled else { return }
+                guard !Task.isCancelled, self.activeRequestID == reqID else { return }
                 self.messages.append(AIQuickChatMessage(
                     isUser: false,
                     text: res.text,
@@ -229,7 +239,7 @@ final class AIQuickAskViewModel: ObservableObject {
                 )
                 self.deliverCardAndSpeech(res, wasVoice: wasVoice)
             } catch {
-                guard !Task.isCancelled else { return }
+                guard !Task.isCancelled, self.activeRequestID == reqID else { return }
                 self.messages.removeAll { $0.id == userMsgID }
                 if self.promptText.isEmpty {
                     self.promptText = userQuery
@@ -335,19 +345,19 @@ struct AIHoverPillButton: View {
             }
             .foregroundStyle(active || hovered ? (tint == .secondary ? .primary : tint) : .primary)
             .padding(.horizontal, compact ? 9 : 11)
-            .padding(.vertical, compact ? 5 : 6)
+            .frame(height: compact ? 26 : 28)
             .background(
                 RoundedRectangle(cornerRadius: DotsHoverTokens.cornerRadius, style: .continuous).fill(
                     active
                         ? tint.opacity(hovered ? 0.28 : 0.20)
-                        : (hovered ? tint.opacity(0.14) : Color.primary.opacity(0.055))
+                        : (hovered ? tint.opacity(0.14) : Color.white.opacity(0.07))
                 )
             )
             .overlay(
                 RoundedRectangle(cornerRadius: DotsHoverTokens.cornerRadius, style: .continuous).strokeBorder(
                     active
                         ? tint.opacity(hovered ? 0.85 : 0.65)
-                        : (hovered ? tint.opacity(0.55) : Color.primary.opacity(0.10)),
+                        : (hovered ? tint.opacity(0.55) : Color.white.opacity(0.11)),
                     lineWidth: 1
                 )
             )
@@ -411,8 +421,8 @@ struct AIQuickAskView: View {
     var onTogglePin: ((Bool) -> Void)? = nil
     @ObservedObject private var store = AIConfigStore.shared
     @ObservedObject private var voice = AIVoiceInputController.shared
+    @ObservedObject private var mcp = AIMCPManager.shared
     @FocusState private var inputFocused: Bool
-    @State private var modelMenuHovered = false
     @State private var micHovered = false
     @State private var sendHovered = false
     @State private var chatContentHeight: CGFloat = 0
@@ -426,7 +436,18 @@ struct AIQuickAskView: View {
                     inputFocused = true
                 }
             }
+            .onChange(of: vm.showMCPTab) { _, showingMCP in
+                if !showingMCP {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.04) {
+                        inputFocused = true
+                    }
+                }
+            }
             .onExitCommand {
+                if vm.showMCPTab {
+                    vm.showMCPTab = false
+                    return
+                }
                 AIVoiceInputController.shared.cancel()
                 vm.onClose?()
             }
@@ -436,41 +457,49 @@ struct AIQuickAskView: View {
         VStack(alignment: .leading, spacing: 10) {
             headerBar
 
-            if vm.orchestratorMode {
-                orchestratorBanner
-            }
+            if vm.showMCPTab {
+                AIMCPTabView(
+                    delegate: vm.delegate,
+                    isCLIProvider: vm.effectiveRoute.provider.isCLI,
+                    onBackToChat: { vm.showMCPTab = false }
+                )
+            } else {
+                if vm.orchestratorMode {
+                    orchestratorBanner
+                }
 
-            if !vm.messages.isEmpty || vm.isBusy {
-                chatFeed
-            }
+                if !vm.messages.isEmpty || vm.isBusy {
+                    chatFeed
+                }
 
-            contextBanner
+                contextBanner
 
-            if voice.isListening {
-                listeningBanner
-            }
+                if voice.isListening {
+                    listeningBanner
+                }
 
-            if !vm.errorText.isEmpty {
-                HStack(alignment: .top, spacing: 6) {
-                    Image(systemName: "exclamationmark.triangle.fill")
-                        .font(.system(size: 12))
-                        .foregroundStyle(.orange)
-                    Text(vm.errorText)
-                        .font(.system(size: 11.5))
-                        .foregroundStyle(.primary)
-                        .fixedSize(horizontal: false, vertical: true)
-                    Spacer(minLength: 4)
-                    if vm.errorText.contains("API") || vm.errorText.contains("ключ") || vm.errorText.contains("key") {
-                        AIHoverPillButton(title: LT("Настроить"), tint: .orange, active: true) {
-                            vm.openSettings()
+                if !vm.errorText.isEmpty {
+                    HStack(alignment: .top, spacing: 6) {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .font(.system(size: 12))
+                            .foregroundStyle(.orange)
+                        Text(vm.errorText)
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(.primary)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Spacer(minLength: 4)
+                        if vm.errorText.contains("API") || vm.errorText.contains("ключ") || vm.errorText.contains("key") {
+                            AIHoverPillButton(title: LT("Настроить"), tint: .orange, active: true) {
+                                vm.openSettings()
+                            }
                         }
                     }
+                    .padding(8)
+                    .background(RoundedRectangle(cornerRadius: 10).fill(Color.orange.opacity(0.14)))
                 }
-                .padding(8)
-                .background(RoundedRectangle(cornerRadius: 10).fill(Color.orange.opacity(0.14)))
-            }
 
-            inputBar
+                inputBar
+            }
         }
         .padding(14)
         .frame(width: 568, alignment: .leading)
@@ -501,7 +530,14 @@ struct AIQuickAskView: View {
     private var headerBar: some View {
         HStack(spacing: 6) {
             let route = vm.effectiveRoute
-            Menu {
+            AIHeaderMenuPill(
+                title: "\(route.provider.shortName) · \(route.model)",
+                symbol: route.provider.symbol,
+                tint: route.provider.accentColor,
+                symbolTint: route.provider.accentColor,
+                minWidth: 148,
+                maxWidth: 230
+            ) {
                 Button(LT("Авто по задаче")) { vm.manualRouteOverride = nil }
                 Divider()
                 ForEach(AIProviderKind.allCases) { provider in
@@ -517,72 +553,57 @@ struct AIQuickAskView: View {
                 }
                 Divider()
                 Button(LT("Настройки нейросетей…")) { vm.openSettings() }
-            } label: {
-                HStack(spacing: 5) {
-                    Image(systemName: route.provider.symbol)
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(route.provider.accentColor)
-                    Text("\(route.provider.shortName) · \(route.model)")
-                        .font(.system(size: 11.5, weight: .semibold))
-                        .foregroundStyle(modelMenuHovered ? route.provider.accentColor : .primary)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                    Spacer(minLength: 2)
-                    Image(systemName: "chevron.down")
-                        .font(.system(size: 8.5, weight: .semibold))
-                        .foregroundStyle(modelMenuHovered ? route.provider.accentColor : .secondary)
+            }
+
+            let modeTitle = vm.orchestratorMode ? LT("Оркестратор") : (vm.deepMode ? LT("Глубже") : LT("Быстрый"))
+            let modeSymbol = vm.orchestratorMode ? "point.3.connected.trianglepath.dotted" : (vm.deepMode ? "brain.head.profile" : "bolt.fill")
+            let modeTint: Color = vm.orchestratorMode ? .cyan : (vm.deepMode ? .purple : .secondary)
+            AIHeaderMenuPill(
+                title: modeTitle,
+                symbol: modeSymbol,
+                tint: modeTint,
+                active: vm.deepMode || vm.orchestratorMode
+            ) {
+                Button {
+                    vm.deepMode = false
+                    vm.orchestratorMode = false
+                } label: {
+                    Label(LT("Быстрый"), systemImage: (!vm.deepMode && !vm.orchestratorMode) ? "checkmark" : "bolt.fill")
+                }
+                Button {
+                    vm.deepMode = true
+                    vm.orchestratorMode = false
+                } label: {
+                    Label(LT("Глубже"), systemImage: (vm.deepMode && !vm.orchestratorMode) ? "checkmark" : "brain.head.profile")
+                }
+                Button {
+                    vm.orchestratorMode = true
+                    vm.deepMode = false
+                } label: {
+                    Label(LT("Оркестратор"), systemImage: vm.orchestratorMode ? "checkmark" : "point.3.connected.trianglepath.dotted")
                 }
             }
-            .menuStyle(.borderlessButton)
-            .menuIndicator(.hidden)
-            .padding(.horizontal, 10)
-            .padding(.vertical, 5)
-            .frame(width: 204, alignment: .leading)
-            .background(
-                RoundedRectangle(cornerRadius: DotsHoverTokens.cornerRadius, style: .continuous)
-                    .fill(modelMenuHovered ? route.provider.accentColor.opacity(0.16) : Color.white.opacity(0.07))
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: DotsHoverTokens.cornerRadius, style: .continuous)
-                    .strokeBorder(modelMenuHovered ? route.provider.accentColor.opacity(0.55) : Color.white.opacity(0.11), lineWidth: 1)
-            )
-            .scaleEffect(modelMenuHovered && !reduceMotion ? DotsHoverTokens.buttonScale : 1.0)
-            .onHover { inside in
-                withAnimation(reduceMotion ? nil : .easeOut(duration: DotsHoverTokens.duration)) { modelMenuHovered = inside }
-                if inside { NSCursor.pointingHand.push() } else { NSCursor.pop() }
-            }
-            .onDisappear { if modelMenuHovered { modelMenuHovered = false; NSCursor.pop() } }
-
-            AIHoverPillButton(
-                title: LT("Глубже"),
-                symbol: "brain.head.profile",
-                tint: .purple,
-                active: vm.deepMode && !vm.orchestratorMode
-            ) {
-                vm.deepMode.toggle()
-                if vm.deepMode { vm.orchestratorMode = false }
-            }
             .layoutPriority(1)
 
             AIHoverPillButton(
-                title: LT("Оркестратор"),
-                symbol: "point.3.connected.trianglepath.dotted",
-                tint: .cyan,
-                active: vm.orchestratorMode
+                title: mcp.enabledServerCount > 0 ? "MCP · \(mcp.enabledServerCount)" : "MCP",
+                symbol: "puzzlepiece.extension",
+                tint: .mint,
+                active: vm.showMCPTab,
+                dotColor: mcp.activeStdioCount > 0 ? .green : (mcp.enabledServerCount > 0 ? .mint : nil)
             ) {
-                vm.orchestratorMode.toggle()
-                if vm.orchestratorMode { vm.deepMode = false }
+                vm.showMCPTab.toggle()
             }
             .layoutPriority(1)
 
-            Spacer(minLength: 6)
+            Spacer(minLength: 4)
 
             HStack(spacing: 5) {
                 if !vm.messages.isEmpty || vm.isBusy {
                     AIHoverIconButton(
                         symbol: "square.and.pencil",
                         tint: .secondary,
-                        size: 24,
+                        size: 26,
                         iconSize: 11.5,
                         helpText: LT("Новый чат")
                     ) {
@@ -594,25 +615,15 @@ struct AIQuickAskView: View {
                     storageKey: AIQuickAskWindowController.pinKey,
                     accent: route.provider.accentColor,
                     styleDark: true,
-                    size: 24
+                    size: 26
                 ) { pinned in
                     onTogglePin?(pinned)
                 }
 
                 AIHoverIconButton(
-                    symbol: "gearshape",
-                    tint: .secondary,
-                    size: 24,
-                    iconSize: 12,
-                    helpText: LT("Настройки нейросетей")
-                ) {
-                    vm.openSettings()
-                }
-
-                AIHoverIconButton(
                     symbol: "xmark",
                     tint: .secondary,
-                    size: 24,
+                    size: 26,
                     iconSize: 11,
                     helpText: LT("Закрыть")
                 ) {
@@ -718,7 +729,7 @@ struct AIQuickAskView: View {
     }
 
     private var inputBar: some View {
-        HStack(alignment: .bottom, spacing: 8) {
+        HStack(alignment: .bottom, spacing: 6) {
             TextField(
                 vm.messages.isEmpty
                     ? LT("Спроси Пикси или дай команду (таймер, напоминание, музыка)…")
@@ -730,67 +741,71 @@ struct AIQuickAskView: View {
             .font(.system(size: 13))
             .lineLimit(1...4)
             .focused($inputFocused)
-            .onSubmit { vm.submit() }
-            .disabled(vm.isBusy)
-            .frame(maxWidth: .infinity, minHeight: 30, alignment: .leading)
+            .onSubmit {
+                vm.submit()
+                DispatchQueue.main.async { inputFocused = true }
+            }
+            .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
             .padding(.trailing, 4)
 
             Button {
                 vm.startVoiceInput()
             } label: {
-                ZStack {
-                    if voice.isListening {
-                        RoundedRectangle(cornerRadius: 9, style: .continuous)
-                            .fill(Color.red.opacity(0.24))
-                            .frame(width: 28 + voice.audioLevel * 8, height: 28 + voice.audioLevel * 8)
-                            .animation(.easeOut(duration: 0.1), value: voice.audioLevel)
-                    }
-                    Image(systemName: voice.isListening ? "stop.fill" : "mic.fill")
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(voice.isListening ? .red : (micHovered ? vm.effectiveRoute.provider.accentColor : Color.white.opacity(0.72)))
-                        .frame(width: 28, height: 28)
-                        .background(
+                Image(systemName: voice.isListening ? "stop.fill" : "mic.fill")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(voice.isListening ? .red : (micHovered ? vm.effectiveRoute.provider.accentColor : Color.white.opacity(0.72)))
+                    .frame(width: 28, height: 28)
+                    .background(
+                        ZStack {
+                            if voice.isListening {
+                                RoundedRectangle(cornerRadius: DotsHoverTokens.cornerRadius + 1, style: .continuous)
+                                    .fill(Color.red.opacity(0.24))
+                                    .frame(width: 28 + voice.audioLevel * 8, height: 28 + voice.audioLevel * 8)
+                                    .animation(.easeOut(duration: 0.1), value: voice.audioLevel)
+                            }
                             RoundedRectangle(cornerRadius: DotsHoverTokens.cornerRadius, style: .continuous)
                                 .fill(
                                     voice.isListening
                                         ? Color.red.opacity(micHovered ? 0.30 : 0.22)
                                         : (micHovered ? vm.effectiveRoute.provider.accentColor.opacity(0.16) : Color.white.opacity(0.07))
                                 )
-                        )
-                        .overlay(
-                            RoundedRectangle(cornerRadius: DotsHoverTokens.cornerRadius, style: .continuous)
-                                .strokeBorder(
-                                    voice.isListening
-                                        ? Color.red.opacity(micHovered ? 0.85 : 0.60)
-                                        : (micHovered ? vm.effectiveRoute.provider.accentColor.opacity(0.60) : Color.white.opacity(0.11)),
-                                    lineWidth: 1
-                                )
-                        )
-                        .scaleEffect(micHovered && !reduceMotion ? DotsHoverTokens.buttonScale : 1.0)
-                }
-                .frame(width: 30, height: 30)
+                        }
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: DotsHoverTokens.cornerRadius, style: .continuous)
+                            .strokeBorder(
+                                voice.isListening
+                                    ? Color.red.opacity(micHovered ? 0.85 : 0.60)
+                                    : (micHovered ? vm.effectiveRoute.provider.accentColor.opacity(0.60) : Color.white.opacity(0.11)),
+                                lineWidth: 1
+                            )
+                    )
+                    .scaleEffect(micHovered && !reduceMotion ? DotsHoverTokens.buttonScale : 1.0)
+                    .animation(reduceMotion ? nil : .easeOut(duration: DotsHoverTokens.duration), value: micHovered)
             }
             .buttonStyle(.plain)
             .focusEffectDisabled()
             .help(LT("Голосовой ввод (⌃⌥V)"))
             .onHover { inside in
-                withAnimation(reduceMotion ? nil : .easeOut(duration: DotsHoverTokens.duration)) { micHovered = inside }
+                micHovered = inside
                 if inside { NSCursor.pointingHand.push() } else { NSCursor.pop() }
             }
             .onDisappear { if micHovered { micHovered = false; NSCursor.pop() } }
 
             let sendTint = vm.effectiveRoute.provider.accentColor
+            let canSend = !vm.promptText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || vm.context != .plain
             Button {
                 vm.submit()
+                DispatchQueue.main.async { inputFocused = true }
             } label: {
                 Image(systemName: "arrow.up")
                     .font(.system(size: 12.5, weight: .bold))
-                    .foregroundStyle(vm.isBusy ? Color.white.opacity(0.45) : (sendHovered ? .white : sendTint))
+                    .foregroundStyle(!canSend ? Color.white.opacity(0.42) : (sendHovered ? .white : sendTint))
                     .frame(width: 28, height: 28)
                     .background(
                         RoundedRectangle(cornerRadius: DotsHoverTokens.cornerRadius, style: .continuous)
                             .fill(
-                                vm.isBusy
+                                !canSend
                                     ? Color.white.opacity(0.07)
                                     : (sendHovered ? sendTint : sendTint.opacity(0.22))
                             )
@@ -798,31 +813,33 @@ struct AIQuickAskView: View {
                     .overlay(
                         RoundedRectangle(cornerRadius: DotsHoverTokens.cornerRadius, style: .continuous)
                             .strokeBorder(
-                                vm.isBusy
+                                !canSend
                                     ? Color.white.opacity(0.10)
                                     : sendTint.opacity(sendHovered ? 0.95 : 0.65),
                                 lineWidth: 1
                             )
                     )
-                    .scaleEffect(sendHovered && !vm.isBusy && !reduceMotion ? DotsHoverTokens.buttonScale : 1.0)
+                    .scaleEffect(sendHovered && canSend && !reduceMotion ? DotsHoverTokens.buttonScale : 1.0)
+                    .animation(reduceMotion ? nil : .easeOut(duration: DotsHoverTokens.duration), value: sendHovered)
             }
             .buttonStyle(.plain)
             .focusEffectDisabled()
-            .disabled(vm.isBusy)
+            .disabled(!canSend)
             .help(LT("Отправить"))
             .onHover { inside in
-                withAnimation(reduceMotion ? nil : .easeOut(duration: DotsHoverTokens.duration)) { sendHovered = inside }
+                sendHovered = inside
                 if inside { NSCursor.pointingHand.push() } else { NSCursor.pop() }
             }
             .onDisappear { if sendHovered { sendHovered = false; NSCursor.pop() } }
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 7)
+        .padding(.leading, 11)
+        .padding(.trailing, 6)
+        .padding(.vertical, 6)
         .background(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
                 .fill(Color.black.opacity(0.22))
                 .overlay(
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
                         .strokeBorder(Color.white.opacity(0.10), lineWidth: 1)
                 )
         )
@@ -975,12 +992,7 @@ struct AIQuickAskView: View {
                 orchestratorTraceDisclosure(for: msg)
             }
 
-            Text(msg.text)
-                .font(.system(size: 12.5))
-                .foregroundStyle(.primary)
-                .textSelection(.enabled)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .fixedSize(horizontal: false, vertical: true)
+            AIMarkdownText(raw: msg.text)
 
             HStack(spacing: 6) {
                 Text(msg.routeLabel)
@@ -1187,11 +1199,14 @@ struct AIQuickAskView: View {
 @MainActor
 final class AIQuickAskWindowController: NSObject, NSWindowDelegate {
     static let pinKey = "window-pin-ai-quick-ask"
+    private static let savedPosXKey = "ai-quick-ask-pos-x"
+    private static let savedPosTopYKey = "ai-quick-ask-pos-top-y"
     private var panel: AIAskFloatingPanel?
     private var hosting: NSHostingController<AIQuickAskView>?
     private var measuredHeight: CGFloat = 0
     private var pendingRefit: DispatchWorkItem?
     private var sizeCancellables = Set<AnyCancellable>()
+    private var isProgrammaticMove = false
     private weak var lastDelegate: CompanionDelegate?
     let vm = AIQuickAskViewModel()
 
@@ -1242,8 +1257,9 @@ final class AIQuickAskWindowController: NSObject, NSWindowDelegate {
 
         guard let panel else { return }
         positionPanel(panel, near: delegate.avatarFrame(), preserveOrigin: false)
-        // Activate only this window without pulling Control Center forward
-        NSRunningApplication.current.activate(options: [])
+        // Bring AI chat cleanly to front even when another app is active
+        NSApp.activate(ignoringOtherApps: true)
+        panel.orderFrontRegardless()
         panel.makeKeyAndOrderFront(nil)
         scheduleRefit(preserveOrigin: false)
     }
@@ -1251,7 +1267,7 @@ final class AIQuickAskWindowController: NSObject, NSWindowDelegate {
     private func handleMeasuredHeight(_ height: CGFloat) {
         guard height > 60 else { return }
         let rounded = ceil(height)
-        guard abs(rounded - measuredHeight) >= 1 else { return }
+        guard abs(rounded - measuredHeight) >= 2 else { return }
         measuredHeight = rounded
         guard let panel, panel.isVisible else { return }
         positionPanel(panel, near: lastDelegate?.avatarFrame(), preserveOrigin: true)
@@ -1267,6 +1283,7 @@ final class AIQuickAskWindowController: NSObject, NSWindowDelegate {
         vm.$errorText.receive(on: RunLoop.main).sink { _ in schedule() }.store(in: &sizeCancellables)
         vm.$isBusy.receive(on: RunLoop.main).sink { _ in schedule() }.store(in: &sizeCancellables)
         vm.$orchestratorMode.receive(on: RunLoop.main).sink { _ in schedule() }.store(in: &sizeCancellables)
+        vm.$showMCPTab.receive(on: RunLoop.main).sink { _ in schedule() }.store(in: &sizeCancellables)
         vm.$activeOrchestratorSteps.receive(on: RunLoop.main).sink { _ in schedule() }.store(in: &sizeCancellables)
         AIVoiceInputController.shared.$state.receive(on: RunLoop.main).sink { _ in schedule() }.store(in: &sizeCancellables)
     }
@@ -1294,13 +1311,33 @@ final class AIQuickAskWindowController: NSObject, NSWindowDelegate {
         pendingRefit = nil
         sizeCancellables.removeAll()
         AIVoiceInputController.shared.cancel()
+        AIMCPManager.shared.stopAllStdioSessions()
+        vm.showMCPTab = false
         if let p = panel {
+            saveWindowPosition(p)
             p.delegate = nil
             p.contentViewController = nil
             p.orderOut(nil)
             panel = nil
         }
         hosting = nil
+    }
+
+    func windowDidMove(_ notification: Notification) {
+        guard !isProgrammaticMove, let p = panel, p.isVisible else { return }
+        saveWindowPosition(p)
+    }
+
+    private func saveWindowPosition(_ p: NSWindow) {
+        UserDefaults.standard.set(Double(p.frame.origin.x), forKey: Self.savedPosXKey)
+        UserDefaults.standard.set(Double(p.frame.maxY), forKey: Self.savedPosTopYKey)
+    }
+
+    private func savedTopLeftPosition() -> NSPoint? {
+        let ud = UserDefaults.standard
+        guard ud.object(forKey: Self.savedPosXKey) != nil,
+              ud.object(forKey: Self.savedPosTopYKey) != nil else { return nil }
+        return NSPoint(x: ud.double(forKey: Self.savedPosXKey), y: ud.double(forKey: Self.savedPosTopYKey))
     }
 
     private func resolvedTargetHeight(for panel: NSWindow) -> CGFloat {
@@ -1321,9 +1358,15 @@ final class AIQuickAskWindowController: NSObject, NSWindowDelegate {
     private func positionPanel(_ panel: NSWindow, near avatar: CGRect?, preserveOrigin: Bool) {
         let targetHeight = resolvedTargetHeight(for: panel)
         let size = NSSize(width: 568, height: targetHeight)
-        let screen = (preserveOrigin ? panel.screen : nil) ?? avatar.flatMap { rect in
-            NSScreen.screens.first(where: { $0.frame.contains(NSPoint(x: rect.midX, y: rect.midY)) })
-        } ?? NSScreen.main ?? NSScreen.screens.first
+        let savedTopLeft = preserveOrigin ? nil : savedTopLeftPosition()
+        let screen = (preserveOrigin ? panel.screen : nil)
+            ?? savedTopLeft.flatMap { pt in
+                NSScreen.screens.first(where: { $0.frame.contains(NSPoint(x: pt.x + size.width / 2, y: pt.y - 40)) })
+            }
+            ?? avatar.flatMap { rect in
+                NSScreen.screens.first(where: { $0.frame.contains(NSPoint(x: rect.midX, y: rect.midY)) })
+            }
+            ?? NSScreen.main ?? NSScreen.screens.first
         let visible = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
 
         var origin: NSPoint
@@ -1335,6 +1378,10 @@ final class AIQuickAskWindowController: NSObject, NSWindowDelegate {
             let topY = panel.frame.maxY
             let x = panel.frame.origin.x
             let y = max(visible.minY + 16, min(visible.maxY - size.height - 16, topY - size.height))
+            origin = NSPoint(x: x, y: y)
+        } else if let saved = savedTopLeft {
+            let x = max(visible.minX + 12, min(visible.maxX - size.width - 12, saved.x))
+            let y = max(visible.minY + 12, min(visible.maxY - size.height - 12, saved.y - size.height))
             origin = NSPoint(x: x, y: y)
         } else if let avatar {
             var x = avatar.midX - size.width / 2
@@ -1351,7 +1398,9 @@ final class AIQuickAskWindowController: NSObject, NSWindowDelegate {
                 y: visible.midY - size.height / 2 + 80
             )
         }
+        isProgrammaticMove = true
         panel.setFrame(NSRect(origin: origin, size: size), display: true, animate: false)
+        isProgrammaticMove = false
     }
 }
 

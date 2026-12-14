@@ -17,7 +17,8 @@ final class AIVoiceInputController: ObservableObject {
     @Published private(set) var transcript: String = ""
     @Published private(set) var audioLevel: CGFloat = 0
 
-    private let audioEngine = AVAudioEngine()
+    private var audioEngine: AVAudioEngine?
+    private var hasInputTap: Bool = false
     private var recognitionRequest: SFSpeechAudioBufferRecognitionRequest?
     private var recognitionTask: SFSpeechRecognitionTask?
     private var cloudRecorderFile: AVAudioFile?
@@ -123,6 +124,9 @@ final class AIVoiceInputController: ObservableObject {
     }
 
     func cancel() {
+        guard state != .idle || audioEngine != nil || recognitionTask != nil || recognitionRequest != nil || cloudTempURL != nil || silenceTimer != nil else {
+            return
+        }
         silenceTimer?.invalidate()
         silenceTimer = nil
         teardownAudioEngine()
@@ -190,13 +194,16 @@ final class AIVoiceInputController: ObservableObject {
         }
         recognitionRequest = request
 
-        let inputNode = audioEngine.inputNode
+        teardownAudioEngine()
+        let engine = AVAudioEngine()
+        audioEngine = engine
+        let inputNode = engine.inputNode
         let format = inputNode.outputFormat(forBus: 0)
         guard format.sampleRate > 0, format.channelCount > 0 else {
+            teardownAudioEngine()
             state = .error(LT("Микрофон не найден или аудиовход недоступен."))
             return
         }
-        inputNode.removeTap(onBus: 0)
         inputNode.installTap(onBus: 0, bufferSize: 1024, format: format) { [weak self] buffer, _ in
             request.append(buffer)
             let level = Self.computeRMSLevel(buffer)
@@ -208,10 +215,11 @@ final class AIVoiceInputController: ObservableObject {
                 }
             }
         }
+        hasInputTap = true
 
         do {
-            audioEngine.prepare()
-            try audioEngine.start()
+            engine.prepare()
+            try engine.start()
             state = .listening
         } catch {
             teardownAudioEngine()
@@ -248,11 +256,15 @@ final class AIVoiceInputController: ObservableObject {
     // MARK: - Cloud STT (OpenAI Whisper / DeepSeek ASR)
 
     private func startCloudRecording() {
+        teardownAudioEngine()
         let tempURL = FileManager.default.temporaryDirectory
             .appendingPathComponent("dots-ptt-\(UUID().uuidString).wav")
-        let inputNode = audioEngine.inputNode
+        let engine = AVAudioEngine()
+        audioEngine = engine
+        let inputNode = engine.inputNode
         let format = inputNode.outputFormat(forBus: 0)
         guard format.sampleRate > 0, format.channelCount > 0 else {
+            teardownAudioEngine()
             state = .error(LT("Микрофон не найден или аудиовход недоступен."))
             return
         }
@@ -275,7 +287,6 @@ final class AIVoiceInputController: ObservableObject {
             )
             cloudRecorderFile = file
             cloudTempURL = tempURL
-            inputNode.removeTap(onBus: 0)
             inputNode.installTap(onBus: 0, bufferSize: 2048, format: format) { [weak self] buffer, _ in
                 try? file.write(from: buffer)
                 let level = Self.computeRMSLevel(buffer)
@@ -287,8 +298,9 @@ final class AIVoiceInputController: ObservableObject {
                     }
                 }
             }
-            audioEngine.prepare()
-            try audioEngine.start()
+            hasInputTap = true
+            engine.prepare()
+            try engine.start()
             state = .listening
         } catch {
             teardownAudioEngine()
@@ -367,10 +379,15 @@ final class AIVoiceInputController: ObservableObject {
     }
 
     private func teardownAudioEngine() {
-        if audioEngine.isRunning {
-            audioEngine.stop()
+        guard let engine = audioEngine else { return }
+        if hasInputTap {
+            engine.inputNode.removeTap(onBus: 0)
+            hasInputTap = false
         }
-        audioEngine.inputNode.removeTap(onBus: 0)
+        if engine.isRunning {
+            engine.stop()
+        }
+        audioEngine = nil
     }
 
     private nonisolated static func computeRMSLevel(_ buffer: AVAudioPCMBuffer) -> CGFloat {
