@@ -240,7 +240,7 @@ struct PetStudioSheetView: View {
 
                                 TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: !draft.hasAnimatedParts)) { tick in
                                     BotBodyFace(
-                                        size: 192,
+                                        size: 168,
                                         mood: previewMood,
                                         skin: .obsidian,
                                         eyeColor: .ice,
@@ -301,6 +301,7 @@ struct PetStudioSheetView: View {
                         }
                     }
                     .frame(height: 244)
+                    .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
 
                     // Emotion preview bar
                     HStack(spacing: 4) {

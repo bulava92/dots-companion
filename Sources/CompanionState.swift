@@ -343,6 +343,9 @@ struct QueuedCard {
     @Published var musicPlaying = false
     @Published var musicVisible = false
     var musicEntryLook: CGPoint = .zero
+    var musicStartedAt: TimeInterval = 0
+    var musicStoppedAt: TimeInterval? = nil
+    var musicStopStartMix: Double = 1.0
     private var musicFadeTask: Task<Void, Never>?
     private var workingLoop: Task<Void, Never>?
     private var lastClickReaction: Effect?
@@ -512,19 +515,28 @@ struct QueuedCard {
         musicFadeTask?.cancel()
         musicFadeTask = nil
         if playing {
+            let now = Date().timeIntervalSinceReferenceDate
             if !musicPlaying { musicPlaying = true }
+            musicStoppedAt = nil
             if !musicVisible {
                 musicEntryLook = gaze.look
+                musicStartedAt = now
                 musicVisible = true
             }
             gaze.set(head: .zero, eye: .zero)
         } else {
             if musicPlaying { musicPlaying = false }
             guard musicVisible else { return }
+            let now = Date().timeIntervalSinceReferenceDate
+            if musicStoppedAt == nil {
+                musicStopStartMix = smoothstep(0, 0.65, now - musicStartedAt)
+                musicStoppedAt = now
+            }
             musicFadeTask = Task { @MainActor [weak self] in
                 try? await Task.sleep(nanoseconds: 720_000_000)
                 guard !Task.isCancelled, let self, !self.musicPlaying else { return }
                 self.musicVisible = false
+                self.musicStoppedAt = nil
             }
         }
     }

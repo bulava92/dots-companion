@@ -331,15 +331,26 @@ enum Bot3DTextures {
                                        CGColor(red: 0.05, green: 0.06, blue: 0.09, alpha: 1)] as CFArray,
                               locations: [0, 1])!
         ctx.drawLinearGradient(grad, start: CGPoint(x: 0, y: CGFloat(h)), end: CGPoint(x: 0, y: 0), options: [])
-        // Soft overhead key softbox
-        ctx.setFillColor(CGColor(red: 0.95, green: 0.97, blue: 1.0, alpha: 0.92))
-        ctx.fillEllipse(in: CGRect(x: 34, y: 82, width: 78, height: 28))
-        // Cool titanium rim strip
-        ctx.setFillColor(CGColor(red: 0.72, green: 0.84, blue: 1.0, alpha: 0.85))
-        ctx.fillEllipse(in: CGRect(x: 162, y: 74, width: 66, height: 22))
-        // Subtle warm lower bounce
-        ctx.setFillColor(CGColor(red: 0.55, green: 0.48, blue: 0.75, alpha: 0.35))
-        ctx.fillEllipse(in: CGRect(x: 80, y: 12, width: 96, height: 24))
+        let drawSoftbox: (CGPoint, CGFloat, CGFloat, CGColor, CGColor) -> Void = { center, rx, ry, inner, outer in
+            ctx.saveGState()
+            ctx.translateBy(x: center.x, y: center.y)
+            ctx.scaleBy(x: 1.0, y: ry / rx)
+            if let g = CGGradient(colorsSpace: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                  colors: [inner, outer] as CFArray, locations: [0, 1]) {
+                ctx.drawRadialGradient(g, startCenter: .zero, startRadius: 0, endCenter: .zero, endRadius: rx, options: [])
+            }
+            ctx.restoreGState()
+        }
+        // Soft radial studio softboxes (no hard white edges that alias into dotted rim lines on thin ears)
+        drawSoftbox(CGPoint(x: 73, y: 96), 46, 20,
+                    CGColor(red: 0.92, green: 0.95, blue: 1.0, alpha: 0.80),
+                    CGColor(red: 0.92, green: 0.95, blue: 1.0, alpha: 0))
+        drawSoftbox(CGPoint(x: 195, y: 85), 40, 16,
+                    CGColor(red: 0.72, green: 0.84, blue: 1.0, alpha: 0.65),
+                    CGColor(red: 0.72, green: 0.84, blue: 1.0, alpha: 0))
+        drawSoftbox(CGPoint(x: 128, y: 24), 56, 16,
+                    CGColor(red: 0.55, green: 0.48, blue: 0.75, alpha: 0.30),
+                    CGColor(red: 0.55, green: 0.48, blue: 0.75, alpha: 0))
         return ctx.makeImage()!
     }()
 
@@ -766,18 +777,20 @@ final class Bot3DScene {
     let skilletPanNode = SCNNode()
     let skilletCakeNode = SCNNode()
 
+    static let viewportOverscan: Double = 1.52
+
     init() {
         scene.lightingEnvironment.contents = Bot3DTextures.studioEnv
         scene.lightingEnvironment.intensity = 0.78
 
-        // Camera framed cleanly for a floating 3D silhouette (no bottom clipping on tilt)
+        // Camera framed cleanly with overscan margin so tall ears, wings, and orbiting parts never clip
         let camNode = SCNNode()
         let cam = SCNCamera()
         cam.fieldOfView = 30
         cam.zNear = 0.5
         cam.zFar = 22
         camNode.camera = cam
-        camNode.position = SCNVector3(0, 0.08, 5.45)
+        camNode.position = SCNVector3(0, 0.08, Float(5.45 * Self.viewportOverscan))
         scene.rootNode.addChildNode(camNode)
 
         // Soft studio directional key + cool rim lights (no harsh omni belly hotspots)

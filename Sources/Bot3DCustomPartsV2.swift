@@ -86,6 +86,291 @@ enum Bot3DCustomPartsV2 {
         return shape
     }
 
+    // MARK: - Puffy 3D Balloon Meshes (Heart / Star / Crescent)
+
+    private static func buildSmoothMesh(
+        positions: [SIMD3<Float>],
+        indices: [UInt32],
+        material: SCNMaterial
+    ) -> SCNGeometry {
+        var normals = [SIMD3<Float>](repeating: .zero, count: positions.count)
+        var i = 0
+        while i + 2 < indices.count {
+            let a = Int(indices[i])
+            let b = Int(indices[i + 1])
+            let c = Int(indices[i + 2])
+            let n = simd_cross(positions[b] - positions[a], positions[c] - positions[a])
+            normals[a] += n
+            normals[b] += n
+            normals[c] += n
+            i += 3
+        }
+        for idx in 0..<normals.count {
+            let len = simd_length(normals[idx])
+            normals[idx] = len > 1e-6 ? (normals[idx] / len) : SIMD3<Float>(0, 0, 1)
+        }
+
+        let posData = positions.withUnsafeBufferPointer { Data(buffer: $0) }
+        let normData = normals.withUnsafeBufferPointer { Data(buffer: $0) }
+        let idxData = indices.withUnsafeBufferPointer { Data(buffer: $0) }
+
+        let posSrc = SCNGeometrySource(
+            data: posData,
+            semantic: .vertex,
+            vectorCount: positions.count,
+            usesFloatComponents: true,
+            componentsPerVector: 3,
+            bytesPerComponent: MemoryLayout<Float>.size,
+            dataOffset: 0,
+            dataStride: MemoryLayout<SIMD3<Float>>.stride
+        )
+        let normSrc = SCNGeometrySource(
+            data: normData,
+            semantic: .normal,
+            vectorCount: normals.count,
+            usesFloatComponents: true,
+            componentsPerVector: 3,
+            bytesPerComponent: MemoryLayout<Float>.size,
+            dataOffset: 0,
+            dataStride: MemoryLayout<SIMD3<Float>>.stride
+        )
+        let elem = SCNGeometryElement(
+            data: idxData,
+            primitiveType: .triangles,
+            primitiveCount: indices.count / 3,
+            bytesPerIndex: MemoryLayout<UInt32>.size
+        )
+        let geo = SCNGeometry(sources: [posSrc, normSrc], elements: [elem])
+        geo.materials = [material]
+        return geo
+    }
+
+    private static func makeInflatedBalloonMesh(
+        contour rawContour: [SIMD2<Float>],
+        center: SIMD2<Float>,
+        halfThickness: Float,
+        puffExponent: Float,
+        rings: Int = 11,
+        material: SCNMaterial
+    ) -> SCNGeometry {
+        // Ensure counter-clockwise winding in XY so front (+Z) and back (-Z) faces always point outward.
+        var area: Float = 0
+        for i in 0..<rawContour.count {
+            let p = rawContour[i]
+            let q = rawContour[(i + 1) % rawContour.count]
+            area += p.x * q.y - q.x * p.y
+        }
+        let contour = area < 0 ? Array(rawContour.reversed()) : rawContour
+        let n = contour.count
+
+        var positions: [SIMD3<Float>] = []
+        positions.reserveCapacity(2 + (2 * rings - 1) * n)
+
+        let frontPole: UInt32 = 0
+        positions.append(SIMD3<Float>(center.x, center.y, halfThickness))
+
+        // Front rings k = 1...rings (k == rings is the shared equator at z = 0)
+        for k in 1...rings {
+            let phi = (Float(k) / Float(rings)) * (.pi * 0.5)
+            let r = sin(phi)
+            let z = (k == rings) ? Float(0) : halfThickness * pow(max(0, cos(phi)), puffExponent)
+            for p in contour {
+                let x = center.x + (p.x - center.x) * r
+                let y = center.y + (p.y - center.y) * r
+                positions.append(SIMD3<Float>(x, y, z))
+            }
+        }
+        let eqRingStart = 1 + (rings - 1) * n
+
+        // Back rings k = rings-1 down to 1
+        let backRingsStart = positions.count
+        for k in stride(from: rings - 1, through: 1, by: -1) {
+            let phi = (Float(k) / Float(rings)) * (.pi * 0.5)
+            let r = sin(phi)
+            let z = -halfThickness * pow(max(0, cos(phi)), puffExponent)
+            for p in contour {
+                let x = center.x + (p.x - center.x) * r
+                let y = center.y + (p.y - center.y) * r
+                positions.append(SIMD3<Float>(x, y, z))
+            }
+        }
+        let backPole = UInt32(positions.count)
+        positions.append(SIMD3<Float>(center.x, center.y, -halfThickness))
+
+        var indices: [UInt32] = []
+        indices.reserveCapacity((2 * rings) * n * 6)
+
+        // Front pole fan
+        for i in 0..<n {
+            let j = (i + 1) % n
+            indices.append(frontPole)
+            indices.append(UInt32(1 + i))
+            indices.append(UInt32(1 + j))
+        }
+        // Front strips (ring k to k+1, outward toward +Z)
+        for k in 0..<(rings - 1) {
+            let r0 = 1 + k * n
+            let r1 = 1 + (k + 1) * n
+            for i in 0..<n {
+                let j = (i + 1) % n
+                let a = UInt32(r0 + i), b = UInt32(r1 + i)
+                let c = UInt32(r1 + j), d = UInt32(r0 + j)
+                indices.append(contentsOf: [a, b, c, a, c, d])
+            }
+        }
+        // Back strips (equator -> back rings -> back pole, outward toward -Z)
+        for step in 0..<(rings - 1) {
+            let r0 = (step == 0) ? eqRingStart : (backRingsStart + (step - 1) * n)
+            let r1 = backRingsStart + step * n
+            for i in 0..<n {
+                let j = (i + 1) % n
+                let a = UInt32(r0 + i), b = UInt32(r1 + i)
+                let c = UInt32(r1 + j), d = UInt32(r0 + j)
+                indices.append(contentsOf: [a, b, c, a, c, d])
+            }
+        }
+        // Back pole fan
+        let lastBackRing = backRingsStart + (rings - 2) * n
+        for i in 0..<n {
+            let j = (i + 1) % n
+            indices.append(backPole)
+            indices.append(UInt32(lastBackRing + j))
+            indices.append(UInt32(lastBackRing + i))
+        }
+
+        return buildSmoothMesh(positions: positions, indices: indices, material: material)
+    }
+
+    static func makePuffyHeartGeometry(size: CGFloat, material: SCNMaterial) -> SCNGeometry {
+        let steps = 64
+        let s = Float(size / 16.0)
+        var contour: [SIMD2<Float>] = []
+        contour.reserveCapacity(steps)
+        for i in 0..<steps {
+            let t = Float(i) * (2.0 * .pi / Float(steps))
+            let sinT = sin(t)
+            let x = 16.0 * sinT * sinT * sinT * s
+            let y = (13.0 * cos(t) - 5.0 * cos(2.0 * t) - 2.0 * cos(3.0 * t) - cos(4.0 * t) + 2.4) * s
+            contour.append(SIMD2<Float>(x, y))
+        }
+        return makeInflatedBalloonMesh(
+            contour: contour,
+            center: SIMD2<Float>(0, Float(size) * 0.08),
+            halfThickness: Float(size) * 0.44,
+            puffExponent: 0.80,
+            rings: 12,
+            material: material
+        )
+    }
+
+    static func makePuffyStarGeometry(outerRadius: CGFloat, innerRadius: CGFloat, material: SCNMaterial) -> SCNGeometry {
+        let points = 5
+        let totalCorners = points * 2
+        var raw: [SIMD2<Float>] = []
+        let subPerEdge = 7
+        for i in 0..<totalCorners {
+            let r0 = Float((i % 2 == 0) ? outerRadius : innerRadius)
+            let r1 = Float(((i + 1) % 2 == 0) ? outerRadius : innerRadius)
+            let a0 = Float.pi * 0.5 + Float(i) * (Float.pi / Float(points))
+            let a1 = Float.pi * 0.5 + Float(i + 1) * (Float.pi / Float(points))
+            let p0 = SIMD2<Float>(cos(a0) * r0, sin(a0) * r0)
+            let p1 = SIMD2<Float>(cos(a1) * r1, sin(a1) * r1)
+            for s in 0..<subPerEdge {
+                let u = Float(s) / Float(subPerEdge)
+                raw.append(p0 + (p1 - p0) * u)
+            }
+        }
+        // Softly round tips and valleys so the inflated star looks plump and plush rather than sharp.
+        var contour = raw
+        for _ in 0..<3 {
+            var next = contour
+            let n = contour.count
+            for i in 0..<n {
+                next[i] = contour[(i + n - 1) % n] * 0.22 + contour[i] * 0.56 + contour[(i + 1) % n] * 0.22
+            }
+            contour = next
+        }
+        return makeInflatedBalloonMesh(
+            contour: contour,
+            center: .zero,
+            halfThickness: Float(outerRadius) * 0.46,
+            puffExponent: 0.78,
+            rings: 11,
+            material: material
+        )
+    }
+
+    static func makePuffyCrescentGeometry(radius: CGFloat, material: SCNMaterial) -> SCNGeometry {
+        let r = Float(radius)
+        let slices = 44
+        let segs = 22
+        let maxAng: Float = 0.76 * .pi
+        let innerCenterX = r * 0.36
+        let topOut = SIMD2<Float>(-cos(maxAng) * r, sin(maxAng) * r)
+        let botOut = SIMD2<Float>(-cos(-maxAng) * r, sin(-maxAng) * r)
+        let innerR = hypot(topOut.x - innerCenterX, topOut.y)
+        let gammaTop = atan2(topOut.y, topOut.x - innerCenterX)
+        let gammaBot = 2.0 * .pi - gammaTop
+        let shiftX = r * 0.22
+
+        var positions: [SIMD3<Float>] = []
+        positions.reserveCapacity(2 + (slices - 1) * segs)
+
+        let botTipIdx: UInt32 = 0
+        positions.append(SIMD3<Float>(botOut.x + shiftX, botOut.y, 0))
+
+        for i in 1..<slices {
+            let u = Float(i) / Float(slices)
+            let ang = -maxAng + 2.0 * maxAng * u
+            let pOut = SIMD2<Float>(-cos(ang) * r, sin(ang) * r)
+            let gamma = gammaBot + (gammaTop - gammaBot) * u
+            let pIn = SIMD2<Float>(innerCenterX + cos(gamma) * innerR, sin(gamma) * innerR)
+            let center = (pOut + pIn) * 0.5
+            let halfW = (pOut - pIn) * 0.5
+            let zAmp = simd_length(halfW) * 0.94
+            for k in 0..<segs {
+                let beta = Float(k) * (2.0 * .pi / Float(segs))
+                let cb = cos(beta), sb = sin(beta)
+                let xy = center + halfW * cb
+                positions.append(SIMD3<Float>(xy.x + shiftX, xy.y, sb * zAmp))
+            }
+        }
+        let topTipIdx = UInt32(positions.count)
+        positions.append(SIMD3<Float>(topOut.x + shiftX, topOut.y, 0))
+
+        var indices: [UInt32] = []
+        indices.reserveCapacity(slices * segs * 6)
+
+        // Bottom horn cap
+        for k in 0..<segs {
+            let kn = (k + 1) % segs
+            indices.append(botTipIdx)
+            indices.append(UInt32(1 + kn))
+            indices.append(UInt32(1 + k))
+        }
+        // Body rings
+        for i in 0..<(slices - 2) {
+            let r0 = 1 + i * segs
+            let r1 = 1 + (i + 1) * segs
+            for k in 0..<segs {
+                let kn = (k + 1) % segs
+                let a = UInt32(r0 + k), b = UInt32(r0 + kn)
+                let c = UInt32(r1 + kn), d = UInt32(r1 + k)
+                indices.append(contentsOf: [a, b, c, a, c, d])
+            }
+        }
+        // Top horn cap
+        let lastRing = 1 + (slices - 2) * segs
+        for k in 0..<segs {
+            let kn = (k + 1) % segs
+            indices.append(topTipIdx)
+            indices.append(UInt32(lastRing + k))
+            indices.append(UInt32(lastRing + kn))
+        }
+
+        return buildSmoothMesh(positions: positions, indices: indices, material: material)
+    }
+
     static func makeGemGeometry(radius: CGFloat, height: CGFloat, material: SCNMaterial) -> SCNNode {
         let root = SCNNode()
         let top = SCNCone(topRadius: 0.0, bottomRadius: radius, height: height * 0.52)
@@ -150,8 +435,8 @@ enum Bot3DCustomPartsV2 {
         let effCoat = max(coat > 0.001 ? coat : defaultCoat, irid * 0.72)
         ceramic.clearCoat.contents = effCoat
         ceramic.clearCoatRoughness.contents = (coat > 0.001 || irid > 0.01)
-            ? max(0.04, 0.26 - effCoat * 0.20)
-            : (spec.body.opacity < 0.9 ? 0.06 : 0.24)
+            ? max(0.15, 0.31 - effCoat * 0.18)
+            : (spec.body.opacity < 0.9 ? 0.14 : 0.24)
 
         if irid > 0.01 || sheen > 0.01 {
             let sheenTint = spec.body.sheenColor.flatMap { NSColor(hexString: $0) }
@@ -588,18 +873,19 @@ enum Bot3DCustomPartsV2 {
             let col = NSColor(hexString: p.color) ?? .white
             let mat = SCNMaterial()
             let op = CGFloat(max(0.1, min(1.0, p.opacity)))
-            if p.emissive || p.hdrGlow == true {
-                mat.lightingModel = .constant
-                mat.diffuse.contents = col
+            mat.lightingModel = .physicallyBased
+            mat.diffuse.contents = col
+            mat.metalness.contents = max(0, min(1, p.metalness))
+            mat.roughness.contents = max(0.05, min(1, p.roughness))
+            mat.clearCoat.contents = (p.emissive || p.hdrGlow == true) ? 0.92 : (p.roughness < 0.35 ? 0.65 : 0.28)
+            mat.clearCoatRoughness.contents = 0.08
+            mat.transparency = op
+            if p.hdrGlow == true {
                 mat.emission.contents = col
-                mat.emission.intensity = (p.hdrGlow == true) ? 2.6 : 1.45
-                mat.transparency = op
-            } else {
-                mat.lightingModel = .physicallyBased
-                mat.diffuse.contents = col
-                mat.metalness.contents = max(0, min(1, p.metalness))
-                mat.roughness.contents = max(0.05, min(1, p.roughness))
-                mat.transparency = op
+                mat.emission.intensity = 1.65
+            } else if p.emissive {
+                mat.emission.contents = col
+                mat.emission.intensity = 0.45
             }
 
             let geo: SCNGeometry
@@ -628,11 +914,11 @@ enum Bot3DCustomPartsV2 {
                 let g = SCNBox(width: 0.85, height: 0.85, length: 0.85, chamferRadius: 0.12)
                 geo = g
             case .star:
-                geo = makeShapeGeometry(path: starPath(outerRadius: 0.5, innerRadius: 0.22), depth: 0.16, chamfer: 0.04, material: mat)
+                geo = makePuffyStarGeometry(outerRadius: 0.50, innerRadius: 0.24, material: mat)
             case .heart:
-                geo = makeShapeGeometry(path: heartPath(size: 0.46), depth: 0.16, chamfer: 0.04, material: mat)
+                geo = makePuffyHeartGeometry(size: 0.48, material: mat)
             case .crescent:
-                geo = makeShapeGeometry(path: crescentPath(radius: 0.5), depth: 0.16, chamfer: 0.04, material: mat)
+                geo = makePuffyCrescentGeometry(radius: 0.50, material: mat)
             }
             geo.materials = [mat]
 

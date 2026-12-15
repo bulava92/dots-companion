@@ -183,9 +183,9 @@ final class HDRMetalBotView: NSView {
         let baseW = Int((bounds.width * scale).rounded())
         let baseH = Int((bounds.height * scale).rounded())
         guard baseW > 4, baseH > 4 else { return (0, 0) }
-        let ss = scale < 2.0 ? 2 : 1
-        let w = min(768, max(256, baseW * ss))
-        let h = min(768, max(256, baseH * ss))
+        // Exact 2x2 SSAA on top of 4x MSAA so thin specular highlights on ears/glasses never grain or alias.
+        let w = min(1024, max(256, baseW * 2))
+        let h = min(1024, max(256, baseH * 2))
         return (w, h)
     }
 
@@ -709,29 +709,70 @@ struct BotBodyFace: View {
             armL: armL,
             armR: armR
         )
-        let px = size <= 96 ? 256 : (size <= 126 ? 384 : (size <= 165 ? 512 : 640))
+        let overscan = Bot3DScene.viewportOverscan
+        let renderSize = size * overscan
+        let basePx = size <= 96 ? 256 : (size <= 126 ? 384 : (size <= 165 ? 512 : 640))
+        let px = min(1024, Int((Double(basePx) * overscan).rounded()))
         let effectiveCustom = customPet ?? CustomPetStore.currentOverride
         let hasPartHDR = effectiveCustom?.hasHDRParts == true
         let useEDR = (hdrEnabled || hasPartHDR) && !nightDim
         let effectiveIntensity = hdrEnabled ? hdrIntensity : 0.0
-        Group {
-            if liveMetal || useEDR {
-                HDRBotPoseView(
-                    pose: pose,
-                    customPet: customPet,
-                    intensity: effectiveIntensity,
-                    edrEnabled: useEDR,
-                    isolatedScene: isolatedScene,
-                    animTick: animTick
-                )
-            } else if let snap = Bot3DSnapshot.render(pose: pose, side: px, customPet: customPet) {
-                Image(decorative: snap, scale: 1).resizable().interpolation(.high)
-            } else {
-                Face(wink: false, blink: false, size: size)
+        Color.clear
+            .frame(width: size, height: size)
+            .overlay {
+                Group {
+                    if liveMetal || useEDR {
+                        HDRBotPoseView(
+                            pose: pose,
+                            customPet: customPet,
+                            intensity: effectiveIntensity,
+                            edrEnabled: useEDR,
+                            isolatedScene: isolatedScene,
+                            animTick: animTick
+                        )
+                    } else if let snap = Bot3DSnapshot.render(pose: pose, side: px, customPet: customPet) {
+                        Image(decorative: snap, scale: 1).resizable().interpolation(.high)
+                    } else {
+                        Face(wink: false, blink: false, size: size)
+                    }
+                }
+                .frame(width: renderSize, height: renderSize)
+                .allowsHitTesting(false)
             }
+            .accessibilityLabel(CompanionBranding.name())
+    }
+}
+
+struct MusicGrooveSample {
+    let dt: Double
+    let mix: Double
+    let entryRem: Double
+    let yaw: Double
+    let pitch: Double
+    let roll: Double
+    let scaleY: Double
+
+    static func sample(startedAt: TimeInterval, stoppedAt: TimeInterval?, stopStartMix: Double, at now: TimeInterval) -> MusicGrooveSample {
+        let dt = max(0, now - startedAt)
+        let enter = smoothstep(0, 0.65, dt)
+        let entryRem = stoppedAt == nil ? (1.0 - enter) : 0.0
+        let mix: Double
+        if let s = stoppedAt {
+            mix = stopStartMix * (1.0 - smoothstep(0, 0.65, now - s))
+        } else {
+            mix = enter
         }
-        .frame(width: size, height: size)
-        .accessibilityLabel(CompanionBranding.name())
+        let beat = sin(dt * 4.6)
+        let sway = sin(dt * 2.3)
+        return MusicGrooveSample(
+            dt: dt,
+            mix: mix,
+            entryRem: entryRem,
+            yaw: 11.0 * sway * mix,
+            pitch: -4.5 * abs(beat) * mix,
+            roll: -5.0 * sway * mix,
+            scaleY: 1.0 + 0.025 * abs(beat) * mix
+        )
     }
 }
 
@@ -744,38 +785,25 @@ struct MusicGrooveFace: View {
     let workingGlow: Double
     let playing: Bool
     var entryLook: CGPoint = .zero
+    var startedAt: TimeInterval = 0
+    var stoppedAt: TimeInterval? = nil
+    var stopStartMix: Double = 1.0
     var nightDim: Bool = false
     var hdrEnabled: Bool = false
     var hdrIntensity: Double = BotHDRMode.intensity()
-    @State private var startedAt: TimeInterval = Date().timeIntervalSinceReferenceDate
-    @State private var stoppedAt: TimeInterval? = nil
-    @State private var stopStartMix: Double = 1.0
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    private func currentMix(at now: TimeInterval) -> Double {
-        let enter = smoothstep(0, 0.65, now - startedAt)
-        if let s = stoppedAt {
-            let exit = 1.0 - smoothstep(0, 0.65, now - s)
-            return stopStartMix * exit
-        }
-        return enter
-    }
 
     var body: some View {
         if reduceMotion {
-            BotBodyFace(size: size, mood: .music(0.5), skin: skin, eyeColor: eyeColor, visorLabel: visorLabel, ringAlert: ringAlert, workingGlow: workingGlow, nightDim: nightDim, hdrEnabled: hdrEnabled, hdrIntensity: hdrIntensity)
+            BotBodyFace(size: size, mood: .music(0.5), skin: skin, eyeColor: eyeColor, visorLabel: visorLabel, ringAlert: ringAlert, workingGlow: workingGlow, nightDim: nightDim, hdrEnabled: hdrEnabled, hdrIntensity: hdrIntensity, liveMetal: true)
         } else {
             TimelineView(.animation(minimumInterval: 1.0 / 24.0)) { tick in
                 let now = tick.date.timeIntervalSinceReferenceDate
-                let dt = max(0, now - startedAt)
-                let enter = smoothstep(0, 0.65, dt)
-                let entryRem = stoppedAt == nil ? (1.0 - enter) : 0.0
-                let mix = currentMix(at: now)
-                let beat = sin(dt * 4.6)
-                let sway = sin(dt * 2.3)
-                let mood: VisorMood = mix < 0.20
-                    ? .neutral(blink: 0, lookX: Double(entryLook.x) * entryRem, lookY: Double(entryLook.y) * entryRem, sly: 0.35)
-                    : .music(dt)
+                let baseStart = startedAt > 0 ? startedAt : now
+                let g = MusicGrooveSample.sample(startedAt: baseStart, stoppedAt: stoppedAt, stopStartMix: stopStartMix, at: now)
+                let mood: VisorMood = g.mix < 0.20
+                    ? .neutral(blink: 0, lookX: Double(entryLook.x) * g.entryRem, lookY: Double(entryLook.y) * g.entryRem, sly: 0.35)
+                    : .music(g.dt)
                 let entryAngles = botGazeAngles(lookX: Double(entryLook.x), lookY: Double(entryLook.y))
                 BotBodyFace(
                     size: size,
@@ -784,10 +812,10 @@ struct MusicGrooveFace: View {
                     eyeColor: eyeColor,
                     visorLabel: visorLabel,
                     ringAlert: ringAlert,
-                    yaw: entryAngles.yaw * entryRem + 11.0 * sway * mix,
-                    pitch: entryAngles.pitch * entryRem - 4.5 * abs(beat) * mix,
-                    roll: entryAngles.roll * entryRem - 5.0 * sway * mix,
-                    scaleY: 1 + 0.025 * abs(beat) * mix,
+                    yaw: entryAngles.yaw * g.entryRem + g.yaw,
+                    pitch: entryAngles.pitch * g.entryRem + g.pitch,
+                    roll: entryAngles.roll * g.entryRem + g.roll,
+                    scaleY: g.scaleY,
                     workingGlow: workingGlow,
                     nightDim: nightDim,
                     hdrEnabled: hdrEnabled,
@@ -795,21 +823,52 @@ struct MusicGrooveFace: View {
                     liveMetal: true
                 )
             }
-            .onChange(of: playing) { _, isPlaying in
-                let now = Date().timeIntervalSinceReferenceDate
-                if isPlaying {
-                    stoppedAt = nil
-                    startedAt = now
-                } else if stoppedAt == nil {
-                    stopStartMix = currentMix(at: now)
-                    stoppedAt = now
-                }
-            }
         }
     }
 }
 
-struct LiveGazeFace: NSViewRepresentable {
+struct LiveGazeFace: View {
+    let size: Double
+    let skin: BotSkin
+    let eyeColor: BotEyeColor
+    let visorLabel: String?
+    let ringAlert: Bool
+    let sleepy: Bool
+    let blink: Bool
+    let sly: Double
+    let gaze: GazeState
+    let workingGlow: Double
+    var nightDim: Bool = false
+    var hdrEnabled: Bool = false
+    var hdrIntensity: Double = BotHDRMode.intensity()
+
+    var body: some View {
+        let renderSize = size * Bot3DScene.viewportOverscan
+        Color.clear
+            .frame(width: size, height: size)
+            .overlay {
+                LiveGazeHost(
+                    size: renderSize,
+                    skin: skin,
+                    eyeColor: eyeColor,
+                    visorLabel: visorLabel,
+                    ringAlert: ringAlert,
+                    sleepy: sleepy,
+                    blink: blink,
+                    sly: sly,
+                    gaze: gaze,
+                    workingGlow: workingGlow,
+                    nightDim: nightDim,
+                    hdrEnabled: hdrEnabled,
+                    hdrIntensity: hdrIntensity
+                )
+                .frame(width: renderSize, height: renderSize)
+                .allowsHitTesting(false)
+            }
+    }
+}
+
+private struct LiveGazeHost: NSViewRepresentable {
     let size: Double
     let skin: BotSkin
     let eyeColor: BotEyeColor
@@ -825,7 +884,7 @@ struct LiveGazeFace: NSViewRepresentable {
     var hdrIntensity: Double = BotHDRMode.intensity()
 
     @MainActor final class Coordinator {
-        var config: LiveGazeFace
+        var config: LiveGazeHost
         weak var targetView: NSView?
         weak var targetLayer: CALayer?
         var hdrView: HDRMetalBotView?
@@ -839,7 +898,7 @@ struct LiveGazeFace: NSViewRepresentable {
         private var lastRenderedCustomSig: String = ""
         private var partAnimTimer: Timer?
 
-        init(_ config: LiveGazeFace) {
+        init(_ config: LiveGazeHost) {
             self.config = config
             self.customPetCancellable = NotificationCenter.default.publisher(for: .customPetDidChange)
                 .receive(on: DispatchQueue.main)
@@ -888,7 +947,7 @@ struct LiveGazeFace: NSViewRepresentable {
             draw(head: gaze.look, eye: gaze.eyeLook)
         }
 
-        func update(_ newConfig: LiveGazeFace) {
+        func update(_ newConfig: LiveGazeHost) {
             let gazeChanged = config.gaze !== newConfig.gaze
             let currentCustomSig = CustomPetStore.currentOverride?.signature ?? ""
             let customChanged = currentCustomSig != lastCustomSig

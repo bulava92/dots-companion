@@ -422,8 +422,10 @@ final class NativeEdgeCanvas:NSView {
         layer?.masksToBounds=true
         sprite.bounds=CGRect(x:0,y:0,width:120,height:120)
         let imageLayer=CALayer()
-        // Match the 1:1 square BotAssets geometry in AppKit coordinates.
-        imageLayer.frame=CGRect(x:0,y:0,width:120,height:120)
+        // Match overscanned 3D viewport so edge-tuck sprite preserves exact body scale without clipping orbiting parts.
+        let side = 120.0 * Bot3DScene.viewportOverscan
+        let off = (120.0 - side) * 0.5
+        imageLayer.frame=CGRect(x:off,y:off,width:side,height:side)
         imageLayer.contents=image
         imageLayer.contentsGravity = .resize
         imageLayer.magnificationFilter = .linear
@@ -594,7 +596,7 @@ extension CompanionDelegate {
         let viewport=dock.animationViewport(from:start)
         let currentSkinImage = Bot3DSnapshot.render(
             pose: Bot3DPose(mood: .neutral(blink: 0, lookX: 0, lookY: 0, sly: 0.35), skin: figure.skin, eyeColor: figure.effectiveEyeColor, nightDim: figure.nightVisorActive),
-            side: 256
+            side: 384
         ) ?? OriginalNeutralFace.picture
         guard animated,!NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,
               !viewport.isEmpty,start != end,let image=currentSkinImage else {settle();return}

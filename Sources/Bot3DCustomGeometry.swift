@@ -212,14 +212,22 @@ enum Bot3DCustomGeometry {
 
         let s = CGFloat(max(0.7, min(1.5, scale)))
 
+        let earMat = mats.ceramic.copy() as! SCNMaterial
+        let curRough = (mats.ceramic.roughness.contents as? NSNumber)?.doubleValue ?? 0.28
+        let curCoat = (mats.ceramic.clearCoat.contents as? NSNumber)?.doubleValue ?? 0.35
+        earMat.roughness.contents = max(0.34, curRough)
+        earMat.clearCoat.contents = min(0.28, curCoat)
+        earMat.clearCoatRoughness.contents = 0.38
+
         let innerEarMat: SCNMaterial
         if let hex = innerColor, let col = NSColor(hexString: hex) {
             let m = SCNMaterial()
             m.lightingModel = .physicallyBased
             m.diffuse.contents = col
-            m.metalness.contents = 0.06
-            m.roughness.contents = 0.36
-            m.clearCoat.contents = 0.25
+            m.metalness.contents = 0.04
+            m.roughness.contents = 0.46
+            m.clearCoat.contents = 0.10
+            m.clearCoatRoughness.contents = 0.42
             innerEarMat = m
         } else {
             innerEarMat = mats.accent
@@ -257,7 +265,7 @@ enum Bot3DCustomGeometry {
                 // Sculpted flattened cat ear shell with softly rounded tip
                 let outer = SCNCone(topRadius: 0.044, bottomRadius: 0.215, height: 0.42)
                 outer.radialSegmentCount = 32
-                outer.materials = [mats.ceramic]
+                outer.materials = [earMat]
                 let outerNode = SCNNode(geometry: outer)
                 outerNode.scale = SCNVector3(1.06, 1.0, 0.46)
                 outerNode.position = SCNVector3(0, 0.18, 0)
@@ -265,7 +273,7 @@ enum Bot3DCustomGeometry {
 
                 let tipCap = SCNSphere(radius: 0.045)
                 tipCap.segmentCount = 20
-                tipCap.materials = [mats.ceramic]
+                tipCap.materials = [earMat]
                 let tipNode = SCNNode(geometry: tipCap)
                 tipNode.scale = SCNVector3(1.06, 0.92, 0.46)
                 tipNode.position = SCNVector3(0, 0.39, 0)
@@ -299,11 +307,11 @@ enum Bot3DCustomGeometry {
                 base.eulerAngles = SCNVector3(tiltX, sf * 0.14, tiltZ)
 
                 let earGeo = SCNCapsule(capRadius: 0.124, height: 0.72)
-                earGeo.radialSegmentCount = 32
-                earGeo.capSegmentCount = 20
-                earGeo.materials = [mats.ceramic]
+                earGeo.radialSegmentCount = 36
+                earGeo.capSegmentCount = 24
+                earGeo.materials = [earMat]
                 let earNode = SCNNode(geometry: earGeo)
-                earNode.scale = SCNVector3(1.02, 1.0, 0.44)
+                earNode.scale = SCNVector3(1.02, 1.0, 0.66)
                 earNode.position = SCNVector3(0, 0.31, 0)
                 base.addChildNode(earNode)
 
@@ -313,8 +321,8 @@ enum Bot3DCustomGeometry {
                 innerGeo.capSegmentCount = 16
                 innerGeo.materials = [innerEarMat]
                 let innerNode = SCNNode(geometry: innerGeo)
-                innerNode.scale = SCNVector3(0.96, 1.0, 0.22)
-                innerNode.position = SCNVector3(0, 0.29, 0.043)
+                innerNode.scale = SCNVector3(0.96, 1.0, 0.30)
+                innerNode.position = SCNVector3(0, 0.29, 0.068)
                 base.addChildNode(innerNode)
 
                 pivot.addChildNode(base)
@@ -327,7 +335,7 @@ enum Bot3DCustomGeometry {
                 // Swept lower fox ear (main ceramic shell frames the inner ear cleanly)
                 let lower = SCNCone(topRadius: 0.090, bottomRadius: 0.235, height: 0.36)
                 lower.radialSegmentCount = 32
-                lower.materials = [mats.ceramic]
+                lower.materials = [earMat]
                 let lowerNode = SCNNode(geometry: lower)
                 lowerNode.scale = SCNVector3(1.10, 1.0, 0.40)
                 lowerNode.position = SCNVector3(0, 0.16, 0)
@@ -368,7 +376,7 @@ enum Bot3DCustomGeometry {
 
                 let outer = SCNSphere(radius: 0.215)
                 outer.segmentCount = 32
-                outer.materials = [mats.ceramic]
+                outer.materials = [earMat]
                 let outerNode = SCNNode(geometry: outer)
                 outerNode.scale = SCNVector3(1.06, 0.96, 0.48)
                 root.addChildNode(outerNode)

@@ -49,18 +49,32 @@ struct OriginalMotionFace: View {
     var nightDim: Bool = false
     var gaze: GazeState? = nil
     var hdrEnabled: Bool = false
+    var musicActive: Bool = false
+    var musicStartedAt: TimeInterval = 0
+    var musicStoppedAt: TimeInterval? = nil
+    var musicStopStartMix: Double = 1.0
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { _ in
+        TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { tick in
             let elapsed = max(0, ProcessInfo.processInfo.systemUptime - clip.start)
             let t = min(1.0, elapsed / clip.duration)
-            let rawFade = min(1.0, t * 6.0, (1.0 - t) * 6.0)
+            let rawFade = min(1.0, t * 5.0, (1.0 - t) * 5.0)
             let fade = rawFade * rawFade * (3.0 - 2.0 * rawFade)
             let baseMix = 1.0 - fade
             let gx = Double(gaze?.look.x ?? 0)
             let gy = Double(gaze?.look.y ?? 0)
             let gAngles = botGazeAngles(lookX: gx, lookY: gy)
+            let groove = musicActive
+                ? MusicGrooveSample.sample(startedAt: musicStartedAt, stoppedAt: musicStoppedAt, stopStartMix: musicStopStartMix, at: tick.date.timeIntervalSinceReferenceDate)
+                : nil
+            let baseYaw = groove?.yaw ?? gAngles.yaw
+            let basePitch = groove?.pitch ?? gAngles.pitch
+            let baseRoll = groove?.roll ?? gAngles.roll
+            let baseScaleY = groove?.scaleY ?? 1.0
             let pose = Self.sample(clip.kind, t: t, fade: fade)
             let blendedMood: VisorMood = {
+                if let gr = groove, baseMix > 0.65 && gr.mix >= 0.20 {
+                    return .music(gr.dt)
+                }
                 if case .neutral(let b, let lx, let ly, let s) = pose.mood {
                     return .neutral(blink: b, lookX: lx * fade + gx * baseMix, lookY: ly * fade + gy * baseMix, sly: s)
                 }
@@ -73,11 +87,11 @@ struct OriginalMotionFace: View {
                 eyeColor: eyeColor,
                 visorLabel: visorLabel,
                 ringAlert: ringAlert,
-                yaw: pose.yaw + gAngles.yaw * baseMix,
-                pitch: pose.pitch + gAngles.pitch * baseMix,
-                roll: pose.roll + gAngles.roll * baseMix,
+                yaw: pose.yaw + baseYaw * baseMix,
+                pitch: pose.pitch + basePitch * baseMix,
+                roll: pose.roll + baseRoll * baseMix,
                 scaleX: pose.scaleX,
-                scaleY: pose.scaleY,
+                scaleY: pose.scaleY * (1.0 - baseMix) + baseScaleY * baseMix,
                 dx: pose.dx,
                 dy: pose.dy,
                 workingGlow: workingGlow,
@@ -403,15 +417,16 @@ struct OverlayView: View {
         VStack(alignment: .trailing, spacing: 8) {
             ZStack(alignment:.bottomTrailing) {
                 Group {
-                    if let run=app.signature { SignatureFace(run:run,size:app.size,skin:app.skin,eyeColor:app.effectiveEyeColor,visorLabel:app.activeVisorLabel,ringAlert:app.ringAlertActive,nightDim:app.nightVisorActive,gaze:app.gaze,hdrEnabled:app.hdrGlow).id(run.id).transition(.identity) }
-                    else if let clip=app.originalClip { OriginalMotionFace(clip:clip,size:app.size,skin:app.skin,eyeColor:app.effectiveEyeColor,visorLabel:app.activeVisorLabel,ringAlert:app.ringAlertActive,workingGlow:app.isWorking ? 1 : 0,nightDim:app.nightVisorActive,gaze:app.gaze,hdrEnabled:app.hdrGlow).id(clip.marker).transition(.identity) }
+                    let isMusicMode = app.musicVisible && !app.onCallIndicator && !app.lowBattery
+                    if let run=app.signature { SignatureFace(run:run,size:app.size,skin:app.skin,eyeColor:app.effectiveEyeColor,visorLabel:app.activeVisorLabel,ringAlert:app.ringAlertActive,nightDim:app.nightVisorActive,gaze:app.gaze,hdrEnabled:app.hdrGlow,musicActive:isMusicMode,musicStartedAt:app.musicStartedAt,musicStoppedAt:app.musicStoppedAt,musicStopStartMix:app.musicStopStartMix).id(run.id).transition(.identity) }
+                    else if let clip=app.originalClip { OriginalMotionFace(clip:clip,size:app.size,skin:app.skin,eyeColor:app.effectiveEyeColor,visorLabel:app.activeVisorLabel,ringAlert:app.ringAlertActive,workingGlow:app.isWorking ? 1 : 0,nightDim:app.nightVisorActive,gaze:app.gaze,hdrEnabled:app.hdrGlow,musicActive:isMusicMode,musicStartedAt:app.musicStartedAt,musicStoppedAt:app.musicStoppedAt,musicStopStartMix:app.musicStopStartMix).id(clip.marker).transition(.identity) }
                     else if let e=app.stillExpression { ExpressionFace(expression:e,size:app.size,skin:app.skin,eyeColor:app.effectiveEyeColor,nightDim:app.nightVisorActive,hdrEnabled:app.hdrGlow).transition(.identity) }
                     else if app.petHearts {
                         let a = botGazeAngles(lookX: Double(app.gaze.look.x), lookY: Double(app.gaze.look.y))
                         BotBodyFace(size:app.size,mood:.happy(1),skin:app.skin,eyeColor:app.effectiveEyeColor,visorLabel:app.activeVisorLabel,ringAlert:app.ringAlertActive,yaw:a.yaw,pitch:a.pitch,roll:a.roll,workingGlow:app.isWorking ? 1 : 0,nightDim:app.nightVisorActive,hdrEnabled:app.hdrGlow,hdrIntensity:app.hdrIntensity,liveMetal:true).transition(.identity)
                     }
-                    else if app.musicVisible && !app.onCallIndicator && !app.lowBattery {
-                        MusicGrooveFace(size:app.size,skin:app.skin,eyeColor:app.effectiveEyeColor,visorLabel:app.activeVisorLabel,ringAlert:app.ringAlertActive,workingGlow:app.isWorking ? 1 : 0,playing:app.musicPlaying,entryLook:app.musicEntryLook,nightDim:app.nightVisorActive,hdrEnabled:app.hdrGlow,hdrIntensity:app.hdrIntensity).transition(.identity)
+                    else if isMusicMode {
+                        MusicGrooveFace(size:app.size,skin:app.skin,eyeColor:app.effectiveEyeColor,visorLabel:app.activeVisorLabel,ringAlert:app.ringAlertActive,workingGlow:app.isWorking ? 1 : 0,playing:app.musicPlaying,entryLook:app.musicEntryLook,startedAt:app.musicStartedAt,stoppedAt:app.musicStoppedAt,stopStartMix:app.musicStopStartMix,nightDim:app.nightVisorActive,hdrEnabled:app.hdrGlow,hdrIntensity:app.hdrIntensity).transition(.identity)
                     }
                     else {
                         LiveGazeFace(size:app.size,skin:app.skin,eyeColor:app.effectiveEyeColor,visorLabel:app.activeVisorLabel,ringAlert:app.ringAlertActive,sleepy:app.lowBattery,blink:app.blink,sly:(hovered || app.dropTargeted) ? 0.92 : 0.35,gaze:app.gaze,workingGlow:app.isWorking ? 1 : 0,nightDim:app.nightVisorActive,hdrEnabled:app.hdrGlow,hdrIntensity:app.hdrIntensity)
@@ -1128,6 +1143,10 @@ struct SignatureFace:View {
     var nightDim:Bool = false
     var gaze:GazeState? = nil
     var hdrEnabled:Bool = false
+    var musicActive:Bool = false
+    var musicStartedAt:TimeInterval = 0
+    var musicStoppedAt:TimeInterval? = nil
+    var musicStopStartMix:Double = 1.0
     var elapsedOverride:Double?=nil
     @Environment(\.accessibilityReduceMotion) var reduced
     var body:some View {
@@ -1202,7 +1221,17 @@ struct SignatureFace:View {
                             }
                         }()
                         let sigGaze = botGazeAngles(lookX: gx, lookY: gy)
-                        BotBodyFace(size:size, mood: visorMood, skin: skin, eyeColor: eyeColor, prop: prop3D, visorLabel: visorLabel, ringAlert: ringAlert, yaw: sigYaw + sigGaze.yaw * baseMix, pitch: sigPitch + sigGaze.pitch * baseMix, roll: -f.angle + sigGaze.roll * baseMix, scaleX: 1+(1-f.scale)*0.4, scaleY: f.scale, dy: f.rise, nightDim: nightDim, earL: sigEarL, earR: sigEarR, armL: sigArmL, armR: sigArmR, hdrEnabled: hdrEnabled, liveMetal: true)
+                        let sigGroove = musicActive
+                            ? MusicGrooveSample.sample(startedAt: musicStartedAt, stoppedAt: musicStoppedAt, stopStartMix: musicStopStartMix, at: tick.date.timeIntervalSinceReferenceDate)
+                            : nil
+                        let sigBaseYaw = sigGroove?.yaw ?? sigGaze.yaw
+                        let sigBasePitch = sigGroove?.pitch ?? sigGaze.pitch
+                        let sigBaseRoll = sigGroove?.roll ?? sigGaze.roll
+                        let sigBaseScaleY = sigGroove?.scaleY ?? 1.0
+                        let finalSigMood: VisorMood = (sigGroove != nil && baseMix > 0.65 && (sigGroove?.mix ?? 0) >= 0.20)
+                            ? .music(sigGroove!.dt)
+                            : visorMood
+                        BotBodyFace(size:size, mood: finalSigMood, skin: skin, eyeColor: eyeColor, prop: prop3D, visorLabel: visorLabel, ringAlert: ringAlert, yaw: sigYaw + sigBaseYaw * baseMix, pitch: sigPitch + sigBasePitch * baseMix, roll: -f.angle + sigBaseRoll * baseMix, scaleX: 1+(1-f.scale)*0.4, scaleY: f.scale * (1.0 - baseMix) + sigBaseScaleY * baseMix, dy: f.rise, nightDim: nightDim, earL: sigEarL, earR: sigEarR, armL: sigArmL, armR: sigArmR, hdrEnabled: hdrEnabled, liveMetal: true)
                         if prop3D == .none {
                             Canvas { ctx,extent in drawProps(ctx,extent,f,behind:false) }
                                 .frame(width:canvasW,height:canvasH).allowsHitTesting(false)

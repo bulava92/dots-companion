@@ -246,7 +246,7 @@ import IOKit.ps
     }
     @objc private func motionPreferenceChanged(_ note:Notification) { restartAmbient() }
     func updateTracking() {
-        if RunLoop.current.currentMode == .eventTracking || DotsScrollCoordinator.scrolling { refreshPanelHitTestingNow(); return }
+        if RunLoop.current.currentMode == .eventTracking || DotsScrollCoordinator.scrolling || PetFlingPhysics.shared.isFlinging { refreshPanelHitTestingNow(); return }
         guard let p=panel,p.isVisible,!interacting,!screenLocked else {
             hoverPasteHotKey?.setArmed(false)
             return
@@ -911,16 +911,14 @@ import IOKit.ps
         let now=ProcessInfo.processInfo.systemUptime
         if let prev = lastDragSample {
             let dt = max(0.008, now - prev.time)
-            let vx = (to.x - prev.point.x) / dt
-            let targetTilt = max(-10.0, min(10.0, Double(vx) * 0.012))
-            figure.dragTilt = figure.dragTilt * 0.6 + targetTilt * 0.4
+            PetFlingPhysics.shared.updateDragTilt(delegate: self, vx: Double((to.x - prev.point.x) / dt))
         }
         // Mouse-dragged events stop when the pointer rests; settle the swing back to upright.
         dragTiltDecay?.cancel()
         dragTiltDecay = Task { @MainActor [weak self] in
             try? await Task.sleep(nanoseconds: 90_000_000)
-            guard !Task.isCancelled, let self else { return }
-            self.figure.dragTilt = 0
+            guard !Task.isCancelled, let self, !PetFlingPhysics.shared.isFlinging else { return }
+            PetFlingPhysics.shared.resetDragTilt(delegate: self)
         }
         lastDragSample = (to, now)
         PetFlingPhysics.shared.recordSample(to, at: now)
@@ -934,7 +932,6 @@ import IOKit.ps
         lastDragSample=nil
         dragTiltDecay?.cancel()
         dragTiltDecay=nil
-        figure.dragTilt=0
         figure.dragging=false
         let releasedOnFace = region(at:NSEvent.mouseLocation)=="face"
         let clickCount = figureClickCount
@@ -943,6 +940,7 @@ import IOKit.ps
         figureDragged=false
         var docked = false
         let flung = dragged && PetFlingPhysics.shared.tryStartFling(delegate: self)
+        if !flung { PetFlingPhysics.shared.resetDragTilt(delegate: self) }
         if dragged && !flung,UserDefaults.standard.bool(forKey:edgePreference),
            let face=avatarFrame(),
            let display=NSScreen.screens.first(where:{$0.frame.contains(NSEvent.mouseLocation)}) ?? activeScreen(face),

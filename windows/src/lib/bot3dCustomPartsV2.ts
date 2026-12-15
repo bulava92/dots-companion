@@ -657,6 +657,189 @@ export function buildCustomAccessories(
 // 5. Freeform 3D parts[] builder & animator
 // ---------------------------------------------------------------------------
 
+function makeInflatedBalloonGeometry(
+  rawContour: [number, number][],
+  centerX: number,
+  centerY: number,
+  halfThickness: number,
+  puffExponent: number,
+  rings = 11
+): THREE.BufferGeometry {
+  let area = 0;
+  for (let i = 0; i < rawContour.length; i++) {
+    const [px, py] = rawContour[i];
+    const [qx, qy] = rawContour[(i + 1) % rawContour.length];
+    area += px * qy - qx * py;
+  }
+  const contour = area < 0 ? [...rawContour].reverse() : rawContour;
+  const n = contour.length;
+
+  const pos: number[] = [];
+  pos.push(centerX, centerY, halfThickness); // front pole = 0
+
+  for (let k = 1; k <= rings; k++) {
+    const phi = (k / rings) * (Math.PI * 0.5);
+    const r = Math.sin(phi);
+    const z = k === rings ? 0 : halfThickness * Math.pow(Math.max(0, Math.cos(phi)), puffExponent);
+    for (let i = 0; i < n; i++) {
+      const [px, py] = contour[i];
+      pos.push(centerX + (px - centerX) * r, centerY + (py - centerY) * r, z);
+    }
+  }
+  const eqRingStart = 1 + (rings - 1) * n;
+  const backRingsStart = pos.length / 3;
+
+  for (let k = rings - 1; k >= 1; k--) {
+    const phi = (k / rings) * (Math.PI * 0.5);
+    const r = Math.sin(phi);
+    const z = -halfThickness * Math.pow(Math.max(0, Math.cos(phi)), puffExponent);
+    for (let i = 0; i < n; i++) {
+      const [px, py] = contour[i];
+      pos.push(centerX + (px - centerX) * r, centerY + (py - centerY) * r, z);
+    }
+  }
+  const backPole = pos.length / 3;
+  pos.push(centerX, centerY, -halfThickness);
+
+  const idx: number[] = [];
+  for (let i = 0; i < n; i++) {
+    const j = (i + 1) % n;
+    idx.push(0, 1 + i, 1 + j);
+  }
+  for (let k = 0; k < rings - 1; k++) {
+    const r0 = 1 + k * n;
+    const r1 = 1 + (k + 1) * n;
+    for (let i = 0; i < n; i++) {
+      const j = (i + 1) % n;
+      idx.push(r0 + i, r1 + i, r1 + j, r0 + i, r1 + j, r0 + j);
+    }
+  }
+  for (let step = 0; step < rings - 1; step++) {
+    const r0 = step === 0 ? eqRingStart : backRingsStart + (step - 1) * n;
+    const r1 = backRingsStart + step * n;
+    for (let i = 0; i < n; i++) {
+      const j = (i + 1) % n;
+      idx.push(r0 + i, r1 + i, r1 + j, r0 + i, r1 + j, r0 + j);
+    }
+  }
+  const lastBackRing = backRingsStart + (rings - 2) * n;
+  for (let i = 0; i < n; i++) {
+    const j = (i + 1) % n;
+    idx.push(backPole, lastBackRing + j, lastBackRing + i);
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
+  geo.setIndex(idx);
+  geo.computeVertexNormals();
+  return geo;
+}
+
+function makePuffyHeartGeometry(size: number): THREE.BufferGeometry {
+  const steps = 64;
+  const s = size / 16;
+  const contour: [number, number][] = [];
+  for (let i = 0; i < steps; i++) {
+    const t = (i * 2 * Math.PI) / steps;
+    const sinT = Math.sin(t);
+    const x = 16 * sinT * sinT * sinT * s;
+    const y = (13 * Math.cos(t) - 5 * Math.cos(2 * t) - 2 * Math.cos(3 * t) - Math.cos(4 * t) + 2.4) * s;
+    contour.push([x, y]);
+  }
+  return makeInflatedBalloonGeometry(contour, 0, size * 0.08, size * 0.44, 0.8, 12);
+}
+
+function makePuffyStarGeometry(outerR: number, innerR: number): THREE.BufferGeometry {
+  const points = 5;
+  const totalCorners = points * 2;
+  const subPerEdge = 7;
+  let contour: [number, number][] = [];
+  for (let i = 0; i < totalCorners; i++) {
+    const r0 = i % 2 === 0 ? outerR : innerR;
+    const r1 = (i + 1) % 2 === 0 ? outerR : innerR;
+    const a0 = Math.PI * 0.5 + (i * Math.PI) / points;
+    const a1 = Math.PI * 0.5 + ((i + 1) * Math.PI) / points;
+    const x0 = Math.cos(a0) * r0, y0 = Math.sin(a0) * r0;
+    const x1 = Math.cos(a1) * r1, y1 = Math.sin(a1) * r1;
+    for (let s = 0; s < subPerEdge; s++) {
+      const u = s / subPerEdge;
+      contour.push([x0 + (x1 - x0) * u, y0 + (y1 - y0) * u]);
+    }
+  }
+  for (let pass = 0; pass < 3; pass++) {
+    const n = contour.length;
+    contour = contour.map((pt, i) => {
+      const prev = contour[(i + n - 1) % n];
+      const next = contour[(i + 1) % n];
+      return [
+        prev[0] * 0.22 + pt[0] * 0.56 + next[0] * 0.22,
+        prev[1] * 0.22 + pt[1] * 0.56 + next[1] * 0.22,
+      ];
+    });
+  }
+  return makeInflatedBalloonGeometry(contour, 0, 0, outerR * 0.46, 0.78, 11);
+}
+
+function makePuffyCrescentGeometry(radius: number): THREE.BufferGeometry {
+  const slices = 44;
+  const segs = 22;
+  const maxAng = 0.76 * Math.PI;
+  const innerCenterX = radius * 0.36;
+  const topOutX = -Math.cos(maxAng) * radius;
+  const topOutY = Math.sin(maxAng) * radius;
+  const botOutX = -Math.cos(-maxAng) * radius;
+  const botOutY = Math.sin(-maxAng) * radius;
+  const innerR = Math.hypot(topOutX - innerCenterX, topOutY);
+  const gammaTop = Math.atan2(topOutY, topOutX - innerCenterX);
+  const gammaBot = 2 * Math.PI - gammaTop;
+  const shiftX = radius * 0.22;
+
+  const pos: number[] = [];
+  pos.push(botOutX + shiftX, botOutY, 0); // 0 = bottom tip
+  for (let i = 1; i < slices; i++) {
+    const u = i / slices;
+    const ang = -maxAng + 2 * maxAng * u;
+    const ox = -Math.cos(ang) * radius, oy = Math.sin(ang) * radius;
+    const gamma = gammaBot + (gammaTop - gammaBot) * u;
+    const ix = innerCenterX + Math.cos(gamma) * innerR, iy = Math.sin(gamma) * innerR;
+    const cx = (ox + ix) * 0.5, cy = (oy + iy) * 0.5;
+    const wx = (ox - ix) * 0.5, wy = (oy - iy) * 0.5;
+    const zAmp = Math.hypot(wx, wy) * 0.94;
+    for (let k = 0; k < segs; k++) {
+      const beta = (k * 2 * Math.PI) / segs;
+      const cb = Math.cos(beta), sb = Math.sin(beta);
+      pos.push(cx + wx * cb + shiftX, cy + wy * cb, sb * zAmp);
+    }
+  }
+  const topTip = pos.length / 3;
+  pos.push(topOutX + shiftX, topOutY, 0);
+
+  const idx: number[] = [];
+  for (let k = 0; k < segs; k++) {
+    const kn = (k + 1) % segs;
+    idx.push(0, 1 + kn, 1 + k);
+  }
+  for (let i = 0; i < slices - 2; i++) {
+    const r0 = 1 + i * segs;
+    const r1 = 1 + (i + 1) * segs;
+    for (let k = 0; k < segs; k++) {
+      const kn = (k + 1) % segs;
+      idx.push(r0 + k, r0 + kn, r1 + kn, r0 + k, r1 + kn, r1 + k);
+    }
+  }
+  const lastRing = 1 + (slices - 2) * segs;
+  for (let k = 0; k < segs; k++) {
+    const kn = (k + 1) % segs;
+    idx.push(topTip, lastRing + k, lastRing + kn);
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
+  geo.setIndex(idx);
+  geo.computeVertexNormals();
+  return geo;
+}
+
 function createPartGeometry(shape: CustomPartShape): THREE.BufferGeometry {
   switch (shape) {
     case "sphere":
@@ -671,42 +854,12 @@ function createPartGeometry(shape: CustomPartShape): THREE.BufferGeometry {
       return new THREE.TorusGeometry(0.42, 0.14, 14, 32);
     case "box":
       return new RoundedBoxGeometry(0.88, 0.88, 0.88, 3, 0.12);
-    case "star": {
-      const geo = new THREE.ExtrudeGeometry(makeStarShape(0.52, 0.22), {
-        depth: 0.18,
-        bevelEnabled: true,
-        bevelThickness: 0.06,
-        bevelSize: 0.04,
-        bevelSegments: 2,
-      });
-      geo.center();
-      return geo;
-    }
-    case "heart": {
-      const geo = new THREE.ExtrudeGeometry(makeHeartShape(0.46), {
-        depth: 0.18,
-        bevelEnabled: true,
-        bevelThickness: 0.06,
-        bevelSize: 0.04,
-        bevelSegments: 2,
-        curveSegments: 20,
-      });
-      geo.center();
-      return geo;
-    }
-    case "crescent": {
-      const geo = new THREE.ExtrudeGeometry(makeCrescentShape(0.5, 56, 0.24), {
-        depth: 0.16,
-        bevelEnabled: true,
-        bevelThickness: 0.05,
-        bevelSize: 0.04,
-        bevelSegments: 2,
-        curveSegments: 28,
-      });
-      geo.center();
-      geo.rotateZ(Math.PI / 2);
-      return geo;
-    }
+    case "star":
+      return makePuffyStarGeometry(0.5, 0.24);
+    case "heart":
+      return makePuffyHeartGeometry(0.48);
+    case "crescent":
+      return makePuffyCrescentGeometry(0.5);
   }
 }
 
@@ -742,24 +895,17 @@ export function buildCustomParts(
     const col = part.color || "#ffffff";
     const opacity = part.opacity ?? 1.0;
     const mat = ownMat(
-      part.emissive || part.hdrGlow
-        ? new THREE.MeshStandardMaterial({
-            color: col,
-            emissive: new THREE.Color(col),
-            emissiveIntensity: part.hdrGlow ? 2.6 : 1.45,
-            roughness: part.roughness ?? 0.2,
-            transparent: opacity < 0.99,
-            opacity,
-            toneMapped: false,
-          })
-        : new THREE.MeshPhysicalMaterial({
-            color: col,
-            metalness: part.metalness ?? 0.2,
-            roughness: part.roughness ?? 0.35,
-            clearcoat: 0.25,
-            transparent: opacity < 0.99,
-            opacity,
-          })
+      new THREE.MeshPhysicalMaterial({
+        color: col,
+        metalness: part.metalness ?? 0.2,
+        roughness: part.roughness ?? (part.emissive || part.hdrGlow ? 0.22 : 0.35),
+        clearcoat: part.emissive || part.hdrGlow ? 0.92 : 0.45,
+        clearcoatRoughness: 0.08,
+        emissive: part.emissive || part.hdrGlow ? new THREE.Color(col) : new THREE.Color(0x000000),
+        emissiveIntensity: part.hdrGlow ? 1.35 : part.emissive ? 0.45 : 0,
+        transparent: opacity < 0.99,
+        opacity,
+      })
     );
 
     const pos = part.pos ?? [0, 0, 0];
