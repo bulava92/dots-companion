@@ -485,12 +485,25 @@ struct SmartBehaviorCardView: View {
 
 struct BehaviorTabView: View {
     @ObservedObject var model: ControlCenterModel
+    @ObservedObject private var hotKeys = HotKeyStore.shared
+
+    private var aiModuleSubtitle: String {
+        let ask = hotKeys.displayString(for: .aiQuickAsk)
+        let voice = hotKeys.displayString(for: .aiVoiceInput)
+        let clip = hotKeys.displayString(for: .aiExplainSelection)
+        var parts: [String] = []
+        if let ask { parts.append(L("запрос \(ask)", "ask \(ask)")) }
+        if let voice { parts.append(L("голос \(voice)", "voice \(voice)")) }
+        if let clip { parts.append(L("буфер \(clip)", "clipboard \(clip)")) }
+        let suffix = parts.isEmpty ? "" : ": " + parts.joined(separator: ", ")
+        return L("DeepSeek, GPT, Gemini, Claude\(suffix), умный дроп и хуки", "DeepSeek, GPT, Gemini, Claude\(suffix), smart drop & hooks")
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             PageHeader(
-                title: LT("Поведение и система"),
-                subtitle: LT("Умные реакции, прятки у края, хоткеи и мониторинг Mac")
+                title: LT("Поведение"),
+                subtitle: LT("Умные реакции, прятки у края, модули и горячие клавиши")
             )
 
             SmartBehaviorCardView(
@@ -547,7 +560,7 @@ struct BehaviorTabView: View {
                     )
                     SwitchRow(
                         title: LT("Модуль Нейросети (Мозг Пикси)"),
-                        subtitle: LT("DeepSeek, GPT, Gemini, Claude: быстрый запрос ⌃⌥Space, голос ⌃⌥V, буфер ⌃⌥E, умный дроп и хуки"),
+                        subtitle: aiModuleSubtitle,
                         isOn: Binding(get: { model.aiBrainModuleEnabled }, set: { model.setAIBrainModule($0) })
                     )
                     SwitchRow(
@@ -581,34 +594,13 @@ struct BehaviorTabView: View {
                             )
                         }
                     }
-                    SwitchRow(
-                        title: model.dotsEnabled
-                            ? LT("Глобальные хоткеи (⌃⌥A чат / ⌃⌥H скрыть / ⌃⌥M микрофон / ⌃⌥T таймер)")
-                            : LT("Глобальные хоткеи (⌃⌥H скрыть / ⌃⌥M микрофон / ⌃⌥T таймер)"),
-                        isOn: Binding(get: { model.hotKeysEnabled }, set: { model.setHotKeys($0) })
-                    )
                     SwitchRow(title: LT("Реакция на музыку (Apple Music / Spotify)"), isOn: Binding(get: { model.musicReaction }, set: { model.setMusicReaction($0) }))
                     SwitchRow(title: LT("Запускать при входе в систему"), isOn: Binding(get: { model.loginItemEnabled }, set: { model.setLoginItem($0) }))
                 }
                 .font(.system(size: 12.5))
             }
 
-            SectionCard(title: LT("Монитор системы"), subtitle: LT("Карточки-предупреждения при критических событиях")) {
-                VStack(spacing: 9) {
-                    SwitchRow(title: LT("Предупреждать о перегреве Mac (serious / critical)"), isOn: Binding(
-                        get: { model.healthMonitor.monitorThermal },
-                        set: { model.healthMonitor.monitorThermal = $0 }
-                    ))
-                    SwitchRow(title: LT("Предупреждать при отключении VPN"), isOn: Binding(
-                        get: { model.healthMonitor.monitorVPN },
-                        set: { model.healthMonitor.monitorVPN = $0 }
-                    ))
-                    SwitchRow(title: LT("Предупреждать при потере / возврате интернета"), isOn: Binding(
-                        get: { model.healthMonitor.monitorNetwork },
-                        set: { model.healthMonitor.monitorNetwork = $0 }
-                    ))
-                }
-            }
+            HotKeysDisclosureSection(model: model)
         }
     }
 }

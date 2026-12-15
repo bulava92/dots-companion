@@ -916,6 +916,11 @@ export const OverlayApp: React.FC = () => {
               recordHistory: false,
             });
           }
+        } else if (type === "toggleMicMute") {
+          const muted = typeof action.muted === "boolean" ? action.muted : !micMutedRef.current;
+          setMicMuted(muted);
+          playOriginal(muted ? "nod" : "hop");
+          if (!isDndActive(settingsRef.current)) playChime(muted ? "pop" : "tink", 0.32);
         } else if (type === "selectCustomPet") {
           selectCustomPet(typeof action.id === "string" ? action.id : null);
         } else if (type === "animate" && typeof action.effect === "string") {

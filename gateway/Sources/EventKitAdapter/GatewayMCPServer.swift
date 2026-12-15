@@ -171,7 +171,7 @@ final class GatewayMCPServer {
             return .json(200, rpcResult(ident, [
                 "protocolVersion": chosen,
                 "capabilities": ["tools": ["listChanged": false]],
-                "serverInfo": ["name": "dots-gateway", "version": "0.6.0"]
+                "serverInfo": ["name": "dots-gateway", "version": "0.7.0"]
             ]), extraHeaders: [("Mcp-Session-Id", sid)])
         }
 
@@ -246,6 +246,7 @@ final class GatewayMCPServer {
         out.append(contentsOf: GatewayToolSchemas.basicReminderTools())
         if scopes.contains("rich") {
             out.append(contentsOf: GatewayToolSchemas.richReminderTools(includeTree: treeEngine.helperURL != nil))
+            out.append(contentsOf: GatewayToolSchemas.calendarTools())
         }
         if scopes.contains("music") {
             out.append(contentsOf: GatewayToolSchemas.musicTools())
@@ -364,6 +365,11 @@ final class GatewayMCPServer {
             return (res, !(st == "read" || st == "confirmed_local" || st == "deleted_local"))
         }
 
+        // 4b. Apple Calendar
+        if scopes.contains("rich") && name.hasPrefix("calendar_") {
+            return CalendarNative.handle(name: name, args: args)
+        }
+
         // 5. Apple Music
         if scopes.contains("music") && name.hasPrefix("music_") {
             let op = String(name.dropFirst("music_".count))
@@ -451,19 +457,26 @@ final class GatewayMCPServer {
         }
 
         let allScopes = Set(tokens.keys)
+        let calStatus = CalendarNative.authStatusString()
+        let eventCalsCount = EKEventStore.authorizationStatus(for: .event) == .fullAccess
+            ? EKEventStore().calendars(for: .event).count
+            : 0
         return [
             "status": "listening",
             "engine": "swift-native",
-            "version": "0.6.0",
+            "version": "0.7.0",
             "pid": Int(getpid()),
             "runtimeDir": runtimeDir.path,
             "remindersAccess": accessString,
+            "calendarAccess": calStatus,
+            "eventCalendarsCount": eventCalsCount,
             "reminderKitHelper": treeEngine.helperURL != nil,
             "toolsCount": buildToolsList(for: allScopes).count,
             "scopes": [
                 "remindersRead": readLists.count,
                 "remindersWrite": writeLists.count,
                 "remindersDelete": deleteLists.count,
+                "calendar": calStatus == "fullAccess",
                 "music": tokens["music"] != nil,
                 "files": tokens["files"] != nil,
                 "diagnostics": tokens["diagnostics"] != nil,

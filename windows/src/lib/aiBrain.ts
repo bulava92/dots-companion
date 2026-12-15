@@ -8,6 +8,7 @@ import {
   aiHttpTranscribe,
   aiReadConfig,
   aiWriteConfig,
+  isTauriEnv,
   type AIFileAttachmentPayload,
   type DetectedProviderKey,
 } from "./tauri";
@@ -18,6 +19,13 @@ import {
   sanitizeSchemaForGemini,
   type AIMCPToolExposure,
 } from "./aiMcp";
+import {
+  streamClaudeMessages,
+  streamGeminiGenerate,
+  streamOpenAIChat,
+  streamOpenAIResponses,
+  type StreamMediaItem,
+} from "./aiStreaming";
 
 export type AIProviderKind =
   | "deepseek"
@@ -523,6 +531,12 @@ export interface AIChatTurn {
   text: string;
 }
 
+export interface AIImageInput {
+  mimeType: string;
+  base64Data: string;
+  filename?: string;
+}
+
 export interface AIBrainReply {
   text: string;
   route: AIRouteBinding;
@@ -568,10 +582,13 @@ export async function askAIBrain(params: {
   role: AITaskRole;
   routeOverride?: AIRouteBinding | null;
   attachment?: AIFileAttachmentPayload | null;
+  images?: AIImageInput[];
   history?: AIChatTurn[];
   enableTools?: boolean;
   systemPromptExtra?: string;
   onStatus?: (status: string) => void;
+  onDelta?: (delta: string) => void;
+  onStreamReset?: () => void;
 }): Promise<AIBrainReply> {
   const route = params.routeOverride ?? resolvedRouteFor(params.config, params.role);
   const provider = route.provider;
@@ -620,6 +637,25 @@ export async function askAIBrain(params: {
   }
   const history = normalizeHistory(params.history);
 
+  const media: StreamMediaItem[] = [];
+  if (
+    params.attachment?.base64Data &&
+    (params.attachment.mimeType.startsWith("image/") ||
+      params.attachment.mimeType === "application/pdf")
+  ) {
+    media.push({
+      mimeType: params.attachment.mimeType,
+      base64Data: params.attachment.base64Data,
+    });
+  }
+  if (params.images?.length) {
+    for (const img of params.images) {
+      if (img?.base64Data && img.mimeType.startsWith("image/")) {
+        media.push({ mimeType: img.mimeType, base64Data: img.base64Data });
+      }
+    }
+  }
+
   if (meta.isCLI) {
     const promptParts = [`SYSTEM INSTRUCTIONS:\n${systemPrompt}`];
     if (tools.length > 0) {
@@ -636,11 +672,12 @@ export async function askAIBrain(params: {
     }
     promptParts.push(`USER REQUEST:\n${userText}`);
     const customPath = params.config.providers[provider]?.baseURL?.trim() || null;
+    const firstImg = media.find((m) => m.mimeType.startsWith("image/"));
     const raw = await aiCliAsk({
       provider,
       model: route.model,
       prompt: promptParts.join("\n\n"),
-      imageBase64: params.attachment?.mimeType.startsWith("image/") ? params.attachment.base64Data : null,
+      imageBase64: firstImg ? firstImg.base64Data : null,
       customPath,
     });
     if (!raw.trim()) throw new Error("Модель вернула пустой ответ.");
@@ -667,16 +704,85 @@ export async function askAIBrain(params: {
     return { text: cleaned || toolSummaries.join(" · "), route, toolSummaries };
   }
 
+  const useStreaming = Boolean(params.onDelta && isTauriEnv());
+  if (useStreaming) {
+    const exec = (name: string, args: Record<string, unknown>) =>
+      executeTool(name, args, mcpExposure);
+    const callbacks = {
+      onStatus: params.onStatus,
+      onDelta: params.onDelta,
+      onStreamReset: params.onStreamReset,
+    };
+    if (provider === "openai") {
+      const r = await streamOpenAIResponses({
+        model: route.model,
+        baseURL,
+        apiKey: apiKey!,
+        systemPrompt,
+        history,
+        userText,
+        media,
+        tools,
+        executeTool: exec,
+        callbacks,
+      });
+      return { ...r, route };
+    }
+    if (provider === "claude") {
+      const r = await streamClaudeMessages({
+        model: route.model,
+        baseURL,
+        apiKey: apiKey!,
+        systemPrompt,
+        history,
+        userText,
+        media,
+        tools,
+        executeTool: exec,
+        callbacks,
+      });
+      return { ...r, route };
+    }
+    if (provider === "gemini") {
+      const r = await streamGeminiGenerate({
+        model: route.model,
+        baseURL,
+        apiKey: apiKey!,
+        systemPrompt,
+        history,
+        userText,
+        media,
+        tools,
+        executeTool: exec,
+        callbacks,
+      });
+      return { ...r, route };
+    }
+    const r = await streamOpenAIChat({
+      model: route.model,
+      baseURL,
+      apiKey,
+      systemPrompt,
+      history,
+      userText,
+      media,
+      tools,
+      executeTool: exec,
+      callbacks,
+    });
+    return { ...r, route };
+  }
+
   if (provider === "openai") {
-    return runOpenAIResponses(route, baseURL, apiKey!, systemPrompt, history, userText, params.attachment ?? null, tools, mcpExposure, params.onStatus);
+    return runOpenAIResponses(route, baseURL, apiKey!, systemPrompt, history, userText, media, tools, mcpExposure, params.onStatus);
   }
   if (provider === "claude") {
-    return runClaudeMessages(route, baseURL, apiKey!, systemPrompt, history, userText, params.attachment ?? null, tools, mcpExposure, params.onStatus);
+    return runClaudeMessages(route, baseURL, apiKey!, systemPrompt, history, userText, media, tools, mcpExposure, params.onStatus);
   }
   if (provider === "gemini") {
-    return runGeminiGenerate(route, baseURL, apiKey!, systemPrompt, history, userText, params.attachment ?? null, tools, mcpExposure, params.onStatus);
+    return runGeminiGenerate(route, baseURL, apiKey!, systemPrompt, history, userText, media, tools, mcpExposure, params.onStatus);
   }
-  return runOpenAIChat(route, baseURL, apiKey, systemPrompt, history, userText, params.attachment ?? null, tools, mcpExposure, params.onStatus);
+  return runOpenAIChat(route, baseURL, apiKey, systemPrompt, history, userText, media, tools, mcpExposure, params.onStatus);
 }
 
 async function postJsonOrThrow(url: string, headers: Record<string, string>, payload: unknown): Promise<any> {
@@ -699,14 +805,16 @@ async function runOpenAIResponses(
   systemPrompt: string,
   history: AIChatTurn[],
   userText: string,
-  attachment: AIFileAttachmentPayload | null,
+  media: StreamMediaItem[],
   tools: ToolDef[],
   mcpExposure: AIMCPToolExposure | null,
   onStatus?: (s: string) => void
 ): Promise<AIBrainReply> {
   const userParts: any[] = [{ type: "input_text", text: userText }];
-  if (attachment?.base64Data && attachment.mimeType.startsWith("image/")) {
-    userParts.push({ type: "input_image", image_url: `data:${attachment.mimeType};base64,${attachment.base64Data}` });
+  for (const img of media) {
+    if (img.mimeType.startsWith("image/")) {
+      userParts.push({ type: "input_image", image_url: `data:${img.mimeType};base64,${img.base64Data}` });
+    }
   }
   let nextInput: any[] = [
     ...history.map((h) => ({ role: h.role, content: h.text })),
@@ -763,16 +871,20 @@ async function runOpenAIChat(
   systemPrompt: string,
   history: AIChatTurn[],
   userText: string,
-  attachment: AIFileAttachmentPayload | null,
+  media: StreamMediaItem[],
   tools: ToolDef[],
   mcpExposure: AIMCPToolExposure | null,
   onStatus?: (s: string) => void
 ): Promise<AIBrainReply> {
+  const imageItems = media.filter((m) => m.mimeType.startsWith("image/"));
   const userContent =
-    attachment?.base64Data && attachment.mimeType.startsWith("image/")
+    imageItems.length > 0
       ? [
           { type: "text", text: userText },
-          { type: "image_url", image_url: { url: `data:${attachment.mimeType};base64,${attachment.base64Data}` } },
+          ...imageItems.map((img) => ({
+            type: "image_url",
+            image_url: { url: `data:${img.mimeType};base64,${img.base64Data}` },
+          })),
         ]
       : userText;
 
@@ -830,17 +942,19 @@ async function runClaudeMessages(
   systemPrompt: string,
   history: AIChatTurn[],
   userText: string,
-  attachment: AIFileAttachmentPayload | null,
+  media: StreamMediaItem[],
   tools: ToolDef[],
   mcpExposure: AIMCPToolExposure | null,
   onStatus?: (s: string) => void
 ): Promise<AIBrainReply> {
   const userBlocks: any[] = [];
-  if (attachment?.base64Data && attachment.mimeType.startsWith("image/")) {
-    userBlocks.push({
-      type: "image",
-      source: { type: "base64", media_type: attachment.mimeType, data: attachment.base64Data },
-    });
+  for (const img of media) {
+    if (img.mimeType.startsWith("image/")) {
+      userBlocks.push({
+        type: "image",
+        source: { type: "base64", media_type: img.mimeType, data: img.base64Data },
+      });
+    }
   }
   userBlocks.push({ type: "text", text: userText });
   const messages: any[] = history.map((h) => ({ role: h.role, content: [{ type: "text", text: h.text }] }));
@@ -885,14 +999,16 @@ async function runGeminiGenerate(
   systemPrompt: string,
   history: AIChatTurn[],
   userText: string,
-  attachment: AIFileAttachmentPayload | null,
+  media: StreamMediaItem[],
   tools: ToolDef[],
   mcpExposure: AIMCPToolExposure | null,
   onStatus?: (s: string) => void
 ): Promise<AIBrainReply> {
   const userParts: any[] = [];
-  if (attachment?.base64Data && (attachment.mimeType.startsWith("image/") || attachment.mimeType === "application/pdf")) {
-    userParts.push({ inlineData: { mimeType: attachment.mimeType, data: attachment.base64Data } });
+  for (const item of media) {
+    if (item.mimeType.startsWith("image/") || item.mimeType === "application/pdf") {
+      userParts.push({ inlineData: { mimeType: item.mimeType, data: item.base64Data } });
+    }
   }
   userParts.push({ text: userText });
   const contents: any[] = history.map((h) => ({

@@ -1,3 +1,4 @@
+use crate::hotkeys::menu_label_with_hotkey;
 use crate::protocol::unix_now;
 use crate::settings::save_settings;
 use crate::window_ctrl::{
@@ -15,67 +16,58 @@ use tauri_plugin_autostart::ManagerExt;
 
 const TRAY_ID: &str = "main-tray";
 
-const SKINS: &[(&str, &str)] = &[
-    ("obsidian", "Обсидиан + Титан"),
-    ("ceramic", "Матовая керамика"),
-    ("copper", "Тёмная медь"),
-    ("smoked", "Дымчатый прозрачный"),
-];
-
-const EYE_COLORS: &[(&str, &str)] = &[
-    ("ice", "Ледяной белый"),
-    ("amber", "Янтарный"),
-    ("mint", "Мятный"),
-    ("lavender", "Лавандовый"),
-];
-
-const SIZES: &[(u32, &str)] = &[
-    (36, "Крошечная"),
-    (66, "Маленькая"),
-    (96, "Обычная"),
-    (126, "Крупная"),
-    (156, "Огромная"),
-];
-
-const BASIC_ANIMATIONS: &[(&str, &str)] = &[
-    ("wink", "Подмигнуть"),
-    ("wave", "Помахать"),
-    ("hop", "Подпрыгнуть"),
-    ("pirouette", "Пируэт"),
-    ("backflip", "Сальто"),
-    ("confetti", "Конфетти"),
-];
-
-const SIGNATURE_ANIMATIONS: &[(&str, &str)] = &[
-    ("skillet", "Блин в полёте"),
-    ("comet", "Карманная комета"),
-    ("doze", "Клюнула носом"),
-    ("heart", "Воздушный поцелуй"),
-    ("music", "В наушниках"),
-    ("coffee", "Кофе-брейк"),
-];
-
 pub fn build_companion_menu(app: &AppHandle, state: &InnerState) -> tauri::Result<Menu<Wry>> {
     let now = unix_now();
-    let autostart_on = app.autolaunch().is_enabled().unwrap_or(false);
 
     let control_item = MenuItemBuilder::with_id("open_control", "Панель управления…").build(app)?;
+    let ask_item = MenuItemBuilder::with_id(
+        "open_ai_ask",
+        menu_label_with_hotkey("Спроси Пикси…", &state.settings, "aiQuickAsk"),
+    )
+    .build(app)?;
     let chat_item = MenuItemBuilder::with_id("open_chat", "Открыть чат с Dots").build(app)?;
-    let vis_label = if state.settings.visible {
+    let shelf_item = MenuItemBuilder::with_id("open_pet_shelf", "Кармашек…").build(app)?;
+
+    let mic_item = MenuItemBuilder::with_id(
+        "toggle_mic_mute",
+        menu_label_with_hotkey("Переключить микрофон", &state.settings, "toggleMicMute"),
+    )
+    .build(app)?;
+
+    let vis_base = if state.settings.visible {
         "Спрятать питомца"
     } else {
         "Показать питомца"
     };
-    let vis_item = MenuItemBuilder::with_id("toggle_visibility", vis_label).build(app)?;
+    let vis_item = MenuItemBuilder::with_id(
+        "toggle_visibility",
+        menu_label_with_hotkey(vis_base, &state.settings, "toggleVisibility"),
+    )
+    .build(app)?;
 
     let qt_label = if state.quick_timer_active && !state.quick_timer_formatted.is_empty() {
         format!("Быстрый таймер ({})…", state.quick_timer_formatted)
     } else {
-        "Быстрый таймер… (Ctrl+Alt+T)".to_string()
+        menu_label_with_hotkey("Быстрый таймер…", &state.settings, "quickTimer")
     };
     let qt_item = MenuItemBuilder::with_id("quick_timer", qt_label).build(app)?;
     let clean_kb_item =
         MenuItemBuilder::with_id("clean_keyboard", "Протереть клавиатуру (30с)").build(app)?;
+    let voice_ask_item = MenuItemBuilder::with_id(
+        "open_ai_voice",
+        menu_label_with_hotkey("Голосовой запрос", &state.settings, "aiVoiceInput"),
+    )
+    .build(app)?;
+    let clip_ask_item = MenuItemBuilder::with_id(
+        "open_ai_clipboard",
+        menu_label_with_hotkey("Разобрать буфер", &state.settings, "aiExplainSelection"),
+    )
+    .build(app)?;
+    let pin_clip_item = MenuItemBuilder::with_id(
+        "pin_clipboard_shelf",
+        menu_label_with_hotkey("Закрепить буфер в Кармашек", &state.settings, "pinClipboard"),
+    )
+    .build(app)?;
 
     // Pomodoro submenu
     let pom_title = if state.pomodoro.active {
@@ -243,69 +235,29 @@ pub fn build_companion_menu(app: &AppHandle, state: &InnerState) -> tauri::Resul
     }
     let hist_menu = hist_sub.build()?;
 
-    // Animations submenu
-    let mut anim_sub = SubmenuBuilder::new(app, "Анимации");
-    for (id, title) in BASIC_ANIMATIONS {
-        let item = MenuItemBuilder::with_id(format!("anim_{id}"), *title).build(app)?;
-        anim_sub = anim_sub.item(&item);
-    }
-    anim_sub = anim_sub.separator();
-    for (id, title) in SIGNATURE_ANIMATIONS {
-        let item = MenuItemBuilder::with_id(format!("anim_{id}"), *title).build(app)?;
-        anim_sub = anim_sub.item(&item);
-    }
-    let anim_menu = anim_sub.build()?;
+    // Tools submenu
+    let mut tools_sub = SubmenuBuilder::new(app, "Инструменты")
+        .item(&qt_item)
+        .item(&pom_menu)
+        .item(&clean_kb_item)
+        .separator()
+        .item(&voice_ask_item)
+        .item(&clip_ask_item)
+        .item(&pin_clip_item)
+        .separator()
+        .item(&last_card)
+        .item(&hist_menu);
 
-    // Appearance submenu
-    let mut app_sub = SubmenuBuilder::new(app, "Внешность");
-    if !state.custom_pets.is_empty() {
-        for pet in &state.custom_pets {
-            let checked = state.active_custom_pet_id.as_deref() == Some(pet.id.as_str());
-            let item = CheckMenuItemBuilder::with_id(format!("cpet_{}", pet.id), format!("✦ {}", pet.name))
-                .checked(checked)
-                .build(app)?;
-            app_sub = app_sub.item(&item);
-        }
-        app_sub = app_sub.separator();
+    if state.settings.dots_enabled && state.is_working {
+        let reset_work =
+            MenuItemBuilder::with_id("reset_working", "Сбросить статус «В работе»").build(app)?;
+        tools_sub = tools_sub.separator().item(&reset_work);
     }
-    for (id, title) in SKINS {
-        let item = CheckMenuItemBuilder::with_id(format!("skin_{id}"), *title)
-            .checked(state.active_custom_pet_id.is_none() && state.settings.skin == *id)
-            .build(app)?;
-        app_sub = app_sub.item(&item);
-    }
-    app_sub = app_sub.separator();
-    for (id, title) in EYE_COLORS {
-        let item = CheckMenuItemBuilder::with_id(format!("eye_{id}"), format!("Глаза: {title}"))
-            .checked(state.settings.eye_color == *id)
-            .build(app)?;
-        app_sub = app_sub.item(&item);
-    }
-    let appearance_menu = app_sub.build()?;
+    let tools_menu = tools_sub.build()?;
 
-    // Size submenu
-    let mut size_sub = SubmenuBuilder::new(app, "Размер");
-    for (sz, label) in SIZES {
-        let item = CheckMenuItemBuilder::with_id(format!("size_{sz}"), *label)
-            .checked((state.settings.size - *sz as f64).abs() < 1.0)
-            .build(app)?;
-        size_sub = size_sub.item(&item);
-    }
-    let size_menu = size_sub.build()?;
-
-    let autostart_item = CheckMenuItemBuilder::with_id("toggle_autostart", "Автозапуск")
-        .checked(autostart_on)
-        .build(app)?;
     let quit_item = MenuItemBuilder::with_id("quit", "Выйти").build(app)?;
 
-    let mut root = MenuBuilder::new(app).item(&control_item);
-    let ask_item = MenuItemBuilder::with_id("open_ai_ask", "Спроси Пикси… (Ctrl+Alt+Space)").build(app)?;
-    let voice_ask_item = MenuItemBuilder::with_id("open_ai_voice", "Голосовой запрос (Ctrl+Alt+V)").build(app)?;
-    let clip_ask_item = MenuItemBuilder::with_id("open_ai_clipboard", "Разобрать буфер (Ctrl+Alt+E)").build(app)?;
-    root = root
-        .item(&ask_item)
-        .item(&voice_ask_item)
-        .item(&clip_ask_item);
+    let mut root = MenuBuilder::new(app).item(&control_item).item(&ask_item);
     if state.settings.dots_enabled {
         root = root.item(&chat_item);
     }
@@ -313,32 +265,13 @@ pub fn build_companion_menu(app: &AppHandle, state: &InnerState) -> tauri::Resul
         let pet_chat_item = MenuItemBuilder::with_id("open_pet_chat", "Мини-чат питомцев…").build(app)?;
         root = root.item(&pet_chat_item);
     }
-    let shelf_item = MenuItemBuilder::with_id("open_pet_shelf", "Кармашек…").build(app)?;
-    root = root
-        .item(&shelf_item)
-        .item(&vis_item)
+    root.item(&shelf_item)
         .separator()
-        .item(&qt_item)
-        .item(&clean_kb_item);
-
-    if state.settings.dots_enabled && state.is_working {
-        let reset_work =
-            MenuItemBuilder::with_id("reset_working", "Сбросить статус «В работе»").build(app)?;
-        root = root.item(&reset_work);
-    }
-
-    root.separator()
-        .item(&pom_menu)
+        .item(&mic_item)
         .item(&dnd_menu)
+        .item(&tools_menu)
         .separator()
-        .item(&last_card)
-        .item(&hist_menu)
-        .separator()
-        .item(&anim_menu)
-        .item(&appearance_menu)
-        .item(&size_menu)
-        .item(&autostart_item)
-        .separator()
+        .item(&vis_item)
         .item(&quit_item)
         .build()
 }
@@ -442,6 +375,12 @@ pub fn handle_menu_action(app: &AppHandle, id: &str) {
         "open_pet_shelf" => {
             open_pet_shelf_window(app);
         }
+        "pin_clipboard_shelf" => {
+            let _ = app.emit(
+                "companion://action",
+                serde_json::json!({ "type": "pinClipboardToShelf" }),
+            );
+        }
         "open_chat" => {
             if let Ok(settings) = state.inner.lock().map(|s| s.settings.clone()) {
                 let _ = crate::open_chat_with_settings(app, &settings);
@@ -455,6 +394,16 @@ pub fn handle_menu_action(app: &AppHandle, id: &str) {
                 .unwrap_or(true);
             set_main_visible(app, &state.inner, next);
             refresh_tray(app, &state.inner);
+        }
+        "toggle_mic_mute" => {
+            let handle = app.clone();
+            tauri::async_runtime::spawn(async move {
+                let muted = crate::pet_extras::toggle_system_mic_mute().await;
+                let _ = handle.emit(
+                    "companion://action",
+                    serde_json::json!({ "type": "toggleMicMute", "muted": muted }),
+                );
+            });
         }
         "quick_timer" => {
             set_main_visible(app, &state.inner, true);

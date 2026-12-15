@@ -39,26 +39,30 @@ struct DotsInteractiveHoverModifier: ViewModifier {
                             )
                     } else {
                         shape
-                            .fill(hovered ? tint.opacity(0.12) : Color.clear)
+                            .fill(hovered ? tint.opacity(0.15) : Color.clear)
                             .overlay(
-                                shape.strokeBorder(hovered ? tint.opacity(0.50) : Color.clear, lineWidth: 1)
+                                shape.strokeBorder(hovered ? tint.opacity(0.55) : Color.clear, lineWidth: 1)
                             )
                     }
                 }
                 .allowsHitTesting(false)
             )
-            .brightness(hovered ? 0.04 : 0)
-            .scaleEffect(hovered && !reduceMotion ? scale : 1.0)
+            .scaleEffect(hovered && !reduceMotion && scale != 1.0 ? scale : 1.0)
             .onHover { inside in
-                withAnimation(reduceMotion ? nil : .easeOut(duration: DotsHoverTokens.duration)) {
+                if inside && DotsScrollCoordinator.scrolling { return }
+                if scale != 1.0 && !reduceMotion {
+                    withAnimation(.easeOut(duration: DotsHoverTokens.duration)) {
+                        hovered = inside
+                    }
+                } else {
                     hovered = inside
                 }
-                if inside { NSCursor.pointingHand.push() } else { NSCursor.pop() }
+                DotsScrollCoordinator.setPointer(inside)
             }
             .onDisappear {
                 if hovered {
                     hovered = false
-                    NSCursor.pop()
+                    DotsScrollCoordinator.setPointer(false)
                 }
             }
     }
@@ -71,13 +75,14 @@ struct DotsPointerHoverModifier: ViewModifier {
         content
             .opacity(hovered ? 0.90 : 1.0)
             .onHover { inside in
+                if inside && DotsScrollCoordinator.scrolling { return }
                 hovered = inside
-                if inside { NSCursor.pointingHand.push() } else { NSCursor.pop() }
+                DotsScrollCoordinator.setPointer(inside)
             }
             .onDisappear {
                 if hovered {
                     hovered = false
-                    NSCursor.pop()
+                    DotsScrollCoordinator.setPointer(false)
                 }
             }
     }
@@ -157,10 +162,11 @@ struct DotsDropdownPicker<Option: Hashable>: View {
         .menuIndicator(.hidden)
         .fixedSize(horizontal: width == nil && minWidth == nil, vertical: true)
         .onHover { inside in
-            withAnimation(reduceMotion ? nil : .easeOut(duration: DotsHoverTokens.duration)) { hovered = inside }
-            if inside { NSCursor.pointingHand.push() } else { NSCursor.pop() }
+            if inside && DotsScrollCoordinator.scrolling { return }
+            hovered = inside
+            DotsScrollCoordinator.setPointer(inside)
         }
-        .onDisappear { if hovered { hovered = false; NSCursor.pop() } }
+        .onDisappear { if hovered { hovered = false; DotsScrollCoordinator.setPointer(false) } }
     }
 }
 
@@ -212,10 +218,11 @@ struct DotsDropdownMenu<MenuContent: View>: View {
         .menuIndicator(.hidden)
         .fixedSize()
         .onHover { inside in
-            withAnimation(reduceMotion ? nil : .easeOut(duration: DotsHoverTokens.duration)) { hovered = inside }
-            if inside { NSCursor.pointingHand.push() } else { NSCursor.pop() }
+            if inside && DotsScrollCoordinator.scrolling { return }
+            hovered = inside
+            DotsScrollCoordinator.setPointer(inside)
         }
-        .onDisappear { if hovered { hovered = false; NSCursor.pop() } }
+        .onDisappear { if hovered { hovered = false; DotsScrollCoordinator.setPointer(false) } }
     }
 }
 
@@ -275,9 +282,10 @@ struct DotsIconButton: View {
         .focusEffectDisabled()
         .help(helpText)
         .onHover { inside in
-            withAnimation(reduceMotion ? nil : .easeOut(duration: DotsHoverTokens.duration)) { hovered = inside }
-            if inside { NSCursor.pointingHand.push() } else { NSCursor.pop() }
+            if inside && DotsScrollCoordinator.scrolling { return }
+            hovered = inside
+            DotsScrollCoordinator.setPointer(inside)
         }
-        .onDisappear { if hovered { hovered = false; NSCursor.pop() } }
+        .onDisappear { if hovered { hovered = false; DotsScrollCoordinator.setPointer(false) } }
     }
 }

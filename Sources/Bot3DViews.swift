@@ -122,8 +122,13 @@ final class HDRMetalBotView: NSView {
     private var msaaDepthTex: MTLTexture?
     private var lastTexSize: (Int, Int) = (0, 0)
     private var lastPose: Bot3DPose?
+    private var lastCustomSig: String = ""
     private var lastCustomPet: CustomPetSpec?
     private var lastIntensity: Double = BotHDRMode.intensity()
+    private var lastRenderedSize: (Int, Int) = (0, 0)
+    private var lastRenderedEDRKey: Int = -1
+    private var lastEDREnabled: Bool = true
+    private var hasRenderedFrame = false
 
     init?(metal: Void) {
         guard let shared = SharedHDRMetalPipeline.shared else { return nil }
@@ -140,7 +145,7 @@ final class HDRMetalBotView: NSView {
         metalLayer.wantsExtendedDynamicRangeContent = true
         metalLayer.framebufferOnly = false
         metalLayer.maximumDrawableCount = 2
-        metalLayer.presentsWithTransaction = true
+        metalLayer.presentsWithTransaction = false
         metalLayer.minificationFilter = .linear
         metalLayer.magnificationFilter = .linear
         metalLayer.contentsScale = NSScreen.main?.backingScaleFactor ?? 2.0
@@ -161,13 +166,17 @@ final class HDRMetalBotView: NSView {
     override func layout() {
         super.layout()
         let scale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2.0
-        metalLayer.contentsScale = scale
+        if metalLayer.contentsScale != scale {
+            metalLayer.contentsScale = scale
+        }
         let (w, h) = targetDrawableSize(scale: scale)
-        if w > 4, h > 4 {
+        guard w > 4, h > 4 else { return }
+        let sizeChanged = lastRenderedSize.0 != w || lastRenderedSize.1 != h
+        if Int(metalLayer.drawableSize.width) != w || Int(metalLayer.drawableSize.height) != h {
             metalLayer.drawableSize = CGSize(width: w, height: h)
         }
-        if let pose = lastPose {
-            _ = render(pose: pose, customPet: lastCustomPet, intensity: lastIntensity)
+        if (sizeChanged || !hasRenderedFrame), let pose = lastPose {
+            _ = render(pose: pose, customPet: lastCustomPet, intensity: lastIntensity, edrEnabled: lastEDREnabled)
         }
     }
 
@@ -176,14 +185,23 @@ final class HDRMetalBotView: NSView {
         resolveColorTex = nil
         msaaDepthTex = nil
         lastTexSize = (0, 0)
+        lastRenderedSize = (0, 0)
+        hasRenderedFrame = false
     }
 
-    private func ensureAttachments(width: Int, height: Int) {
-        if lastTexSize.0 == width && lastTexSize.1 == height && msaaColorTex != nil { return }
+    private func ensureAttachments(width: Int, height: Int, edrEnabled: Bool) {
+        let colorFmt: MTLPixelFormat = edrEnabled ? .rgba16Float : .bgra8Unorm
+        let needsResolveTex = edrEnabled
+        if lastTexSize.0 == width &&
+            lastTexSize.1 == height &&
+            msaaColorTex?.pixelFormat == colorFmt &&
+            (!needsResolveTex || resolveColorTex != nil) {
+            return
+        }
         lastTexSize = (width, height)
         let transientStorage: MTLStorageMode = pipeline.device.supportsFamily(.apple4) ? .memoryless : .private
         let cDesc = MTLTextureDescriptor.texture2DDescriptor(
-            pixelFormat: .rgba16Float,
+            pixelFormat: colorFmt,
             width: width,
             height: height,
             mipmapped: false
@@ -194,15 +212,19 @@ final class HDRMetalBotView: NSView {
         cDesc.storageMode = transientStorage
         msaaColorTex = pipeline.device.makeTexture(descriptor: cDesc)
 
-        let rDesc = MTLTextureDescriptor.texture2DDescriptor(
-            pixelFormat: .rgba16Float,
-            width: width,
-            height: height,
-            mipmapped: false
-        )
-        rDesc.usage = [.renderTarget, .shaderRead]
-        rDesc.storageMode = .private
-        resolveColorTex = pipeline.device.makeTexture(descriptor: rDesc)
+        if needsResolveTex {
+            let rDesc = MTLTextureDescriptor.texture2DDescriptor(
+                pixelFormat: .rgba16Float,
+                width: width,
+                height: height,
+                mipmapped: false
+            )
+            rDesc.usage = [.renderTarget, .shaderRead]
+            rDesc.storageMode = .private
+            resolveColorTex = pipeline.device.makeTexture(descriptor: rDesc)
+        } else {
+            resolveColorTex = nil
+        }
 
         let dDesc = MTLTextureDescriptor.texture2DDescriptor(
             pixelFormat: .depth32Float,
@@ -218,34 +240,63 @@ final class HDRMetalBotView: NSView {
     }
 
     @discardableResult
-    func render(pose: Bot3DPose, customPet: CustomPetSpec? = nil, intensity: Double = BotHDRMode.intensity()) -> Bool {
-        lastPose = pose
-        lastCustomPet = customPet
-        lastIntensity = intensity
+    func render(pose: Bot3DPose, customPet: CustomPetSpec? = nil, intensity: Double = BotHDRMode.intensity(), edrEnabled: Bool = true) -> Bool {
         let scale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2.0
         if metalLayer.contentsScale != scale { metalLayer.contentsScale = scale }
         let (w, h) = targetDrawableSize(scale: scale)
-        if w <= 4 || h <= 4 { return false }
+        if w <= 4 || h <= 4 {
+            lastPose = pose
+            lastCustomPet = customPet
+            lastIntensity = intensity
+            lastEDREnabled = edrEnabled
+            return false
+        }
+        let effectiveCustom = customPet ?? CustomPetStore.currentOverride
+        let customSig = effectiveCustom?.signature ?? ""
+        let screen = window?.screen ?? NSScreen.main
+        let currentEDR = edrEnabled ? Double(screen?.maximumExtendedDynamicRangeColorComponentValue ?? 1.0) : 1.0
+        let maxEDR = edrEnabled ? min(3.5, max(1.0, currentEDR)) : 1.0
+        let edrKey = edrEnabled ? Int((maxEDR * 20).rounded()) : 0
+        let clampedIntensity = edrEnabled ? min(2.0, max(0.5, intensity)) : 0.0
+
+        if hasRenderedFrame,
+           lastPose == pose,
+           lastCustomSig == customSig,
+           lastEDREnabled == edrEnabled,
+           abs(lastIntensity - clampedIntensity) < 0.001,
+           lastRenderedSize.0 == w,
+           lastRenderedSize.1 == h,
+           lastRenderedEDRKey == edrKey {
+            return true
+        }
+
+        if lastEDREnabled != edrEnabled || metalLayer.wantsExtendedDynamicRangeContent != edrEnabled {
+            metalLayer.wantsExtendedDynamicRangeContent = edrEnabled
+            metalLayer.pixelFormat = edrEnabled ? .rgba16Float : .bgra8Unorm
+            metalLayer.colorspace = edrEnabled
+                ? CGColorSpace(name: CGColorSpace.extendedLinearDisplayP3)
+                : CGColorSpace(name: CGColorSpace.sRGB)
+            metalLayer.framebufferOnly = !edrEnabled
+        }
+
+        lastPose = pose
+        lastCustomPet = customPet
+        lastCustomSig = customSig
+        lastIntensity = clampedIntensity
+        lastEDREnabled = edrEnabled
         if Int(metalLayer.drawableSize.width) != w || Int(metalLayer.drawableSize.height) != h {
             metalLayer.drawableSize = CGSize(width: w, height: h)
         }
-        ensureAttachments(width: w, height: h)
+        ensureAttachments(width: w, height: h, edrEnabled: edrEnabled)
         guard let drawable = metalLayer.nextDrawable(),
               let msaaColor = msaaColorTex,
               let msaaDepth = msaaDepthTex,
               let cmd = pipeline.commandQueue.makeCommandBuffer() else { return false }
 
         let bot = pipeline.bot
-        let effectiveCustom = customPet ?? CustomPetStore.currentOverride
         bot.apply(pose, customPet: effectiveCustom)
 
-        let screen = window?.screen ?? NSScreen.main
-        // Use the display's actual current EDR headroom (not theoretical potential=16.0), capped for vivid colors
-        let currentEDR = Double(screen?.maximumExtendedDynamicRangeColorComponentValue ?? 1.0)
-        let maxEDR = min(3.5, max(1.0, currentEDR))
-        let clampedIntensity = min(2.0, max(0.5, intensity))
-
-        let useEDRPass = pipeline.edrPipeline != nil && resolveColorTex != nil
+        let useEDRPass = edrEnabled && pipeline.edrPipeline != nil && resolveColorTex != nil
         let rp = MTLRenderPassDescriptor()
         rp.colorAttachments[0].texture = msaaColor
         rp.colorAttachments[0].resolveTexture = useEDRPass ? resolveColorTex! : drawable.texture
@@ -264,7 +315,8 @@ final class HDRMetalBotView: NSView {
             passDescriptor: rp
         )
 
-        if let edrPipe = pipeline.edrPipeline,
+        if useEDRPass,
+           let edrPipe = pipeline.edrPipeline,
            let srcTex = resolveColorTex,
            let enc = cmd.makeComputeCommandEncoder() {
             var params = EDRParams(
@@ -284,9 +336,11 @@ final class HDRMetalBotView: NSView {
             enc.endEncoding()
         }
 
+        cmd.present(drawable)
         cmd.commit()
-        cmd.waitUntilScheduled()
-        drawable.present()
+        lastRenderedSize = (w, h)
+        lastRenderedEDRKey = edrKey
+        hasRenderedFrame = true
         return true
     }
 }
@@ -813,7 +867,9 @@ struct LiveGazeFace: NSViewRepresentable {
                 lastRenderedCustomSig == lastCustomSig {
                 return
             }
-            if useHDR, let host = targetView {
+            // Always render live gaze via async Metal CAMetalLayer (both HDR and SDR)
+            // so gaze updates never call synchronous `cmd.waitUntilCompleted()` on the main thread.
+            if let host = targetView {
                 if hdrView == nil, let hv = HDRMetalBotView(metal: ()) {
                     hv.autoresizingMask = [.width, .height]
                     hv.frame = host.bounds
@@ -822,12 +878,12 @@ struct LiveGazeFace: NSViewRepresentable {
                 }
                 if let hv = hdrView {
                     hv.frame = host.bounds
-                    let rendered = hv.render(pose: pose, intensity: config.hdrIntensity)
+                    let rendered = hv.render(pose: pose, intensity: config.hdrIntensity, edrEnabled: useHDR)
                     if rendered {
                         lastRenderedPose = pose
                         lastRenderedPx = px
-                        lastRenderedHDR = true
-                        lastRenderedHDRIntensity = config.hdrIntensity
+                        lastRenderedHDR = useHDR
+                        lastRenderedHDRIntensity = useHDR ? config.hdrIntensity : -1
                         lastRenderedCustomSig = lastCustomSig
                         CATransaction.begin()
                         CATransaction.setDisableActions(true)
@@ -837,9 +893,6 @@ struct LiveGazeFace: NSViewRepresentable {
                         return
                     }
                 }
-            } else if let hv = hdrView {
-                hv.isHidden = true
-                hv.releaseAttachments()
             }
             guard let snap = Bot3DSnapshot.render(pose: pose, side: px) else { return }
             lastRenderedPose = pose

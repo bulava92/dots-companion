@@ -184,6 +184,14 @@ class VoiceTTSService {
       await this.speakGemini(clean, settings, options?.instructions);
       return;
     }
+    if (settings.voiceProvider === "elevenlabs" && (settings.apiKeyElevenLabs ?? "").trim()) {
+      await this.speakElevenLabs(clean, settings);
+      return;
+    }
+    if (settings.voiceProvider === "deepseek" && (settings.apiKeyDeepSeek ?? "").trim()) {
+      await this.speakDeepSeek(clean, settings);
+      return;
+    }
     this.speakLocal(clean, settings.voiceName);
   }
 
@@ -314,28 +322,98 @@ class VoiceTTSService {
       const raw = Uint8Array.from(atob(inline.data), (c) => c.charCodeAt(0));
       const mime = inline.mimeType || "audio/wav";
       const blob = mime.includes("L16") ? wrapPcm16AsWav(raw, 24000) : new Blob([raw], { type: mime });
-      const url = URL.createObjectURL(blob);
-      this.revokeCurrentSpeechUrl();
-      this.currentSpeechUrl = url;
-      const audio = new Audio(url);
-      currentSpeechAudio = audio;
-      this.isLoading = false;
-      this.isSpeaking = true;
+      await this.playBlobAudio(blob);
+    } catch {
+      if (!ctrl.signal.aborted) {
+        this.speakLocal(text, settings.voiceName);
+      }
+    }
+  }
+
+  private async playBlobAudio(blob: Blob): Promise<void> {
+    const url = URL.createObjectURL(blob);
+    this.revokeCurrentSpeechUrl();
+    this.currentSpeechUrl = url;
+    const audio = new Audio(url);
+    currentSpeechAudio = audio;
+    this.isLoading = false;
+    this.isSpeaking = true;
+    this.emit();
+    audio.onended = () => {
+      if (this.currentSpeechUrl === url) this.revokeCurrentSpeechUrl();
+      else URL.revokeObjectURL(url);
+      if (currentSpeechAudio === audio) currentSpeechAudio = null;
+      this.activeText = null;
+      this.isSpeaking = false;
       this.emit();
-      audio.onended = () => {
-        if (this.currentSpeechUrl === url) this.revokeCurrentSpeechUrl();
-        else URL.revokeObjectURL(url);
-        if (currentSpeechAudio === audio) currentSpeechAudio = null;
-        this.activeText = null;
-        this.isSpeaking = false;
-        this.emit();
-      };
-      audio.onerror = () => {
-        if (this.currentSpeechUrl === url) this.revokeCurrentSpeechUrl();
-        else URL.revokeObjectURL(url);
-        this.stop();
-      };
-      await audio.play();
+    };
+    audio.onerror = () => {
+      if (this.currentSpeechUrl === url) this.revokeCurrentSpeechUrl();
+      else URL.revokeObjectURL(url);
+      this.stop();
+    };
+    await audio.play();
+  }
+
+  private async speakElevenLabs(text: string, settings: AppSettings): Promise<void> {
+    const ctrl = new AbortController();
+    currentAbort = ctrl;
+    this.isLoading = true;
+    this.emit();
+    try {
+      const voiceId = (settings.voiceName || "").trim() || "21m00Tcm4TlvDq8ikWAM";
+      const modelId = (settings.voiceModel || "").trim() || "eleven_flash_v2_5";
+      const res = await fetch(
+        `https://api.elevenlabs.io/v1/text-to-speech/${encodeURIComponent(voiceId)}`,
+        {
+          method: "POST",
+          signal: ctrl.signal,
+          headers: {
+            "xi-api-key": (settings.apiKeyElevenLabs ?? "").trim(),
+            Accept: "audio/mpeg",
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({
+            text,
+            model_id: modelId,
+            voice_settings: { stability: 0.5, similarity_boost: 0.75 },
+          }),
+        }
+      );
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const blob = await res.blob();
+      await this.playBlobAudio(blob);
+    } catch {
+      if (!ctrl.signal.aborted) {
+        this.speakLocal(text, settings.voiceName);
+      }
+    }
+  }
+
+  private async speakDeepSeek(text: string, settings: AppSettings): Promise<void> {
+    const ctrl = new AbortController();
+    currentAbort = ctrl;
+    this.isLoading = true;
+    this.emit();
+    try {
+      const voiceId = (settings.voiceName || "").trim() || "stella";
+      const res = await fetch("https://api.deepseek.com/v1/tools/tts", {
+        method: "POST",
+        signal: ctrl.signal,
+        headers: {
+          Authorization: `Bearer ${(settings.apiKeyDeepSeek ?? "").trim()}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          text,
+          voice_id: voiceId,
+          format: "wav",
+          filter_markdown: true,
+        }),
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const blob = await res.blob();
+      await this.playBlobAudio(blob);
     } catch {
       if (!ctrl.signal.aborted) {
         this.speakLocal(text, settings.voiceName);

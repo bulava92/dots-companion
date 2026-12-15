@@ -42,7 +42,7 @@ final class PetChatWindowController: NSObject, NSWindowDelegate {
             })
             let hosting = NSHostingController(rootView: root)
             hosting.sizingOptions = []
-            let win = NSWindow(
+            let win = SmoothScrollWindow(
                 contentRect: NSRect(x: 0, y: 0, width: 420, height: 580),
                 styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
                 backing: .buffered,
@@ -150,16 +150,16 @@ struct SafePointingCursorModifier: ViewModifier {
         content
             .onChange(of: active) { _, on in
                 if on && !pushed {
-                    NSCursor.pointingHand.push()
+                    DotsScrollCoordinator.setPointer(true)
                     pushed = true
                 } else if !on && pushed {
-                    NSCursor.pop()
+                    DotsScrollCoordinator.setPointer(false)
                     pushed = false
                 }
             }
             .onDisappear {
                 if pushed {
-                    NSCursor.pop()
+                    DotsScrollCoordinator.setPointer(false)
                     pushed = false
                 }
             }
@@ -930,6 +930,7 @@ struct PetChatWindowView: View {
                                     if !isOut { Spacer(minLength: msg.kind == "game" ? 10 : 42) }
                                 }
                                 .onHover { inside in
+                                    if inside && DotsScrollCoordinator.scrolling { return }
                                     hoveredMessageId = inside ? msg.id : (hoveredMessageId == msg.id ? nil : hoveredMessageId)
                                     PetChatQuickLookController.shared.setHovered(id: msg.id, path: msg.savedFilePath, imageBase64: msg.imageBase64, inside: inside)
                                 }

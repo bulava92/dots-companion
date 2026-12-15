@@ -8,6 +8,7 @@ import {
   type AIBrainConfig,
   type AIBrainReply,
   type AIChatTurn,
+  type AIImageInput,
   type AIProviderKind,
   type AIRouteBinding,
 } from "./aiBrain";
@@ -241,10 +242,13 @@ export async function runAIOrchestrator(params: {
   prompt: string;
   routeOverride?: AIRouteBinding | null;
   attachment?: AIFileAttachmentPayload | null;
+  images?: AIImageInput[];
   history?: AIChatTurn[];
   enableTools?: boolean;
   onStatus?: (status: string) => void;
   onStepsUpdate?: (steps: AIOrchestratorStep[]) => void;
+  onDelta?: (delta: string) => void;
+  onStreamReset?: () => void;
 }): Promise<AIOrchestratorResult> {
   const catalog = buildWorkerCatalog(params.config, params.externalKeys, params.cliBinaries);
   const orchestratorRoute = params.routeOverride ?? resolvedRouteFor(params.config, "deep");
@@ -275,6 +279,7 @@ export async function runAIOrchestrator(params: {
     role: "deep",
     routeOverride: orchestratorRoute,
     attachment: params.attachment ?? null,
+    images: params.images,
     history: params.history,
     enableTools: false,
     systemPromptExtra: plannerExtra,
@@ -290,9 +295,12 @@ export async function runAIOrchestrator(params: {
       role: "deep",
       routeOverride: orchestratorRoute,
       attachment: params.attachment ?? null,
+      images: params.images,
       history: params.history,
       enableTools: params.enableTools,
       onStatus: params.onStatus,
+      onDelta: params.onDelta,
+      onStreamReset: params.onStreamReset,
     });
     return {
       reply: directReply,
@@ -302,10 +310,11 @@ export async function runAIOrchestrator(params: {
     };
   }
 
+  const hasMedia = Boolean(params.attachment || (params.images && params.images.length > 0));
   const bounded = plan.subtasks.slice(0, 5);
   const steps: AIOrchestratorStep[] = bounded.map((st, idx) => {
     const reqTarget = st.target || "fast";
-    const needsVis = Boolean(st.include_attachment && params.attachment);
+    const needsVis = Boolean(st.include_attachment && hasMedia);
     const route = catalog.resolve(reqTarget, needsVis);
     return {
       id: `worker-${Date.now()}-${idx}`,
@@ -338,6 +347,7 @@ export async function runAIOrchestrator(params: {
           role: "quickAsk",
           routeOverride: step.route,
           attachment: st.include_attachment ? (params.attachment ?? null) : null,
+          images: st.include_attachment ? params.images : undefined,
           enableTools: false,
           systemPromptExtra: `You are a focused specialist worker assigned the role '${step.role}'. Return only the crisp, accurate result for your subtask without filler.`,
         });
@@ -386,6 +396,8 @@ export async function runAIOrchestrator(params: {
     history: params.history,
     enableTools: params.enableTools,
     onStatus: params.onStatus,
+    onDelta: params.onDelta,
+    onStreamReset: params.onStreamReset,
   });
 
   return {

@@ -237,15 +237,14 @@ struct HudCircleButton: View {
         }
         .buttonStyle(.plain)
         .onHover { inside in
-            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.14)) {
-                hovered = inside
-            }
-            if inside { NSCursor.pointingHand.push() } else { NSCursor.pop() }
+            if inside && DotsScrollCoordinator.scrolling { return }
+            hovered = inside
+            DotsScrollCoordinator.setPointer(inside)
         }
         .onDisappear {
             if hovered {
                 hovered = false
-                NSCursor.pop()
+                DotsScrollCoordinator.setPointer(false)
             }
         }
     }

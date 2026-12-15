@@ -1,0 +1,606 @@
+/* Stage 2 extras: AI Quick Ask images/streaming/history & Shelf clipboard history */
+
+/* ---------- AI Quick Ask: Pending & Message Image Thumbnails ---------- */
+.aiask-hidden-file {
+  display: none;
+}
+
+.aiask-pending-images {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.045);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.aiask-pending-images::-webkit-scrollbar {
+  display: none;
+}
+
+.aiask-pending-thumb-wrap {
+  position: relative;
+  width: 52px;
+  height: 52px;
+  border-radius: 8px;
+  flex-shrink: 0;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(0, 0, 0, 0.25);
+  overflow: visible;
+}
+
+.aiask-pending-thumb {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  border-radius: 7px;
+  display: block;
+}
+
+.aiask-pending-remove {
+  position: absolute;
+  top: -5px;
+  right: -5px;
+  width: 17px;
+  height: 17px;
+  padding: 0;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  background: rgba(18, 20, 28, 0.94);
+  color: rgba(255, 255, 255, 0.9);
+  font-size: 11px;
+  line-height: 1;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: background 140ms ease, border-color 140ms ease, transform 120ms ease;
+}
+
+.aiask-pending-remove:hover {
+  background: rgba(239, 68, 68, 0.9);
+  border-color: rgba(254, 202, 202, 0.75);
+  color: #ffffff;
+  transform: scale(1.06);
+}
+
+.aiask-pending-count {
+  margin-left: auto;
+  font-size: 10.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: rgba(190, 204, 232, 0.68);
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.06);
+  flex-shrink: 0;
+}
+
+.aiask-msg-images {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 2px;
+}
+
+.aiask-msg-thumb {
+  width: 68px;
+  height: 68px;
+  object-fit: cover;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  display: block;
+}
+
+.aiask-attach-btn {
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.08);
+  color: rgba(255, 255, 255, 0.85);
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 13px;
+  flex-shrink: 0;
+  transition: transform 140ms ease, background 140ms ease, border-color 140ms ease, color 140ms ease;
+}
+
+.aiask-attach-btn:hover:not(:disabled) {
+  background: rgba(138, 115, 255, 0.2);
+  border-color: rgba(138, 115, 255, 0.6);
+  color: #ffffff;
+  transform: scale(1.02);
+}
+
+.aiask-attach-btn.has-items {
+  background: rgba(102, 242, 204, 0.18);
+  border-color: rgba(102, 242, 204, 0.55);
+  color: #66f2cc;
+}
+
+.aiask-attach-btn:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+/* ---------- AI Quick Ask: Streaming Bubble ---------- */
+.aiask-msg-streaming {
+  border-color: rgba(102, 242, 204, 0.26);
+}
+
+.aiask-stream-foot {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 10.5px;
+  color: rgba(203, 213, 225, 0.68);
+  padding-top: 2px;
+}
+
+.aiask-stream-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: #66f2cc;
+  animation: aiask-stream-pulse 1s ease-in-out infinite;
+}
+
+@keyframes aiask-stream-pulse {
+  0%,
+  100% {
+    opacity: 0.35;
+    transform: scale(0.9);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.15);
+  }
+}
+
+/* ---------- AI Quick Ask: History Popover ---------- */
+.aiask-history-wrap {
+  position: relative;
+}
+
+.aiask-history-btn {
+  position: relative;
+  width: auto;
+  min-width: 26px;
+  padding: 0 6px;
+  gap: 4px;
+  font-size: 12px;
+}
+
+.aiask-history-btn.is-open {
+  background: rgba(138, 115, 255, 0.24);
+  border-color: rgba(138, 115, 255, 0.62);
+  color: #ffffff;
+}
+
+.aiask-history-badge {
+  font-size: 9.5px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: #c4b5fd;
+}
+
+.aiask-history-menu {
+  position: absolute;
+  top: 32px;
+  right: 0;
+  width: 264px;
+  max-height: 320px;
+  display: flex;
+  flex-direction: column;
+  border-radius: 12px;
+  background: rgba(24, 24, 30, 0.98);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.58);
+  z-index: 80;
+  overflow: hidden;
+}
+
+.aiask-history-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.aiask-history-title {
+  font-size: 11px;
+  font-weight: 600;
+  color: rgba(240, 244, 255, 0.9);
+}
+
+.aiask-history-new-btn {
+  padding: 3px 8px;
+  border-radius: 7px;
+  border: 1px solid rgba(102, 242, 204, 0.42);
+  background: rgba(102, 242, 204, 0.14);
+  color: #66f2cc;
+  font-size: 10.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.aiask-history-new-btn:hover {
+  background: rgba(102, 242, 204, 0.24);
+  color: #ffffff;
+}
+
+.aiask-history-empty {
+  padding: 18px 12px;
+  text-align: center;
+  font-size: 11.5px;
+  color: rgba(196, 206, 226, 0.62);
+}
+
+.aiask-history-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 5px;
+  overflow-y: auto;
+  max-height: 224px;
+}
+
+.aiask-history-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  cursor: pointer;
+  transition: background 120ms ease, border-color 120ms ease;
+}
+
+.aiask-history-item:hover {
+  background: rgba(255, 255, 255, 0.075);
+}
+
+.aiask-history-item.is-current {
+  background: rgba(138, 115, 255, 0.18);
+  border-color: rgba(138, 115, 255, 0.45);
+}
+
+.aiask-history-item-copy {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.aiask-history-item-title {
+  font-size: 11.5px;
+  font-weight: 500;
+  color: rgba(255, 255, 255, 0.92);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.aiask-history-item-meta {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 10px;
+  color: rgba(196, 206, 226, 0.6);
+}
+
+.aiask-history-del-btn {
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.48);
+  font-size: 13px;
+  line-height: 1;
+  cursor: pointer;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.aiask-history-del-btn:hover {
+  background: rgba(248, 113, 113, 0.22);
+  color: #fecaca;
+}
+
+.aiask-history-foot {
+  padding: 6px 8px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  display: flex;
+  justify-content: flex-end;
+}
+
+.aiask-history-clear-btn {
+  border: none;
+  background: transparent;
+  color: rgba(248, 113, 113, 0.82);
+  font-size: 11px;
+  font-weight: 500;
+  cursor: pointer;
+  padding: 3px 6px;
+  border-radius: 6px;
+}
+
+.aiask-history-clear-btn:hover {
+  background: rgba(248, 113, 113, 0.14);
+  color: #fecaca;
+}
+
+/* ---------- Pet Shelf: Quick Pin & Clipboard History Tabs ---------- */
+.shelf-pin-clip-btn {
+  height: 22px;
+  padding: 0 7px;
+  border-radius: 6px;
+  border: 1px solid color-mix(in srgb, var(--cc-accent, #bde0ff) 38%, rgba(255, 255, 255, 0.12));
+  background: color-mix(in srgb, var(--cc-accent, #bde0ff) 14%, rgba(255, 255, 255, 0.05));
+  color: rgba(255, 255, 255, 0.92);
+  font-size: 10.5px;
+  font-weight: 600;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+  margin-right: 4px;
+  transition: background 140ms ease, border-color 140ms ease, transform 120ms ease;
+}
+
+.shelf-pin-clip-btn:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--cc-accent, #bde0ff) 24%, rgba(255, 255, 255, 0.08));
+  border-color: color-mix(in srgb, var(--cc-accent, #bde0ff) 62%, transparent);
+  color: #ffffff;
+}
+
+.shelf-pin-clip-btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.shelf-tabs-bar {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+  padding: 6px 12px 4px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+  background: rgba(255, 255, 255, 0.015);
+  flex-shrink: 0;
+}
+
+.shelf-tab-btn {
+  height: 26px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  color: rgba(215, 224, 242, 0.7);
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  transition: background 140ms ease, color 140ms ease, border-color 140ms ease;
+}
+
+.shelf-tab-btn:hover {
+  background: rgba(255, 255, 255, 0.055);
+  color: rgba(255, 255, 255, 0.92);
+}
+
+.shelf-tab-btn.is-active {
+  background: color-mix(in srgb, var(--cc-accent, #bde0ff) 16%, rgba(255, 255, 255, 0.06));
+  border-color: color-mix(in srgb, var(--cc-accent, #bde0ff) 42%, transparent);
+  color: #ffffff;
+}
+
+.shelf-tab-count {
+  font-size: 10px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  color: rgba(235, 240, 252, 0.85);
+}
+
+.shelf-tab-live-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: #4ade80;
+  flex-shrink: 0;
+}
+
+.shelf-toast {
+  margin: 8px 14px 0;
+  padding: 6px 10px;
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--cc-accent, #bde0ff) 18%, rgba(16, 18, 26, 0.92));
+  border: 1px solid color-mix(in srgb, var(--cc-accent, #bde0ff) 46%, transparent);
+  color: #ffffff;
+  font-size: 11px;
+  font-weight: 500;
+  text-align: center;
+  flex-shrink: 0;
+}
+
+.shelf-clip-pane {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.shelf-clip-controls {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 11px;
+  background: rgba(255, 255, 255, 0.045);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  flex-wrap: wrap;
+}
+
+.shelf-clip-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+}
+
+.shelf-clip-toggle input {
+  position: absolute;
+  opacity: 0;
+  width: 0;
+  height: 0;
+}
+
+.shelf-clip-switch {
+  position: relative;
+  width: 30px;
+  height: 17px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.16);
+  transition: background 150ms ease;
+  flex-shrink: 0;
+}
+
+.shelf-clip-switch::after {
+  content: "";
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 13px;
+  height: 13px;
+  border-radius: 999px;
+  background: #ffffff;
+  transition: transform 150ms ease;
+}
+
+.shelf-clip-toggle input:checked + .shelf-clip-switch {
+  background: #4ade80;
+}
+
+.shelf-clip-toggle input:checked + .shelf-clip-switch::after {
+  transform: translateX(13px);
+}
+
+.shelf-clip-toggle-label {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: rgba(255, 255, 255, 0.9);
+}
+
+.shelf-clip-control-btns {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.shelf-clip-clear-chip {
+  color: #fca5a5;
+}
+
+.shelf-clip-list {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.shelf-clip-card {
+  padding: 10px 11px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.085);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.shelf-clip-card-head {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+}
+
+.shelf-clip-thumb {
+  width: 48px;
+  height: 48px;
+  object-fit: cover;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  flex-shrink: 0;
+}
+
+.shelf-clip-icon {
+  width: 34px;
+  height: 34px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--cc-accent, #bde0ff) 16%, transparent);
+  color: var(--cc-accent, #bde0ff);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 15px;
+  flex-shrink: 0;
+}
+
+.shelf-clip-copy {
+  min-width: 0;
+  flex: 1;
+}
+
+.shelf-clip-title-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.shelf-clip-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: #ffffff;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex: 1;
+}
+
+.shelf-clip-time {
+  font-size: 10px;
+  color: rgba(255, 255, 255, 0.42);
+  flex-shrink: 0;
+}
+
+.shelf-clip-preview {
+  font-size: 11px;
+  color: rgba(255, 255, 255, 0.7);
+  margin-top: 3px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  user-select: text;
+  cursor: text;
+}
+
+.shelf-clip-pin-chip {
+  color: #66f2cc;
+}

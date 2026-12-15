@@ -28,6 +28,11 @@ export async function updateSettings(settings: AppSettings): Promise<AppSettings
   return invoke<AppSettings>("update_settings", { settings });
 }
 
+export async function setHotkeyRecording(recording: boolean): Promise<void> {
+  if (!isTauriEnv()) return;
+  await invoke("set_hotkey_recording", { recording }).catch(() => {});
+}
+
 export async function setHitRects(rects: HitRect[]): Promise<void> {
   if (!isTauriEnv()) return;
   await invoke("set_hit_rects", { rects });
@@ -481,6 +486,13 @@ export interface AIHttpResponse {
   body: string;
 }
 
+export interface AIStreamChunkEvent {
+  requestId: string;
+  data: string;
+  done: boolean;
+  error: string | null;
+}
+
 export interface AIFileAttachmentPayload {
   filename: string;
   mimeType: string;
@@ -540,6 +552,28 @@ export async function aiHttpRequest(params: {
   });
 }
 
+export async function aiHttpStream(params: {
+  requestId: string;
+  url: string;
+  method: "GET" | "POST";
+  headers: Record<string, string>;
+  body?: string | null;
+}): Promise<void> {
+  await invoke("ai_http_stream", {
+    requestId: params.requestId,
+    url: params.url,
+    method: params.method,
+    headers: params.headers,
+    body: params.body ?? null,
+  });
+}
+
+export function listenAiStreamChunk(
+  handler: (chunk: AIStreamChunkEvent) => void
+): Promise<UnlistenFn> {
+  return listen<AIStreamChunkEvent>("ai://stream-chunk", (e) => handler(e.payload));
+}
+
 export async function aiHttpTranscribe(params: {
   url: string;
   apiKey: string;
@@ -561,6 +595,11 @@ export async function aiHttpTranscribe(params: {
 export async function aiReadClipboardText(): Promise<string | null> {
   if (!isTauriEnv()) return null;
   return invoke<string | null>("ai_read_clipboard_text").catch(() => null);
+}
+
+export async function aiReadClipboardImage(): Promise<string | null> {
+  if (!isTauriEnv()) return null;
+  return invoke<string | null>("ai_read_clipboard_image").catch(() => null);
 }
 
 export async function aiReadFileAttachment(path: string): Promise<AIFileAttachmentPayload | null> {

@@ -141,6 +141,63 @@ enum GatewayToolSchemas {
         ]
     }
 
+    static func calendarTools() -> [[String: Any]] {
+        let str256: [String: Any] = ["type": "string", "minLength": 1, "maxLength": 256]
+        let notesProp: [String: Any] = ["type": "string", "maxLength": 2000]
+        return [
+            tool(
+                "calendar_list",
+                "List or search Apple Calendar events on this Mac in a date window (defaults to today + 7 days).",
+                properties: [
+                    "requestID": uuidProp,
+                    "startISO": str256,
+                    "endISO": str256,
+                    "calendarName": str256,
+                    "query": str256,
+                    "limit": limitProp
+                ],
+                required: [],
+                readOnly: true
+            ),
+            tool(
+                "calendar_create",
+                "Create a new Apple Calendar event on this Mac. startISO is required (ISO-8601); endISO defaults to +1 hour.",
+                properties: [
+                    "requestID": uuidProp,
+                    "title": str256,
+                    "startISO": str256,
+                    "endISO": str256,
+                    "calendarName": str256,
+                    "location": str256,
+                    "notes": notesProp,
+                    "isAllDay": ["type": "boolean"],
+                    "alarmMinutes": ["type": "integer", "minimum": 0, "maximum": 10080]
+                ],
+                required: ["title", "startISO"],
+                readOnly: false
+            ),
+            tool(
+                "calendar_update",
+                "Update an existing Apple Calendar event identified by eventID or titleQuery.",
+                properties: [
+                    "requestID": uuidProp,
+                    "eventID": str256,
+                    "titleQuery": str256,
+                    "newTitle": str256,
+                    "startISO": str256,
+                    "endISO": str256,
+                    "location": str256,
+                    "notes": notesProp,
+                    "isAllDay": ["type": "boolean"],
+                    "clearLocation": ["type": "boolean"],
+                    "clearNotes": ["type": "boolean"]
+                ],
+                required: [],
+                readOnly: false
+            )
+        ]
+    }
+
     static func fileTools() -> [[String: Any]] {
         let s: [String: Any] = ["type": "string", "minLength": 1, "maxLength": 1024]
         return [

@@ -944,10 +944,11 @@ struct AIHeaderMenuPill<MenuContent: View>: View {
         .contentShape(RoundedRectangle(cornerRadius: DotsHoverTokens.cornerRadius, style: .continuous))
         .animation(reduceMotion ? nil : .easeOut(duration: DotsHoverTokens.duration), value: hovered)
         .onHover { inside in
+            if inside && DotsScrollCoordinator.scrolling { return }
             hovered = inside
-            if inside { NSCursor.pointingHand.push() } else { NSCursor.pop() }
+            DotsScrollCoordinator.setPointer(inside)
         }
-        .onDisappear { if hovered { hovered = false; NSCursor.pop() } }
+        .onDisappear { if hovered { hovered = false; DotsScrollCoordinator.setPointer(false) } }
     }
 }
 

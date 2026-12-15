@@ -622,7 +622,7 @@ final class PetShelfWindowController: NSObject, NSWindowDelegate {
             )
             let hosting = NSHostingController(rootView: root)
             hosting.sizingOptions = []
-            let win = NSWindow(
+            let win = SmoothScrollWindow(
                 contentRect: NSRect(x: 0, y: 0, width: 430, height: 500),
                 styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
                 backing: .buffered,
@@ -659,8 +659,11 @@ struct PetShelfWindowView: View {
     var onTogglePin: (Bool) -> Void = { _ in }
     var onAnalyzeWithAI: ((PetShelfItem) -> Void)? = nil
     @ObservedObject private var store = PetShelfStore.shared
+    @ObservedObject private var clipHistory = ClipboardHistoryStore.shared
     @ObservedObject private var link = PetLinkManager.shared
     @ObservedObject private var loc = AppLocalization.shared
+    @State private var activeTab: Int = 0 // 0 = Pinned shelf, 1 = Clipboard history
+    @State private var justPinnedClip = false
     @State private var copiedId: String?
     @State private var sentId: String?
     @State private var ocrBusyId: String?
@@ -684,25 +687,41 @@ struct PetShelfWindowView: View {
             VStack(spacing: 0) {
                 HStack(spacing: 6) {
                     Spacer().frame(width: 68)
-                    Text(LT("Кармашек"))
-                        .font(.system(size: 12.5, weight: .semibold))
-                        .foregroundStyle(.primary)
-                    Text("\(store.items.count)/\(PetShelfStore.maxItems)")
-                        .font(.system(size: 10, weight: .medium, design: .monospaced))
-                        .foregroundStyle(accent)
-                        .padding(.horizontal, 5.5)
-                        .padding(.vertical, 1)
-                        .background(Capsule().fill(accent.opacity(0.14)))
-                    Spacer(minLength: 6)
                     HStack(spacing: 3) {
-                        if !store.items.isEmpty {
+                        shelfTabButton(title: "\(LT("Кармашек")) (\(store.items.count))", selected: activeTab == 0) {
+                            activeTab = 0
+                        }
+                        shelfTabButton(title: "\(LT("Буфер")) (\(clipHistory.entries.count))", selected: activeTab == 1) {
+                            activeTab = 1
+                        }
+                    }
+                    .padding(2)
+                    .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.primary.opacity(0.06)))
+                    Spacer(minLength: 4)
+                    HStack(spacing: 3) {
+                        WindowHeaderIconButton(
+                            systemName: justPinnedClip ? "checkmark" : "doc.on.clipboard",
+                            tint: justPinnedClip ? .green : accent,
+                            active: justPinnedClip,
+                            styleDark: false,
+                            helpText: LT("Закрепить текущий буфер в Кармашек")
+                        ) {
+                            if clipHistory.pinCurrentPasteboardToShelf() != nil {
+                                activeTab = 0
+                                justPinnedClip = true
+                                DispatchQueue.main.asyncAfter(deadline: .now() + 1.3) {
+                                    justPinnedClip = false
+                                }
+                            }
+                        }
+                        if (activeTab == 0 && !store.items.isEmpty) || (activeTab == 1 && !clipHistory.entries.isEmpty) {
                             WindowHeaderIconButton(
                                 systemName: "trash",
                                 tint: Color(red: 0.92, green: 0.34, blue: 0.34),
                                 styleDark: false,
-                                helpText: LT("Очистить кармашек")
+                                helpText: activeTab == 0 ? LT("Очистить кармашек") : LT("Очистить историю буфера")
                             ) {
-                                store.clear()
+                                if activeTab == 0 { store.clear() } else { clipHistory.clear() }
                             }
                         }
                         WindowPinButton(
@@ -720,7 +739,9 @@ struct PetShelfWindowView: View {
                     Rectangle().fill(Color(nsColor: .separatorColor).opacity(0.55)).frame(height: 1)
                 }
 
-                if store.items.isEmpty {
+                if activeTab == 1 {
+                    ClipboardHistoryTabView(accent: accent)
+                } else if store.items.isEmpty {
                     VStack(spacing: 10) {
                         Image(systemName: "hand.draw.fill")
                             .font(.system(size: 28))
@@ -902,6 +923,22 @@ struct PetShelfWindowView: View {
         ShelfActionChip(title: title, symbol: symbol, tint: tint, action: action)
     }
 
+    private func shelfTabButton(title: String, selected: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(.system(size: 11, weight: selected ? .semibold : .medium))
+                .foregroundStyle(selected ? accent : .secondary)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 3)
+                .background(
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .fill(selected ? accent.opacity(0.16) : Color.clear)
+                )
+        }
+        .buttonStyle(.plain)
+        .focusEffectDisabled()
+    }
+
     private func flashCopied(_ id: String) {
         copiedId = id
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) {
@@ -946,13 +983,12 @@ private struct ShelfActionChip: View {
         .buttonStyle(.plain)
         .focusEffectDisabled()
         .onHover { inside in
-            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.14)) {
-                hovered = inside
-            }
-            if inside { NSCursor.pointingHand.push() } else { NSCursor.pop() }
+            if inside && DotsScrollCoordinator.scrolling { return }
+            hovered = inside
+            DotsScrollCoordinator.setPointer(inside)
         }
         .onDisappear {
-            if hovered { hovered = false; NSCursor.pop() }
+            if hovered { hovered = false; DotsScrollCoordinator.setPointer(false) }
         }
     }
 }

@@ -17,15 +17,34 @@ import {
   type AITaskRole,
 } from "../lib/aiBrain";
 import {
+  deleteChatSession,
+  formatSessionTime,
+  loadChatSessions,
+  makeChatSessionTitle,
+  makeThumbFromBase64,
+  MAX_PENDING_IMAGES,
+  prepareChatImageFromBlob,
+  saveChatSessions,
+  upsertChatSession,
+  type AIChatHistoryMessage,
+  type AIChatSavedImage,
+  type AIChatSession,
+  type PreparedChatImage,
+} from "../lib/aiChatHistory";
+import {
   aiEmitCommands,
   aiReadFileAttachment,
   aiTakePendingAsk,
+  getBootstrap,
   listenAiAskOpen,
+  listenSettingsUpdated,
   openControlTab,
   type AIAskLaunchPayload,
   type AIFileAttachmentPayload,
   type DetectedProviderKey,
 } from "../lib/tauri";
+import { formatLiveHotkey } from "../lib/hotkeys";
+import type { AppSettings } from "../types/companion";
 import {
   buildWorkerCatalog,
   runAIOrchestrator,
@@ -58,6 +77,27 @@ interface QuickChatMessage {
   orchestratorSteps?: AIOrchestratorStep[];
   showTrace?: boolean;
   contextTag?: string;
+  images?: AIChatSavedImage[];
+}
+
+function makeSessionId(): string {
+  return typeof crypto !== "undefined" && crypto.randomUUID
+    ? crypto.randomUUID()
+    : `chat-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+}
+
+function toHistoryMessages(msgs: QuickChatMessage[]): AIChatHistoryMessage[] {
+  return msgs.map((m) => ({
+    id: m.id,
+    role: m.role,
+    text: m.text,
+    routeLabel: m.routeLabel,
+    toolSummaries: m.toolSummaries,
+    orchestratorPlan: m.orchestratorPlan,
+    orchestratorSteps: m.orchestratorSteps,
+    contextTag: m.contextTag,
+    images: m.images,
+  }));
 }
 
 function parseLaunchContext(payload: AIAskLaunchPayload): QuickContext {
@@ -83,6 +123,7 @@ export const AIQuickAskWindow: React.FC = () => {
   useUiLanguage();
 
   const [config, setConfig] = useState<AIBrainConfig>(defaultAIBrainConfig);
+  const [appSettings, setAppSettings] = useState<AppSettings | null>(null);
   const [externalKeys, setExternalKeys] = useState<Record<string, DetectedProviderKey>>({});
   const [cliBinaries, setCliBinaries] = useState<Record<string, string>>({});
   const [context, setContext] = useState<QuickContext>({ kind: "plain" });
@@ -94,6 +135,12 @@ export const AIQuickAskWindow: React.FC = () => {
   const [mcpCaches, setMcpCaches] = useState<Record<string, AIMCPServerCache>>({});
   const [mcpRunningIds, setMcpRunningIds] = useState<string[]>([]);
   const [messages, setMessages] = useState<QuickChatMessage[]>([]);
+  const [streamingText, setStreamingText] = useState("");
+  const [pendingImages, setPendingImages] = useState<PreparedChatImage[]>([]);
+  const [sessions, setSessions] = useState<AIChatSession[]>([]);
+  const [sessionId, setSessionId] = useState<string>(() => makeSessionId());
+  const [sessionCreatedAt, setSessionCreatedAt] = useState<number>(() => Date.now());
+  const [historyOpen, setHistoryOpen] = useState(false);
   const [activeSteps, setActiveSteps] = useState<AIOrchestratorStep[]>([]);
   const [manualRoute, setManualRoute] = useState<AIRouteBinding | null>(null);
   const [busy, setBusy] = useState(false);
@@ -109,11 +156,17 @@ export const AIQuickAskWindow: React.FC = () => {
   const mediaRecRef = useRef<MediaRecorder | null>(null);
   const audioChunksRef = useRef<Blob[]>([]);
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const historyWrapRef = useRef<HTMLDivElement | null>(null);
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
   const messagesRef = useRef<QuickChatMessage[]>([]);
+  const sessionsRef = useRef<AIChatSession[]>([]);
+  const sessionIdRef = useRef(sessionId);
+  const sessionCreatedAtRef = useRef(sessionCreatedAt);
   const voiceTriggeredRef = useRef(false);
   const activeRequestIdRef = useRef(0);
   const showMcpTabRef = useRef(false);
+  const historyOpenRef = useRef(false);
 
   useEffect(() => {
     showMcpTabRef.current = showMcpTab;
@@ -129,15 +182,39 @@ export const AIQuickAskWindow: React.FC = () => {
   }, [messages]);
 
   useEffect(() => {
-    messagesEndRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
-  }, [messages.length, busy, activeSteps.length]);
+    sessionsRef.current = sessions;
+  }, [sessions]);
+
+  useEffect(() => {
+    sessionIdRef.current = sessionId;
+    sessionCreatedAtRef.current = sessionCreatedAt;
+  }, [sessionId, sessionCreatedAt]);
+
+  useEffect(() => {
+    historyOpenRef.current = historyOpen;
+    if (!historyOpen) return;
+    const onPointerDown = (e: MouseEvent) => {
+      if (historyWrapRef.current && !historyWrapRef.current.contains(e.target as Node)) {
+        setHistoryOpen(false);
+      }
+    };
+    window.addEventListener("mousedown", onPointerDown);
+    return () => window.removeEventListener("mousedown", onPointerDown);
+  }, [historyOpen]);
+
+  useEffect(() => {
+    messagesEndRef.current?.scrollIntoView({
+      behavior: streamingText ? "auto" : "smooth",
+      block: "end",
+    });
+  }, [messages.length, busy, activeSteps.length, streamingText]);
 
   const currentRole: AITaskRole = useMemo(() => {
     if (orchestratorMode || deepMode) return "deep";
+    if (pendingImages.length > 0 || context.kind === "shelf") return "vision";
     if (context.kind === "clipboard") return "clipboard";
-    if (context.kind === "shelf") return "vision";
     return "quickAsk";
-  }, [orchestratorMode, deepMode, context.kind]);
+  }, [orchestratorMode, deepMode, pendingImages.length, context.kind]);
 
   const workerCatalogSummary = useMemo(
     () => buildWorkerCatalog(config, externalKeys, cliBinaries).shortSummary,
@@ -175,11 +252,29 @@ export const AIQuickAskWindow: React.FC = () => {
     }
   };
 
+  const persistSession = (nextMessages: QuickChatMessage[], sid: string, createdAt: number) => {
+    const historyMsgs = toHistoryMessages(nextMessages);
+    if (historyMsgs.length === 0) return;
+    const nextSession: AIChatSession = {
+      id: sid,
+      title: makeChatSessionTitle(historyMsgs),
+      createdAt,
+      updatedAt: Date.now(),
+      messages: historyMsgs,
+    };
+    const nextList = upsertChatSession(sessionsRef.current, nextSession);
+    sessionsRef.current = nextList;
+    setSessions(nextList);
+    void saveChatSessions(nextList);
+  };
+
   const handleNewChat = () => {
     stopVoice(false);
     activeRequestIdRef.current += 1;
     setBusy(false);
+    setStreamingText("");
     setMessages([]);
+    setPendingImages([]);
     setActiveSteps([]);
     setContext({ kind: "plain" });
     setPrompt("");
@@ -187,17 +282,117 @@ export const AIQuickAskWindow: React.FC = () => {
     setStatusText("");
     setCopiedId(null);
     setSavedId(null);
+    setHistoryOpen(false);
+    const nextId = makeSessionId();
+    const now = Date.now();
+    setSessionId(nextId);
+    setSessionCreatedAt(now);
     setTimeout(() => inputRef.current?.focus(), 40);
+  };
+
+  const handleSelectSession = (session: AIChatSession) => {
+    stopVoice(false);
+    activeRequestIdRef.current += 1;
+    setBusy(false);
+    setStreamingText("");
+    setActiveSteps([]);
+    setContext({ kind: "plain" });
+    setPendingImages([]);
+    setErrorText("");
+    setStatusText("");
+    setSessionId(session.id);
+    setSessionCreatedAt(session.createdAt);
+    setMessages(session.messages.map((m) => ({ ...m, showTrace: false })));
+    setHistoryOpen(false);
+    setShowMcpTab(false);
+    setTimeout(() => inputRef.current?.focus(), 40);
+  };
+
+  const handleDeleteSession = (id: string) => {
+    const nextList = deleteChatSession(sessionsRef.current, id);
+    sessionsRef.current = nextList;
+    setSessions(nextList);
+    void saveChatSessions(nextList);
+    if (sessionIdRef.current === id) {
+      handleNewChat();
+    }
+  };
+
+  const handleClearHistory = () => {
+    sessionsRef.current = [];
+    setSessions([]);
+    void saveChatSessions([]);
+    setHistoryOpen(false);
+  };
+
+  const addImageBlobs = async (items: Array<{ blob: Blob; name?: string }>) => {
+    if (!items.length) return;
+    const prepared: PreparedChatImage[] = [];
+    for (const item of items) {
+      const img = await prepareChatImageFromBlob(item.blob, item.name);
+      if (img) prepared.push(img);
+    }
+    if (!prepared.length) return;
+    setPendingImages((prev) => {
+      const slots = Math.max(0, MAX_PENDING_IMAGES - prev.length);
+      if (slots <= 0) return prev;
+      return [...prev, ...prepared.slice(0, slots)];
+    });
+    setErrorText("");
+  };
+
+  const handleClipboardPasteEvent = (e: ClipboardEvent | React.ClipboardEvent) => {
+    const dt = e.clipboardData;
+    if (!dt?.items) return;
+    const imgEntries: Array<{ blob: Blob; name?: string }> = [];
+    for (let i = 0; i < dt.items.length; i++) {
+      const item = dt.items[i];
+      if (item.kind === "file" && item.type.startsWith("image/")) {
+        const file = item.getAsFile();
+        if (file) {
+          imgEntries.push({
+            blob: file,
+            name: file.name || `${t("Скриншот")}.jpg`,
+          });
+        }
+      }
+    }
+    if (imgEntries.length === 0) return;
+    const hasText = Boolean(dt.getData("text/plain")?.trim());
+    if (!hasText) {
+      e.preventDefault();
+    }
+    void addImageBlobs(imgEntries);
+  };
+
+  const handleFileInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(e.target.files ?? []).filter((f) => f.type.startsWith("image/"));
+    e.target.value = "";
+    if (!files.length) return;
+    void addImageBlobs(files.map((f) => ({ blob: f, name: f.name })));
+    setTimeout(() => inputRef.current?.focus(), 30);
   };
 
   useEffect(() => {
     let unlisten: (() => void) | null = null;
+    let unlistenSettings: (() => void) | null = null;
+    const refreshSettings = () => {
+      void getBootstrap()
+        .then((b) => setAppSettings(b.settings))
+        .catch(() => {});
+    };
     (async () => {
+      refreshSettings();
       await reloadConfig();
-      const [mcpState, running] = await Promise.all([loadMcpState(), mcpStdioRunningIds()]);
+      const [mcpState, running, savedSessions] = await Promise.all([
+        loadMcpState(),
+        mcpStdioRunningIds(),
+        loadChatSessions(),
+      ]);
       setMcpServers(mcpState.servers);
       setMcpCaches(mcpState.caches);
       setMcpRunningIds(running);
+      setSessions(savedSessions);
       const pending = await aiTakePendingAsk();
       if (pending) {
         await applyLaunch(pending);
@@ -207,10 +402,15 @@ export const AIQuickAskWindow: React.FC = () => {
       unlisten = await listenAiAskOpen((payload) => {
         void applyLaunch(payload);
       });
+      unlistenSettings = await listenSettingsUpdated(refreshSettings).catch(() => null);
     })();
 
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
+        if (historyOpenRef.current) {
+          setHistoryOpen(false);
+          return;
+        }
         if (showMcpTabRef.current) {
           setShowMcpTab(false);
           return;
@@ -220,10 +420,21 @@ export const AIQuickAskWindow: React.FC = () => {
         void getCurrentWindow().close().catch(() => {});
       }
     };
+    const onWindowPaste = (e: ClipboardEvent) => {
+      if (showMcpTabRef.current) return;
+      const target = e.target as HTMLElement | null;
+      if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA")) {
+        return;
+      }
+      handleClipboardPasteEvent(e);
+    };
     window.addEventListener("keydown", onKey);
+    window.addEventListener("paste", onWindowPaste);
     return () => {
       unlisten?.();
+      unlistenSettings?.();
       window.removeEventListener("keydown", onKey);
+      window.removeEventListener("paste", onWindowPaste);
       stopVoice(false);
     };
   }, []);
@@ -400,16 +611,24 @@ export const AIQuickAskWindow: React.FC = () => {
 
   const handleSubmit = async (overrideText?: string, fromVoice = false) => {
     const raw = (overrideText ?? prompt).trim();
-    if (!raw && context.kind === "plain") return;
+    const attachedImages = [...pendingImages];
+    if (!raw && context.kind === "plain" && attachedImages.length === 0) return;
     const userQuery =
       raw ||
-      (context.kind === "clipboard"
+      (attachedImages.length > 0
+        ? attachedImages.length > 1
+          ? t("Разбери эти изображения и выдели главное.")
+          : t("Разбери это изображение и выдели главное.")
+        : context.kind === "clipboard"
         ? t("Кратко объясни суть этого текста.")
         : t("Коротко разбери содержимое этого файла и выдели главное."));
 
     stopVoice(false);
+    setHistoryOpen(false);
     const reqId = activeRequestIdRef.current + 1;
     activeRequestIdRef.current = reqId;
+    const currentSid = sessionIdRef.current;
+    const currentCreatedAt = sessionCreatedAtRef.current;
     const historySnapshot: AIChatTurn[] = messagesRef.current.map((m) => ({
       role: m.role,
       text: m.text,
@@ -419,6 +638,10 @@ export const AIQuickAskWindow: React.FC = () => {
     let attachment: AIFileAttachmentPayload | null = null;
     let enableTools = true;
     let ctxTag: string | undefined;
+    const savedThumbs: AIChatSavedImage[] = attachedImages.map((img) => ({
+      filename: img.filename,
+      thumbBase64: img.thumbBase64,
+    }));
 
     if (context.kind === "clipboard") {
       fullPrompt = `${userQuery}\n\n[${context.sourceLabel}]:\n${context.text.slice(0, 12000)}`;
@@ -427,6 +650,16 @@ export const AIQuickAskWindow: React.FC = () => {
     } else if (context.kind === "shelf") {
       attachment = await buildAttachmentFromShelf(context.item);
       ctxTag = context.item.title;
+      if (
+        attachment?.base64Data &&
+        attachment.mimeType.startsWith("image/") &&
+        savedThumbs.length < MAX_PENDING_IMAGES
+      ) {
+        const shelfThumb = await makeThumbFromBase64(attachment.base64Data, attachment.mimeType);
+        if (shelfThumb) {
+          savedThumbs.unshift({ filename: attachment.filename, thumbBase64: shelfThumb });
+        }
+      }
     }
 
     const userMsgId = `u-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
@@ -435,9 +668,13 @@ export const AIQuickAskWindow: React.FC = () => {
       role: "user",
       text: userQuery,
       contextTag: ctxTag,
+      images: savedThumbs.length > 0 ? savedThumbs : undefined,
     };
-    setMessages((prev) => [...prev, userMsg]);
+    const nextWithUser = [...messagesRef.current, userMsg];
+    setMessages(nextWithUser);
     setPrompt("");
+    setPendingImages([]);
+    setStreamingText("");
     setBusy(true);
     setErrorText("");
     setActiveSteps([]);
@@ -446,6 +683,23 @@ export const AIQuickAskWindow: React.FC = () => {
 
     const wasVoice = fromVoice || voiceTriggeredRef.current;
     voiceTriggeredRef.current = false;
+
+    const imageInputs = attachedImages.map((img) => ({
+      filename: img.filename,
+      mimeType: img.mimeType,
+      base64Data: img.base64Data,
+    }));
+
+    const onDelta = (delta: string) => {
+      if (activeRequestIdRef.current === reqId) {
+        setStreamingText((prev) => prev + delta);
+      }
+    };
+    const onStreamReset = () => {
+      if (activeRequestIdRef.current === reqId) {
+        setStreamingText("");
+      }
+    };
 
     try {
       let res;
@@ -461,6 +715,7 @@ export const AIQuickAskWindow: React.FC = () => {
           prompt: fullPrompt,
           routeOverride: manualRoute,
           attachment,
+          images: imageInputs,
           history: historySnapshot,
           enableTools,
           onStatus: (st) => {
@@ -469,6 +724,8 @@ export const AIQuickAskWindow: React.FC = () => {
           onStepsUpdate: (st) => {
             if (activeRequestIdRef.current === reqId) setActiveSteps(st);
           },
+          onDelta,
+          onStreamReset,
         });
         res = orch.reply;
         planSummary = orch.planSummary;
@@ -485,11 +742,14 @@ export const AIQuickAskWindow: React.FC = () => {
           role: currentRole,
           routeOverride: manualRoute,
           attachment,
+          images: imageInputs,
           history: historySnapshot,
           enableTools,
           onStatus: (st) => {
             if (activeRequestIdRef.current === reqId) setStatusText(st);
           },
+          onDelta,
+          onStreamReset,
         });
         label = `${getProviderMeta(res.route.provider).shortName} · ${res.route.model}`;
       }
@@ -506,7 +766,10 @@ export const AIQuickAskWindow: React.FC = () => {
         orchestratorSteps: steps,
         showTrace: false,
       };
-      setMessages((prev) => [...prev, botMsg]);
+      const finalMessages = [...nextWithUser, botMsg];
+      setStreamingText("");
+      setMessages(finalMessages);
+      persistSession(finalMessages, currentSid, currentCreatedAt);
       if (context.kind !== "plain") {
         setContext({ kind: "plain" });
       }
@@ -531,12 +794,17 @@ export const AIQuickAskWindow: React.FC = () => {
       await aiEmitCommands(cmds);
     } catch (err) {
       if (activeRequestIdRef.current !== reqId) return;
+      setStreamingText("");
       setMessages((prev) => prev.filter((m) => m.id !== userMsgId));
-      setPrompt((cur) => (cur ? cur : userQuery));
+      setPrompt((cur) => (cur ? cur : raw));
+      if (attachedImages.length > 0) {
+        setPendingImages((cur) => (cur.length > 0 ? cur : attachedImages));
+      }
       setErrorText(err instanceof Error ? err.message : String(err));
     } finally {
       if (activeRequestIdRef.current === reqId) {
         setBusy(false);
+        setStreamingText("");
         setStatusText("");
         setActiveSteps([]);
         void mcpStdioRunningIds().then(setMcpRunningIds);
@@ -630,6 +898,78 @@ export const AIQuickAskWindow: React.FC = () => {
         </div>
 
         <div className="aiask-header-actions">
+          <div className="aiask-history-wrap" ref={historyWrapRef}>
+            <button
+              type="button"
+              className={`aiask-icon-btn aiask-history-btn ${historyOpen ? "is-open" : ""}`}
+              title={t("История диалогов")}
+              onClick={() => setHistoryOpen((v) => !v)}
+            >
+              <span>◷</span>
+              {sessions.length > 0 && <span className="aiask-history-badge">{sessions.length}</span>}
+            </button>
+
+            {historyOpen && (
+              <div className="aiask-history-menu">
+                <div className="aiask-history-head">
+                  <span className="aiask-history-title">{t("История диалогов")}</span>
+                  <button
+                    type="button"
+                    className="aiask-history-new-btn"
+                    onClick={handleNewChat}
+                  >
+                    + {t("Новый чат")}
+                  </button>
+                </div>
+
+                {sessions.length === 0 ? (
+                  <div className="aiask-history-empty">{t("История пока пуста")}</div>
+                ) : (
+                  <div className="aiask-history-list">
+                    {sessions.map((s) => (
+                      <div
+                        key={s.id}
+                        className={`aiask-history-item ${s.id === sessionId ? "is-current" : ""}`}
+                        onClick={() => handleSelectSession(s)}
+                      >
+                        <div className="aiask-history-item-copy">
+                          <div className="aiask-history-item-title">{s.title}</div>
+                          <div className="aiask-history-item-meta">
+                            <span>{formatSessionTime(s.updatedAt)}</span>
+                            <span>·</span>
+                            <span>{s.messages.length}</span>
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          className="aiask-history-del-btn"
+                          title={t("Удалить")}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleDeleteSession(s.id);
+                          }}
+                        >
+                          ×
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                {sessions.length > 0 && (
+                  <div className="aiask-history-foot">
+                    <button
+                      type="button"
+                      className="aiask-history-clear-btn"
+                      onClick={handleClearHistory}
+                    >
+                      {t("Очистить историю")}
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
           {(messages.length > 0 || busy) && (
             <button
               type="button"
@@ -685,6 +1025,19 @@ export const AIQuickAskWindow: React.FC = () => {
             msg.role === "user" ? (
               <div key={msg.id} className="aiask-msg-user">
                 {msg.contextTag && <div className="aiask-msg-tag">📎 {msg.contextTag}</div>}
+                {msg.images && msg.images.length > 0 && (
+                  <div className="aiask-msg-images">
+                    {msg.images.map((img, idx) => (
+                      <img
+                        key={`${msg.id}-img-${idx}`}
+                        className="aiask-msg-thumb"
+                        src={`data:image/jpeg;base64,${img.thumbBase64}`}
+                        alt={img.filename}
+                        title={img.filename}
+                      />
+                    ))}
+                  </div>
+                )}
                 <div className="aiask-msg-text">{msg.text}</div>
               </div>
             ) : (
@@ -763,26 +1116,36 @@ export const AIQuickAskWindow: React.FC = () => {
           )}
 
           {busy && (
-            <div className="aiask-msg-assistant">
-              <div className="aiask-status-col">
-                <div className="aiask-status">
-                  <span className="aiask-spinner" />
-                  <span>{statusText || t("Думаю…")}</span>
-                </div>
-                {activeSteps.length > 0 && (
-                  <div className="aiask-orch-list">
-                    {activeSteps.map((st) => (
-                      <div key={st.id} className="aiask-orch-row">
-                        <span className={`aiask-orch-dot is-${st.status}`}>
-                          {st.status === "done" ? "✓" : st.status === "failed" ? "!" : "…"}
-                        </span>
-                        <span className="aiask-orch-role">{st.role}</span>
-                        <span className="aiask-orch-route">{st.routeLabel}</span>
-                      </div>
-                    ))}
+            <div className="aiask-msg-assistant aiask-msg-streaming">
+              {streamingText ? (
+                <>
+                  <AIMarkdownText text={streamingText} />
+                  <div className="aiask-stream-foot">
+                    <span className="aiask-stream-dot" />
+                    <span>{activeMeta.shortName} · {effectiveRoute.model}</span>
                   </div>
-                )}
-              </div>
+                </>
+              ) : (
+                <div className="aiask-status-col">
+                  <div className="aiask-status">
+                    <span className="aiask-spinner" />
+                    <span>{statusText || t("Думаю…")}</span>
+                  </div>
+                  {activeSteps.length > 0 && (
+                    <div className="aiask-orch-list">
+                      {activeSteps.map((st) => (
+                        <div key={st.id} className="aiask-orch-row">
+                          <span className={`aiask-orch-dot is-${st.status}`}>
+                            {st.status === "done" ? "✓" : st.status === "failed" ? "!" : "…"}
+                          </span>
+                          <span className="aiask-orch-role">{st.role}</span>
+                          <span className="aiask-orch-route">{st.routeLabel}</span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
           )}
           <div ref={messagesEndRef} />
@@ -857,6 +1220,33 @@ export const AIQuickAskWindow: React.FC = () => {
         </div>
       )}
 
+      {pendingImages.length > 0 && (
+        <div className="aiask-pending-images">
+          {pendingImages.map((img) => (
+            <div key={img.id} className="aiask-pending-thumb-wrap" title={img.filename}>
+              <img
+                className="aiask-pending-thumb"
+                src={`data:image/jpeg;base64,${img.thumbBase64}`}
+                alt={img.filename}
+              />
+              <button
+                type="button"
+                className="aiask-pending-remove"
+                title={t("Убрать картинку")}
+                onClick={() =>
+                  setPendingImages((prev) => prev.filter((x) => x.id !== img.id))
+                }
+              >
+                ×
+              </button>
+            </div>
+          ))}
+          <span className="aiask-pending-count">
+            {pendingImages.length}/{MAX_PENDING_IMAGES}
+          </span>
+        </div>
+      )}
+
       <form
         className="aiask-input-bar"
         onSubmit={(e) => {
@@ -865,21 +1255,44 @@ export const AIQuickAskWindow: React.FC = () => {
         }}
       >
         <input
+          ref={fileInputRef}
+          type="file"
+          accept="image/*"
+          multiple
+          className="aiask-hidden-file"
+          onChange={handleFileInputChange}
+        />
+        <input
           ref={inputRef}
           className="aiask-input"
           type="text"
           value={prompt}
           placeholder={
-            messages.length > 0
+            pendingImages.length > 0
+              ? t("Что сделать с изображением? (Enter — разобрать)")
+              : messages.length > 0
               ? t("Напиши продолжение…")
-              : t("Спроси Пикси или дай команду (таймер, помодоро, заметка)…")
+              : t("Спроси Пикси или вставь скрин (Ctrl+V)…")
           }
           onChange={(e) => setPrompt(e.target.value)}
+          onPaste={handleClipboardPasteEvent}
         />
         <button
           type="button"
+          className={`aiask-attach-btn ${pendingImages.length > 0 ? "has-items" : ""}`}
+          disabled={pendingImages.length >= MAX_PENDING_IMAGES}
+          title={t("Прикрепить картинку (или Ctrl+V)")}
+          onClick={() => fileInputRef.current?.click()}
+        >
+          🖼
+        </button>
+        <button
+          type="button"
           className={`aiask-mic-btn ${listening ? "is-listening" : ""}`}
-          title={t("Голосовой ввод (Ctrl+Alt+V)")}
+          title={(() => {
+            const hk = formatLiveHotkey(appSettings, "aiVoiceInput");
+            return hk ? `${t("Голосовой ввод")} (${hk})` : t("Голосовой ввод");
+          })()}
           onClick={() => startVoice()}
         >
           {listening ? "■" : "🎙"}
@@ -887,7 +1300,7 @@ export const AIQuickAskWindow: React.FC = () => {
         <button
           type="submit"
           className="aiask-send-btn"
-          disabled={!prompt.trim() && context.kind === "plain"}
+          disabled={!prompt.trim() && context.kind === "plain" && pendingImages.length === 0}
           title={t("Отправить")}
         >
           ↑

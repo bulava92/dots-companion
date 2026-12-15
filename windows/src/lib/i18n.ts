@@ -792,6 +792,95 @@ export const RU_TO_EN: Record<string, string> = {
   "Загрузить тулы": "Load tools",
   "Поиск по названию или описанию…": "Search by name or description…",
   "Сейчас выбрана локальная CLI-модель — она использует свой собственный MCP-конфиг. Серверы выше работают с API-провайдерами (DeepSeek, OpenAI, Gemini, Claude, Ollama).": "A local CLI model is selected — it uses its own MCP config. Servers above work with API providers (DeepSeek, OpenAI, Gemini, Claude, Ollama).",
+
+  // Navigation groups, Behavior, System & Customizable Hotkeys
+  "Пикси": "Pixie",
+  "Функции": "Features",
+  "Система": "System",
+  "Жесты и хоткеи": "Gestures & Hotkeys",
+  "Жесты": "Gestures",
+  "Слежение за курсором, жесты, парковка, реакции и горячие клавиши":
+    "Cursor tracking, gestures, docking, reactions, and hotkeys",
+  "Парковка и умные реакции": "Docking & Smart Reactions",
+  "Края экрана, вызов курсором, видео, музыка и авто-DND":
+    "Screen edges, cursor summon, video, music, and auto-DND",
+  "Модули, скриншоты, сеть, автозапуск, диагностика и обновления":
+    "Modules, screenshots, network, startup, diagnostics, and updates",
+  "Скриншоты и сеть": "Screenshots & Network",
+  "Windows, диагностика и обновления": "Windows, Diagnostics & Updates",
+  "Работают из любого окна Windows; можно переназначить под себя":
+    "Work from any Windows app; click any shortcut to reassign",
+  "Настроить сочетания клавиш": "Customize Shortcuts",
+  "Нажми новое сочетание или Esc для отмены": "Press a new shortcut or Esc to cancel",
+  "Нажми, чтобы переназначить": "Click to reassign",
+  "Нажми клавиши…": "Press keys…",
+  "Не назначено": "Unassigned",
+  "Отключить сочетание": "Clear shortcut",
+  "Esc — отменить запись": "Esc to cancel recording",
+  "Кликни по сочетанию, чтобы перезаписать": "Click any shortcut to record a new one",
+  "Сбросить по умолчанию": "Reset to Defaults",
+  "Добавь Ctrl, Alt или Win (либо клавишу F1–F12)":
+    "Include Ctrl, Alt, or Win (or use an F1–F12 key)",
+  "Ctrl+V зарезервирован для вставки в кармашек":
+    "Ctrl+V is reserved for pasting into Pocket",
+  "Эта клавиша не поддерживается для глобального хоткея":
+    "This key is not supported for a global shortcut",
+  "Спроси Пикси": "Ask Pixie",
+  "Голосовой запрос": "Voice Request",
+  "Разобрать буфер": "Explain Clipboard",
+  "Переключить микрофон": "Toggle Microphone",
+  "Голосом": "Voice",
+  "Буфер": "Clipboard",
+  "Голосовой ввод": "Voice input",
+  "Объяснить, перевести или набросать ответ по тексту из буфера":
+    "Explain, translate, or draft a reply from clipboard text",
+  "Распознавание речи и авто-разбор файлов, брошенных на питомца":
+    "Speech recognition and auto-analysis of files dropped on mascot",
+
+  // Stage 2: AI Quick Ask images/streaming/history & Shelf clipboard pins/history
+  "Скриншот": "Screenshot",
+  "Изображение": "Image",
+  "только что": "just now",
+  "Разбери эти изображения и выдели главное.":
+    "Analyze these images and highlight the key points.",
+  "Разбери это изображение и выдели главное.":
+    "Analyze this image and highlight the key points.",
+  "История диалогов": "Chat History",
+  "История пока пуста": "No saved chats yet",
+  "Очистить историю": "Clear History",
+  "Убрать картинку": "Remove image",
+  "Что сделать с изображением? (Enter — разобрать)":
+    "What should I do with the image? (Enter to analyze)",
+  "Спроси Пикси или вставь скрин (Ctrl+V)…":
+    "Ask Pixie or paste a screenshot (Ctrl+V)…",
+  "Прикрепить картинку (или Ctrl+V)": "Attach image (or Ctrl+V)",
+  "Закрепить буфер в Кармашек": "Pin Clipboard to Pocket",
+  "Из буфера": "From Clipboard",
+  "Закреплено": "Pinned",
+  "✓ Закреплено": "✓ Pinned",
+  "Закрепить": "Pin",
+  "Закреплено в Кармашек": "Pinned to Pocket",
+  "Буфер обмена пуст": "Clipboard is empty",
+  "Добавлено из буфера": "Captured from clipboard",
+  "Картинка добавлена в историю буфера": "Image added to clipboard history",
+  "Текст добавлен в историю буфера": "Text added to clipboard history",
+  "Очистить историю буфера": "Clear clipboard history",
+  "Перетащи картинку, файл, папку, ссылку или текст прямо на питомца — или нажми Ctrl+V / «Из буфера».":
+    "Drop an image, file, folder, link, or text onto the mascot — or press Ctrl+V / \"From Clipboard\".",
+  "История буфера": "Clipboard History",
+  "Захватить текущий текст или картинку из буфера":
+    "Capture current text or image from clipboard",
+  "Захватить": "Capture",
+  "История буфера пуста": "Clipboard history is empty",
+  "История буфера выключена": "Clipboard history is off",
+  "Копируй текст где угодно — он появится здесь. Для картинок нажми Ctrl+V или «Захватить».":
+    "Copy text anywhere and it will appear here. For images, press Ctrl+V or click \"Capture\".",
+  "Включи тумблер выше, чтобы запоминать до 15 последних копирований. Пока выключено — в фоне ничего не опрашивается.":
+    "Turn on the toggle above to remember up to 15 recent copies. Nothing is polled in the background while off.",
+  "Голос (Voice ID, по умолчанию Rachel)": "Voice (Voice ID, default Rachel)",
+  "Голос (stella / tide)": "Voice (stella / tide)",
+  "DeepSeek TTS поддерживает EN, ZH, JA, KO и др. (русский официально пока не поддерживается).":
+    "DeepSeek TTS supports EN, ZH, JA, KO, etc. (Russian is not officially supported yet).",
 };
 
 export function t(ru: string, en?: string): string {

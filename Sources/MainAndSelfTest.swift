@@ -31,7 +31,7 @@ import IOKit.ps
             app.appearance = NSAppearance(named: .darkAqua)
             let delegate = CompanionDelegate()
             let model = ControlCenterModel(delegate: delegate, utilities: delegate.systemUtilities)
-            let heights: [ControlCenterTab: CGFloat] = [.overview: 900, .appearance: 1250, .pomodoro: 760, .lidAwake: 1250, .magSafe: 1500]
+            let heights: [ControlCenterTab: CGFloat] = [.overview: 900, .appearance: 1250, .pomodoro: 760, .macUtilities: 1350]
             for tab in ControlCenterTab.allCases {
                 model.selectedTab = tab
                 let size = NSSize(width: 840, height: heights[tab] ?? 1000)
@@ -516,7 +516,8 @@ import IOKit.ps
             precondition(MotionClip.supported.count == 14)
             let animMenu = histDelegate.animationsMenuItem()
             precondition(animMenu.title == "Анимации" && (animMenu.submenu?.items.count ?? 0) >= 13)
-            precondition(GlobalHotKeyManager.Action.allCases.count == 7)
+            precondition(GlobalHotKeyManager.Action.allCases.count == 8)
+            precondition(ControlCenterTab.allCases.contains(.macUtilities))
             precondition(AIProviderKind.allCases.count == 8 && AITaskRole.allCases.count == 4)
             precondition(AIProviderKind.deepseek.builtInModels.contains("deepseek-flash") && AIProviderKind.agyCLI.isCLI)
             var shake = CursorShakeDetector()

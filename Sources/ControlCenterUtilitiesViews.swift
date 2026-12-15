@@ -1,6 +1,124 @@
 import AppKit
 import SwiftUI
 
+// MARK: - Combined Mac Utilities Tab
+
+enum MacUtilitiesSection: String, CaseIterable, Identifiable {
+    case lidAwake
+    case magSafe
+    case systemMonitor
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .lidAwake: return "Lid Awake"
+        case .magSafe: return "MagSafe LED"
+        case .systemMonitor: return LT("Монитор системы")
+        }
+    }
+}
+
+struct MacUtilitiesTabView: View {
+    @ObservedObject var model: ControlCenterModel
+
+    private var availableSections: [MacUtilitiesSection] {
+        var list: [MacUtilitiesSection] = []
+        if model.lidAwakeModuleEnabled { list.append(.lidAwake) }
+        if model.magSafeModuleEnabled { list.append(.magSafe) }
+        list.append(.systemMonitor)
+        return list
+    }
+
+    private var activeSection: MacUtilitiesSection {
+        if availableSections.contains(model.macUtilitiesSection) {
+            return model.macUtilitiesSection
+        }
+        return availableSections.first ?? .systemMonitor
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            if availableSections.count > 1 {
+                HStack {
+                    CompactSegmentedPicker(
+                        options: availableSections,
+                        titleFor: { $0.title },
+                        selection: Binding(
+                            get: { activeSection },
+                            set: { model.macUtilitiesSection = $0 }
+                        )
+                    )
+                    Spacer()
+                }
+            }
+
+            switch activeSection {
+            case .lidAwake:
+                LidAwakeTabView(model: model)
+            case .magSafe:
+                MagSafeTabView(model: model)
+            case .systemMonitor:
+                SystemMonitorTabSectionView(model: model)
+            }
+        }
+        .onAppear {
+            if !availableSections.contains(model.macUtilitiesSection) {
+                model.macUtilitiesSection = availableSections.first ?? .systemMonitor
+            }
+        }
+    }
+}
+
+private struct SystemMonitorTabSectionView: View {
+    @ObservedObject var model: ControlCenterModel
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            PageHeader(
+                title: LT("Монитор системы"),
+                subtitle: LT("Карточки-предупреждения при перегреве Mac, обрыве VPN и потере интернета")
+            )
+
+            ChipFlowLayout(spacing: 8, lineSpacing: 6) {
+                InfoChip(
+                    symbol: model.healthMonitor.networkOnline ? "wifi" : "wifi.slash",
+                    text: model.healthMonitor.networkOnline ? LT("Сеть: ОК") : LT("Нет сети"),
+                    tint: model.healthMonitor.networkOnline ? .green : .red
+                )
+                InfoChip(
+                    symbol: model.healthMonitor.vpnActive ? "lock.shield.fill" : "shield",
+                    text: model.healthMonitor.vpnActive ? LT("VPN: активен") : LT("VPN: выкл"),
+                    tint: model.healthMonitor.vpnActive ? .green : .secondary
+                )
+                InfoChip(
+                    symbol: "thermometer.medium",
+                    text: model.utilities.lidAwake.thermalLabel,
+                    tint: (model.utilities.lidAwake.thermal == "nominal" || model.utilities.lidAwake.thermal == "fair") ? .secondary : .red
+                )
+            }
+
+            SectionCard(title: LT("Монитор системы"), subtitle: LT("Карточки-предупреждения при критических событиях")) {
+                VStack(spacing: 9) {
+                    SwitchRow(title: LT("Предупреждать о перегреве Mac (serious / critical)"), isOn: Binding(
+                        get: { model.healthMonitor.monitorThermal },
+                        set: { model.healthMonitor.monitorThermal = $0 }
+                    ))
+                    SwitchRow(title: LT("Предупреждать при отключении VPN"), isOn: Binding(
+                        get: { model.healthMonitor.monitorVPN },
+                        set: { model.healthMonitor.monitorVPN = $0 }
+                    ))
+                    SwitchRow(title: LT("Предупреждать при потере / возврате интернета"), isOn: Binding(
+                        get: { model.healthMonitor.monitorNetwork },
+                        set: { model.healthMonitor.monitorNetwork = $0 }
+                    ))
+                }
+                .font(.system(size: 12.5))
+            }
+        }
+    }
+}
+
 // MARK: - Autonomous Daemon Status Banner
 
 struct DaemonStatusBanner: View {

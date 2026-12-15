@@ -6,6 +6,7 @@ import { PetChatWindow } from "./components/PetChatWindow";
 import { PetShelfWindow } from "./components/PetShelfWindow";
 import { AIQuickAskWindow } from "./components/AIQuickAskWindow";
 import "./styles/app.css";
+import "./styles/ai-shelf-extras.css";
 
 const params = new URLSearchParams(window.location.search);
 const view = params.get("view");

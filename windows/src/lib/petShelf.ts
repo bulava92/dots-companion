@@ -1,4 +1,9 @@
-import { ocrImageBase64, openPathInExplorer } from "./tauri";
+import {
+  aiReadClipboardImage,
+  aiReadClipboardText,
+  ocrImageBase64,
+  openPathInExplorer,
+} from "./tauri";
 import { t } from "./i18n";
 
 export type PetShelfItemKind = "image" | "text" | "url" | "file";
@@ -251,4 +256,87 @@ export async function compressBlobToJpegBase64(
   } catch {
     return null;
   }
+}
+
+export type ClipboardCaptureResult =
+  | { kind: "image"; base64: string; title: string }
+  | { kind: "url"; text: string }
+  | { kind: "text"; text: string };
+
+function base64ToBlob(b64: string, mime: string): Blob | null {
+  try {
+    const bin = atob(b64);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    return new Blob([bytes], { type: mime });
+  } catch {
+    return null;
+  }
+}
+
+export async function readCurrentClipboardContent(options?: {
+  allowNavigatorClipboard?: boolean;
+  maxImageSide?: number;
+  maxImageBytes?: number;
+}): Promise<ClipboardCaptureResult | null> {
+  const allowNav = options?.allowNavigatorClipboard ?? true;
+  const maxSide = options?.maxImageSide ?? 1280;
+  const maxBytes = options?.maxImageBytes ?? 450_000;
+
+  if (allowNav && typeof navigator !== "undefined" && navigator.clipboard?.read) {
+    try {
+      const clipItems = await navigator.clipboard.read();
+      for (const ci of clipItems) {
+        const imgType = ci.types.find((mt) => mt.startsWith("image/"));
+        if (imgType) {
+          const blob = await ci.getType(imgType);
+          const b64 = await compressBlobToJpegBase64(blob, maxSide, maxBytes);
+          if (b64) {
+            return { kind: "image", base64: b64, title: t("Скриншот из буфера") };
+          }
+        }
+      }
+    } catch {
+      // fall through to Rust / text read
+    }
+  }
+
+  const nativePng = await aiReadClipboardImage();
+  if (nativePng) {
+    const blob = base64ToBlob(nativePng, "image/png");
+    if (blob) {
+      const b64 = await compressBlobToJpegBase64(blob, maxSide, maxBytes);
+      if (b64) {
+        return { kind: "image", base64: b64, title: t("Скриншот из буфера") };
+      }
+    }
+  }
+
+  let text = (await aiReadClipboardText())?.trim() ?? "";
+  if (!text && allowNav && typeof navigator !== "undefined" && navigator.clipboard?.readText) {
+    try {
+      text = (await navigator.clipboard.readText()).trim();
+    } catch {
+      // ignore
+    }
+  }
+  if (!text) return null;
+  if (/^https?:\/\/\S+$/i.test(text)) {
+    return { kind: "url", text };
+  }
+  return { kind: "text", text };
+}
+
+export async function pinCurrentClipboardToShelf(options?: {
+  allowNavigatorClipboard?: boolean;
+}): Promise<PetShelfItem | null> {
+  const captured = await readCurrentClipboardContent(options);
+  if (!captured) return null;
+  if (captured.kind === "image") {
+    return addShelfImage(captured.base64, captured.title);
+  }
+  if (captured.kind === "url") {
+    return addShelfUrl(captured.text);
+  }
+  return addShelfText(captured.text);
 }

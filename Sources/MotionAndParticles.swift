@@ -942,13 +942,11 @@ final class CardHost: NSHostingView<Bubble> {
         if rootView.motion.copyHovering != onCopy {rootView.motion.copyHovering=onCopy}
         if rootView.motion.speakHovering != onSpeak {rootView.motion.speakHovering=onSpeak}
         if onResult || onChat || onClose || onCopy || onSpeak || (inside && onCardTap != nil && !rootView.motion.replyOpen) {
-            // Nonactivating panels do not reliably receive AppKit cursor updates.
-            NSCursor.pointingHand.set()
-            buttonCursor=true
+            if !buttonCursor { DotsScrollCoordinator.setPointer(true); buttonCursor = true }
         } else {restoreCursor()}
     }
     private func restoreCursor() {
-        if buttonCursor {NSCursor.arrow.set();buttonCursor=false}
+        if buttonCursor {DotsScrollCoordinator.setPointer(false);buttonCursor=false}
     }
     func targetsClose(_ p:NSPoint)->Bool {(showResult != nil || dismiss != nil) && closeRect.contains(p)}
     func targetsCopy(_ p:NSPoint)->Bool {copyText != nil && copyRect.contains(p)}

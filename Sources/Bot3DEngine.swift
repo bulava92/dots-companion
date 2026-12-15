@@ -1432,17 +1432,17 @@ final class Bot3DScene {
     }
     private static var cache: [CacheKey: CGImage] = [:]
     private static var cacheOrder: [CacheKey] = []
-    private static let maxCacheEntries = 4
+    private static let maxCacheEntries = 8
     private static var uiCache: [CacheKey: CGImage] = [:]
     private static var uiCacheOrder: [CacheKey] = []
-    private static let maxUICacheEntries = 4
+    private static let maxUICacheEntries = 16
     static var cacheHitCount: Int = 0
     static var cacheMissCount: Int = 0
 
     static func render(pose: Bot3DPose = Bot3DPose(mood: .neutral(blink: 0, lookX: 0, lookY: 0, sly: 0.35)), side: Int = 256, customPet: CustomPetSpec? = nil) -> CGImage? {
         let effectiveCustom = customPet ?? CustomPetStore.currentOverride
         let key = CacheKey(pose: pose, side: side, customSig: effectiveCustom?.signature ?? "")
-        let isUIThumb = side <= 192
+        let isUIThumb = side <= 384
         if let hit = (isUIThumb ? uiCache[key] : cache[key]) {
             cacheHitCount += 1
             return hit

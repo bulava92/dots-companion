@@ -246,6 +246,7 @@ import IOKit.ps
     }
     @objc private func motionPreferenceChanged(_ note:Notification) { restartAmbient() }
     func updateTracking() {
+        if RunLoop.current.currentMode == .eventTracking || DotsScrollCoordinator.scrolling { return }
         guard let p=panel,p.isVisible,!interacting,!screenLocked else {
             hoverPasteHotKey?.setArmed(false)
             return

@@ -565,11 +565,14 @@ final class AIBrainClient {
         role: AITaskRole,
         routeOverride: AIRouteBinding? = nil,
         attachment: AIFileAttachment? = nil,
+        attachments extraAttachments: [AIFileAttachment] = [],
         history: [AIChatTurn] = [],
         enableTools: Bool = true,
         delegate: CompanionDelegate? = nil,
         systemPromptExtra: String? = nil,
-        onStatus: ((String) -> Void)? = nil
+        onStatus: ((String) -> Void)? = nil,
+        onTextDelta: (@MainActor (String) -> Void)? = nil,
+        onResetStream: (@MainActor () -> Void)? = nil
     ) async throws -> AIBrainResponse {
         let store = AIConfigStore.shared
         let route = routeOverride ?? store.resolvedRoute(for: role)
@@ -590,9 +593,15 @@ final class AIBrainClient {
         if let extra = systemPromptExtra?.trimmingCharacters(in: .whitespacesAndNewlines), !extra.isEmpty {
             systemPrompt += "\n\n" + extra
         }
+        var allAttachments: [AIFileAttachment] = []
+        if let attachment { allAttachments.append(attachment) }
+        allAttachments.append(contentsOf: extraAttachments)
+
         var userText = prompt
-        if let attachment, let extracted = attachment.extractedText, !extracted.isEmpty {
-            userText += "\n\n[\(attachment.filename)]\n\(extracted)"
+        for att in allAttachments {
+            if let extracted = att.extractedText, !extracted.isEmpty {
+                userText += "\n\n[\(att.filename)]\n\(extracted)"
+            }
         }
         let trimmedHistory = Self.normalizeHistory(history)
 
@@ -600,26 +609,26 @@ final class AIBrainClient {
         case .deepseek, .custom:
             return try await runOpenAIChatLoop(
                 route: route, baseURL: baseURL, apiKey: resolvedKey,
-                systemPrompt: systemPrompt, history: trimmedHistory, userText: userText, attachment: attachment,
-                tools: tools, executor: executor, onStatus: onStatus
+                systemPrompt: systemPrompt, history: trimmedHistory, userText: userText, attachments: allAttachments,
+                tools: tools, executor: executor, onStatus: onStatus, onTextDelta: onTextDelta, onResetStream: onResetStream
             )
         case .openai:
             return try await runOpenAIResponsesLoop(
                 route: route, baseURL: baseURL, apiKey: resolvedKey ?? "",
-                systemPrompt: systemPrompt, history: trimmedHistory, userText: userText, attachment: attachment,
-                tools: tools, executor: executor, onStatus: onStatus
+                systemPrompt: systemPrompt, history: trimmedHistory, userText: userText, attachments: allAttachments,
+                tools: tools, executor: executor, onStatus: onStatus, onTextDelta: onTextDelta, onResetStream: onResetStream
             )
         case .claude:
             return try await runClaudeLoop(
                 route: route, baseURL: baseURL, apiKey: resolvedKey ?? "",
-                systemPrompt: systemPrompt, history: trimmedHistory, userText: userText, attachment: attachment,
-                tools: tools, executor: executor, onStatus: onStatus
+                systemPrompt: systemPrompt, history: trimmedHistory, userText: userText, attachments: allAttachments,
+                tools: tools, executor: executor, onStatus: onStatus, onTextDelta: onTextDelta, onResetStream: onResetStream
             )
         case .gemini:
             return try await runGeminiLoop(
                 route: route, baseURL: baseURL, apiKey: resolvedKey ?? "",
-                systemPrompt: systemPrompt, history: trimmedHistory, userText: userText, attachment: attachment,
-                tools: tools, executor: executor, onStatus: onStatus
+                systemPrompt: systemPrompt, history: trimmedHistory, userText: userText, attachments: allAttachments,
+                tools: tools, executor: executor, onStatus: onStatus, onTextDelta: onTextDelta, onResetStream: onResetStream
             )
         case .agyCLI, .claudeCLI, .codexCLI:
             return try await runCLIProvider(
@@ -627,7 +636,7 @@ final class AIBrainClient {
                 systemPrompt: systemPrompt,
                 history: trimmedHistory,
                 userText: userText,
-                attachment: attachment,
+                attachments: allAttachments,
                 tools: tools,
                 executor: executor,
                 onStatus: onStatus
@@ -660,7 +669,7 @@ final class AIBrainClient {
         systemPrompt: String,
         history: [AIChatTurn],
         userText: String,
-        attachment: AIFileAttachment?,
+        attachments: [AIFileAttachment],
         tools: [AIToolDefinition],
         executor: AIToolExecutor,
         onStatus: ((String) -> Void)?
@@ -678,13 +687,15 @@ final class AIBrainClient {
             for f in tempFiles { try? FileManager.default.removeItem(at: f) }
         }
 
-        var imagePath: String? = nil
-        if let attachment, attachment.isImage, let data = attachment.data {
-            let tmpImg = FileManager.default.temporaryDirectory
-                .appendingPathComponent("dots-cli-img-\(UUID().uuidString).jpg")
-            try? data.write(to: tmpImg)
-            tempFiles.append(tmpImg)
-            imagePath = tmpImg.path
+        var imagePaths: [String] = []
+        for att in attachments where att.isImage {
+            if let data = att.data {
+                let tmpImg = FileManager.default.temporaryDirectory
+                    .appendingPathComponent("dots-cli-img-\(UUID().uuidString).jpg")
+                try? data.write(to: tmpImg)
+                tempFiles.append(tmpImg)
+                imagePaths.append(tmpImg.path)
+            }
         }
 
         var promptParts = [
@@ -697,8 +708,8 @@ final class AIBrainClient {
             \(toolNames)
             """)
         }
-        if let imagePath, provider != .codexCLI {
-            promptParts.append("Attached image file path: \(imagePath)")
+        if !imagePaths.isEmpty && provider != .codexCLI {
+            promptParts.append("Attached image file paths:\n" + imagePaths.joined(separator: "\n"))
         }
         if !history.isEmpty {
             let transcript = history.map { ($0.role == "assistant" ? "Assistant: " : "User: ") + $0.text }.joined(separator: "\n")
@@ -731,7 +742,7 @@ final class AIBrainClient {
             if !model.isEmpty && model != "default" {
                 args.append(contentsOf: ["-m", model])
             }
-            if let imagePath {
+            for imagePath in imagePaths {
                 args.append(contentsOf: ["-i", imagePath])
             }
             args.append(combinedPrompt)
@@ -848,7 +859,7 @@ final class AIBrainClient {
             "Current local time: \(df.string(from: Date()))."
         ]
         if hasTools {
-            parts.append("Use available tools whenever the user asks to set timers, Pomodoro, DND, MagSafe LED, animations, save to Pocket, check/create Apple Reminders, control Apple Music, or search Mac files. After executing a tool, confirm briefly.")
+            parts.append("Use available tools whenever the user asks to set timers, Pomodoro, DND, MagSafe LED, animations, save to Pocket, check/create/update Apple Reminders or Apple Calendar events, control Apple Music, or search Mac files. After executing a tool, confirm briefly.")
         }
         let extra = custom.trimmingCharacters(in: .whitespacesAndNewlines)
         if !extra.isEmpty {
@@ -867,10 +878,12 @@ final class AIBrainClient {
         systemPrompt: String,
         history: [AIChatTurn],
         userText: String,
-        attachment: AIFileAttachment?,
+        attachments: [AIFileAttachment],
         tools: [AIToolDefinition],
         executor: AIToolExecutor,
-        onStatus: ((String) -> Void)?
+        onStatus: ((String) -> Void)?,
+        onTextDelta: (@MainActor (String) -> Void)?,
+        onResetStream: (@MainActor () -> Void)?
     ) async throws -> AIBrainResponse {
         guard let url = URL(string: "\(baseURL)/responses") else {
             throw AIBrainError.invalidURL(baseURL)
@@ -879,12 +892,14 @@ final class AIBrainClient {
         var userParts: [[String: Any]] = [
             ["type": "input_text", "text": userText]
         ]
-        if let attachment, attachment.isImage, let imgData = attachment.data {
-            let b64 = imgData.base64EncodedString()
-            userParts.append([
-                "type": "input_image",
-                "image_url": "data:\(attachment.mimeType);base64,\(b64)"
-            ])
+        for att in attachments where att.isImage {
+            if let imgData = att.data {
+                let b64 = imgData.base64EncodedString()
+                userParts.append([
+                    "type": "input_image",
+                    "image_url": "data:\(att.mimeType);base64,\(b64)"
+                ])
+            }
         }
 
         var nextInput: [[String: Any]] = history.map { ["role": $0.role, "content": $0.text] }
@@ -914,30 +929,43 @@ final class AIBrainClient {
                 payload["tools"] = respTools
             }
 
-            let data = try await postJSON(url: url, headers: openAIHeaders(apiKey), body: payload)
-            guard let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
-                  let output = json["output"] as? [[String: Any]] else {
-                throw AIBrainError.invalidPayload("Unexpected OpenAI Responses API format.")
-            }
-            previousResponseId = json["id"] as? String
+            let stepText: String
+            let fnCalls: [[String: Any]]
+            if let onTextDelta {
+                let st = try await streamOpenAIResponsesStep(
+                    url: url, headers: openAIHeaders(apiKey), payload: payload, onTextDelta: onTextDelta
+                )
+                if let rid = st.responsesId { previousResponseId = rid }
+                stepText = st.text
+                fnCalls = st.responsesFunctionCalls
+            } else {
+                let data = try await postJSON(url: url, headers: openAIHeaders(apiKey), body: payload)
+                guard let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+                      let output = json["output"] as? [[String: Any]] else {
+                    throw AIBrainError.invalidPayload("Unexpected OpenAI Responses API format.")
+                }
+                previousResponseId = json["id"] as? String
 
-            var textParts: [String] = []
-            var fnCalls: [[String: Any]] = []
-            for item in output {
-                let kind = item["type"] as? String ?? ""
-                if kind == "function_call" {
-                    fnCalls.append(item)
-                } else if kind == "message", let content = item["content"] as? [[String: Any]] {
-                    for part in content {
-                        if let t = part["text"] as? String, !t.isEmpty {
-                            textParts.append(t)
+                var textParts: [String] = []
+                var calls: [[String: Any]] = []
+                for item in output {
+                    let kind = item["type"] as? String ?? ""
+                    if kind == "function_call" {
+                        calls.append(item)
+                    } else if kind == "message", let content = item["content"] as? [[String: Any]] {
+                        for part in content {
+                            if let t = part["text"] as? String, !t.isEmpty {
+                                textParts.append(t)
+                            }
                         }
                     }
                 }
+                stepText = textParts.joined(separator: "\n")
+                fnCalls = calls
             }
 
             if fnCalls.isEmpty || step == 7 {
-                let final = textParts.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+                let final = stepText.trimmingCharacters(in: .whitespacesAndNewlines)
                 if !final.isEmpty {
                     return AIBrainResponse(text: final, route: route, toolSummaries: toolSummaries)
                 }
@@ -947,6 +975,7 @@ final class AIBrainClient {
                 throw AIBrainError.emptyResponse
             }
 
+            if !stepText.isEmpty { onResetStream?() }
             var callOutputs: [[String: Any]] = []
             for fc in fnCalls {
                 let callId = fc["call_id"] as? String ?? UUID().uuidString
@@ -977,22 +1006,28 @@ final class AIBrainClient {
         systemPrompt: String,
         history: [AIChatTurn],
         userText: String,
-        attachment: AIFileAttachment?,
+        attachments: [AIFileAttachment],
         tools: [AIToolDefinition],
         executor: AIToolExecutor,
-        onStatus: ((String) -> Void)?
+        onStatus: ((String) -> Void)?,
+        onTextDelta: (@MainActor (String) -> Void)?,
+        onResetStream: (@MainActor () -> Void)?
     ) async throws -> AIBrainResponse {
         guard let url = URL(string: "\(baseURL)/chat/completions") else {
             throw AIBrainError.invalidURL(baseURL)
         }
 
+        let imageAttachments = attachments.filter { $0.isImage && $0.data != nil }
         let userContent: Any
-        if let attachment, attachment.isImage, let imgData = attachment.data {
-            let b64 = imgData.base64EncodedString()
-            userContent = [
-                ["type": "text", "text": userText],
-                ["type": "image_url", "image_url": ["url": "data:\(attachment.mimeType);base64,\(b64)"]]
-            ]
+        if !imageAttachments.isEmpty {
+            var parts: [[String: Any]] = [["type": "text", "text": userText]]
+            for att in imageAttachments {
+                if let imgData = att.data {
+                    let b64 = imgData.base64EncodedString()
+                    parts.append(["type": "image_url", "image_url": ["url": "data:\(att.mimeType);base64,\(b64)"]])
+                }
+            }
+            userContent = parts
         } else {
             userContent = userText
         }
@@ -1025,16 +1060,32 @@ final class AIBrainClient {
                 payload["tool_choice"] = "auto"
             }
 
-            let data = try await postJSON(url: url, headers: openAIHeaders(apiKey), body: payload)
-            guard let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
-                  let choices = json["choices"] as? [[String: Any]],
-                  let first = choices.first,
-                  let msg = first["message"] as? [String: Any] else {
-                throw AIBrainError.invalidPayload("Unexpected OpenAI-compatible response format.")
+            let text: String
+            let rawToolCalls: [[String: Any]]
+            let assistantMsg: [String: Any]
+            if let onTextDelta {
+                let st = try await streamOpenAIChatStep(
+                    url: url, headers: openAIHeaders(apiKey), payload: payload, onTextDelta: onTextDelta
+                )
+                text = st.text
+                rawToolCalls = st.openAIToolCalls
+                var m: [String: Any] = ["role": "assistant"]
+                if !text.isEmpty { m["content"] = text }
+                if !rawToolCalls.isEmpty { m["tool_calls"] = rawToolCalls }
+                assistantMsg = m
+            } else {
+                let data = try await postJSON(url: url, headers: openAIHeaders(apiKey), body: payload)
+                guard let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+                      let choices = json["choices"] as? [[String: Any]],
+                      let first = choices.first,
+                      let msg = first["message"] as? [String: Any] else {
+                    throw AIBrainError.invalidPayload("Unexpected OpenAI-compatible response format.")
+                }
+                text = extractOpenAIText(msg["content"])
+                rawToolCalls = msg["tool_calls"] as? [[String: Any]] ?? []
+                assistantMsg = msg
             }
 
-            let text = extractOpenAIText(msg["content"])
-            let rawToolCalls = msg["tool_calls"] as? [[String: Any]] ?? []
             if rawToolCalls.isEmpty || step == 7 {
                 let final = text.trimmingCharacters(in: .whitespacesAndNewlines)
                 if !final.isEmpty {
@@ -1046,7 +1097,8 @@ final class AIBrainClient {
                 throw AIBrainError.emptyResponse
             }
 
-            messages.append(msg)
+            if !text.isEmpty { onResetStream?() }
+            messages.append(assistantMsg)
             for tc in rawToolCalls {
                 let callId = tc["id"] as? String ?? UUID().uuidString
                 let fn = tc["function"] as? [String: Any] ?? [:]
@@ -1090,25 +1142,29 @@ final class AIBrainClient {
         systemPrompt: String,
         history: [AIChatTurn],
         userText: String,
-        attachment: AIFileAttachment?,
+        attachments: [AIFileAttachment],
         tools: [AIToolDefinition],
         executor: AIToolExecutor,
-        onStatus: ((String) -> Void)?
+        onStatus: ((String) -> Void)?,
+        onTextDelta: (@MainActor (String) -> Void)?,
+        onResetStream: (@MainActor () -> Void)?
     ) async throws -> AIBrainResponse {
         guard let url = URL(string: "\(baseURL)/messages") else {
             throw AIBrainError.invalidURL(baseURL)
         }
 
         var userBlocks: [[String: Any]] = []
-        if let attachment, attachment.isImage, let imgData = attachment.data {
-            userBlocks.append([
-                "type": "image",
-                "source": [
-                    "type": "base64",
-                    "media_type": attachment.mimeType,
-                    "data": imgData.base64EncodedString()
-                ]
-            ])
+        for att in attachments where att.isImage {
+            if let imgData = att.data {
+                userBlocks.append([
+                    "type": "image",
+                    "source": [
+                        "type": "base64",
+                        "media_type": att.mimeType,
+                        "data": imgData.base64EncodedString()
+                    ]
+                ])
+            }
         }
         userBlocks.append(["type": "text", "text": userText])
 
@@ -1142,7 +1198,7 @@ final class AIBrainClient {
         for step in 0..<8 {
             var payload: [String: Any] = [
                 "model": route.model,
-                "max_tokens": 1200,
+                "max_tokens": 2048,
                 "system": systemPrompt,
                 "messages": messages
             ]
@@ -1150,17 +1206,26 @@ final class AIBrainClient {
                 payload["tools"] = claudeTools
             }
 
-            let data = try await postJSON(url: url, headers: headers, body: payload)
-            guard let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
-                  let blocks = json["content"] as? [[String: Any]] else {
-                throw AIBrainError.invalidPayload("Unexpected Anthropic response format.")
+            let blocks: [[String: Any]]
+            let stepText: String
+            if let onTextDelta {
+                let st = try await streamClaudeStep(url: url, headers: headers, payload: payload, onTextDelta: onTextDelta)
+                blocks = st.claudeBlocks
+                stepText = st.text
+            } else {
+                let data = try await postJSON(url: url, headers: headers, body: payload)
+                guard let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+                      let rawBlocks = json["content"] as? [[String: Any]] else {
+                    throw AIBrainError.invalidPayload("Unexpected Anthropic response format.")
+                }
+                blocks = rawBlocks
+                stepText = blocks.compactMap { ($0["type"] as? String) == "text" ? ($0["text"] as? String) : nil }.joined(separator: "\n")
             }
 
-            let textParts = blocks.compactMap { ($0["type"] as? String) == "text" ? ($0["text"] as? String) : nil }
             let toolUses = blocks.filter { ($0["type"] as? String) == "tool_use" }
 
             if toolUses.isEmpty || step == 7 {
-                let final = textParts.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+                let final = stepText.trimmingCharacters(in: .whitespacesAndNewlines)
                 if !final.isEmpty {
                     return AIBrainResponse(text: final, route: route, toolSummaries: toolSummaries)
                 }
@@ -1170,6 +1235,7 @@ final class AIBrainClient {
                 throw AIBrainError.emptyResponse
             }
 
+            if !stepText.isEmpty { onResetStream?() }
             messages.append(["role": "assistant", "content": blocks])
             var toolResultBlocks: [[String: Any]] = []
             for tu in toolUses {
@@ -1200,26 +1266,35 @@ final class AIBrainClient {
         systemPrompt: String,
         history: [AIChatTurn],
         userText: String,
-        attachment: AIFileAttachment?,
+        attachments: [AIFileAttachment],
         tools: [AIToolDefinition],
         executor: AIToolExecutor,
-        onStatus: ((String) -> Void)?
+        onStatus: ((String) -> Void)?,
+        onTextDelta: (@MainActor (String) -> Void)?,
+        onResetStream: (@MainActor () -> Void)?
     ) async throws -> AIBrainResponse {
         let modelEscaped = route.model.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? route.model
-        guard var comps = URLComponents(string: "\(baseURL)/models/\(modelEscaped):generateContent") else {
+        let endpointPath = onTextDelta != nil ? ":streamGenerateContent" : ":generateContent"
+        guard var comps = URLComponents(string: "\(baseURL)/models/\(modelEscaped)\(endpointPath)") else {
             throw AIBrainError.invalidURL(baseURL)
         }
-        comps.queryItems = [URLQueryItem(name: "key", value: apiKey)]
+        var qItems = [URLQueryItem(name: "key", value: apiKey)]
+        if onTextDelta != nil {
+            qItems.append(URLQueryItem(name: "alt", value: "sse"))
+        }
+        comps.queryItems = qItems
         guard let url = comps.url else { throw AIBrainError.invalidURL(baseURL) }
 
         var userParts: [[String: Any]] = []
-        if let attachment, let rawData = attachment.data, (attachment.isImage || attachment.isPDF) {
-            userParts.append([
-                "inlineData": [
-                    "mimeType": attachment.mimeType,
-                    "data": rawData.base64EncodedString()
-                ]
-            ])
+        for att in attachments where (att.isImage || att.isPDF) {
+            if let rawData = att.data {
+                userParts.append([
+                    "inlineData": [
+                        "mimeType": att.mimeType,
+                        "data": rawData.base64EncodedString()
+                    ]
+                ])
+            }
         }
         userParts.append(["text": userText])
 
@@ -1258,20 +1333,30 @@ final class AIBrainClient {
                 payload["tools"] = [["functionDeclarations": declarations]]
             }
 
-            let data = try await postJSON(url: url, headers: ["Content-Type": "application/json"], body: payload)
-            guard let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
-                  let candidates = json["candidates"] as? [[String: Any]],
-                  let first = candidates.first,
-                  let content = first["content"] as? [String: Any],
-                  let parts = content["parts"] as? [[String: Any]] else {
-                throw AIBrainError.invalidPayload("Unexpected Gemini response format.")
+            let parts: [[String: Any]]
+            let stepText: String
+            let fnCalls: [[String: Any]]
+            if let onTextDelta {
+                let st = try await streamGeminiStep(url: url, payload: payload, onTextDelta: onTextDelta)
+                parts = st.geminiParts
+                stepText = st.text
+                fnCalls = st.geminiFunctionCalls
+            } else {
+                let data = try await postJSON(url: url, headers: ["Content-Type": "application/json"], body: payload)
+                guard let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+                      let candidates = json["candidates"] as? [[String: Any]],
+                      let first = candidates.first,
+                      let content = first["content"] as? [String: Any],
+                      let rawParts = content["parts"] as? [[String: Any]] else {
+                    throw AIBrainError.invalidPayload("Unexpected Gemini response format.")
+                }
+                parts = rawParts
+                stepText = rawParts.compactMap { $0["text"] as? String }.joined(separator: "\n")
+                fnCalls = rawParts.compactMap { $0["functionCall"] as? [String: Any] }
             }
 
-            let textParts = parts.compactMap { $0["text"] as? String }
-            let fnCalls = parts.compactMap { $0["functionCall"] as? [String: Any] }
-
             if fnCalls.isEmpty || step == 7 {
-                let final = textParts.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+                let final = stepText.trimmingCharacters(in: .whitespacesAndNewlines)
                 if !final.isEmpty {
                     return AIBrainResponse(text: final, route: route, toolSummaries: toolSummaries)
                 }
@@ -1281,6 +1366,7 @@ final class AIBrainClient {
                 throw AIBrainError.emptyResponse
             }
 
+            if !stepText.isEmpty { onResetStream?() }
             contents.append(["role": "model", "parts": parts])
             var responseParts: [[String: Any]] = []
             for fc in fnCalls {

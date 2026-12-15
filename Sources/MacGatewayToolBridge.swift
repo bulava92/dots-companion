@@ -103,6 +103,57 @@ final class MacGatewayToolBridge {
                 ]
             ),
             AIToolDefinition(
+                name: "mac_calendar_list",
+                description: "List or search Apple Calendar events on this Mac via DotsGateway. Defaults to today + 7 days.",
+                parameters: [
+                    "type": "object",
+                    "properties": [
+                        "start_iso": ["type": "string", "description": "Optional ISO-8601 start date or date-time"],
+                        "end_iso": ["type": "string", "description": "Optional ISO-8601 end date or date-time"],
+                        "calendar_name": ["type": "string", "description": "Optional calendar name filter"],
+                        "query": ["type": "string", "description": "Optional title/location/notes search substring"],
+                        "limit": ["type": "integer", "description": "Max events (default 50, max 100)"]
+                    ]
+                ]
+            ),
+            AIToolDefinition(
+                name: "mac_calendar_create",
+                description: "Create a new Apple Calendar event on this Mac via DotsGateway. Pass start_iso (ISO-8601); end_iso defaults to +1 hour.",
+                parameters: [
+                    "type": "object",
+                    "properties": [
+                        "title": ["type": "string"],
+                        "start_iso": ["type": "string", "description": "ISO-8601 start date-time (YYYY-MM-DDTHH:MM:SS or with timezone)"],
+                        "end_iso": ["type": "string", "description": "Optional ISO-8601 end date-time"],
+                        "calendar_name": ["type": "string", "description": "Optional target calendar name"],
+                        "location": ["type": "string"],
+                        "notes": ["type": "string"],
+                        "is_all_day": ["type": "boolean"],
+                        "alarm_minutes": ["type": "integer", "description": "Optional reminder alarm minutes before start (e.g. 5 or 15)"]
+                    ],
+                    "required": ["title", "start_iso"]
+                ]
+            ),
+            AIToolDefinition(
+                name: "mac_calendar_update",
+                description: "Update an existing Apple Calendar event (rename, reschedule, edit location/notes). Identify by event_id or title_query.",
+                parameters: [
+                    "type": "object",
+                    "properties": [
+                        "event_id": ["type": "string", "description": "Exact event ID from mac_calendar_list"],
+                        "title_query": ["type": "string", "description": "Title or substring of an upcoming event"],
+                        "new_title": ["type": "string"],
+                        "start_iso": ["type": "string"],
+                        "end_iso": ["type": "string"],
+                        "location": ["type": "string"],
+                        "notes": ["type": "string"],
+                        "is_all_day": ["type": "boolean"],
+                        "clear_location": ["type": "boolean"],
+                        "clear_notes": ["type": "boolean"]
+                    ]
+                ]
+            ),
+            AIToolDefinition(
                 name: "mac_music",
                 description: "Check status or control Apple Music playback on this Mac.",
                 parameters: [
@@ -239,6 +290,45 @@ final class MacGatewayToolBridge {
                 destinationList: dest
             )
             return (out, L("Переместила напоминание → \(dest)", "Moved reminder → \(dest)"))
+
+        case "mac_calendar_list":
+            let out = await calendarList(
+                startISO: args["start_iso"] as? String,
+                endISO: args["end_iso"] as? String,
+                calendarName: args["calendar_name"] as? String,
+                query: args["query"] as? String,
+                limit: (args["limit"] as? Int) ?? 50
+            )
+            return (out, LT("Проверила Календарь"))
+
+        case "mac_calendar_create":
+            let title = args["title"] as? String ?? ""
+            let out = await calendarCreate(
+                title: title,
+                startISO: args["start_iso"] as? String ?? "",
+                endISO: args["end_iso"] as? String,
+                calendarName: args["calendar_name"] as? String,
+                location: args["location"] as? String,
+                notes: args["notes"] as? String,
+                isAllDay: args["is_all_day"] as? Bool,
+                alarmMinutes: args["alarm_minutes"] as? Int
+            )
+            return (out, L("Событие: \(title)", "Event: \(title)"))
+
+        case "mac_calendar_update":
+            let out = await calendarUpdate(
+                eventID: args["event_id"] as? String,
+                titleQuery: args["title_query"] as? String,
+                newTitle: args["new_title"] as? String,
+                startISO: args["start_iso"] as? String,
+                endISO: args["end_iso"] as? String,
+                location: args["location"] as? String,
+                notes: args["notes"] as? String,
+                isAllDay: args["is_all_day"] as? Bool,
+                clearLocation: (args["clear_location"] as? Bool) == true,
+                clearNotes: (args["clear_notes"] as? Bool) == true
+            )
+            return (out, L("Обновила событие Календаря", "Updated Calendar event"))
 
         case "mac_reminders_delete":
             let query = args["title_query"] as? String
@@ -438,6 +528,9 @@ final class MacGatewayToolBridge {
     }
 
     private func annotateGatewayPermissionError(_ raw: String) -> String {
+        if raw.contains("calendar_permission_required") || raw.contains("calendar_access_denied") {
+            return "{\"ok\":false,\"error\":\"calendarPermissionRequired\",\"app\":\"DotsGateway.app\",\"hint\":\"Grant Calendar access to DotsGateway.app in Control Center -> Mac Gateway -> Calendar Access (or System Settings -> Privacy & Security -> Calendars), then retry.\",\"raw\":\(raw)}"
+        }
         guard raw.contains("permissionRequired") else { return raw }
         return "{\"ok\":false,\"error\":\"permissionRequired\",\"app\":\"DotsGateway.app\",\"hint\":\"Grant Reminders access to DotsGateway.app (not Dots Companion) in System Settings -> Privacy & Security -> Reminders, then retry.\",\"raw\":\(raw)}"
     }
@@ -838,6 +931,117 @@ final class MacGatewayToolBridge {
                 "acknowledgeUnverifiedRecovery": true
             ])
             return annotateGatewayPermissionError(confRaw)
+        }
+    }
+
+    // MARK: - Apple Calendar
+
+    func calendarList(
+        startISO: String?,
+        endISO: String?,
+        calendarName: String?,
+        query: String?,
+        limit: Int
+    ) async -> String {
+        var args: [String: Any] = [
+            "requestID": UUID().uuidString.lowercased(),
+            "limit": max(1, min(100, limit))
+        ]
+        if let startISO, !startISO.isEmpty { args["startISO"] = startISO }
+        if let endISO, !endISO.isEmpty { args["endISO"] = endISO }
+        if let calendarName, !calendarName.isEmpty { args["calendarName"] = calendarName }
+        if let query, !query.isEmpty { args["query"] = query }
+        let res = await callMCP(tool: "calendar_list", arguments: args)
+        return annotateGatewayPermissionError(res)
+    }
+
+    func calendarCreate(
+        title: String,
+        startISO: String,
+        endISO: String?,
+        calendarName: String?,
+        location: String?,
+        notes: String?,
+        isAllDay: Bool?,
+        alarmMinutes: Int?
+    ) async -> String {
+        var args: [String: Any] = [
+            "requestID": UUID().uuidString.lowercased(),
+            "title": title,
+            "startISO": startISO
+        ]
+        if let endISO, !endISO.isEmpty { args["endISO"] = endISO }
+        if let calendarName, !calendarName.isEmpty { args["calendarName"] = calendarName }
+        if let location, !location.isEmpty { args["location"] = location }
+        if let notes, !notes.isEmpty { args["notes"] = notes }
+        if let isAllDay { args["isAllDay"] = isAllDay }
+        if let alarmMinutes { args["alarmMinutes"] = alarmMinutes }
+        let res = await callMCP(tool: "calendar_create", arguments: args)
+        return annotateGatewayPermissionError(res)
+    }
+
+    func calendarUpdate(
+        eventID: String?,
+        titleQuery: String?,
+        newTitle: String?,
+        startISO: String?,
+        endISO: String?,
+        location: String?,
+        notes: String?,
+        isAllDay: Bool?,
+        clearLocation: Bool,
+        clearNotes: Bool
+    ) async -> String {
+        var args: [String: Any] = ["requestID": UUID().uuidString.lowercased()]
+        if let eventID, !eventID.isEmpty { args["eventID"] = eventID }
+        if let titleQuery, !titleQuery.isEmpty { args["titleQuery"] = titleQuery }
+        if let newTitle, !newTitle.isEmpty { args["newTitle"] = newTitle }
+        if let startISO, !startISO.isEmpty { args["startISO"] = startISO }
+        if let endISO, !endISO.isEmpty { args["endISO"] = endISO }
+        if clearLocation {
+            args["clearLocation"] = true
+        } else if let location {
+            args["location"] = location
+        }
+        if clearNotes {
+            args["clearNotes"] = true
+        } else if let notes {
+            args["notes"] = notes
+        }
+        if let isAllDay { args["isAllDay"] = isAllDay }
+        let res = await callMCP(tool: "calendar_update", arguments: args)
+        return annotateGatewayPermissionError(res)
+    }
+
+    func fetchUpcomingEvents(withinMinutes: Int) async -> [UpcomingCalendarEvent] {
+        let now = Date()
+        let f = ISO8601DateFormatter()
+        f.formatOptions = [.withInternetDateTime]
+        let startISO = f.string(from: now)
+        let endISO = f.string(from: now.addingTimeInterval(Double(max(5, withinMinutes) * 60)))
+        let raw = await callMCP(tool: "calendar_list", arguments: [
+            "requestID": UUID().uuidString.lowercased(),
+            "startISO": startISO,
+            "endISO": endISO,
+            "limit": 15
+        ])
+        guard let obj = parseJSONObject(raw),
+              (obj["status"] as? String) == "read",
+              let rows = obj["events"] as? [[String: Any]] else { return [] }
+        return rows.compactMap { row in
+            guard let id = row["id"] as? String, !id.isEmpty,
+                  let title = row["title"] as? String, !title.isEmpty,
+                  let startEpoch = row["startEpoch"] as? TimeInterval,
+                  let endEpoch = row["endEpoch"] as? TimeInterval else { return nil }
+            return UpcomingCalendarEvent(
+                id: id,
+                title: title,
+                calendar: (row["calendar"] as? String) ?? "",
+                startEpoch: startEpoch,
+                endEpoch: endEpoch,
+                isAllDay: (row["isAllDay"] as? Bool) ?? false,
+                location: row["location"] as? String
+            )
         }
     }
 

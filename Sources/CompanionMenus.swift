@@ -94,26 +94,28 @@ extension CompanionDelegate {
         if systemUtilities.anyModuleEnabled {
             systemUtilities.refreshFastFromDisk()
         }
+        let hk = HotKeyStore.shared
+
         let controlItem = NSMenuItem(title: LT("Панель управления…"), action: #selector(openControlCenterAction), keyEquivalent: ",")
         controlItem.target = self
         menu.addItem(controlItem)
 
         if CompanionModulePrefs.aiBrainEnabled {
-            let askItem = NSMenuItem(title: LT("Спроси Пикси… (⌃⌥Space)"), action: #selector(openAIQuickAskAction), keyEquivalent: "")
+            let askItem = NSMenuItem(
+                title: hk.withShortcutLabel(LT("Спроси Пикси…"), for: .aiQuickAsk),
+                action: #selector(openAIQuickAskAction),
+                keyEquivalent: ""
+            )
             askItem.target = self
             menu.addItem(askItem)
-
-            let voiceAskItem = NSMenuItem(title: LT("Голосовой запрос (⌃⌥V)"), action: #selector(startAIVoiceInputAction), keyEquivalent: "")
-            voiceAskItem.target = self
-            menu.addItem(voiceAskItem)
-
-            let clipAskItem = NSMenuItem(title: LT("Разобрать текст / буфер (⌃⌥E)"), action: #selector(openAIForClipboardAction), keyEquivalent: "")
-            clipAskItem.target = self
-            menu.addItem(clipAskItem)
         }
 
         if CompanionModulePrefs.dotsEnabled {
-            let chat = NSMenuItem(title: LT("Открыть чат с Dots"), action: #selector(openChatAction), keyEquivalent: "")
+            let chat = NSMenuItem(
+                title: hk.withShortcutLabel(LT("Открыть чат с Dots"), for: .openChat),
+                action: #selector(openChatAction),
+                keyEquivalent: ""
+            )
             chat.target = self
             menu.addItem(chat)
         }
@@ -132,22 +134,11 @@ extension CompanionDelegate {
         shelfItem.target = self
         menu.addItem(shelfItem)
 
-        if let customPetsItem = customPetsMenuItem() {
-            menu.addItem(customPetsItem)
-        }
-
-        let toggleVis = NSMenuItem(
-            title: figure.active ? LT("Спрятать питомца") : LT("Показать питомца"),
-            action: #selector(toggleVisibilityFromBar),
-            keyEquivalent: ""
-        )
-        toggleVis.target = self
-        menu.addItem(toggleVis)
-
         menu.addItem(.separator())
 
+        let micBase = figure.micMuted ? LT("Включить микрофон") : LT("Выключить микрофон")
         let micItem = NSMenuItem(
-            title: figure.micMuted ? LT("Включить микрофон (⌃⌥M)") : LT("Выключить микрофон (⌃⌥M)"),
+            title: hk.withShortcutLabel(micBase, for: .toggleMicMute),
             action: #selector(toggleMicMuteAction),
             keyEquivalent: ""
         )
@@ -155,11 +146,54 @@ extension CompanionDelegate {
         micItem.state = figure.micMuted ? .on : .off
         menu.addItem(micItem)
 
+        menu.addItem(dndMenuItem())
+        menu.addItem(toolsSubmenuItem())
+
+        menu.addItem(.separator())
+
+        let visBase = figure.active ? LT("Спрятать питомца") : LT("Показать питомца")
+        let toggleVis = NSMenuItem(
+            title: hk.withShortcutLabel(visBase, for: .toggleVisibility),
+            action: #selector(toggleVisibilityFromBar),
+            keyEquivalent: ""
+        )
+        toggleVis.target = self
+        menu.addItem(toggleVis)
+
+        if fromMenuBar {
+            let updateTitle: String
+            switch AppUpdater.shared.state {
+            case .available(let rel), .downloading(let rel, _), .installing(let rel):
+                updateTitle = L("Обновить до v\(rel.version)…", "Update to v\(rel.version)…")
+            case .checking:
+                updateTitle = LT("Проверка…")
+            default:
+                updateTitle = LT("Проверить обновления…")
+            }
+            let updateItem = NSMenuItem(title: updateTitle, action: #selector(checkForUpdatesAction), keyEquivalent: "")
+            updateItem.target = self
+            updateItem.isEnabled = !AppUpdater.shared.state.isBusy
+            menu.addItem(updateItem)
+        }
+
+        let close = NSMenuItem(title: LT("Выйти"), action: #selector(quit), keyEquivalent: "q")
+        close.target = self
+        menu.addItem(close)
+    }
+    private func toolsSubmenuItem() -> NSMenuItem {
+        let hk = HotKeyStore.shared
+        let item = NSMenuItem(title: LT("Инструменты"), action: nil, keyEquivalent: "")
+        let sub = NSMenu(title: LT("Инструменты"))
+
         let qt = QuickTimerManager.shared.controller
-        let qtTitle = qt.isActive ? L("Быстрый таймер (\(qt.formattedTime))…", "Quick Timer (\(qt.formattedTime))…") : LT("Быстрый таймер… (⌃⌥T)")
+        let qtTitle = qt.isActive
+            ? L("Быстрый таймер (\(qt.formattedTime))…", "Quick Timer (\(qt.formattedTime))…")
+            : hk.withShortcutLabel(LT("Быстрый таймер…"), for: .quickTimer)
         let qtItem = NSMenuItem(title: qtTitle, action: #selector(toggleQuickTimerInputAction), keyEquivalent: "")
         qtItem.target = self
-        menu.addItem(qtItem)
+        sub.addItem(qtItem)
+
+        sub.addItem(quickPomodoroMenuItem())
 
         let clean = CleanModeManager.shared
         let cleanTitle = clean.isActive
@@ -168,43 +202,59 @@ extension CompanionDelegate {
         let cleanItem = NSMenuItem(title: cleanTitle, action: #selector(startCleanModeAction), keyEquivalent: "")
         cleanItem.target = self
         cleanItem.isEnabled = !clean.isActive
-        menu.addItem(cleanItem)
+        sub.addItem(cleanItem)
+
+        let pinClipItem = NSMenuItem(
+            title: hk.withShortcutLabel(LT("Закрепить буфер в Кармашек"), for: .pinClipboard),
+            action: #selector(pinClipboardToShelfAction),
+            keyEquivalent: ""
+        )
+        pinClipItem.target = self
+        sub.addItem(pinClipItem)
+
+        if CompanionModulePrefs.aiBrainEnabled {
+            sub.addItem(.separator())
+            let voiceAskItem = NSMenuItem(
+                title: hk.withShortcutLabel(LT("Голосовой запрос"), for: .aiVoiceInput),
+                action: #selector(startAIVoiceInputAction),
+                keyEquivalent: ""
+            )
+            voiceAskItem.target = self
+            sub.addItem(voiceAskItem)
+
+            let clipAskItem = NSMenuItem(
+                title: hk.withShortcutLabel(LT("Разобрать буфер"), for: .aiExplainSelection),
+                action: #selector(openAIForClipboardAction),
+                keyEquivalent: ""
+            )
+            clipAskItem.target = self
+            sub.addItem(clipAskItem)
+        }
+
+        let hasLid = systemUtilities.lidAwakeModuleEnabled && systemUtilities.lidAwake.installed
+        let hasMag = systemUtilities.magSafeModuleEnabled && systemUtilities.magSafe.installed
+        if hasLid || hasMag {
+            sub.addItem(.separator())
+            if hasLid { sub.addItem(quickLidAwakeMenuItem()) }
+            if hasMag { sub.addItem(quickMagSafeMenuItem()) }
+        }
+
+        sub.addItem(.separator())
+        sub.addItem(lastCardMenuItem())
+
+        if let customPetsItem = customPetsMenuItem() {
+            sub.addItem(customPetsItem)
+        }
 
         if CompanionModulePrefs.dotsEnabled && figure.isWorking {
+            sub.addItem(.separator())
             let stopWork = NSMenuItem(title: LT("Сбросить статус «В работе»"), action: #selector(resetWorkingStatus), keyEquivalent: "")
             stopWork.target = self
-            menu.addItem(stopWork)
+            sub.addItem(stopWork)
         }
 
-        menu.addItem(.separator())
-        menu.addItem(quickPomodoroMenuItem())
-        if systemUtilities.lidAwakeModuleEnabled && systemUtilities.lidAwake.installed {
-            menu.addItem(quickLidAwakeMenuItem())
-        }
-        if systemUtilities.magSafeModuleEnabled && systemUtilities.magSafe.installed {
-            menu.addItem(quickMagSafeMenuItem())
-        }
-        menu.addItem(dndMenuItem())
-        menu.addItem(.separator())
-        menu.addItem(lastCardMenuItem())
-        menu.addItem(.separator())
-        let updateTitle: String
-        switch AppUpdater.shared.state {
-        case .available(let rel), .downloading(let rel, _), .installing(let rel):
-            updateTitle = L("Обновить до v\(rel.version)…", "Update to v\(rel.version)…")
-        case .checking:
-            updateTitle = LT("Проверка…")
-        default:
-            updateTitle = LT("Проверить обновления…")
-        }
-        let updateItem = NSMenuItem(title: updateTitle, action: #selector(checkForUpdatesAction), keyEquivalent: "")
-        updateItem.target = self
-        updateItem.isEnabled = !AppUpdater.shared.state.isBusy
-        menu.addItem(updateItem)
-
-        let close = NSMenuItem(title: LT("Выйти"), action: #selector(quit), keyEquivalent: "q")
-        close.target = self
-        menu.addItem(close)
+        item.submenu = sub
+        return item
     }
     func loadCardHistory(defaults:UserDefaults = .standard) {
         guard let data = defaults.data(forKey: cardHistoryKey),
@@ -369,11 +419,16 @@ extension CompanionDelegate {
         syncStatusItem()
     }
     func syncHotKeys() {
+        ClipboardHistoryStore.shared.syncMonitoring()
+        CalendarReminderMonitor.shared.start(delegate: self)
+        HotKeyStore.shared.onChange = { [weak self] in
+            self?.syncHotKeys()
+        }
         let enabled = UserDefaults.standard.object(forKey: globalHotKeysEnabledKey) == nil
             ? true : UserDefaults.standard.bool(forKey: globalHotKeysEnabledKey)
-        if !enabled {
+        if !enabled || HotKeyStore.shared.isRecordingPaused {
             hotKeys?.unregister()
-            hotKeys = nil
+            if !enabled { hotKeys = nil }
             return
         }
         if hotKeys == nil {
@@ -398,12 +453,12 @@ extension CompanionDelegate {
                     if CompanionModulePrefs.aiBrainEnabled { self.openAIForClipboard() }
                 case .aiVoiceInput:
                     if CompanionModulePrefs.aiBrainEnabled { self.startAIVoiceInput() }
+                case .pinClipboard:
+                    self.pinClipboardToShelfAction()
                 }
             }
         }
-        if hotKeys?.isRegistered != true {
-            hotKeys?.register()
-        }
+        hotKeys?.register()
     }
     @objc func toggleGlobalHotKeys() {
         let current = UserDefaults.standard.object(forKey: globalHotKeysEnabledKey) == nil
@@ -638,5 +693,106 @@ extension CompanionDelegate {
         } else {
             AppUpdater.shared.triggerManualCheck()
         }
+    }
+
+    func quickPomodoroMenuItem() -> NSMenuItem {
+        let p = figure.pomodoro
+        let title: String
+        if p.isActive {
+            let tag = p.paused ? LT("Пауза").lowercased() : p.phase.shortLabel
+            title = "\(LT("Помодоро")): \(tag) \(p.formattedTime)"
+        } else {
+            title = LT("Помодоро")
+        }
+        let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+        let menu = NSMenu(title: LT("Помодоро"))
+
+        let toggle = NSMenuItem(title: p.isActive ? LT("Стоп") : "\(LT("Старт")) (\(p.config.workMinutes) \(LT("мин")))", action: #selector(togglePomodoroStartStop), keyEquivalent: "")
+        toggle.target = self
+        menu.addItem(toggle)
+
+        if p.isActive {
+            let pause = NSMenuItem(title: p.paused ? LT("Продолжить") : LT("Пауза"), action: #selector(togglePomodoroPause), keyEquivalent: "")
+            pause.target = self
+            menu.addItem(pause)
+
+            let skip = NSMenuItem(title: LT("Следующий этап"), action: #selector(skipPomodoroPhase), keyEquivalent: "")
+            skip.target = self
+            menu.addItem(skip)
+        }
+
+        menu.addItem(.separator())
+        let prefs = NSMenuItem(title: LT("Настроить Помодоро…"), action: #selector(openPomodoroSettingsAction), keyEquivalent: "")
+        prefs.target = self
+        menu.addItem(prefs)
+
+        item.submenu = menu
+        return item
+    }
+
+    func quickLidAwakeMenuItem() -> NSMenuItem {
+        let lid = systemUtilities.lidAwake
+        let item = NSMenuItem(title: "Lid Awake: \(lid.shortStatusLabel)", action: nil, keyEquivalent: "")
+        let menu = NSMenu(title: "Lid Awake")
+
+        let onItem = NSMenuItem(title: LT("Включить постоянно"), action: #selector(quickLidAwakeOn), keyEquivalent: "")
+        onItem.target = self
+        onItem.state = (lid.isEnabled && !lid.isTemporary) ? .on : .off
+        menu.addItem(onItem)
+
+        let offItem = NSMenuItem(title: LT("Выключить"), action: #selector(quickLidAwakeOff), keyEquivalent: "")
+        offItem.target = self
+        offItem.state = !lid.isEnabled ? .on : .off
+        menu.addItem(offItem)
+
+        menu.addItem(.separator())
+        let m15 = NSMenuItem(title: LT("На 15 минут"), action: #selector(quickLidAwake15m), keyEquivalent: "")
+        m15.target = self
+        menu.addItem(m15)
+
+        let h1 = NSMenuItem(title: LT("На 1 час"), action: #selector(quickLidAwake1h), keyEquivalent: "")
+        h1.target = self
+        menu.addItem(h1)
+
+        menu.addItem(.separator())
+        let prefs = NSMenuItem(title: LT("Настройки Lid Awake…"), action: #selector(openLidAwakeSettingsAction), keyEquivalent: "")
+        prefs.target = self
+        menu.addItem(prefs)
+
+        item.submenu = menu
+        return item
+    }
+
+    func quickMagSafeMenuItem() -> NSMenuItem {
+        let ms = systemUtilities.magSafe
+        let item = NSMenuItem(title: "MagSafe LED: \(ms.currentMode.shortTitle)", action: nil, keyEquivalent: "")
+        let menu = NSMenu(title: "MagSafe LED")
+
+        let quickModes: [MagSafeLEDMode] = [.system, .off, .green, .orange]
+        for mode in quickModes {
+            let entry = NSMenuItem(title: mode.title, action: #selector(quickMagSafeMode(_:)), keyEquivalent: "")
+            entry.representedObject = mode.rawValue
+            entry.target = self
+            entry.state = ms.currentMode == mode ? .on : .off
+            menu.addItem(entry)
+        }
+
+        menu.addItem(.separator())
+        let prefs = NSMenuItem(title: LT("Настройки MagSafe…"), action: #selector(openMagSafeSettingsAction), keyEquivalent: "")
+        prefs.target = self
+        menu.addItem(prefs)
+
+        item.submenu = menu
+        return item
+    }
+
+    @objc private func quickLidAwakeOn() { systemUtilities.lidAwakeEnable() }
+    @objc private func quickLidAwakeOff() { systemUtilities.lidAwakeDisable() }
+    @objc private func quickLidAwake15m() { systemUtilities.lidAwakeTemporary(seconds: 900) }
+    @objc private func quickLidAwake1h() { systemUtilities.lidAwakeTemporary(seconds: 3600) }
+
+    @objc private func quickMagSafeMode(_ sender: NSMenuItem) {
+        guard let raw = sender.representedObject as? String, let mode = MagSafeLEDMode(rawValue: raw) else { return }
+        systemUtilities.magSafeSetMode(mode)
     }
 }

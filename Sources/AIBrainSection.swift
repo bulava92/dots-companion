@@ -5,6 +5,7 @@ struct AIBrainSection: View {
     @ObservedObject var model: ControlCenterModel
     @ObservedObject private var store = AIConfigStore.shared
     @ObservedObject private var hooks = AIAgentHooksManager.shared
+    @ObservedObject private var hotKeys = HotKeyStore.shared
 
     @State private var selectedProvider: AIProviderKind = .deepseek
     @State private var apiKeyDraft: String = ""
@@ -62,13 +63,13 @@ struct AIBrainSection: View {
                 }
 
                 HStack(spacing: 8) {
-                    PillButton(title: LT("Спроси Пикси (⌃⌥Space)"), symbol: "sparkles", active: true, tint: accent, compact: true) {
+                    PillButton(title: hotKeys.withShortcutLabel(LT("Спроси Пикси"), for: .aiQuickAsk), symbol: "sparkles", active: true, tint: accent, compact: true) {
                         model.delegate.openAIQuickAsk()
                     }
-                    PillButton(title: LT("Голосом (⌃⌥V)"), symbol: "mic.fill", tint: .red, compact: true) {
+                    PillButton(title: hotKeys.withShortcutLabel(LT("Голосом"), for: .aiVoiceInput), symbol: "mic.fill", tint: .red, compact: true) {
                         model.delegate.startAIVoiceInput()
                     }
-                    PillButton(title: LT("Буфер (⌃⌥E)"), symbol: "doc.on.clipboard", tint: .mint, compact: true) {
+                    PillButton(title: hotKeys.withShortcutLabel(LT("Буфер"), for: .aiExplainSelection), symbol: "doc.on.clipboard", tint: .mint, compact: true) {
                         model.delegate.openAIForClipboard()
                     }
                 }

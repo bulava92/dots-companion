@@ -186,7 +186,8 @@ func opensChat(clickCount: Int, dragged: Bool, releasedOnFace: Bool, docked: Boo
         case aiQuickAsk = 5
         case aiExplainSelection = 6
         case aiVoiceInput = 7
-        var keyCode: UInt32 {
+        case pinClipboard = 8
+        var defaultKeyCode: UInt32? {
             switch self {
             case .openChat: return UInt32(kVK_ANSI_A)
             case .toggleVisibility: return UInt32(kVK_ANSI_H)
@@ -195,9 +196,10 @@ func opensChat(clickCount: Int, dragged: Bool, releasedOnFace: Bool, docked: Boo
             case .aiQuickAsk: return UInt32(kVK_Space)
             case .aiExplainSelection: return UInt32(kVK_ANSI_E)
             case .aiVoiceInput: return UInt32(kVK_ANSI_V)
+            case .pinClipboard: return nil
             }
         }
-        var modifiers: UInt32 { UInt32(controlKey | optionKey) }
+        var defaultModifiers: UInt32 { UInt32(controlKey | optionKey) }
     }
     private let signature: OSType = 0x414C5941 // 'ALYA'
     private var handlerRef: EventHandlerRef?
@@ -240,15 +242,18 @@ func opensChat(clickCount: Int, dragged: Bool, releasedOnFace: Bool, docked: Boo
             &handlerRef
         )
         guard status == noErr else { return }
+        let store = HotKeyStore.shared
+        var seenCombos: Set<HotKeyCombo> = []
         for action in Action.allCases {
+            guard let combo = store.combo(for: action), seenCombos.insert(combo).inserted else { continue }
             var ref: EventHotKeyRef?
             let hkID = EventHotKeyID(signature: signature, id: action.rawValue)
-            if RegisterEventHotKey(action.keyCode, action.modifiers, hkID, GetApplicationEventTarget(), 0, &ref) == noErr,
+            if RegisterEventHotKey(combo.keyCode, combo.modifiers, hkID, GetApplicationEventTarget(), 0, &ref) == noErr,
                let ref {
                 hotKeyRefs.append(ref)
             }
         }
-        isRegistered = !hotKeyRefs.isEmpty
+        isRegistered = true
     }
 
     func unregister() {

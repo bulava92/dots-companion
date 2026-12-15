@@ -100,8 +100,27 @@
 .cc-nav {
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: 8px;
   flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+
+.cc-nav-group {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.cc-nav-section-title {
+  padding: 2px 9px 3px;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: rgba(173, 180, 198, 0.52);
+  user-select: none;
 }
 
 .cc-nav-item {
@@ -713,6 +732,10 @@
   border: 1px solid rgba(255, 255, 255, 0.08);
 }
 
+.cc-segmented-wrap {
+  flex-wrap: wrap;
+}
+
 .cc-seg-btn {
   padding: 5px 10px;
   border-radius: 6px;
@@ -1241,5 +1264,176 @@
   gap: 2px;
   min-width: 0;
   flex: 1;
+}
+
+/* Global Hotkeys Editor */
+.cc-hotkey-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  padding: 7px 10px;
+  border-radius: 9px;
+  border: 1px solid rgba(255, 255, 255, 0.07);
+  background: rgba(255, 255, 255, 0.035);
+  color: rgba(226, 232, 244, 0.9);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background 0.14s ease, border-color 0.14s ease;
+}
+
+.cc-hotkey-toggle:hover {
+  background: rgba(255, 255, 255, 0.07);
+  border-color: rgba(255, 255, 255, 0.14);
+}
+
+.cc-hotkey-toggle.is-open {
+  border-color: color-mix(in srgb, var(--cc-accent, #bde0ff) 32%, transparent);
+  background: color-mix(in srgb, var(--cc-accent, #bde0ff) 8%, rgba(255, 255, 255, 0.03));
+}
+
+.cc-hotkey-toggle-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.cc-hotkey-chevron {
+  font-size: 11px;
+  color: rgba(173, 180, 198, 0.8);
+}
+
+.cc-hotkey-count {
+  font-size: 10.5px;
+  font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
+  color: rgba(173, 180, 198, 0.78);
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.cc-hotkey-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  padding-top: 2px;
+}
+
+.cc-hotkey-panel.is-disabled {
+  opacity: 0.62;
+}
+
+.cc-hotkey-list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.cc-hotkey-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 6px 9px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid rgba(255, 255, 255, 0.05);
+}
+
+.cc-hotkey-name {
+  font-size: 12px;
+  color: rgba(232, 236, 246, 0.92);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cc-hotkey-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+}
+
+.cc-hotkey-recorder {
+  min-width: 118px;
+  padding: 4px 10px;
+  border-radius: 7px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--cc-accent, #bde0ff);
+  font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
+  font-size: 11px;
+  font-weight: 600;
+  text-align: center;
+  cursor: pointer;
+  transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease, box-shadow 0.14s ease;
+}
+
+.cc-hotkey-recorder:hover {
+  background: rgba(255, 255, 255, 0.11);
+  border-color: rgba(255, 255, 255, 0.24);
+}
+
+.cc-hotkey-recorder.is-empty {
+  color: rgba(173, 180, 198, 0.62);
+  font-family: inherit;
+  font-weight: 500;
+}
+
+.cc-hotkey-recorder.is-recording {
+  color: #ffffff;
+  font-family: inherit;
+  border-color: var(--cc-accent, #bde0ff);
+  background: color-mix(in srgb, var(--cc-accent, #bde0ff) 22%, rgba(255, 255, 255, 0.06));
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--cc-accent, #bde0ff) 24%, transparent);
+}
+
+.cc-hotkey-clear {
+  width: 24px;
+  height: 24px;
+  border-radius: 7px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: rgba(255, 255, 255, 0.04);
+  color: rgba(173, 180, 198, 0.78);
+  font-size: 11px;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background 0.14s ease, color 0.14s ease, border-color 0.14s ease;
+}
+
+.cc-hotkey-clear:hover {
+  background: rgba(255, 107, 107, 0.16);
+  border-color: rgba(255, 107, 107, 0.35);
+  color: #ff8e8e;
+}
+
+.cc-hotkey-error {
+  padding: 6px 10px;
+  border-radius: 8px;
+  border: 1px solid rgba(251, 146, 60, 0.35);
+  background: rgba(251, 146, 60, 0.1);
+  color: #fdba74;
+  font-size: 11.5px;
+  line-height: 1.35;
+}
+
+.cc-hotkey-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding-top: 2px;
+}
+
+.cc-hotkey-hint {
+  font-size: 11px;
+  color: rgba(173, 180, 198, 0.68);
 }
 

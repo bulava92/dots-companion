@@ -65,9 +65,9 @@ cat > "$STAGE_APP/Contents/Info.plist" <<'PLIST'
   <key>CFBundleExecutable</key>
   <string>DotsGateway</string>
   <key>CFBundleVersion</key>
-  <string>6</string>
+  <string>7</string>
   <key>CFBundleShortVersionString</key>
-  <string>0.6.0</string>
+  <string>0.7.0</string>
   <key>LSMinimumSystemVersion</key>
   <string>14.0</string>
   <key>LSUIElement</key>
@@ -82,6 +82,10 @@ cat > "$STAGE_APP/Contents/Info.plist" <<'PLIST'
   <string>DotsGateway reads selected iCloud Drive information without downloading files.</string>
   <key>NSRemindersFullAccessUsageDescription</key>
   <string>DotsGateway reads and changes reminders only in the lists you approve.</string>
+  <key>NSCalendarsUsageDescription</key>
+  <string>DotsGateway reads and manages Apple Calendar events when you ask and reminds you before upcoming events.</string>
+  <key>NSCalendarsFullAccessUsageDescription</key>
+  <string>DotsGateway reads and manages Apple Calendar events when you ask and reminds you before upcoming events.</string>
   <key>NSAppleEventsUsageDescription</key>
   <string>DotsGateway reads and controls the already-open Music player only when you ask.</string>
 </dict>

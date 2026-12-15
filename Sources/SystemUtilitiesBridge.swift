@@ -668,10 +668,10 @@ final class SystemUtilitiesStore: ObservableObject {
     }
 
     private func desiredEngineInterval() -> TimeInterval {
-        let needsFast = panelWindowOpen
-            || (lidAwakeModuleEnabled && lidAwake.isTemporary)
+        let hasActiveTimer = (lidAwakeModuleEnabled && lidAwake.isTemporary)
             || (magSafeModuleEnabled && (magSafe.hasActiveTimer || magSafe.automationExpiresAt != nil))
-        return needsFast ? 2.0 : 15.0
+        if hasActiveTimer { return 2.0 }
+        return panelWindowOpen ? 5.0 : 15.0
     }
 
     private func updateEngineCadence() {
@@ -684,9 +684,9 @@ final class SystemUtilitiesStore: ObservableObject {
                 self?.reconcileAll(forceDaemonSync: false)
             }
         }
-        timer.tolerance = target >= 10.0 ? 3.0 : 0.5
+        timer.tolerance = target >= 10.0 ? 3.0 : 1.0
         engineTimer = timer
-        RunLoop.main.add(timer, forMode: .common)
+        RunLoop.main.add(timer, forMode: .default)
     }
 
     func refreshFastFromDisk() {
@@ -788,24 +788,26 @@ final class SystemUtilitiesStore: ObservableObject {
                 handleLidTransition(closed: lidClosed, externalDisplay: externalDisplay, now: now)
             }
 
-            // Evaluate Lid Awake policy
+            // Evaluate Lid Awake policy (batch into local copy so @Published only fires on real changes)
             let eval = AutonomousPolicy.evaluateLidAwake(
                 settings: lidAwake.settings,
                 power: power,
                 thermal: thermal,
                 now: now
             )
-            let settingsChanged = eval.updatedSettings != lidAwake.settings
-            lidAwake.settings = eval.updatedSettings
-            lidAwake.state = eval.state
-            lidAwake.reason = eval.reason
-            lidAwake.remainingSeconds = eval.remaining
-            lidAwake.onAC = power.onAC
-            lidAwake.batteryPercent = power.batteryPercent
-            lidAwake.thermal = thermal
-            lidAwake.lidClosed = lidClosed
-            lidAwake.externalDisplayConnected = externalDisplay
-            lidAwake.scheduleNextDate = lidAwake.settings.schedule.nextBoundary(after: now)
+            var nextLid = lidAwake
+            let settingsChanged = eval.updatedSettings != nextLid.settings
+            nextLid.settings = eval.updatedSettings
+            nextLid.state = eval.state
+            nextLid.reason = eval.reason
+            nextLid.remainingSeconds = eval.remaining
+            nextLid.onAC = power.onAC
+            nextLid.batteryPercent = power.batteryPercent
+            nextLid.thermal = thermal
+            nextLid.lidClosed = lidClosed
+            nextLid.externalDisplayConnected = externalDisplay
+            nextLid.scheduleNextDate = nextLid.settings.schedule.nextBoundary(after: now)
+            if nextLid != lidAwake { lidAwake = nextLid }
             if settingsChanged { saveLidConfig() }
 
             wantSleepDisabled = (eval.state == "enabled")
@@ -816,27 +818,32 @@ final class SystemUtilitiesStore: ObservableObject {
         var needLEDSync = false
 
         if magSafeModuleEnabled {
-            cliToolsInstalled = FileManager.default.isExecutableFile(atPath: "/usr/local/bin/dots-led")
+            let nextCli = FileManager.default.isExecutableFile(atPath: "/usr/local/bin/dots-led")
                 && FileManager.default.isExecutableFile(atPath: "/usr/local/bin/codex-led")
+            if nextCli != cliToolsInstalled { cliToolsInstalled = nextCli }
 
+            var nextMag = magSafe
+            var magConfigChanged = false
             // Evaluate MagSafe policy
-            if let exp = magSafe.config.timerExpiresAt, exp <= now.timeIntervalSince1970 {
-                magSafe.config.timerExpiresAt = nil
-                magSafe.config.timerMode = nil
-                saveMagSafeConfig()
+            if let exp = nextMag.config.timerExpiresAt, exp <= now.timeIntervalSince1970 {
+                nextMag.config.timerExpiresAt = nil
+                nextMag.config.timerMode = nil
+                magConfigChanged = true
             }
-            if let autoExp = magSafe.automationExpiresAt, autoExp <= now.timeIntervalSince1970 {
-                magSafe.automationMode = nil
-                magSafe.automationExpiresAt = nil
+            if let autoExp = nextMag.automationExpiresAt, autoExp <= now.timeIntervalSince1970 {
+                nextMag.automationMode = nil
+                nextMag.automationExpiresAt = nil
             }
             targetLED = AutonomousPolicy.resolveMagSafeMode(
-                config: magSafe.config,
-                automationMode: magSafe.automationMode,
-                automationExpiresAt: magSafe.automationExpiresAt,
+                config: nextMag.config,
+                automationMode: nextMag.automationMode,
+                automationExpiresAt: nextMag.automationExpiresAt,
                 now: now
             )
-            magSafe.currentMode = targetLED
-            magSafe.scheduleNextDate = magSafe.config.schedule.nextBoundary(after: now)
+            nextMag.currentMode = targetLED
+            nextMag.scheduleNextDate = nextMag.config.schedule.nextBoundary(after: now)
+            if nextMag != magSafe { magSafe = nextMag }
+            if magConfigChanged { saveMagSafeConfig() }
             needLEDSync = forceDaemonSync || lastAppliedLEDMode != targetLED
         }
 
@@ -851,7 +858,7 @@ final class SystemUtilitiesStore: ObservableObject {
             let alive = DotsDaemonClient.isAlive()
             guard alive else {
                 await MainActor.run {
-                    self.daemonRunning = false
+                    if self.daemonRunning { self.daemonRunning = false }
                 }
                 return
             }
@@ -879,8 +886,10 @@ final class SystemUtilitiesStore: ObservableObject {
             let finalSleep = sleepApplied
             let finalLED = ledApplied
             await MainActor.run {
-                self.daemonRunning = true
-                self.magSafe.hardwareSupported = finalSupported
+                if !self.daemonRunning { self.daemonRunning = true }
+                if self.magSafe.hardwareSupported != finalSupported {
+                    self.magSafe.hardwareSupported = finalSupported
+                }
                 if let s = finalSleep { self.lastAppliedSleepEnabled = s }
                 if let l = finalLED { self.lastAppliedLEDMode = l }
             }

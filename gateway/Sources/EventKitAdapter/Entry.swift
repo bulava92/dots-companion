@@ -30,8 +30,17 @@ struct Entry {
         if args == ["--typed-files"] { NativeFiles.run(); return }
         if CommandLine.arguments.dropFirst() == ["--request-access"] {
             NSApplication.shared.activate(ignoringOtherApps: true)
-            let granted = (try? await EKEventStore().requestFullAccessToReminders()) ?? false
-            print(granted ? "reminders_access_granted" : "reminders_access_not_granted")
+            let store = EKEventStore()
+            let remGranted = (try? await store.requestFullAccessToReminders()) ?? false
+            let calGranted = (try? await store.requestFullAccessToEvents()) ?? false
+            print(remGranted ? "reminders_access_granted" : "reminders_access_not_granted")
+            print(calGranted ? "calendar_access_granted" : "calendar_access_not_granted")
+            return
+        }
+        if CommandLine.arguments.dropFirst() == ["--request-calendar-access"] {
+            NSApplication.shared.activate(ignoringOtherApps: true)
+            let granted = (try? await EKEventStore().requestFullAccessToEvents()) ?? false
+            print(granted ? "calendar_access_granted" : "calendar_access_not_granted")
             return
         }
         if CommandLine.arguments.dropFirst() == ["--list-calendars"] {

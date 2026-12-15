@@ -5,6 +5,8 @@ import SwiftUI
 enum VoiceTTSProvider: String, CaseIterable, Identifiable {
     case openai
     case gemini
+    case elevenlabs
+    case deepseek
     case local
 
     var id: String { rawValue }
@@ -13,6 +15,8 @@ enum VoiceTTSProvider: String, CaseIterable, Identifiable {
         switch self {
         case .openai: "OpenAI"
         case .gemini: "Gemini"
+        case .elevenlabs: "ElevenLabs"
+        case .deepseek: "DeepSeek"
         case .local: "macOS"
         }
     }
@@ -21,10 +25,16 @@ enum VoiceTTSProvider: String, CaseIterable, Identifiable {
         self != .local
     }
 
+    var supportsInstructions: Bool {
+        self == .openai || self == .gemini
+    }
+
     var configPath: String {
         switch self {
         case .openai: "~/.config/openai/config.json"
         case .gemini: "~/.config/gemini/config.json"
+        case .elevenlabs: "~/.config/elevenlabs/config.json"
+        case .deepseek: "~/.config/deepseek/config.json"
         case .local: ""
         }
     }
@@ -33,7 +43,18 @@ enum VoiceTTSProvider: String, CaseIterable, Identifiable {
         switch self {
         case .openai: "OPENAI_API_KEY"
         case .gemini: "GEMINI_API_KEY"
+        case .elevenlabs: "ELEVENLABS_API_KEY"
+        case .deepseek: "DEEPSEEK_API_KEY"
         case .local: ""
+        }
+    }
+
+    var aiBrainProvider: AIProviderKind? {
+        switch self {
+        case .openai: .openai
+        case .gemini: .gemini
+        case .deepseek: .deepseek
+        case .elevenlabs, .local: nil
         }
     }
 
@@ -49,7 +70,13 @@ enum VoiceTTSProvider: String, CaseIterable, Identifiable {
                 "gemini-2.5-flash-preview-tts",
                 "gemini-2.5-pro-preview-tts",
             ]
-        case .local:
+        case .elevenlabs:
+            [
+                "eleven_flash_v2_5",
+                "eleven_v3",
+                "eleven_multilingual_v2",
+            ]
+        case .deepseek, .local:
             []
         }
     }
@@ -85,25 +112,60 @@ enum VoiceTTSProvider: String, CaseIterable, Identifiable {
                 ("Sulafat", LT("Sulafat (тёплый)")),
                 ("Vindemiatrix", LT("Vindemiatrix (мягкий)")),
             ]
+        case .elevenlabs:
+            [
+                ("21m00Tcm4TlvDq8ikWAM", LT("Rachel (тёплый жен.)")),
+                ("EXAVITQu4vr4xnSDxMaL", LT("Sarah (мягкий жен.)")),
+                ("FGY2WhTYpPnrIDTdsKH5", LT("Laura (живой жен.)")),
+                ("9BWtsMINqrJLrRacOk9x", LT("Aria (выразительный жен.)")),
+                ("Xb7hH8MSUJpSbSDYk0k2", LT("Alice (уверенный жен.)")),
+                ("pFZP5JQG7iQjIQuC4Bku", LT("Lily (бархатный жен.)")),
+                ("JBFqnCBsd6RMkjVDRZzb", LT("George (глубокий муж.)")),
+                ("CwhRBWXzGAHq8TQ4Fs17", LT("Roger (спокойный муж.)")),
+            ]
+        case .deepseek:
+            [
+                ("stella", LT("Stella (жен.)")),
+                ("tide", LT("Tide (муж.)")),
+            ]
         case .local:
             availableLocalVoices()
         }
     }
 
-    func resolveAPIKey() -> String? {
-        guard requiresAPIKey else { return nil }
-        let expanded = (configPath as NSString).expandingTildeInPath
-        if let data = try? Data(contentsOf: URL(fileURLWithPath: expanded)),
-           let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-           let raw = json["api_key"] as? String {
-            let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !trimmed.isEmpty { return trimmed }
+    static func readConfigDict(at path: String) -> [String: Any]? {
+        guard !path.isEmpty else { return nil }
+        let expanded = (path as NSString).expandingTildeInPath
+        guard let data = try? Data(contentsOf: URL(fileURLWithPath: expanded)),
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
+        return json
+    }
+
+    @MainActor
+    func resolveAPIKeyWithSource() -> (key: String?, sourceLabel: String?) {
+        guard requiresAPIKey else { return (nil, nil) }
+        if let json = Self.readConfigDict(at: configPath) {
+            for field in ["api_key", "xi_api_key", "apiKey", "key"] {
+                if let raw = json[field] as? String {
+                    let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !trimmed.isEmpty { return (trimmed, configPath) }
+                }
+            }
         }
         if let env = ProcessInfo.processInfo.environment[envKeyName] {
             let trimmed = env.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !trimmed.isEmpty { return trimmed }
+            if !trimmed.isEmpty { return (trimmed, "$\(envKeyName)") }
         }
-        return nil
+        if let brainKind = aiBrainProvider,
+           let brainKey = AIConfigStore.shared.resolveAPIKey(for: brainKind).key {
+            return (brainKey, LT("Нейросети"))
+        }
+        return (nil, nil)
+    }
+
+    @MainActor
+    func resolveAPIKey() -> String? {
+        resolveAPIKeyWithSource().key
     }
 }
 
@@ -164,6 +226,9 @@ enum VoiceTTSPrefs {
     private static let openaiVoiceKey = "companion-tts-openai-voice"
     private static let geminiModelKey = "companion-tts-gemini-model"
     private static let geminiVoiceKey = "companion-tts-gemini-voice"
+    private static let elevenLabsModelKey = "companion-tts-elevenlabs-model"
+    private static let elevenLabsVoiceKey = "companion-tts-elevenlabs-voice"
+    private static let deepSeekVoiceKey = "companion-tts-deepseek-voice"
     private static let localVoiceKey = "companion-tts-local-voice"
     private static let localRateKey = "companion-tts-local-rate"
     private static let instructionsKey = "companion-tts-instructions"
@@ -174,6 +239,16 @@ enum VoiceTTSPrefs {
     static let defaultOpenAIVoice = "marin"
     static let defaultGeminiModel = "gemini-3.8-flash-tts"
     static let defaultGeminiVoice = "Aoede"
+    static let defaultElevenLabsModel = "eleven_flash_v2_5"
+    static let defaultElevenLabsVoice = "21m00Tcm4TlvDq8ikWAM"
+    static let defaultDeepSeekVoice = "stella"
+
+    private static func elevenLabsConfigString(_ key: String) -> String? {
+        guard let dict = VoiceTTSProvider.readConfigDict(at: VoiceTTSProvider.elevenlabs.configPath),
+              let raw = dict[key] as? String else { return nil }
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? nil : trimmed
+    }
 
     static var enabled: Bool {
         get { UserDefaults.standard.bool(forKey: enabledKey) }
@@ -229,6 +304,32 @@ enum VoiceTTSPrefs {
         set { UserDefaults.standard.set(newValue.trimmingCharacters(in: .whitespacesAndNewlines), forKey: geminiVoiceKey) }
     }
 
+    static var elevenLabsModel: String {
+        get {
+            let val = UserDefaults.standard.string(forKey: elevenLabsModelKey)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            if !val.isEmpty { return val }
+            return elevenLabsConfigString("default_model_id") ?? defaultElevenLabsModel
+        }
+        set { UserDefaults.standard.set(newValue.trimmingCharacters(in: .whitespacesAndNewlines), forKey: elevenLabsModelKey) }
+    }
+
+    static var elevenLabsVoice: String {
+        get {
+            let val = UserDefaults.standard.string(forKey: elevenLabsVoiceKey)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            if !val.isEmpty { return val }
+            return elevenLabsConfigString("default_voice_id") ?? defaultElevenLabsVoice
+        }
+        set { UserDefaults.standard.set(newValue.trimmingCharacters(in: .whitespacesAndNewlines), forKey: elevenLabsVoiceKey) }
+    }
+
+    static var deepSeekVoice: String {
+        get {
+            let val = UserDefaults.standard.string(forKey: deepSeekVoiceKey)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            return val.isEmpty ? defaultDeepSeekVoice : val
+        }
+        set { UserDefaults.standard.set(newValue.trimmingCharacters(in: .whitespacesAndNewlines), forKey: deepSeekVoiceKey) }
+    }
+
     static var localVoice: String {
         get {
             let val = UserDefaults.standard.string(forKey: localVoiceKey)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
@@ -270,6 +371,8 @@ enum VoiceTTSPrefs {
         switch provider {
         case .openai: openaiModel
         case .gemini: geminiModel
+        case .elevenlabs: elevenLabsModel
+        case .deepseek: "deepseek-tts"
         case .local: "macOS"
         }
     }
@@ -278,6 +381,8 @@ enum VoiceTTSPrefs {
         switch provider {
         case .openai: openaiVoice
         case .gemini: geminiVoice
+        case .elevenlabs: elevenLabsVoice
+        case .deepseek: deepSeekVoice
         case .local: localVoice
         }
     }
@@ -337,6 +442,8 @@ final class VoiceTTSManager: NSObject, ObservableObject, NSSoundDelegate, AVSpee
     @Published var isSpeaking = false
     @Published var lastError: String?
     @Published var activeText: String?
+    @Published var elevenLabsVoices: [(id: String, label: String)] = []
+    @Published var isLoadingElevenVoices = false
 
     private var currentTask: Task<Void, Never>?
     private var currentSound: NSSound?
@@ -440,6 +547,19 @@ final class VoiceTTSManager: NSObject, ObservableObject, NSSoundDelegate, AVSpee
                         model: model,
                         voice: voice,
                         instructions: instructions,
+                        text: text
+                    )
+                case .elevenlabs:
+                    audioData = try await Self.fetchElevenLabsTTS(
+                        apiKey: apiKey,
+                        model: model,
+                        voiceId: voice,
+                        text: text
+                    )
+                case .deepseek:
+                    audioData = try await Self.fetchDeepSeekTTS(
+                        apiKey: apiKey,
+                        voiceId: voice,
                         text: text
                     )
                 case .local:
@@ -613,12 +733,132 @@ final class VoiceTTSManager: NSObject, ObservableObject, NSSoundDelegate, AVSpee
         return rawAudio
     }
 
+    func refreshElevenLabsVoices() {
+        guard !isLoadingElevenVoices,
+              let apiKey = VoiceTTSProvider.elevenlabs.resolveAPIKey() else { return }
+        isLoadingElevenVoices = true
+        Task { [weak self] in
+            guard let self else { return }
+            defer { self.isLoadingElevenVoices = false }
+            guard let url = URL(string: "https://api.elevenlabs.io/v1/voices") else { return }
+            var req = URLRequest(url: url)
+            req.httpMethod = "GET"
+            req.timeoutInterval = 15
+            req.setValue(apiKey, forHTTPHeaderField: "xi-api-key")
+            do {
+                let (data, response) = try await URLSession.shared.data(for: req)
+                let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+                guard (200..<300).contains(status),
+                      let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+                      let list = json["voices"] as? [[String: Any]] else {
+                    self.lastError = Self.parseAPIError(data: data, status: status, provider: "ElevenLabs")
+                    return
+                }
+                var parsed: [(id: String, label: String)] = []
+                var seen = Set<String>()
+                for item in list {
+                    guard let id = item["voice_id"] as? String, !id.isEmpty,
+                          let name = item["name"] as? String, !name.isEmpty,
+                          seen.insert(id).inserted else { continue }
+                    let category = (item["category"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                    let suffix = (category.isEmpty || category == "premade") ? "" : " (\(category))"
+                    parsed.append((id, "\(name)\(suffix)"))
+                }
+                if !parsed.isEmpty {
+                    self.elevenLabsVoices = parsed
+                    self.lastError = nil
+                }
+            } catch {
+                self.lastError = error.localizedDescription
+            }
+        }
+    }
+
+    private static func fetchElevenLabsTTS(
+        apiKey: String,
+        model: String,
+        voiceId: String,
+        text: String
+    ) async throws -> Data {
+        let safeVoice = voiceId.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !safeVoice.isEmpty,
+              let encoded = safeVoice.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed),
+              let url = URL(string: "https://api.elevenlabs.io/v1/text-to-speech/\(encoded)") else {
+            throw NSError(domain: "VoiceTTS", code: -1, userInfo: [NSLocalizedDescriptionKey: LT("Некорректный Voice ID ElevenLabs")])
+        }
+        let body: [String: Any] = [
+            "text": text,
+            "model_id": model.isEmpty ? VoiceTTSPrefs.defaultElevenLabsModel : model,
+            "voice_settings": [
+                "stability": 0.5,
+                "similarity_boost": 0.75,
+            ],
+        ]
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.timeoutInterval = 30
+        req.setValue(apiKey, forHTTPHeaderField: "xi-api-key")
+        req.setValue("audio/mpeg", forHTTPHeaderField: "Accept")
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = try JSONSerialization.data(withJSONObject: body)
+
+        let (data, response) = try await URLSession.shared.data(for: req)
+        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        guard (200..<300).contains(status) else {
+            throw NSError(domain: "VoiceTTS", code: status, userInfo: [
+                NSLocalizedDescriptionKey: parseAPIError(data: data, status: status, provider: "ElevenLabs"),
+            ])
+        }
+        return data
+    }
+
+    private static func fetchDeepSeekTTS(
+        apiKey: String,
+        voiceId: String,
+        text: String
+    ) async throws -> Data {
+        guard let url = URL(string: "https://api.deepseek.com/v1/tools/tts") else {
+            throw NSError(domain: "VoiceTTS", code: -1, userInfo: [NSLocalizedDescriptionKey: LT("Некорректный URL DeepSeek")])
+        }
+        let body: [String: Any] = [
+            "text": text,
+            "voice_id": voiceId.isEmpty ? VoiceTTSPrefs.defaultDeepSeekVoice : voiceId,
+            "format": "wav",
+            "filter_markdown": true,
+        ]
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.timeoutInterval = 30
+        req.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = try JSONSerialization.data(withJSONObject: body)
+
+        let (data, response) = try await URLSession.shared.data(for: req)
+        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        guard (200..<300).contains(status) else {
+            throw NSError(domain: "VoiceTTS", code: status, userInfo: [
+                NSLocalizedDescriptionKey: parseAPIError(data: data, status: status, provider: "DeepSeek"),
+            ])
+        }
+        return data
+    }
+
     private static func parseAPIError(data: Data, status: Int, provider: String) -> String {
-        if let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-           let err = json["error"] as? [String: Any],
-           let msg = err["message"] as? String, !msg.isEmpty {
-            let short = msg.count > 140 ? String(msg.prefix(140)) + "…" : msg
-            return "\(provider) HTTP \(status): \(short)"
+        if let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+            if let err = json["error"] as? [String: Any],
+               let msg = err["message"] as? String, !msg.isEmpty {
+                let short = msg.count > 140 ? String(msg.prefix(140)) + "…" : msg
+                return "\(provider) HTTP \(status): \(short)"
+            }
+            if let detail = json["detail"] as? [String: Any],
+               let msg = detail["message"] as? String, !msg.isEmpty {
+                let short = msg.count > 140 ? String(msg.prefix(140)) + "…" : msg
+                return "\(provider) HTTP \(status): \(short)"
+            }
+            if let detailStr = json["detail"] as? String, !detailStr.isEmpty {
+                let short = detailStr.count > 140 ? String(detailStr.prefix(140)) + "…" : detailStr
+                return "\(provider) HTTP \(status): \(short)"
+            }
         }
         return "\(provider) HTTP \(status)"
     }
@@ -636,7 +876,19 @@ struct VoiceTTSCardView: View {
     @State private var volume = VoiceTTSPrefs.volume
     @State private var localRate = VoiceTTSPrefs.localRate
 
-    private var hasKey: Bool { !provider.requiresAPIKey || provider.resolveAPIKey() != nil }
+    private var keyInfo: (key: String?, sourceLabel: String?) { provider.resolveAPIKeyWithSource() }
+    private var hasKey: Bool { !provider.requiresAPIKey || keyInfo.key != nil }
+
+    private var activeVoiceOptions: [(id: String, label: String)] {
+        if provider == .elevenlabs {
+            var base = tts.elevenLabsVoices.isEmpty ? provider.voicePresets : tts.elevenLabsVoices
+            if !voice.isEmpty && !base.contains(where: { $0.id == voice }) {
+                base.insert((voice, L("Из конфига (\(voice.prefix(8))…)", "From config (\(voice.prefix(8))…)")), at: 0)
+            }
+            return base
+        }
+        return provider.voicePresets
+    }
 
     private func syncFieldsForProvider(_ p: VoiceTTSProvider) {
         modelText = VoiceTTSPrefs.activeModel(for: p)
@@ -648,7 +900,8 @@ struct VoiceTTSCardView: View {
         switch provider {
         case .openai: VoiceTTSPrefs.openaiModel = value
         case .gemini: VoiceTTSPrefs.geminiModel = value
-        case .local: break
+        case .elevenlabs: VoiceTTSPrefs.elevenLabsModel = value
+        case .deepseek, .local: break
         }
     }
 
@@ -657,6 +910,8 @@ struct VoiceTTSCardView: View {
         switch provider {
         case .openai: VoiceTTSPrefs.openaiVoice = value
         case .gemini: VoiceTTSPrefs.geminiVoice = value
+        case .elevenlabs: VoiceTTSPrefs.elevenLabsVoice = value
+        case .deepseek: VoiceTTSPrefs.deepSeekVoice = value
         case .local: VoiceTTSPrefs.localVoice = value
         }
     }
@@ -700,9 +955,8 @@ struct VoiceTTSCardView: View {
 
                     Divider().opacity(0.5)
 
-                    HStack {
+                    VStack(alignment: .leading, spacing: 6) {
                         Text(LT("Провайдер"))
-                        Spacer()
                         CompactSegmentedPicker(
                             options: VoiceTTSProvider.allCases,
                             titleFor: { $0.title },
@@ -725,14 +979,23 @@ struct VoiceTTSCardView: View {
                         Text(
                             provider == .local
                                 ? LT("Встроенный синтез речи macOS (офлайн, без ключа)")
-                                : (hasKey ? L("Ключ найден (\(provider.configPath))", "Key found (\(provider.configPath))") : L("Ключ не найден в \(provider.configPath)", "Key not found in \(provider.configPath)"))
+                                : (hasKey
+                                    ? L("Ключ найден (\(keyInfo.sourceLabel ?? provider.configPath))", "Key found (\(keyInfo.sourceLabel ?? provider.configPath))")
+                                    : L("Ключ не найден в \(provider.configPath)", "Key not found in \(provider.configPath)"))
                         )
                             .font(.system(size: 11))
                             .foregroundStyle(.secondary)
                     }
-                    .padding(.top, -4)
+                    .padding(.top, -2)
 
-                    if provider != .local {
+                    if provider == .deepseek {
+                        Text(LT("DeepSeek TTS поддерживает EN, ZH, JA, KO и др. (русский официально пока не поддерживается)."))
+                            .font(.system(size: 10.5))
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+
+                    if !provider.modelPresets.isEmpty {
                         VStack(alignment: .leading, spacing: 6) {
                             HStack {
                                 Text(LT("Модель"))
@@ -744,7 +1007,7 @@ struct VoiceTTSCardView: View {
                                 }
                             }
                             TextField(
-                                provider == .openai ? VoiceTTSPrefs.defaultOpenAIModel : VoiceTTSPrefs.defaultGeminiModel,
+                                provider == .openai ? VoiceTTSPrefs.defaultOpenAIModel : (provider == .elevenlabs ? VoiceTTSPrefs.defaultElevenLabsModel : VoiceTTSPrefs.defaultGeminiModel),
                                 text: Binding(
                                     get: { modelText },
                                     set: { saveModel($0) }
@@ -758,7 +1021,19 @@ struct VoiceTTSCardView: View {
                     HStack {
                         Text(LT("Голос"))
                         Spacer()
-                        let presets = provider.voicePresets
+                        if provider == .elevenlabs && hasKey {
+                            Button(tts.isLoadingElevenVoices ? LT("Загрузка…") : LT("Из аккаунта")) {
+                                tts.refreshElevenLabsVoices()
+                            }
+                            .buttonStyle(.plain)
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 3)
+                            .dotsInteractiveHover(cornerRadius: 6, scale: DotsHoverTokens.buttonScale)
+                            .disabled(tts.isLoadingElevenVoices)
+                        }
+                        let presets = activeVoiceOptions
                         DotsDropdownPicker(
                             options: presets.map(\.id),
                             selection: Binding(
@@ -768,6 +1043,23 @@ struct VoiceTTSCardView: View {
                             titleFor: { id in presets.first(where: { $0.id == id })?.label ?? id },
                             minWidth: 160
                         )
+                    }
+
+                    if provider == .elevenlabs {
+                        HStack(spacing: 8) {
+                            Text("Voice ID")
+                                .font(.system(size: 11.5))
+                                .foregroundStyle(.secondary)
+                            TextField(
+                                VoiceTTSPrefs.defaultElevenLabsVoice,
+                                text: Binding(
+                                    get: { voice },
+                                    set: { saveVoice($0) }
+                                )
+                            )
+                            .textFieldStyle(.roundedBorder)
+                            .font(.system(size: 11.5, design: .monospaced))
+                        }
                     }
 
                     if provider == .local {
@@ -788,7 +1080,7 @@ struct VoiceTTSCardView: View {
                                 .foregroundStyle(.secondary)
                                 .frame(width: 42, alignment: .trailing)
                         }
-                    } else {
+                    } else if provider.supportsInstructions {
                         VStack(alignment: .leading, spacing: 5) {
                             HStack {
                                 Text(LT("Инструкция (стиль и интонация)"))
@@ -889,7 +1181,7 @@ struct VoiceAndSoundTabView: View {
         VStack(alignment: .leading, spacing: 14) {
             PageHeader(
                 title: LT("Звук и голос"),
-                subtitle: LT("Озвучка карточек (OpenAI, Gemini, macOS), сигналы и «Не беспокоить»")
+                subtitle: LT("Озвучка карточек (OpenAI, Gemini, ElevenLabs, DeepSeek, macOS), сигналы и «Не беспокоить»")
             )
 
             VoiceTTSCardView()

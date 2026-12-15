@@ -1,4 +1,5 @@
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use uuid::Uuid;
@@ -59,6 +60,8 @@ pub struct AppSettings {
     pub visible: bool,
     pub chime: String,
     pub hot_keys_enabled: bool,
+    #[serde(default)]
+    pub custom_hotkeys: HashMap<String, Option<String>>,
     pub gaze_tracking: bool,
     pub gaze_everywhere: bool,
     pub night_visor_enabled: bool,
@@ -92,6 +95,10 @@ pub struct AppSettings {
     pub voice_model: String,
     pub api_key_openai: String,
     pub api_key_gemini: String,
+    #[serde(default)]
+    pub api_key_elevenlabs: String,
+    #[serde(default)]
+    pub api_key_deepseek: String,
     pub mascot_x: Option<f64>,
     pub mascot_y: Option<f64>,
     pub pomodoro: PomodoroConfig,
@@ -111,6 +118,7 @@ impl Default for AppSettings {
             visible: true,
             chime: "tink".to_string(),
             hot_keys_enabled: true,
+            custom_hotkeys: HashMap::new(),
             gaze_tracking: true,
             gaze_everywhere: false,
             night_visor_enabled: true,
@@ -144,6 +152,8 @@ impl Default for AppSettings {
             voice_model: "gpt-4o-mini-tts".to_string(),
             api_key_openai: String::new(),
             api_key_gemini: String::new(),
+            api_key_elevenlabs: String::new(),
+            api_key_deepseek: String::new(),
             mascot_x: None,
             mascot_y: None,
             pomodoro: PomodoroConfig::default(),

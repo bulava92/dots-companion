@@ -56,7 +56,7 @@ export type CardChime =
   | "funk"
   | "basso";
 export type PomodoroPhase = "idle" | "work" | "break" | "long_break";
-export type VoiceProvider = "local" | "openai" | "gemini";
+export type VoiceProvider = "local" | "openai" | "gemini" | "elevenlabs" | "deepseek";
 export type ChatOpenMode = "browser" | "app";
 
 export interface PomodoroConfig {
@@ -90,6 +90,7 @@ export interface AppSettings {
   visible: boolean;
   chime: CardChime;
   hotKeysEnabled: boolean;
+  customHotkeys?: Record<string, string | null>;
   gazeTracking: boolean;
   gazeEverywhere: boolean;
   nightVisorEnabled: boolean;
@@ -123,6 +124,8 @@ export interface AppSettings {
   voiceModel: string;
   apiKeyOpenAI: string;
   apiKeyGemini: string;
+  apiKeyElevenLabs?: string;
+  apiKeyDeepSeek?: string;
   mascotX: number | null;
   mascotY: number | null;
   pomodoro: PomodoroConfig;

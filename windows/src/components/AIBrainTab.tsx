@@ -29,11 +29,21 @@ import {
   type AIHooksStatus,
   type DetectedProviderKey,
 } from "../lib/tauri";
+import { formatLiveHotkey } from "../lib/hotkeys";
+import type { AppSettings } from "../types/companion";
 import { SwitchRow } from "./SwitchRow";
 import { t, useUiLanguage } from "../lib/i18n";
 
-export const AIBrainTab: React.FC = () => {
+interface AIBrainTabProps {
+  settings?: AppSettings | null;
+}
+
+export const AIBrainTab: React.FC<AIBrainTabProps> = ({ settings }) => {
   useUiLanguage();
+
+  const askKey = formatLiveHotkey(settings, "aiQuickAsk");
+  const voiceKey = formatLiveHotkey(settings, "aiVoiceInput");
+  const clipKey = formatLiveHotkey(settings, "aiExplainSelection");
 
   const [config, setConfig] = useState<AIBrainConfig>(defaultAIBrainConfig);
   const [externalKeys, setExternalKeys] = useState<Record<string, DetectedProviderKey>>({});
@@ -225,14 +235,14 @@ export const AIBrainTab: React.FC = () => {
             className="cc-pill-btn is-accent"
             onClick={() => void openAiAsk({ mode: "plain" })}
           >
-            ✨ {t("Спроси Пикси (Ctrl+Alt+Space)")}
+            ✨ {t("Спроси Пикси")}{askKey ? ` (${askKey})` : ""}
           </button>
           <button
             type="button"
             className="cc-pill-btn"
             onClick={() => void openAiAsk({ mode: "voice" })}
           >
-            🎙 {t("Голосом (Ctrl+Alt+V)")}
+            🎙 {t("Голосом")}{voiceKey ? ` (${voiceKey})` : ""}
           </button>
           <button
             type="button"
@@ -242,7 +252,7 @@ export const AIBrainTab: React.FC = () => {
               await openAiAsk({ mode: "clipboard", text: clip, sourceLabel: t("Буфер обмена") });
             }}
           >
-            📋 {t("Буфер (Ctrl+Alt+E)")}
+            📋 {t("Буфер")}{clipKey ? ` (${clipKey})` : ""}
           </button>
         </div>
       </section>
@@ -431,7 +441,16 @@ export const AIBrainTab: React.FC = () => {
               <div key={role.id} className="ai-route-block">
                 <SwitchRow
                   title={t(role.title)}
-                  subtitle={t(role.subtitle)}
+                  subtitle={
+                    role.id === "clipboard"
+                      ? clipKey
+                        ? t(
+                            `Хоткей ${clipKey}: объяснить, перевести или набросать ответ`,
+                            `Hotkey ${clipKey}: explain, translate, or draft a reply`
+                          )
+                        : t("Объяснить, перевести или набросать ответ по тексту из буфера")
+                      : t(role.subtitle)
+                  }
                   checked={Boolean(override)}
                   onChange={(on) => setTaskRoute(role.id, on ? auto : null)}
                 />
@@ -454,7 +473,12 @@ export const AIBrainTab: React.FC = () => {
           <div>
             <h2 className="cc-card-title">{t("Голос и Умный дроп")}</h2>
             <p className="cc-card-sub">
-              {t("Распознавание речи (Ctrl+Alt+V) и авто-разбор файлов, брошенных на питомца")}
+              {voiceKey
+                ? t(
+                    `Распознавание речи (${voiceKey}) и авто-разбор файлов, брошенных на питомца`,
+                    `Speech recognition (${voiceKey}) and auto-analysis of files dropped on mascot`
+                  )
+                : t("Распознавание речи и авто-разбор файлов, брошенных на питомца")}
             </p>
           </div>
         </div>

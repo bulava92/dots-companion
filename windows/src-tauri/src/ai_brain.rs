@@ -366,6 +366,32 @@ pub fn ai_read_clipboard_text() -> Option<String> {
     }
 }
 
+#[tauri::command]
+pub async fn ai_read_clipboard_image() -> Option<String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        #[cfg(target_os = "windows")]
+        {
+            let script = "Add-Type -AssemblyName System.Windows.Forms; Add-Type -AssemblyName System.Drawing; $img = [System.Windows.Forms.Clipboard]::GetImage(); if ($null -ne $img) { $ms = New-Object System.IO.MemoryStream; $img.Save($ms, [System.Drawing.Imaging.ImageFormat]::Png); [Convert]::ToBase64String($ms.ToArray()); $ms.Dispose(); $img.Dispose() }";
+            let out = new_bg_cmd("powershell.exe")
+                .args(["-NoProfile", "-NonInteractive", "-STA", "-Command", script])
+                .output()
+                .ok()?;
+            if !out.status.success() {
+                return None;
+            }
+            let s = String::from_utf8_lossy(&out.stdout).trim().to_string();
+            if s.is_empty() { None } else { Some(s) }
+        }
+        #[cfg(not(target_os = "windows"))]
+        {
+            None
+        }
+    })
+    .await
+    .ok()
+    .flatten()
+}
+
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AIFileAttachmentPayload {

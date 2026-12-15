@@ -39,6 +39,8 @@ struct MacGatewaySnapshot: Equatable {
     var services: [MacGatewayServiceStatus] = []
     var toolsCount: Int = 0
     var remindersAccess: String = "unknown"
+    var calendarAccess: String = "unknown"
+    var eventCalendarsCount: Int = 0
     var readListsCount: Int = 0
     var writeListsCount: Int = 0
     var deleteListsCount: Int = 0
@@ -219,7 +221,11 @@ final class MacGatewayStore: ObservableObject {
     }
 
     func requestRemindersAccess() {
-        launchGatewayArg("--request-access", note: L("Открыт запрос доступа к Напоминаниям для DotsGateway", "Requested Reminders access for DotsGateway"))
+        launchGatewayArg("--request-access", note: L("Открыт запрос доступа к Напоминаниям и Календарю для DotsGateway", "Requested Reminders & Calendar access for DotsGateway"))
+    }
+
+    func requestCalendarAccess() {
+        launchGatewayArg("--request-calendar-access", note: L("Открыт запрос доступа к Календарю для DotsGateway", "Requested Calendar access for DotsGateway"))
     }
 
     func requestMusicAutomation() {
@@ -373,6 +379,8 @@ final class MacGatewayStore: ObservableObject {
             if let ver = obj["version"] as? String { snap.version = ver }
             if let tc = obj["toolsCount"] as? Int { snap.toolsCount = tc }
             if let acc = obj["remindersAccess"] as? String { snap.remindersAccess = acc }
+            if let calAcc = obj["calendarAccess"] as? String { snap.calendarAccess = calAcc }
+            if let calCnt = obj["eventCalendarsCount"] as? Int { snap.eventCalendarsCount = calCnt }
             if let helper = obj["reminderKitHelper"] as? Bool { snap.helperInstalled = helper }
             if let rawCals = obj["calendars"] as? [[String: Any]] {
                 snap.calendars = rawCals.compactMap { c in
@@ -486,9 +494,14 @@ final class MacGatewayStore: ObservableObject {
 struct MacGatewayTabView: View {
     @ObservedObject var model: ControlCenterModel
     @ObservedObject private var gateway = MacGatewayStore.shared
+    @ObservedObject private var calReminder = CalendarReminderMonitor.shared
 
     private var remindersGranted: Bool {
         gateway.snapshot.remindersAccess == "fullAccess"
+    }
+
+    private var calendarGranted: Bool {
+        gateway.snapshot.calendarAccess == "fullAccess"
     }
 
     var body: some View {
@@ -514,7 +527,7 @@ struct MacGatewayTabView: View {
 
             // Hero card
             VStack(alignment: .leading, spacing: 12) {
-                HStack(spacing: 14) {
+                HStack(alignment: .top, spacing: 14) {
                     ZStack {
                         RoundedRectangle(cornerRadius: 12, style: .continuous)
                             .fill((snap.gatewayRunning ? Color.green : Color.orange).opacity(0.16))
@@ -523,10 +536,10 @@ struct MacGatewayTabView: View {
                             .font(.system(size: 20, weight: .semibold))
                             .foregroundStyle(snap.gatewayRunning ? .green : .orange)
                     }
-                    VStack(alignment: .leading, spacing: 4) {
+                    VStack(alignment: .leading, spacing: 7) {
                         Text(snap.appInstalled ? "DotsGateway.app · v\(snap.version)" : L("DotsGateway не установлен", "DotsGateway not installed"))
                             .font(.system(size: 16, weight: .bold))
-                        HStack(spacing: 6) {
+                        ChipFlowLayout(spacing: 6, lineSpacing: 6) {
                             InfoChip(
                                 symbol: "cpu",
                                 text: snap.gatewayRunning ? "Swift Native · \(snap.toolsCount) MCP" : L("Остановлен", "Stopped"),
@@ -537,6 +550,11 @@ struct MacGatewayTabView: View {
                                 text: remindersGranted ? LT("Напоминания: OK") : LT("Напоминания: нужен доступ"),
                                 tint: remindersGranted ? .green : .orange
                             )
+                            InfoChip(
+                                symbol: calendarGranted ? "calendar.badge.checkmark" : "calendar.badge.exclamationmark",
+                                text: calendarGranted ? LT("Календарь: OK") : LT("Календарь: нужен доступ"),
+                                tint: calendarGranted ? .green : .orange
+                            )
                             if snap.tunnelConfigured {
                                 InfoChip(
                                     symbol: "network",
@@ -546,7 +564,7 @@ struct MacGatewayTabView: View {
                             }
                         }
                     }
-                    Spacer()
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 if let note = gateway.statusNote {
                     Text(note)
@@ -631,6 +649,20 @@ struct MacGatewayTabView: View {
                             "Read: \(snap.readListsCount) · Write: \(snap.writeListsCount) · Delete: \(snap.deleteListsCount)\(snap.helperInstalled ? " · Subtasks" : "")"
                         ),
                         active: remindersGranted && snap.readListsCount > 0
+                    )
+                    Divider().opacity(0.35)
+                    scopeRow(
+                        symbol: "calendar",
+                        title: LT("Apple Календарь"),
+                        detail: calendarGranted
+                            ? L("Календарей: \(snap.eventCalendarsCount) · чтение, создание, правка событий", "Calendars: \(snap.eventCalendarsCount) · read, create & update events")
+                            : LT("Нужен системный доступ macOS к Календарю (кнопка ниже)"),
+                        active: calendarGranted
+                    )
+                    SwitchRow(
+                        title: LT("Напоминать за 5 минут до события Календаря"),
+                        subtitle: LT("Пикси покажет мягкую карточку перед ближайшей встречей (без повторов)"),
+                        isOn: $calReminder.enabled
                     )
                     Divider().opacity(0.35)
                     scopeRow(
@@ -736,6 +768,9 @@ struct MacGatewayTabView: View {
                     HStack(spacing: 8) {
                         PillButton(title: LT("Доступ к Напоминаниям"), symbol: "checklist", active: !remindersGranted, compact: true) {
                             gateway.requestRemindersAccess()
+                        }
+                        PillButton(title: LT("Доступ к Календарю"), symbol: "calendar", active: !calendarGranted, compact: true) {
+                            gateway.requestCalendarAccess()
                         }
                         PillButton(title: LT("Доступ к Music"), symbol: "music.note", compact: true) {
                             gateway.requestMusicAutomation()

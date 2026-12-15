@@ -1,5 +1,7 @@
 mod ai_brain;
+mod ai_stream;
 mod clean_mode;
+mod hotkeys;
 mod mcp_client;
 mod pet_extras;
 mod protocol;
@@ -26,18 +28,8 @@ use serde::Serialize;
 use std::path::PathBuf;
 use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_autostart::{MacosLauncher, ManagerExt};
-use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutState};
+use tauri_plugin_global_shortcut::ShortcutState;
 use tauri_plugin_opener::OpenerExt;
-
-const HOTKEYS: &[&str] = &[
-    "ctrl+alt+a",
-    "ctrl+alt+h",
-    "ctrl+alt+t",
-    "ctrl+alt+k",
-    "ctrl+alt+space",
-    "ctrl+alt+e",
-    "ctrl+alt+v",
-];
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -48,20 +40,20 @@ struct BootstrapPayload {
     autostart_enabled: bool,
 }
 
-fn sync_hotkeys(app: &AppHandle, enabled: bool) {
-    let gs = app.global_shortcut();
-    for raw in HOTKEYS {
-        if let Ok(sc) = raw.parse::<Shortcut>() {
-            let _ = gs.unregister(sc);
-        }
-    }
-    if enabled {
-        for raw in HOTKEYS {
-            if let Ok(sc) = raw.parse::<Shortcut>() {
-                let _ = gs.register(sc);
-            }
-        }
-    }
+#[tauri::command]
+fn set_hotkey_recording(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    recording: bool,
+) -> Result<(), String> {
+    let settings = state
+        .inner
+        .lock()
+        .map_err(|_| "lock poisoned".to_string())?
+        .settings
+        .clone();
+    hotkeys::set_recording(&app, &settings, recording);
+    Ok(())
 }
 
 #[tauri::command]
@@ -111,6 +103,7 @@ fn update_settings(
     settings: AppSettings,
 ) -> Result<AppSettings, String> {
     let prev_hotkeys: bool;
+    let prev_custom_hotkeys: std::collections::HashMap<String, Option<String>>;
     let prev_visible: bool;
     let prev_dots: bool;
     let next_hotkeys: bool;
@@ -120,6 +113,7 @@ fn update_settings(
     {
         let mut inner = state.inner.lock().map_err(|_| "lock poisoned".to_string())?;
         prev_hotkeys = inner.settings.hot_keys_enabled;
+        prev_custom_hotkeys = inner.settings.custom_hotkeys.clone();
         prev_visible = inner.settings.visible;
         prev_dots = inner.settings.dots_enabled;
 
@@ -156,8 +150,8 @@ fn update_settings(
             let _ = app.emit("companion://action", serde_json::json!({ "type": "stopWorking" }));
         }
     }
-    if prev_hotkeys != next_hotkeys {
-        sync_hotkeys(&app, next_hotkeys);
+    if prev_hotkeys != next_hotkeys || prev_custom_hotkeys != saved_out.custom_hotkeys {
+        hotkeys::sync_hotkeys(&app, &saved_out);
     }
     if prev_visible != next_visible {
         set_main_visible(&app, &state.inner, next_visible);
@@ -598,24 +592,7 @@ pub fn run() {
                     if event.state != ShortcutState::Pressed {
                         return;
                     }
-                    let mods = Modifiers::CONTROL | Modifiers::ALT;
-                    if shortcut.matches(mods, Code::KeyA) {
-                        handle_menu_action(app, "open_chat");
-                    } else if shortcut.matches(mods, Code::KeyH) {
-                        handle_menu_action(app, "toggle_visibility");
-                    } else if shortcut.matches(mods, Code::KeyT) {
-                        handle_menu_action(app, "quick_timer");
-                    } else if shortcut.matches(mods, Code::KeyK) {
-                        handle_menu_action(app, "open_control");
-                    } else if shortcut.matches(mods, Code::Space) {
-                        handle_menu_action(app, "open_ai_ask");
-                    } else if shortcut.matches(mods, Code::KeyE) {
-                        handle_menu_action(app, "open_ai_clipboard");
-                    } else if shortcut.matches(mods, Code::KeyV) {
-                        handle_menu_action(app, "open_ai_voice");
-                    } else if shortcut.matches(Modifiers::CONTROL, Code::KeyV) {
-                        let _ = app.emit("companion://action", serde_json::json!({ "type": "hoverPaste" }));
-                    }
+                    hotkeys::handle_shortcut(app, shortcut);
                 })
                 .build(),
         )
@@ -625,17 +602,17 @@ pub fn run() {
 
             setup_tray(&handle, &state.inner)?;
 
-            let (hotkeys_on, visible) = {
+            let (settings_snapshot, visible) = {
                 let mut inner = state
                     .inner
                     .lock()
                     .map_err(|_| tauri::Error::AssetNotFound("state lock".into()))?;
                 let pos = sync_main_window_position(&handle, &mut inner);
                 let _ = handle.emit("companion://mascot-pos", pos);
-                (inner.settings.hot_keys_enabled, inner.settings.visible)
+                (inner.settings.clone(), inner.settings.visible)
             };
 
-            sync_hotkeys(&handle, hotkeys_on);
+            hotkeys::sync_hotkeys(&handle, &settings_snapshot);
 
             if let Some(main_win) = handle.get_webview_window("main") {
                 let _ = main_win.set_ignore_cursor_events(true);
@@ -667,6 +644,7 @@ pub fn run() {
             get_bootstrap,
             drain_pending_commands,
             update_settings,
+            set_hotkey_recording,
             set_hit_rects,
             begin_drag,
             end_drag,
@@ -724,8 +702,10 @@ pub fn run() {
             ai_brain::ai_write_config,
             ai_brain::ai_detect_external_keys,
             ai_brain::ai_http_request,
+            ai_stream::ai_http_stream,
             ai_brain::ai_http_transcribe,
             ai_brain::ai_read_clipboard_text,
+            ai_brain::ai_read_clipboard_image,
             ai_brain::ai_read_file_attachment,
             ai_brain::ai_emit_commands,
             ai_brain::ai_detect_cli_binaries,

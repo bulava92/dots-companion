@@ -10,6 +10,7 @@ import {
   addShelfText,
   addShelfUrl,
   compressBlobToJpegBase64,
+  pinCurrentClipboardToShelf,
   runShelfOcr,
 } from "../lib/petShelf";
 import { isTauriEnv, listenAction, openAiAsk, setMascotVisible } from "../lib/tauri";
@@ -687,6 +688,31 @@ export function useOverlayDropAndPaste(cb: DropAndPasteCallbacks) {
       }
     };
 
+    const triggerPinClipboardToShelf = async () => {
+      const pinned = await pinCurrentClipboardToShelf({ allowNavigatorClipboard: false });
+      cbRef.current.onReactionHop();
+      if (!pinned) {
+        cbRef.current.onChime("tink");
+        cbRef.current.onCard(t("Буфер обмена пуст"), "note", "shelf");
+        return;
+      }
+      cbRef.current.onChime("pop");
+      if (pinned.kind === "image") {
+        cbRef.current.onCard(
+          t("Закрепила картинку из буфера в Кармашек", "Pinned clipboard image to Pocket"),
+          "praise",
+          "shelf"
+        );
+      } else {
+        const snippet = (pinned.text || pinned.title).replace(/\s+/g, " ").slice(0, 80);
+        cbRef.current.onCard(
+          t(`Закрепила в Кармашек: «${snippet}»`, `Pinned to Pocket: "${snippet}"`),
+          "praise",
+          "shelf"
+        );
+      }
+    };
+
     const onKeyDown = (e: KeyboardEvent) => {
       if (!cbRef.current.hoveringFace) return;
       if (!(e.ctrlKey || e.metaKey) || e.key.toLowerCase() !== "v") return;
@@ -699,6 +725,7 @@ export function useOverlayDropAndPaste(cb: DropAndPasteCallbacks) {
     if (isTauriEnv()) {
       void listenAction((act) => {
         if (act?.type === "hoverPaste") void triggerHoverPaste();
+        else if (act?.type === "pinClipboardToShelf") void triggerPinClipboardToShelf();
       })
         .then((fn) => {
           unlistenAction = fn;

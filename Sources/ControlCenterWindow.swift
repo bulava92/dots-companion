@@ -11,8 +11,7 @@ enum ControlCenterTab: String, CaseIterable, Identifiable {
     case aiBrain
     case pomodoro
     case petLink
-    case lidAwake
-    case magSafe
+    case macUtilities
     case gateway
 
     var id: String { rawValue }
@@ -26,8 +25,7 @@ enum ControlCenterTab: String, CaseIterable, Identifiable {
         case .aiBrain: return LT("Нейросети")
         case .pomodoro: return LT("Помодоро")
         case .petLink: return LT("Питомцы")
-        case .lidAwake: return "Lid Awake"
-        case .magSafe: return "MagSafe LED"
+        case .macUtilities: return LT("Утилиты Mac")
         case .gateway: return LT("Шлюз Mac")
         }
     }
@@ -41,8 +39,7 @@ enum ControlCenterTab: String, CaseIterable, Identifiable {
         case .aiBrain: return "brain.head.profile"
         case .pomodoro: return "timer"
         case .petLink: return "bubble.left.and.bubble.right"
-        case .lidAwake: return "laptopcomputer"
-        case .magSafe: return "bolt.circle"
+        case .macUtilities: return "laptopcomputer"
         case .gateway: return "antenna.radiowaves.left.and.right"
         }
     }
@@ -60,6 +57,7 @@ final class ControlCenterModel: ObservableObject {
     let gateway: MacGatewayStore = .shared
 
     @Published var selectedTab: ControlCenterTab = .overview
+    @Published var macUtilitiesSection: MacUtilitiesSection = .lidAwake
     @Published var companionName: String = CompanionBranding.defaultName
     @Published var dotsEnabled: Bool = true
     @Published var chatOpenMode: CompanionChatOpenMode = .app
@@ -122,35 +120,17 @@ final class ControlCenterModel: ObservableObject {
                 companion.$isWorking.removeDuplicates().map { _ in () }.eraseToAnyPublisher(),
                 companion.$nightVisorActive.removeDuplicates().map { _ in () }.eraseToAnyPublisher(),
                 companion.$micMuted.removeDuplicates().map { _ in () }.eraseToAnyPublisher(),
-                companion.$onCallIndicator.removeDuplicates().map { _ in () }.eraseToAnyPublisher()
+                companion.$onCallIndicator.removeDuplicates().map { _ in () }.eraseToAnyPublisher(),
+                pomodoro.objectWillChange.map { _ in () }.eraseToAnyPublisher(),
+                utilities.objectWillChange.map { _ in () }.eraseToAnyPublisher(),
+                pomodoroIntegration.objectWillChange.map { _ in () }.eraseToAnyPublisher(),
+                healthMonitor.objectWillChange.map { _ in () }.eraseToAnyPublisher(),
+                petLink.objectWillChange.map { _ in () }.eraseToAnyPublisher(),
+                gateway.objectWillChange.map { _ in () }.eraseToAnyPublisher()
             ])
-            .receive(on: DispatchQueue.main)
+            .throttle(for: .milliseconds(250), scheduler: RunLoop.main, latest: true)
             .sink { [weak self] _ in self?.objectWillChange.send() }
             .store(in: &cancellables)
-            pomodoro.objectWillChange
-                .receive(on: DispatchQueue.main)
-                .sink { [weak self] _ in self?.objectWillChange.send() }
-                .store(in: &cancellables)
-            utilities.objectWillChange
-                .receive(on: DispatchQueue.main)
-                .sink { [weak self] _ in self?.objectWillChange.send() }
-                .store(in: &cancellables)
-            pomodoroIntegration.objectWillChange
-                .receive(on: DispatchQueue.main)
-                .sink { [weak self] _ in self?.objectWillChange.send() }
-                .store(in: &cancellables)
-            healthMonitor.objectWillChange
-                .receive(on: DispatchQueue.main)
-                .sink { [weak self] _ in self?.objectWillChange.send() }
-                .store(in: &cancellables)
-            petLink.objectWillChange
-                .receive(on: DispatchQueue.main)
-                .sink { [weak self] _ in self?.objectWillChange.send() }
-                .store(in: &cancellables)
-            gateway.objectWillChange
-                .receive(on: DispatchQueue.main)
-                .sink { [weak self] _ in self?.objectWillChange.send() }
-                .store(in: &cancellables)
             DispatchQueue.main.async { [weak self] in
                 self?.gateway.refresh()
             }
@@ -162,8 +142,6 @@ final class ControlCenterModel: ObservableObject {
     var visibleTabs: [ControlCenterTab] {
         ControlCenterTab.allCases.filter { tab in
             switch tab {
-            case .lidAwake: return lidAwakeModuleEnabled
-            case .magSafe: return magSafeModuleEnabled
             case .gateway: return macGatewayModuleEnabled
             case .aiBrain: return aiBrainModuleEnabled
             default: return true
@@ -240,13 +218,17 @@ final class ControlCenterModel: ObservableObject {
         guard enabled != lidAwakeModuleEnabled else { return }
         utilities.lidAwakeModuleEnabled = enabled
         lidAwakeModuleEnabled = enabled
-        if !enabled && selectedTab == .lidAwake { selectedTab = .overview }
+        if !enabled && macUtilitiesSection == .lidAwake {
+            macUtilitiesSection = magSafeModuleEnabled ? .magSafe : .systemMonitor
+        }
     }
     func setMagSafeModule(_ enabled: Bool) {
         guard enabled != magSafeModuleEnabled else { return }
         utilities.magSafeModuleEnabled = enabled
         magSafeModuleEnabled = enabled
-        if !enabled && selectedTab == .magSafe { selectedTab = .overview }
+        if !enabled && macUtilitiesSection == .magSafe {
+            macUtilitiesSection = lidAwakeModuleEnabled ? .lidAwake : .systemMonitor
+        }
     }
     func setMacGatewayModule(_ enabled: Bool) {
         guard enabled != macGatewayModuleEnabled else { return }
@@ -335,9 +317,10 @@ final class ControlCenterWindowController: NSObject, NSWindowDelegate, NSToolbar
         window?.level = pinned ? .floating : .normal
     }
 
-    func show(tab: ControlCenterTab? = nil) {
+    func show(tab: ControlCenterTab? = nil, macSection: MacUtilitiesSection? = nil) {
         model.setObserving(true)
         if let tab { model.selectedTab = tab }
+        if let macSection { model.macUtilitiesSection = macSection }
         model.syncFromDelegate()
 
         if window == nil {
@@ -346,6 +329,7 @@ final class ControlCenterWindowController: NSObject, NSWindowDelegate, NSToolbar
             splitVC.splitView.dividerStyle = .thin
 
             let sidebarHost = NSHostingController(rootView: ControlCenterSidebarView(model: model))
+            sidebarHost.sizingOptions = []
             let sidebarItem = NSSplitViewItem(sidebarWithViewController: sidebarHost)
             sidebarItem.minimumThickness = 240
             sidebarItem.maximumThickness = 240
@@ -355,6 +339,7 @@ final class ControlCenterWindowController: NSObject, NSWindowDelegate, NSToolbar
             sidebarItem.titlebarSeparatorStyle = .none
 
             let detailHost = NSHostingController(rootView: ControlCenterDetailView(model: model))
+            detailHost.sizingOptions = []
             let detailItem = NSSplitViewItem(viewController: detailHost)
             detailItem.minimumThickness = 540
             detailItem.allowsFullHeightLayout = true
@@ -364,7 +349,7 @@ final class ControlCenterWindowController: NSObject, NSWindowDelegate, NSToolbar
             splitVC.addSplitViewItem(detailItem)
             self.splitController = splitVC
 
-            let win = NSWindow(
+            let win = SmoothScrollWindow(
                 contentRect: NSRect(x: 0, y: 0, width: 860, height: 620),
                 styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
                 backing: .buffered,
@@ -542,10 +527,10 @@ struct ControlCenterSidebarView: View {
 
     private var sidebarSections: [SidebarSection] {
         var sections: [SidebarSection] = [
-            SidebarSection(id: "pet", title: LT("Питомец"), tabs: [.overview, .appearance, .behavior]),
-            SidebarSection(id: "tools", title: LT("Инструменты"), tabs: model.visibleTabs.filter { $0 == .aiBrain || $0 == .voice || $0 == .pomodoro || $0 == .petLink })
+            SidebarSection(id: "pixie", title: LT("Пикси"), tabs: [.overview, .appearance, .behavior]),
+            SidebarSection(id: "features", title: LT("Функции"), tabs: model.visibleTabs.filter { $0 == .aiBrain || $0 == .voice || $0 == .pomodoro || $0 == .petLink })
         ]
-        let macTabs = model.visibleTabs.filter { $0 == .lidAwake || $0 == .magSafe || $0 == .gateway }
+        let macTabs = model.visibleTabs.filter { $0 == .macUtilities || $0 == .gateway }
         if !macTabs.isEmpty {
             sections.append(SidebarSection(id: "mac", title: LT("Система Mac"), tabs: macTabs))
         }
@@ -563,8 +548,7 @@ struct ControlCenterSidebarView: View {
                         eyeColor: model.eyeColor,
                         yaw: 12,
                         pitch: -4,
-                        hdrEnabled: model.hdrGlow,
-                        hdrIntensity: model.hdrIntensity
+                        hdrEnabled: false
                     )
                     .frame(width: 36, height: 36)
                     .background(
@@ -659,9 +643,7 @@ struct ControlCenterSidebarView: View {
         .onChange(of: model.selectedTab) { _, tab in
             DispatchQueue.main.async {
                 NSApp.keyWindow?.makeFirstResponder(nil)
-                if (tab == .lidAwake && model.lidAwakeModuleEnabled)
-                    || (tab == .magSafe && model.magSafeModuleEnabled)
-                {
+                if tab == .macUtilities && (model.lidAwakeModuleEnabled || model.magSafeModuleEnabled) {
                     model.utilities.refreshAll()
                 }
             }
@@ -687,12 +669,15 @@ struct ControlCenterSidebarView: View {
         case .petLink:
             if model.petLink.unreadCount > 0 { return .orange }
             return model.petLink.enabled ? model.petLink.status.color : nil
-        case .lidAwake:
-            guard model.utilities.lidAwake.installed else { return nil }
-            return model.utilities.lidAwake.isEnabled ? .green : .secondary
-        case .magSafe:
-            guard model.utilities.magSafe.installed else { return nil }
-            return model.utilities.magSafe.currentMode.tintColor
+        case .macUtilities:
+            if model.lidAwakeModuleEnabled && model.utilities.lidAwake.installed && model.utilities.lidAwake.isEnabled {
+                return .green
+            }
+            if !model.healthMonitor.networkOnline { return .red }
+            if model.magSafeModuleEnabled && model.utilities.magSafe.installed {
+                return model.utilities.magSafe.currentMode.tintColor
+            }
+            return nil
         case .gateway:
             return model.gateway.badgeColor
         }
@@ -718,10 +703,14 @@ struct ControlCenterSidebarView: View {
             if !model.petLink.enabled { return LT("Выкл") }
             if model.petLink.unreadCount > 0 { return L("Новых: \(model.petLink.unreadCount)", "New: \(model.petLink.unreadCount)") }
             return model.petLink.isConnected ? L("Онлайн (\(model.petLink.peers.count))", "Online (\(model.petLink.peers.count))") : model.petLink.status.label
-        case .lidAwake:
-            return model.utilities.lidAwake.installed ? model.utilities.lidAwake.shortStatusLabel : nil
-        case .magSafe:
-            return model.utilities.magSafe.installed ? model.utilities.magSafe.currentMode.shortTitle : nil
+        case .macUtilities:
+            if model.lidAwakeModuleEnabled && model.utilities.lidAwake.installed && model.utilities.lidAwake.isEnabled {
+                return "Lid Awake"
+            }
+            if model.magSafeModuleEnabled && model.utilities.magSafe.installed && model.utilities.magSafe.currentMode != .system {
+                return "LED: \(model.utilities.magSafe.currentMode.shortTitle)"
+            }
+            return LT("Lid · LED · Монитор")
         case .gateway:
             return model.gateway.shortStatusLabel
         }
@@ -758,10 +747,8 @@ struct ControlCenterDetailView: View {
                         PomodoroTabView(model: model)
                     case .petLink:
                         PetLinkTabView(model: model)
-                    case .lidAwake:
-                        LidAwakeTabView(model: model)
-                    case .magSafe:
-                        MagSafeTabView(model: model)
+                    case .macUtilities:
+                        MacUtilitiesTabView(model: model)
                     case .gateway:
                         MacGatewayTabView(model: model)
                     }
@@ -926,7 +913,9 @@ struct CompactSegmentedPicker<Option: Hashable & Identifiable>: View {
                     Text(titleFor(opt))
                         .font(.system(size: 11.5, weight: isSelected ? .semibold : .medium))
                         .foregroundStyle(isSelected ? accent : .secondary)
-                        .padding(.horizontal, 10)
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
+                        .padding(.horizontal, 9)
                         .padding(.vertical, 5)
                         .background(
                             RoundedRectangle(cornerRadius: 7, style: .continuous)
@@ -1015,10 +1004,11 @@ struct PillButton: View {
         .buttonStyle(.plain)
         .focusEffectDisabled()
         .onHover { inside in
-            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.14)) { hovered = inside }
-            if inside { NSCursor.pointingHand.push() } else { NSCursor.pop() }
+            if inside && DotsScrollCoordinator.scrolling { return }
+            hovered = inside
+            DotsScrollCoordinator.setPointer(inside)
         }
-        .onDisappear { if hovered { hovered = false; NSCursor.pop() } }
+        .onDisappear { if hovered { hovered = false; DotsScrollCoordinator.setPointer(false) } }
     }
 }
 
@@ -1035,13 +1025,57 @@ struct InfoChip: View {
             Text(text)
                 .font(.system(size: 11, weight: .medium))
                 .foregroundStyle(.secondary)
+                .lineLimit(1)
         }
+        .fixedSize(horizontal: true, vertical: false)
         .padding(.horizontal, 8)
         .padding(.vertical, 4)
         .background(
             Capsule(style: .continuous)
                 .fill(Color.primary.opacity(0.055))
         )
+    }
+}
+
+struct ChipFlowLayout: Layout {
+    var spacing: CGFloat = 6
+    var lineSpacing: CGFloat = 6
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let maxW = proposal.width ?? .infinity
+        var x: CGFloat = 0
+        var y: CGFloat = 0
+        var lineH: CGFloat = 0
+        var totalW: CGFloat = 0
+        for sub in subviews {
+            let sz = sub.sizeThatFits(.unspecified)
+            if x > 0 && x + sz.width > maxW {
+                x = 0
+                y += lineH + lineSpacing
+                lineH = 0
+            }
+            totalW = max(totalW, x + sz.width)
+            x += sz.width + spacing
+            lineH = max(lineH, sz.height)
+        }
+        return CGSize(width: proposal.width ?? totalW, height: y + lineH)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        var x = bounds.minX
+        var y = bounds.minY
+        var lineH: CGFloat = 0
+        for sub in subviews {
+            let sz = sub.sizeThatFits(.unspecified)
+            if x > bounds.minX && x + sz.width > bounds.maxX {
+                x = bounds.minX
+                y += lineH + lineSpacing
+                lineH = 0
+            }
+            sub.place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(sz))
+            x += sz.width + spacing
+            lineH = max(lineH, sz.height)
+        }
     }
 }
 
@@ -1128,7 +1162,7 @@ private struct OverviewTabView: View {
                 )
             )
 
-            HStack(spacing: 8) {
+            ChipFlowLayout(spacing: 8, lineSpacing: 6) {
                 InfoChip(
                     symbol: model.healthMonitor.networkOnline ? "wifi" : "wifi.slash",
                     text: model.healthMonitor.networkOnline ? LT("Сеть: ОК") : LT("Нет сети"),
@@ -1144,7 +1178,6 @@ private struct OverviewTabView: View {
                     text: model.companion.micMuted ? LT("Микрофон: MUTE") : LT("Микрофон: вкл"),
                     tint: model.companion.micMuted ? .red : .secondary
                 )
-                Spacer()
             }
 
             LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
@@ -1168,7 +1201,10 @@ private struct OverviewTabView: View {
                         title: "Lid Awake",
                         value: model.utilities.lidAwake.shortStatusLabel,
                         tint: model.utilities.lidAwake.isEnabled ? .green : .secondary
-                    ) { model.selectedTab = .lidAwake }
+                    ) {
+                        model.macUtilitiesSection = .lidAwake
+                        model.selectedTab = .macUtilities
+                    }
                 }
 
                 if model.magSafeModuleEnabled {
@@ -1177,7 +1213,10 @@ private struct OverviewTabView: View {
                         title: "MagSafe LED",
                         value: model.utilities.magSafe.shortStatusLabel,
                         tint: model.utilities.magSafe.currentMode.tintColor
-                    ) { model.selectedTab = .magSafe }
+                    ) {
+                        model.macUtilitiesSection = .magSafe
+                        model.selectedTab = .macUtilities
+                    }
                 }
 
                 if model.petLink.enabled {
@@ -1268,119 +1307,18 @@ private struct OverviewTabView: View {
 // MARK: - CompanionDelegate Bridge & Compact Menu
 
 extension CompanionDelegate {
-    func openControlCenter(tab: ControlCenterTab? = nil) {
+    func openControlCenter(tab: ControlCenterTab? = nil, macSection: MacUtilitiesSection? = nil) {
         if controlCenter == nil {
             controlCenter = ControlCenterWindowController(delegate: self, utilities: systemUtilities)
         }
-        controlCenter?.show(tab: tab)
+        controlCenter?.show(tab: tab, macSection: macSection)
     }
 
     @objc func openControlCenterAction() { openControlCenter(tab: nil) }
     @objc func openPomodoroSettingsAction() { openControlCenter(tab: .pomodoro) }
     @objc func openPetLinkSettingsAction() { openControlCenter(tab: .petLink) }
-    @objc func openLidAwakeSettingsAction() { openControlCenter(tab: .lidAwake) }
-    @objc func openMagSafeSettingsAction() { openControlCenter(tab: .magSafe) }
-
-    func quickPomodoroMenuItem() -> NSMenuItem {
-        let p = figure.pomodoro
-        let title: String
-        if p.isActive {
-            let tag = p.paused ? LT("Пауза").lowercased() : p.phase.shortLabel
-            title = "\(LT("Помодоро")): \(tag) \(p.formattedTime)"
-        } else {
-            title = LT("Помодоро")
-        }
-        let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
-        let menu = NSMenu(title: LT("Помодоро"))
-
-        let toggle = NSMenuItem(title: p.isActive ? LT("Стоп") : "\(LT("Старт")) (\(p.config.workMinutes) \(LT("мин")))", action: #selector(togglePomodoroStartStop), keyEquivalent: "")
-        toggle.target = self
-        menu.addItem(toggle)
-
-        if p.isActive {
-            let pause = NSMenuItem(title: p.paused ? LT("Продолжить") : LT("Пауза"), action: #selector(togglePomodoroPause), keyEquivalent: "")
-            pause.target = self
-            menu.addItem(pause)
-
-            let skip = NSMenuItem(title: LT("Следующий этап"), action: #selector(skipPomodoroPhase), keyEquivalent: "")
-            skip.target = self
-            menu.addItem(skip)
-        }
-
-        menu.addItem(.separator())
-        let prefs = NSMenuItem(title: LT("Настроить Помодоро…"), action: #selector(openPomodoroSettingsAction), keyEquivalent: "")
-        prefs.target = self
-        menu.addItem(prefs)
-
-        item.submenu = menu
-        return item
-    }
-
-    func quickLidAwakeMenuItem() -> NSMenuItem {
-        let lid = systemUtilities.lidAwake
-        let item = NSMenuItem(title: "Lid Awake: \(lid.shortStatusLabel)", action: nil, keyEquivalent: "")
-        let menu = NSMenu(title: "Lid Awake")
-
-        let onItem = NSMenuItem(title: LT("Включить постоянно"), action: #selector(quickLidAwakeOn), keyEquivalent: "")
-        onItem.target = self
-        onItem.state = (lid.isEnabled && !lid.isTemporary) ? .on : .off
-        menu.addItem(onItem)
-
-        let offItem = NSMenuItem(title: LT("Выключить"), action: #selector(quickLidAwakeOff), keyEquivalent: "")
-        offItem.target = self
-        offItem.state = !lid.isEnabled ? .on : .off
-        menu.addItem(offItem)
-
-        menu.addItem(.separator())
-        let m15 = NSMenuItem(title: LT("На 15 минут"), action: #selector(quickLidAwake15m), keyEquivalent: "")
-        m15.target = self
-        menu.addItem(m15)
-
-        let h1 = NSMenuItem(title: LT("На 1 час"), action: #selector(quickLidAwake1h), keyEquivalent: "")
-        h1.target = self
-        menu.addItem(h1)
-
-        menu.addItem(.separator())
-        let prefs = NSMenuItem(title: LT("Настройки Lid Awake…"), action: #selector(openLidAwakeSettingsAction), keyEquivalent: "")
-        prefs.target = self
-        menu.addItem(prefs)
-
-        item.submenu = menu
-        return item
-    }
-
-    func quickMagSafeMenuItem() -> NSMenuItem {
-        let ms = systemUtilities.magSafe
-        let item = NSMenuItem(title: "MagSafe LED: \(ms.currentMode.shortTitle)", action: nil, keyEquivalent: "")
-        let menu = NSMenu(title: "MagSafe LED")
-
-        let quickModes: [MagSafeLEDMode] = [.system, .off, .green, .orange]
-        for mode in quickModes {
-            let entry = NSMenuItem(title: mode.title, action: #selector(quickMagSafeMode(_:)), keyEquivalent: "")
-            entry.representedObject = mode.rawValue
-            entry.target = self
-            entry.state = ms.currentMode == mode ? .on : .off
-            menu.addItem(entry)
-        }
-
-        menu.addItem(.separator())
-        let prefs = NSMenuItem(title: LT("Настройки MagSafe…"), action: #selector(openMagSafeSettingsAction), keyEquivalent: "")
-        prefs.target = self
-        menu.addItem(prefs)
-
-        item.submenu = menu
-        return item
-    }
-
-    @objc private func quickLidAwakeOn() { systemUtilities.lidAwakeEnable() }
-    @objc private func quickLidAwakeOff() { systemUtilities.lidAwakeDisable() }
-    @objc private func quickLidAwake15m() { systemUtilities.lidAwakeTemporary(seconds: 900) }
-    @objc private func quickLidAwake1h() { systemUtilities.lidAwakeTemporary(seconds: 3600) }
-
-    @objc private func quickMagSafeMode(_ sender: NSMenuItem) {
-        guard let raw = sender.representedObject as? String, let mode = MagSafeLEDMode(rawValue: raw) else { return }
-        systemUtilities.magSafeSetMode(mode)
-    }
+    @objc func openLidAwakeSettingsAction() { openControlCenter(tab: .macUtilities, macSection: .lidAwake) }
+    @objc func openMagSafeSettingsAction() { openControlCenter(tab: .macUtilities, macSection: .magSafe) }
 
     // MARK: - Control Center UI Actions
 

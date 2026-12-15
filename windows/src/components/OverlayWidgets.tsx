@@ -32,6 +32,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   visible: true,
   chime: "tink",
   hotKeysEnabled: true,
+  customHotkeys: {},
   gazeTracking: true,
   gazeEverywhere: false,
   nightVisorEnabled: true,

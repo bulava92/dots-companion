@@ -3,15 +3,14 @@ import { Bot3DCanvas } from "./Bot3DCanvas";
 import { CustomPetSection } from "./CustomPetSection";
 import { PetStudioModal } from "./PetStudioModal";
 import { LanguagePicker } from "./LanguagePicker";
-import { SmartFeaturesCard } from "./SmartFeaturesCard";
-import { PetGesturesCard } from "./PetGesturesCard";
+import { BehaviorTab } from "./BehaviorTab";
+import { SystemTab } from "./SystemTab";
 import { PetLinkSettingsTab } from "./PetLinkSettingsTab";
 import { AIBrainTab } from "./AIBrainTab";
 import { SwitchRow } from "./SwitchRow";
 import {
   UpdateBanner,
   UpdateSidebarButton,
-  UpdateSystemRow,
   UpdateVersionTrigger,
 } from "./UpdateBanner";
 import { WindowPinButton } from "./WindowPinButton";
@@ -21,6 +20,7 @@ import {
   IconChevronRight,
   IconEye,
   IconEyeOff,
+  IconGear,
   IconPalette,
   IconPause,
   IconPets,
@@ -72,14 +72,21 @@ import {
   type Bot3DPose,
   type BotSkin,
   type CardChime,
-  type ChatOpenMode,
   type Effect,
   type PomodoroStateSnapshot,
   type SignatureMotion,
   type VoiceProvider,
 } from "../types/companion";
 
-type TabId = "overview" | "appearance" | "behavior" | "voice" | "aibrain" | "pomodoro" | "petlink";
+type TabId =
+  | "overview"
+  | "appearance"
+  | "behavior"
+  | "aibrain"
+  | "voice"
+  | "pomodoro"
+  | "petlink"
+  | "system";
 
 const BASIC_ANIMATIONS: { title: string; effect: Effect }[] = [
   { title: "Подмигнуть", effect: "wink" },
@@ -115,7 +122,8 @@ function initialTabFromUrl(): TabId {
     raw === "voice" ||
     raw === "aibrain" ||
     raw === "pomodoro" ||
-    raw === "petlink"
+    raw === "petlink" ||
+    raw === "system"
   ) {
     return raw;
   }
@@ -129,8 +137,6 @@ export const ControlCenter: React.FC = () => {
   const [runtimeDir, setRuntimeDir] = useState("");
   const [autostartOn, setAutostartOn] = useState(false);
   const [nameDraft, setNameDraft] = useState("Dots");
-  const [chatDraft, setChatDraft] = useState("https://chatgpt.com/");
-  const [chatAppDraft, setChatAppDraft] = useState("");
   const [serverDraft, setServerDraft] = useState("ws://127.0.0.1:8787/ws");
   const [previewMoodIdx, setPreviewMoodIdx] = useState(0);
 
@@ -208,8 +214,6 @@ export const ControlCenter: React.FC = () => {
       setRuntimeDir(boot.runtimeDir);
       setAutostartOn(boot.autostartEnabled);
       setNameDraft(boot.settings.companionName || "Dots");
-      setChatDraft(boot.settings.chatUrl || "https://chatgpt.com/");
-      setChatAppDraft(boot.settings.chatAppPath || "");
       setServerDraft(boot.settings.petLinkServerUrl || "ws://127.0.0.1:8787/ws");
     } catch {
       // ignore in browser preview
@@ -237,7 +241,8 @@ export const ControlCenter: React.FC = () => {
           t === "voice" ||
           t === "aibrain" ||
           t === "pomodoro" ||
-          t === "petlink"
+          t === "petlink" ||
+          t === "system"
         ) {
           setTab(t);
         }
@@ -414,69 +419,96 @@ export const ControlCenter: React.FC = () => {
       ? "#ff6b6b"
       : "#7f8699";
 
-  const tabs: {
+  type NavTabItem = {
     id: TabId;
     title: string;
     subtitle?: string;
     badge?: string | null;
     icon: React.ReactNode;
-  }[] = [
+  };
+
+  const navGroups: { title: string; items: NavTabItem[] }[] = [
     {
-      id: "overview",
-      title: t("Обзор"),
-      subtitle: settings.visible ? t("На экране") : t("Скрыт"),
-      badge: settings.visible ? "#4be38f" : "#7f8699",
-      icon: <IconSparkles size={13} />,
+      title: t("Пикси"),
+      items: [
+        {
+          id: "overview",
+          title: t("Обзор"),
+          subtitle: settings.visible ? t("На экране") : t("Скрыт"),
+          badge: settings.visible ? "#4be38f" : "#7f8699",
+          icon: <IconSparkles size={13} />,
+        },
+        {
+          id: "appearance",
+          title: t("Внешность"),
+          subtitle: currentSkinTitle,
+          badge: accentMeta.accent,
+          icon: <IconPalette size={13} />,
+        },
+        {
+          id: "behavior",
+          title: t("Поведение"),
+          subtitle: settings.hotKeysEnabled ? t("Жесты и хоткеи") : t("Жесты"),
+          badge: settings.gazeEverywhere ? accentMeta.accent : null,
+          icon: <IconSliders size={13} />,
+        },
+      ],
     },
     {
-      id: "appearance",
-      title: t("Внешность"),
-      subtitle: currentSkinTitle,
-      badge: accentMeta.accent,
-      icon: <IconPalette size={13} />,
+      title: t("Функции"),
+      items: [
+        {
+          id: "aibrain",
+          title: t("Нейросети"),
+          subtitle: t("DeepSeek / GPT / Gemini / Claude"),
+          badge: null,
+          icon: <IconSparkles size={13} />,
+        },
+        {
+          id: "voice",
+          title: t("Звук и голос"),
+          subtitle: dndActive ? t("Тихо") : settings.voiceEnabled ? settings.voiceProvider : t("Выкл"),
+          badge: dndActive ? "#ffad52" : settings.voiceEnabled ? "#4be38f" : null,
+          icon: <IconWaveform size={13} />,
+        },
+        {
+          id: "pomodoro",
+          title: t("Помодоро"),
+          subtitle: t(
+            `${settings.pomodoro.workMinutes}/${settings.pomodoro.breakMinutes} мин`,
+            `${settings.pomodoro.workMinutes}/${settings.pomodoro.breakMinutes} min`
+          ),
+          badge: null,
+          icon: <IconTimer size={13} />,
+        },
+        {
+          id: "petlink",
+          title: t("Питомцы"),
+          subtitle:
+            (petSnap.unreadCount ?? 0) > 0
+              ? t(`Новых: ${petSnap.unreadCount}`, `Unread: ${petSnap.unreadCount}`)
+              : petStatusLabel,
+          badge:
+            (petSnap.unreadCount ?? 0) > 0
+              ? "#fb923c"
+              : settings.petLinkEnabled
+              ? petStatusColor
+              : null,
+          icon: <IconPets size={13} />,
+        },
+      ],
     },
     {
-      id: "behavior",
-      title: t("Поведение"),
-      subtitle: settings.dotsEnabled ? "Dots / MCP" : t("Автономно"),
-      badge: settings.gazeEverywhere ? accentMeta.accent : null,
-      icon: <IconSliders size={13} />,
-    },
-    {
-      id: "voice",
-      title: t("Звук и голос"),
-      subtitle: dndActive ? t("Тихо") : settings.voiceEnabled ? settings.voiceProvider : t("Выкл"),
-      badge: dndActive ? "#ffad52" : settings.voiceEnabled ? "#4be38f" : null,
-      icon: <IconWaveform size={13} />,
-    },
-    {
-      id: "aibrain",
-      title: t("Нейросети"),
-      subtitle: t("DeepSeek / GPT / Gemini / Claude"),
-      badge: null,
-      icon: <IconSparkles size={13} />,
-    },
-    {
-      id: "pomodoro",
-      title: t("Помодоро"),
-      subtitle: t(`${settings.pomodoro.workMinutes}/${settings.pomodoro.breakMinutes} мин`, `${settings.pomodoro.workMinutes}/${settings.pomodoro.breakMinutes} min`),
-      badge: null,
-      icon: <IconTimer size={13} />,
-    },
-    {
-      id: "petlink",
-      title: t("Питомцы"),
-      subtitle:
-        (petSnap.unreadCount ?? 0) > 0
-          ? t(`Новых: ${petSnap.unreadCount}`, `Unread: ${petSnap.unreadCount}`)
-          : petStatusLabel,
-      badge:
-        (petSnap.unreadCount ?? 0) > 0
-          ? "#fb923c"
-          : settings.petLinkEnabled
-          ? petStatusColor
-          : null,
-      icon: <IconPets size={13} />,
+      title: t("Система"),
+      items: [
+        {
+          id: "system",
+          title: t("Система"),
+          subtitle: settings.dotsEnabled ? "Dots / MCP" : t("Автономно"),
+          badge: autostartOn ? "#4be38f" : null,
+          icon: <IconGear size={13} />,
+        },
+      ],
     },
   ];
 
@@ -510,29 +542,37 @@ export const ControlCenter: React.FC = () => {
         </div>
 
         <nav className="cc-nav">
-          {tabs.map((navTab) => {
-            const active = tab === navTab.id;
-            return (
-              <button
-                key={navTab.id}
-                type="button"
-                className={`cc-nav-item ${active ? "is-active" : ""}`}
-                onClick={() => setTab(navTab.id)}
-              >
-                <span className="cc-nav-icon-box">{navTab.icon}</span>
-                <span className="cc-nav-text">
-                  <span className="cc-nav-title">{navTab.title}</span>
-                  {navTab.subtitle && <span className="cc-nav-sub">{navTab.subtitle}</span>}
-                </span>
-                {navTab.badge && (
-                  <span
-                    className="cc-nav-dot"
-                    style={{ backgroundColor: navTab.badge, boxShadow: `0 0 6px ${navTab.badge}` }}
-                  />
-                )}
-              </button>
-            );
-          })}
+          {navGroups.map((group) => (
+            <div key={group.title} className="cc-nav-group">
+              <div className="cc-nav-section-title">{group.title}</div>
+              {group.items.map((navTab) => {
+                const active = tab === navTab.id;
+                return (
+                  <button
+                    key={navTab.id}
+                    type="button"
+                    className={`cc-nav-item ${active ? "is-active" : ""}`}
+                    onClick={() => setTab(navTab.id)}
+                  >
+                    <span className="cc-nav-icon-box">{navTab.icon}</span>
+                    <span className="cc-nav-text">
+                      <span className="cc-nav-title">{navTab.title}</span>
+                      {navTab.subtitle && <span className="cc-nav-sub">{navTab.subtitle}</span>}
+                    </span>
+                    {navTab.badge && (
+                      <span
+                        className="cc-nav-dot"
+                        style={{
+                          backgroundColor: navTab.badge,
+                          boxShadow: `0 0 6px ${navTab.badge}`,
+                        }}
+                      />
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          ))}
         </nav>
 
         <div className="cc-sidebar-footer">
@@ -629,7 +669,7 @@ export const ControlCenter: React.FC = () => {
                 <IconChevronRight size={13} color="rgba(255,255,255,0.28)" />
               </button>
 
-              <button type="button" className="cc-status-tile" onClick={() => setTab("behavior")}>
+              <button type="button" className="cc-status-tile" onClick={() => setTab("system")}>
                 <span className="cc-tile-icon" style={{ color: settings.dotsEnabled ? accentMeta.accent : "#8b92a6", background: settings.dotsEnabled ? "rgba(189,224,255,0.14)" : "rgba(255,255,255,0.06)" }}>
                   <IconChat size={15} />
                 </span>
@@ -866,178 +906,22 @@ export const ControlCenter: React.FC = () => {
         )}
 
         {tab === "behavior" && (
-          <div className="cc-page">
-            <header className="cc-page-header">
-              <div>
-                <h1 className="cc-h1">{t("Поведение и система")}</h1>
-                <p className="cc-subtitle">{t("Слежение за курсором, модули, чат и хоткеи Windows")}</p>
-              </div>
-            </header>
+          <BehaviorTab settings={settings} patchSettings={patchSettings} />
+        )}
 
-            <section className="cc-card">
-              <h2 className="cc-card-title">{t("Умное поведение")}</h2>
-              <div className="cc-switch-stack">
-                <SwitchRow
-                  title={t("Слежение за курсором")}
-                  checked={settings.gazeTracking}
-                  onChange={(v) => void patchSettings({ gazeTracking: v })}
-                />
-                {settings.gazeTracking && (
-                  <div className="cc-sub-panel">
-                    <SwitchRow
-                      title={t("Следить по всему экрану")}
-                      checked={settings.gazeEverywhere}
-                      onChange={(v) => void patchSettings({ gazeEverywhere: v })}
-                    />
-                  </div>
-                )}
-                <SwitchRow
-                  title={t("Ночной режим визора (23:00–07:00)")}
-                  checked={settings.nightVisorEnabled}
-                  onChange={(v) => void patchSettings({ nightVisorEnabled: v })}
-                />
-                <SwitchRow
-                  title={t("Реакции на низкий заряд батареи (≤ 15%)")}
-                  checked={settings.batteryReactions}
-                  onChange={(v) => void patchSettings({ batteryReactions: v })}
-                />
-              </div>
-            </section>
-
-            <section className="cc-card">
-              <div className="cc-card-head">
-                <div>
-                  <h2 className="cc-card-title">{t("Модули и интеграции")}</h2>
-                  <p className="cc-card-sub">{t("Отключи Dots / MCP, чтобы питомец работал полностью автономно")}</p>
-                </div>
-              </div>
-              <div className="cc-switch-stack">
-                <SwitchRow
-                  title={t("Интеграция Dots / MCP (inbox и чат)")}
-                  checked={settings.dotsEnabled}
-                  onChange={(v) => void patchSettings({ dotsEnabled: v })}
-                />
-                {settings.dotsEnabled && (
-                  <div className="cc-sub-panel">
-                    <div className="cc-row-between">
-                      <span className="cc-field-label">{t("Открывать чат через")}</span>
-                      <div className="cc-segmented">
-                        {(
-                          [
-                            ["app", t("Приложение")],
-                            ["browser", t("Сайт (браузер)")],
-                          ] as [ChatOpenMode, string][]
-                        ).map(([mode, label]) => (
-                          <button
-                            key={mode}
-                            type="button"
-                            className={`cc-seg-btn ${settings.chatOpenMode === mode ? "is-active" : ""}`}
-                            onClick={() => void patchSettings({ chatOpenMode: mode })}
-                          >
-                            {label}
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-
-                    <div className="cc-field-group">
-                      <span className="cc-field-label">{t("URL чата")}</span>
-                      <input
-                        className="cc-input"
-                        value={chatDraft}
-                        onChange={(e) => setChatDraft(e.target.value)}
-                        onBlur={() =>
-                          void patchSettings({ chatUrl: chatDraft.trim() || "https://chatgpt.com/" })
-                        }
-                      />
-                    </div>
-
-                    {settings.chatOpenMode === "app" && (
-                      <div className="cc-field-group">
-                        <span className="cc-field-label">{t("Путь к приложению (опционально — автопоиск ChatGPT/Codex)")}</span>
-                        <input
-                          className="cc-input"
-                          placeholder="C:\\Users\\...\\ChatGPT.exe"
-                          value={chatAppDraft}
-                          onChange={(e) => setChatAppDraft(e.target.value)}
-                          onBlur={() => void patchSettings({ chatAppPath: chatAppDraft.trim() })}
-                        />
-                      </div>
-                    )}
-
-                    <div className="cc-field-group">
-                      <span className="cc-field-label">{t("Папка протокола MCP")}</span>
-                      <code className="cc-code">{runtimeDir || "%APPDATA%\\dots-companion"}</code>
-                    </div>
-                  </div>
-                )}
-
-                <div className="cc-divider" />
-
-                <SwitchRow
-                  title={t("Связь питомцев (Pet Link / Мини-чат)")}
-                  checked={settings.petLinkEnabled}
-                  onChange={(v) => void patchSettings({ petLinkEnabled: v })}
-                />
-              </div>
-            </section>
-
-            <section className="cc-card">
-              <h2 className="cc-card-title">{t("Управление и система")}</h2>
-              <div className="cc-switch-stack">
-                <SwitchRow
-                  title={t("Запускать при входе в Windows")}
-                  checked={autostartOn}
-                  onChange={(v) => void setAutostart(v).then(setAutostartOn)}
-                />
-                <SwitchRow
-                  title={t("Глобальные горячие клавиши")}
-                  checked={settings.hotKeysEnabled}
-                  onChange={(v) => void patchSettings({ hotKeysEnabled: v })}
-                />
-              </div>
-              <div className="cc-shortcuts-grid">
-                {settings.dotsEnabled && (
-                  <div className="cc-shortcut-row">
-                    <code>Ctrl + Alt + A</code>
-                    <span>{t("Открыть чат с Dots")}</span>
-                  </div>
-                )}
-                <div className="cc-shortcut-row">
-                  <code>Ctrl + Alt + H</code>
-                  <span>{t("Показать / спрятать")}</span>
-                </div>
-                <div className="cc-shortcut-row">
-                  <code>Ctrl + Alt + T</code>
-                  <span>{t("Быстрый таймер")}</span>
-                </div>
-                <div className="cc-shortcut-row">
-                  <code>Ctrl + Alt + K</code>
-                  <span>{t("Панель управления")}</span>
-                </div>
-              </div>
-              <div className="cc-divider" />
-              <div className="cc-row-between" style={{ marginBottom: 8 }}>
-                <span className="cc-field-label">{t("Диагностика приложения", "App diagnostics")}</span>
-                <button
-                  type="button"
-                  className="cc-pill-btn"
-                  onClick={() => {
-                    setDiagCopied(false);
-                    setDiagOpen(true);
-                  }}
-                >
-                  {t("Открыть отчёт", "Open report")}
-                </button>
-              </div>
-              <UpdateSystemRow
-                currentVersion={updater.currentVersion}
-                state={updater.state}
-                onCheck={() => void updater.checkForUpdates(true)}
-                onInstall={(rel) => void updater.installUpdate(rel)}
-              />
-            </section>
-          </div>
+        {tab === "system" && (
+          <SystemTab
+            settings={settings}
+            runtimeDir={runtimeDir}
+            autostartOn={autostartOn}
+            onToggleAutostart={(v) => void setAutostart(v).then(setAutostartOn)}
+            patchSettings={patchSettings}
+            onOpenDiagnostics={() => {
+              setDiagCopied(false);
+              setDiagOpen(true);
+            }}
+            updater={updater}
+          />
         )}
 
         {tab === "voice" && (
@@ -1065,21 +949,33 @@ export const ControlCenter: React.FC = () => {
                       onChange={(v) => void patchSettings({ autoSpeakCards: v })}
                     />
                     <div className="cc-divider" />
-                    <div className="cc-row-between">
+                    <div className="cc-field-group">
                       <span className="cc-field-label">{t("Провайдер")}</span>
-                      <div className="cc-segmented">
+                      <div className="cc-segmented cc-segmented-wrap">
                         {(
                           [
                             ["local", "Windows"],
                             ["openai", "OpenAI"],
                             ["gemini", "Gemini"],
+                            ["elevenlabs", "ElevenLabs"],
+                            ["deepseek", "DeepSeek"],
                           ] as [VoiceProvider, string][]
                         ).map(([id, label]) => (
                           <button
                             key={id}
                             type="button"
                             className={`cc-seg-btn ${settings.voiceProvider === id ? "is-active" : ""}`}
-                            onClick={() => void patchSettings({ voiceProvider: id })}
+                            onClick={() => {
+                              const nextPatch: Partial<AppSettings> = { voiceProvider: id };
+                              if (id === "elevenlabs" && !settings.voiceModel.startsWith("eleven_")) {
+                                nextPatch.voiceModel = "eleven_flash_v2_5";
+                              } else if (id === "openai" && !settings.voiceModel) {
+                                nextPatch.voiceModel = "gpt-4o-mini-tts";
+                              } else if (id === "gemini" && !settings.voiceModel.startsWith("gemini-")) {
+                                nextPatch.voiceModel = "gemini-2.5-flash-preview-tts";
+                              }
+                              void patchSettings(nextPatch);
+                            }}
                           >
                             {label}
                           </button>
@@ -1091,34 +987,85 @@ export const ControlCenter: React.FC = () => {
                       <div className="cc-sub-panel">
                         <div className="cc-field-group">
                           <span className="cc-field-label">
-                            {settings.voiceProvider === "openai" ? "OpenAI API Key" : "Gemini API Key"}
+                            {settings.voiceProvider === "openai"
+                              ? "OpenAI API Key"
+                              : settings.voiceProvider === "gemini"
+                              ? "Gemini API Key"
+                              : settings.voiceProvider === "elevenlabs"
+                              ? "ElevenLabs API Key"
+                              : "DeepSeek API Key"}
                           </span>
                           <input
                             type="password"
                             className="cc-input"
-                            placeholder="sk-... / AIza..."
+                            placeholder={
+                              settings.voiceProvider === "elevenlabs"
+                                ? "sk_..."
+                                : settings.voiceProvider === "gemini"
+                                ? "AIza..."
+                                : "sk-..."
+                            }
                             value={
                               settings.voiceProvider === "openai"
                                 ? settings.apiKeyOpenAI
-                                : settings.apiKeyGemini
+                                : settings.voiceProvider === "gemini"
+                                ? settings.apiKeyGemini
+                                : settings.voiceProvider === "elevenlabs"
+                                ? (settings.apiKeyElevenLabs ?? "")
+                                : (settings.apiKeyDeepSeek ?? "")
                             }
-                            onChange={(e) =>
-                              void patchSettings(
-                                settings.voiceProvider === "openai"
-                                  ? { apiKeyOpenAI: e.target.value }
-                                  : { apiKeyGemini: e.target.value }
-                              )
-                            }
+                            onChange={(e) => {
+                              const v = e.target.value;
+                              if (settings.voiceProvider === "openai") void patchSettings({ apiKeyOpenAI: v });
+                              else if (settings.voiceProvider === "gemini") void patchSettings({ apiKeyGemini: v });
+                              else if (settings.voiceProvider === "elevenlabs") void patchSettings({ apiKeyElevenLabs: v });
+                              else void patchSettings({ apiKeyDeepSeek: v });
+                            }}
                           />
                         </div>
+                        {settings.voiceProvider !== "deepseek" && (
+                          <div className="cc-field-group">
+                            <span className="cc-field-label">{t("Модель")}</span>
+                            <input
+                              className="cc-input"
+                              placeholder={
+                                settings.voiceProvider === "elevenlabs"
+                                  ? "eleven_flash_v2_5 / eleven_v3 / eleven_multilingual_v2"
+                                  : settings.voiceProvider === "gemini"
+                                  ? "gemini-2.5-flash-preview-tts"
+                                  : "gpt-4o-mini-tts"
+                              }
+                              value={settings.voiceModel}
+                              onChange={(e) => void patchSettings({ voiceModel: e.target.value })}
+                            />
+                          </div>
+                        )}
                         <div className="cc-field-group">
-                          <span className="cc-field-label">{t("Голос (например coral / Aoede)")}</span>
+                          <span className="cc-field-label">
+                            {settings.voiceProvider === "elevenlabs"
+                              ? t("Голос (Voice ID, по умолчанию Rachel)")
+                              : settings.voiceProvider === "deepseek"
+                              ? t("Голос (stella / tide)")
+                              : t("Голос (например coral / Aoede)")}
+                          </span>
                           <input
                             className="cc-input"
+                            placeholder={
+                              settings.voiceProvider === "elevenlabs"
+                                ? "21m00Tcm4TlvDq8ikWAM"
+                                : settings.voiceProvider === "deepseek"
+                                ? "stella"
+                                : "coral"
+                            }
                             value={settings.voiceName}
                             onChange={(e) => void patchSettings({ voiceName: e.target.value })}
                           />
                         </div>
+                        {settings.voiceProvider === "deepseek" && (
+                          <div className="cc-muted-note">
+                            {t("DeepSeek TTS поддерживает EN, ZH, JA, KO и др. (русский официально пока не поддерживается).")}
+                          </div>
+                        )}
                       </div>
                     )}
                   </>
@@ -1185,8 +1132,6 @@ export const ControlCenter: React.FC = () => {
                 onChange={(v) => void patchSettings({ clickToMuteMic: v })}
               />
             </section>
-            <PetGesturesCard />
-            <SmartFeaturesCard settings={settings} patchSettings={patchSettings} />
           </div>
         )}
 
@@ -1404,7 +1349,7 @@ export const ControlCenter: React.FC = () => {
           </div>
         )}
 
-        {tab === "aibrain" && <AIBrainTab />}
+        {tab === "aibrain" && <AIBrainTab settings={settings} />}
 
         {tab === "petlink" && (
           <PetLinkSettingsTab
