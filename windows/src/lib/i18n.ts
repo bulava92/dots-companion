@@ -881,6 +881,20 @@ export const RU_TO_EN: Record<string, string> = {
   "Голос (stella / tide)": "Voice (stella / tide)",
   "DeepSeek TTS поддерживает EN, ZH, JA, KO и др. (русский официально пока не поддерживается).":
     "DeepSeek TTS supports EN, ZH, JA, KO, etc. (Russian is not officially supported yet).",
+  "HDR-свечение глаз": "HDR Eye Glow",
+  "HDR для глаз": "HDR Eyes",
+  "Яркое неоновое свечение визора даже при выключенном общем HDR":
+    "Vivid neon visor glow even when global HDR is off",
+  "На OLED-экранах длительный статичный HDR может ускорять выгорание пикселей. Для Mini-LED и IPS безопасно — чуть выше расход батареи и яркость в темноте.":
+    "On OLED displays, prolonged static HDR can accelerate pixel burn-in. Safe on Mini-LED and IPS, with slightly higher battery draw and brightness in the dark.",
+  "Включить HDR-свечение?": "Enable HDR Glow?",
+  "ОК": "OK",
+  "Скопировать JSON скина": "Copy Skin JSON",
+  "Поделиться в комнате или скопировать скин": "Share in room or copy skin",
+  "Скопировать скин (JSON) для отправки": "Copy skin (JSON) to share",
+  "Скин Пикси": "Pixie Skin",
+  "Применить": "Apply",
+  "Применён": "Applied",
 };
 
 export function t(ru: string, en?: string): string {

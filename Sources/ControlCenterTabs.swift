@@ -3,14 +3,19 @@ import SwiftUI
 
 // MARK: - 2. Appearance & Behavior Tab
 
+private struct PetStudioSession: Identifiable {
+    let id = UUID()
+    let pet: CustomPetSpec?
+}
+
 struct AppearanceTabView: View {
     @ObservedObject var model: ControlCenterModel
     @ObservedObject private var loc = AppLocalization.shared
     @ObservedObject private var customStore = CustomPetStore.shared
     @Environment(\.colorScheme) private var colorScheme
     @State private var previewMoodIndex = 0
-    @State private var studioOpen = false
-    @State private var editingPet: CustomPetSpec? = nil
+    @State private var studioSession: PetStudioSession? = nil
+    @State private var hdrCancelTick: Int = 0
     @State private var promptCopied = false
     @State private var importFeedback: String? = nil
 
@@ -93,8 +98,7 @@ struct AppearanceTabView: View {
                     if let activeCustom {
                         HStack(spacing: 8) {
                             PillButton(title: LT("В Студию"), symbol: "wand.and.stars", active: true, tint: uiAccent, compact: true) {
-                                editingPet = activeCustom
-                                studioOpen = true
+                                studioSession = PetStudioSession(pet: activeCustom)
                             }
                             PillButton(title: LT("Базовый"), compact: true) {
                                 customStore.select(id: nil)
@@ -218,14 +222,32 @@ struct AppearanceTabView: View {
 
                     HStack(alignment: .center, spacing: 12) {
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(LT("HDR-режим (EDR)"))
-                                .font(.system(size: 12.5, weight: .medium))
+                            HStack(spacing: 6) {
+                                Text(LT("HDR-режим (EDR)"))
+                                    .font(.system(size: 12.5, weight: .medium))
+                                HDRWarningBadge(context: .global3D)
+                            }
                             Text(LT("На XDR-экранах глаза, акценты и блики металла светятся ярче белого; ночью приглушается"))
                                 .font(.system(size: 11))
                                 .foregroundStyle(.secondary)
                         }
                         Spacer()
-                        Toggle("", isOn: Binding(get: { model.hdrGlow }, set: { model.setHDRGlow($0) }))
+                        Toggle("", isOn: Binding(
+                            get: { model.hdrGlow },
+                            set: { enabled in
+                                if enabled {
+                                    hdrCancelTick &+= 1
+                                    HDRWarningConfirm.confirmEnable(
+                                        context: .global3D,
+                                        onConfirm: { model.setHDRGlow(true) },
+                                        onCancel: { hdrCancelTick &+= 1 }
+                                    )
+                                } else {
+                                    model.setHDRGlow(false)
+                                }
+                            }
+                        ))
+                            .id("hdr-glow-\(hdrCancelTick)")
                             .labelsHidden()
                             .toggleStyle(.switch)
                             .tint(uiAccent)
@@ -233,14 +255,32 @@ struct AppearanceTabView: View {
 
                     HStack(alignment: .center, spacing: 12) {
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(LT("HDR-метка непрочитанных"))
-                                .font(.system(size: 12.5, weight: .medium))
+                            HStack(spacing: 6) {
+                                Text(LT("HDR-метка непрочитанных"))
+                                    .font(.system(size: 12.5, weight: .medium))
+                                HDRWarningBadge(context: .unreadBadge)
+                            }
                             Text(LT("Счётчик новых сообщений на Пикси светится в HDR ярче белого (работает отдельно от 3D HDR)"))
                                 .font(.system(size: 11))
                                 .foregroundStyle(.secondary)
                         }
                         Spacer()
-                        Toggle("", isOn: Binding(get: { model.hdrUnreadBadge }, set: { model.setHDRUnreadBadge($0) }))
+                        Toggle("", isOn: Binding(
+                            get: { model.hdrUnreadBadge },
+                            set: { enabled in
+                                if enabled {
+                                    hdrCancelTick &+= 1
+                                    HDRWarningConfirm.confirmEnable(
+                                        context: .unreadBadge,
+                                        onConfirm: { model.setHDRUnreadBadge(true) },
+                                        onCancel: { hdrCancelTick &+= 1 }
+                                    )
+                                } else {
+                                    model.setHDRUnreadBadge(false)
+                                }
+                            }
+                        ))
+                            .id("hdr-unread-\(hdrCancelTick)")
                             .labelsHidden()
                             .toggleStyle(.switch)
                             .tint(uiAccent)
@@ -275,8 +315,7 @@ struct AppearanceTabView: View {
                 VStack(alignment: .leading, spacing: 10) {
                     ChipFlowLayout(spacing: 8, lineSpacing: 8) {
                         PillButton(title: LT("Конструктор"), symbol: "wand.and.stars", active: true, tint: uiAccent, compact: true) {
-                            editingPet = customStore.activePet ?? CustomPetSpec.presets[0]
-                            studioOpen = true
+                            studioSession = PetStudioSession(pet: customStore.activePet ?? CustomPetSpec.presets[0])
                         }
                         PillButton(title: promptCopied ? LT("Промпт скопирован!") : LT("Промпт для ИИ"), symbol: "sparkles", compact: true) {
                             NSPasteboard.general.clearContents()
@@ -310,30 +349,26 @@ struct AppearanceTabView: View {
                         LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], spacing: 8) {
                             ForEach(customStore.pets) { pet in
                                 let isActive = customStore.activePetId == pet.id
-                                HStack(spacing: 8) {
-                                    Circle()
-                                        .fill(Color(hexString: pet.body.color))
-                                        .overlay(Circle().strokeBorder(Color(hexString: pet.body.trimColor), lineWidth: 2))
-                                        .frame(width: 22, height: 22)
-                                    VStack(alignment: .leading, spacing: 1) {
-                                        Text(pet.name)
-                                            .font(.system(size: 12, weight: isActive ? .semibold : .medium))
-                                            .lineLimit(1)
-                                        Text("\(pet.ears.style.title) • \(pet.body.shape.title)")
-                                            .font(.system(size: 10))
-                                            .foregroundStyle(.secondary)
-                                    }
-                                    Spacer(minLength: 4)
-                                    DotsIconButton(symbol: "slider.horizontal.3", size: 22, iconSize: 10.5, helpText: LT("Настроить")) {
-                                        editingPet = pet
-                                        studioOpen = true
-                                    }
-                                    DotsIconButton(symbol: "trash", tint: .red, size: 22, iconSize: 10.5, helpText: LT("Удалить")) {
-                                        customStore.delete(id: pet.id)
+                                HStack(spacing: 7) {
+                                    CustomPetThumbnailView(pet: pet, size: 38)
+                                    Text(pet.name)
+                                        .font(.system(size: 12, weight: isActive ? .semibold : .medium))
+                                        .lineLimit(2)
+                                        .minimumScaleFactor(0.9)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                    Spacer(minLength: 2)
+                                    HStack(spacing: 4) {
+                                        CustomPetShareButton(pet: pet)
+                                        DotsIconButton(symbol: "slider.horizontal.3", size: 22, iconSize: 10.5, helpText: LT("Настроить")) {
+                                            studioSession = PetStudioSession(pet: pet)
+                                        }
+                                        DotsIconButton(symbol: "trash", tint: .red, size: 22, iconSize: 10.5, helpText: LT("Удалить")) {
+                                            customStore.delete(id: pet.id)
+                                        }
                                     }
                                 }
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 8)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 7)
                                 .background(
                                     RoundedRectangle(cornerRadius: 10, style: .continuous)
                                         .fill(isActive ? Color(hexString: pet.visor.eyeColor).opacity(0.16) : Color.primary.opacity(0.045))
@@ -356,9 +391,9 @@ struct AppearanceTabView: View {
                     }
                 }
             }
-            .sheet(isPresented: $studioOpen) {
-                PetStudioSheetView(initial: editingPet) {
-                    studioOpen = false
+            .sheet(item: $studioSession) { session in
+                PetStudioSheetView(initial: session.pet) {
+                    studioSession = nil
                 }
             }
 

@@ -1045,7 +1045,7 @@ import IOKit.ps
             if !self.figure.active { self.revealPet() }
             if self.isTucked { self.moveDock(tucked: false, animated: true) }
             self.figure.act(Command(id: UUID(), kind: .hop, text: nil, expiresAt: Date().timeIntervalSince1970 + 15))
-            self.figure.presentPeerCard(sender: fromName, peerId: fromPeerId, isDirect: isDirect, text: text, style: .praise, speak: false)
+            self.figure.presentPeerCard(sender: fromName, peerId: fromPeerId, isDirect: isDirect, text: CustomPetShare.displayPreview(for: text), style: .praise, speak: false)
         }
         link.onIncomingImage = { [weak self] fromPeerId, fromName, _, caption, isDirect in
             let chatOpen = self?.petChatWindow?.isOpenOnScreen == true && !PetLinkManager.shared.lastIncomingIsBackgroundRoom

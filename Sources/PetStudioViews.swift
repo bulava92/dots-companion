@@ -45,6 +45,7 @@ struct PetStudioSheetView: View {
     @State private var copiedJSON = false
     @State private var pasteFeedback: (text: String, isError: Bool)? = nil
     @State private var pasteToken = UUID()
+    @State private var eyeHdrCancelTick = 0
 
     private static var finishPresets: [(title: String, metal: Double, rough: Double, opacity: Double, irid: Double, coat: Double, sheen: Double)] {
         [
@@ -759,6 +760,68 @@ struct PetStudioSheetView: View {
                     PillButton(title: st.title, active: draft.visor.eyeStyle == st, tint: eyeColor, compact: false, fullWidth: true) {
                         draft.visor.eyeStyle = st
                         syncColorsIntoDraft()
+                    }
+                }
+            }
+        }
+
+        SectionCard(title: LT("HDR-свечение глаз")) {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(alignment: .center, spacing: 12) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack(spacing: 6) {
+                            Text(LT("HDR для глаз"))
+                                .font(.system(size: 12.5, weight: .medium))
+                            HDRWarningBadge(context: .visorEyes)
+                        }
+                        Text(LT("Яркое XDR-свечение визора даже при выключенном общем HDR"))
+                            .font(.system(size: 11))
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer(minLength: 8)
+                    Toggle("", isOn: Binding(
+                        get: { draft.visor.hdrGlow == true },
+                        set: { enabled in
+                            if enabled {
+                                eyeHdrCancelTick &+= 1
+                                HDRWarningConfirm.confirmEnable(
+                                    context: .visorEyes,
+                                    onConfirm: {
+                                        draft.visor.hdrGlow = true
+                                        if draft.visor.hdrIntensity == nil {
+                                            draft.visor.hdrIntensity = 1.2
+                                        }
+                                    },
+                                    onCancel: { eyeHdrCancelTick &+= 1 }
+                                )
+                            } else {
+                                draft.visor.hdrGlow = nil
+                            }
+                        }
+                    ))
+                    .id("eye-hdr-\(eyeHdrCancelTick)")
+                    .labelsHidden()
+                    .toggleStyle(.switch)
+                    .controlSize(.small)
+                }
+                if draft.visor.hdrGlow == true {
+                    Divider().opacity(0.45)
+                    HStack {
+                        Text(LT("Яркость HDR"))
+                            .font(.system(size: 12))
+                            .foregroundStyle(.secondary)
+                            .frame(width: 92, alignment: .leading)
+                        Slider(
+                            value: Binding(
+                                get: { draft.visor.effectiveHDRIntensity },
+                                set: { draft.visor.hdrIntensity = min(2.0, max(0.5, $0)) }
+                            ),
+                            in: 0.5...2.0,
+                            step: 0.05
+                        )
+                        Text("\(Int((draft.visor.effectiveHDRIntensity * 100).rounded()))%")
+                            .font(.system(size: 11, design: .monospaced))
+                            .frame(width: 40, alignment: .trailing)
                     }
                 }
             }

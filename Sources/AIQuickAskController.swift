@@ -70,7 +70,8 @@ final class AIQuickAskWindowController: NSObject, NSWindowDelegate {
             p.isReleasedWhenClosed = false
             p.level = UserDefaults.standard.bool(forKey: Self.pinKey) ? .floating : .normal
             p.hidesOnDeactivate = false
-            p.isMovableByWindowBackground = false
+            p.isMovable = true
+            p.isMovableByWindowBackground = true
             p.delegate = self
             p.contentViewController = hc
             hosting = hc

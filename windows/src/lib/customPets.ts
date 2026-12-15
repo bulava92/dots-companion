@@ -84,6 +84,8 @@ export interface CustomPetSpec {
     eyeGlow: string;
     eyeStyle?: CustomEyeStyle;
     blush: boolean;
+    hdrGlow?: boolean;
+    hdrIntensity?: number;
   };
   forehead?: CustomPetForehead;
   outfit?: CustomPetOutfit;
@@ -602,6 +604,10 @@ export function sanitizeCustomPet(raw: CustomPetSpec): CustomPetSpec {
         ? (raw.visor.eyeStyle as CustomEyeStyle)
         : "led",
       blush: Boolean(raw.visor?.blush),
+      ...(raw.visor?.hdrGlow === true ? { hdrGlow: true } : {}),
+      ...(optionalClamp(raw.visor?.hdrIntensity, 0.5, 2.0) !== undefined
+        ? { hdrIntensity: optionalClamp(raw.visor?.hdrIntensity, 0.5, 2.0) }
+        : {}),
     },
   };
 
@@ -770,7 +776,7 @@ export function customPetSignature(spec: CustomPetSpec | null): string {
               p.scale ?? []
             ).join("/")},${p.color ?? ""},${p.metalness ?? ""},${p.roughness ?? ""},${p.opacity ?? ""},${
               p.emissive ? 1 : 0
-            },${p.mirror ? 1 : 0},${p.anim ?? "none"}`
+            },${p.hdrGlow ? 1 : 0},${p.mirror ? 1 : 0},${p.anim ?? "none"}`
         )
         .join(";")
     : "";
@@ -794,6 +800,7 @@ export function customPetSignature(spec: CustomPetSpec | null): string {
     spec.visor.eyeGlow,
     spec.visor.eyeStyle ?? "led",
     spec.visor.blush ? 1 : 0,
+    spec.visor.hdrGlow ? `1:${Math.round(clampNum(spec.visor.hdrIntensity, 0.5, 2.0, 1.2) * 100)}` : "0",
     fh,
     out,
     arms,

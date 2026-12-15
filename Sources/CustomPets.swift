@@ -467,12 +467,27 @@ struct CustomPetVisor: Codable, Equatable {
     var eyeGlow: String = "#ff2ec4"
     var eyeStyle: CustomEyeStyle = .led
     var blush: Bool = true
+    var hdrGlow: Bool? = nil
+    var hdrIntensity: Double? = nil
 
-    init(eyeColor: String = "#ff7be5", eyeGlow: String = "#ff2ec4", eyeStyle: CustomEyeStyle = .led, blush: Bool = true) {
+    var effectiveHDRIntensity: Double {
+        min(2.0, max(0.5, hdrIntensity ?? 1.2))
+    }
+
+    init(
+        eyeColor: String = "#ff7be5",
+        eyeGlow: String = "#ff2ec4",
+        eyeStyle: CustomEyeStyle = .led,
+        blush: Bool = true,
+        hdrGlow: Bool? = nil,
+        hdrIntensity: Double? = nil
+    ) {
         self.eyeColor = eyeColor
         self.eyeGlow = eyeGlow
         self.eyeStyle = eyeStyle
         self.blush = blush
+        self.hdrGlow = hdrGlow
+        self.hdrIntensity = hdrIntensity.map { min(2.0, max(0.5, $0)) }
     }
 
     init(from decoder: Decoder) throws {
@@ -481,6 +496,8 @@ struct CustomPetVisor: Codable, Equatable {
         eyeGlow = (try? c.decode(String.self, forKey: .eyeGlow)) ?? eyeColor
         eyeStyle = (try? c.decode(CustomEyeStyle.self, forKey: .eyeStyle)) ?? .led
         blush = (try? c.decode(Bool.self, forKey: .blush)) ?? false
+        hdrGlow = try? c.decodeIfPresent(Bool.self, forKey: .hdrGlow)
+        hdrIntensity = (try? c.decodeIfPresent(Double.self, forKey: .hdrIntensity)).map { min(2.0, max(0.5, $0)) }
     }
 }
 
@@ -563,6 +580,10 @@ struct CustomPetSpec: Codable, Identifiable, Equatable {
         (parts ?? []).contains { $0.hdrGlow == true }
     }
 
+    var hasHDRElements: Bool {
+        visor.hdrGlow == true || hasHDRParts
+    }
+
     func uiAccent(for scheme: ColorScheme) -> Color {
         let base = NSColor(hexString: visor.eyeGlow) ?? NSColor(hexString: visor.eyeColor) ?? .controlAccentColor
         guard scheme == .light, let srgb = base.usingColorSpace(.sRGB) else {
@@ -583,7 +604,8 @@ struct CustomPetSpec: Codable, Identifiable, Equatable {
         let partsSig = (parts ?? []).map { p in
             "\(p.shape.rawValue):\(p.attach.rawValue):\(p.pos.map { Int($0 * 100) }):\(p.rot.map { Int($0 * 100) }):\(p.scale.map { Int($0 * 100) }):\(p.color):\(Int(p.metalness * 100)):\(Int(p.roughness * 100)):\(Int(p.opacity * 100)):\(p.emissive):\(p.hdrGlow == true):\(p.anim.rawValue):\(p.mirror)"
         }.joined(separator: ";")
-        return "\(id)|\(body.shape.rawValue)|\(body.color)|\(body.trimColor)|\(Int(body.metalness*100))|\(Int(body.roughness*100))|\(Int(body.opacity*100))|\(Int(body.iridescence*100))|\(Int(body.clearcoat*100))|\(Int(body.sheen*100))|\(body.sheenColor ?? "")|\(ears.style.rawValue)|\(Int(ears.scale*100))|\(ears.innerColor ?? "")|\(visor.eyeColor)|\(visor.eyeGlow)|\(visor.eyeStyle.rawValue)|\(visor.blush)|\(accSig)|\(fhSig)|\(outSig)|\(armSig)|\(partsSig)"
+        let eyeHdrSig = visor.hdrGlow == true ? "1:\(Int((visor.effectiveHDRIntensity * 100).rounded()))" : "0"
+        return "\(id)|\(body.shape.rawValue)|\(body.color)|\(body.trimColor)|\(Int(body.metalness*100))|\(Int(body.roughness*100))|\(Int(body.opacity*100))|\(Int(body.iridescence*100))|\(Int(body.clearcoat*100))|\(Int(body.sheen*100))|\(body.sheenColor ?? "")|\(ears.style.rawValue)|\(Int(ears.scale*100))|\(ears.innerColor ?? "")|\(visor.eyeColor)|\(visor.eyeGlow)|\(visor.eyeStyle.rawValue)|\(visor.blush)|\(eyeHdrSig)|\(accSig)|\(fhSig)|\(outSig)|\(armSig)|\(partsSig)"
     }
 
     static var presets: [CustomPetSpec] {
@@ -937,7 +959,9 @@ final class CustomPetStore: ObservableObject {
             "eyeColor": "#RRGGBB",
             "eyeGlow": "#RRGGBB",
             "eyeStyle": "led | cat | dots | star",
-            "blush": true | false
+            "blush": true | false,
+            "hdrGlow": false,
+            "hdrIntensity": 1.2
           },
           "forehead": {
             "style": "none | crescent | star | gem | heart",
@@ -1018,7 +1042,9 @@ final class CustomPetStore: ObservableObject {
             "eyeColor": "#RRGGBB",
             "eyeGlow": "#RRGGBB",
             "eyeStyle": "led | cat | dots | star",
-            "blush": true | false
+            "blush": true | false,
+            "hdrGlow": false,
+            "hdrIntensity": 1.2
           },
           "forehead": {
             "style": "none | crescent | star | gem | heart",

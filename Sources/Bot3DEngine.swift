@@ -369,7 +369,7 @@ enum Bot3DTextures {
         return ctx.makeImage()!
     }()
 
-    static func visor(mood: VisorMood, eyeColor: BotEyeColor = .ice, label: String? = nil, customVisor: CustomPetVisor? = nil) -> CGImage {
+    static func visor(mood: VisorMood, eyeColor: BotEyeColor = .ice, label: String? = nil, customVisor: CustomPetVisor? = nil, includeBlush: Bool = true) -> CGImage {
         let w: CGFloat = 256, h: CGFloat = 192
         let texScale: CGFloat = 1
         let ctx = CGContext(data: nil, width: Int(w * texScale), height: Int(h * texScale), bitsPerComponent: 8, bytesPerRow: 0,
@@ -382,7 +382,7 @@ enum Bot3DTextures {
         let effectiveVisor = customVisor ?? CustomPetStore.currentOverride?.visor
         let eyeCol: CGColor = effectiveVisor.flatMap({ NSColor(hexString: $0.eyeColor)?.cgColor }) ?? eyeColor.primaryCG
         let glowCol: CGColor = effectiveVisor.flatMap({ NSColor(hexString: $0.eyeGlow)?.cgColor }) ?? eyeColor.glowCG
-        let showBlush = effectiveVisor?.blush ?? false
+        let showBlush = includeBlush && (effectiveVisor?.blush ?? false)
         let eyeStyle = effectiveVisor?.eyeStyle ?? .led
 
         func drawPill(cx: CGFloat, cy: CGFloat, pw: CGFloat, ph: CGFloat, color: CGColor = eyeCol, glow: CGColor = glowCol, topCut: CGFloat = 0) {
@@ -731,11 +731,11 @@ final class Bot3DScene {
             emissiveAccent: emissiveAccentMaterial
         )
     }
-    private var lastVisorKey: (VisorMood, BotEyeColor, String?, String)?
-    private var visorCache: [String: CGImage] = [:]
-    private var visorCacheOrder: [String] = []
-    private let maxVisorCacheEntries = 6
-    private func quantizeMood(_ mood: VisorMood) -> VisorMood {
+    var lastVisorKey: (VisorMood, BotEyeColor, String?, String)?
+    var visorCache: [String: CGImage] = [:]
+    var visorCacheOrder: [String] = []
+    let maxVisorCacheEntries = 10
+    func quantizeMood(_ mood: VisorMood) -> VisorMood {
         switch mood {
         case .neutral(let b, _, _, let s):
             return .neutral(
@@ -754,7 +754,7 @@ final class Bot3DScene {
         case .rainbow(let v): return .rainbow((v * 12).rounded() / 12)
         }
     }
-    private func visorCacheKey(_ mood: VisorMood, _ color: BotEyeColor, _ label: String?) -> String? {
+    func visorCacheKey(_ mood: VisorMood, _ color: BotEyeColor, _ label: String?) -> String? {
         guard label == nil else { return nil }
         switch mood {
         case .neutral(let b, let lx, let ly, let s):
@@ -1237,7 +1237,7 @@ final class Bot3DScene {
         customPartAnimState = Bot3DCustomPartsV2.buildCustomParts(parts: spec.parts, metrics: currentMetrics, bodyRoot: customV2Node, leftArm: leftArmNode, rightArm: rightArmNode)
     }
 
-    func apply(_ pose: Bot3DPose, customPet: CustomPetSpec? = nil) {
+    func apply(_ pose: Bot3DPose, customPet: CustomPetSpec? = nil, edrEnabled: Bool = false, globalHDR: Bool = false) {
         SCNTransaction.begin()
         SCNTransaction.disableActions = true
         let customSpec = customPet ?? CustomPetStore.currentOverride
@@ -1354,35 +1354,7 @@ final class Bot3DScene {
         rightArmNode.eulerAngles = SCNVector3(-aFwdR, -0.08 * clAR, 0.62 * clAR)
         leftArmNode.position = SCNVector3(-armBaseX - clAL * 0.04, armBaseY + clAL * 0.06, aFwdL * 0.07)
         rightArmNode.position = SCNVector3(armBaseX + clAR * 0.04, armBaseY + clAR * 0.06, aFwdR * 0.07)
-        let qMood = quantizeMood(pose.mood)
-        let customVisorSig = customSpec.map { "\($0.visor.eyeColor)|\($0.visor.eyeGlow)|\($0.visor.eyeStyle.rawValue)|\($0.visor.blush)" } ?? ""
-        if lastVisorKey == nil || lastVisorKey!.0 != qMood || lastVisorKey!.1 != pose.eyeColor || lastVisorKey!.2 != pose.visorLabel || lastVisorKey!.3 != customVisorSig {
-            let tex: CGImage
-            let cacheKeyStr = visorCacheKey(qMood, pose.eyeColor, pose.visorLabel).map { "\($0)|\(customVisorSig)" }
-            if let key = cacheKeyStr, let cached = visorCache[key] {
-                tex = cached
-            } else {
-                tex = Bot3DTextures.visor(mood: qMood, eyeColor: pose.eyeColor, label: pose.visorLabel, customVisor: customSpec?.visor)
-                if let key = cacheKeyStr {
-                    visorCache[key] = tex
-                    visorCacheOrder.append(key)
-                    if visorCacheOrder.count > maxVisorCacheEntries {
-                        visorCache.removeValue(forKey: visorCacheOrder.removeFirst())
-                    }
-                }
-            }
-            visorEyeMaterial.diffuse.contents = tex
-            visorEyeMaterial.emission.contents = tex
-            lastVisorKey = (qMood, pose.eyeColor, pose.visorLabel, customVisorSig)
-        }
-        if pose.nightDim {
-            visorEyeMaterial.multiply.contents = NSColor(red: 0.92, green: 0.50, blue: 0.24, alpha: 1.0)
-            visorEyeMaterial.emission.intensity = 0.12
-        } else {
-            visorEyeMaterial.multiply.contents = NSColor.white
-            visorEyeMaterial.emission.intensity = 1.2
-        }
-        visorEyeMaterial.transparency = 1.0
+        applyVisorTextureAndHDR(pose: pose, customSpec: customSpec, edrEnabled: edrEnabled, globalHDR: globalHDR)
         if pose.ringAlert {
             amberMaterial.diffuse.contents = NSColor(red: 1.0, green: 0.24, blue: 0.20, alpha: 1)
             amberMaterial.emission.contents = NSColor(red: 1.0, green: 0.18, blue: 0.15, alpha: 1)

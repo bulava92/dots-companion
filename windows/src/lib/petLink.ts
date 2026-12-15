@@ -1,5 +1,6 @@
 import type { CardStyle, PetLinkMessage, PetLinkPeer, PetLinkStatus, PetReplyRef } from "../types/companion";
 import { t } from "./i18n";
+import { formatSharedPetPreview } from "./customPetShare";
 import {
   buildStatusRelayBody, CHANNEL_NAME, formatByteCount, PET_LINK_REACTIONS, probeLanHintFromBody,
   type ActiveFileTransfer, type PetLinkConfig, type PetLinkHandlers, type PetLinkPresenceStatus, type PetLinkSnapshot,
@@ -954,7 +955,7 @@ export class PetLinkHost {
         },
         targetRoomId
       );
-      this.handlers.onChat(fromPeerId, senderLabel, isDirect, text);
+      this.handlers.onChat(fromPeerId, senderLabel, isDirect, formatSharedPetPreview(text));
     } else if (body.kind === "image") {
       const b64 = typeof body.imageBase64 === "string" ? body.imageBase64 : "";
       if (!b64) return;

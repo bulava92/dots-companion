@@ -49,18 +49,19 @@ private final class SharedHDRMetalPipeline {
     ) {
         if (gid.x >= outTex.get_width() || gid.y >= outTex.get_height()) return;
         float4 c = float4(inTex.read(gid));
-        if (c.a <= 0.001f || p.isNight > 0.5f) {
-            outTex.write(half4(c), gid);
+        float a = clamp(c.a, 0.0f, 1.0f);
+        if (a <= 0.001f || p.isNight > 0.5f) {
+            outTex.write(half4(float4(c.rgb, a)), gid);
             return;
         }
-        float3 rgb = c.rgb / max(c.a, 0.001f);
+        float3 rgb = c.rgb / max(a, 0.001f);
         float ceiling = max(1.0f, p.maxEDR);
-        // When intensity < 0.05 (per-part HDR only, global HDR off), pass scene linear HDR values straight
+        // When intensity < 0.05 (per-part/eye HDR only, global HDR off), pass scene linear HDR values straight
         // through without boosting non-HDR body/eyes, clamping uniformly only to display EDR headroom.
         if (p.intensity < 0.05f) {
             float outMax = max(rgb.r, max(rgb.g, rgb.b));
             float3 outRgb = outMax > ceiling ? rgb * (ceiling / outMax) : rgb;
-            outTex.write(half4(float4(outRgb * c.a, c.a)), gid);
+            outTex.write(half4(float4(outRgb * a, a)), gid);
             return;
         }
         float peak = max(rgb.r, max(rgb.g, rgb.b));
@@ -322,10 +323,10 @@ final class HDRMetalBotView: NSView {
               let msaaDepth = msaaDepthTex,
               let cmd = pipeline.commandQueue.makeCommandBuffer() else { return false }
 
-        let bot = ownBot ?? pipeline.bot
-        bot.apply(pose, customPet: effectiveCustom)
-
         let useEDRPass = edrEnabled && pipeline.edrPipeline != nil && resolveColorTex != nil
+        let bot = ownBot ?? pipeline.bot
+        bot.apply(pose, customPet: effectiveCustom, edrEnabled: useEDRPass, globalHDR: clampedIntensity >= 0.05)
+
         let rp = MTLRenderPassDescriptor()
         rp.colorAttachments[0].texture = msaaColor
         rp.colorAttachments[0].resolveTexture = useEDRPass ? resolveColorTex! : drawable.texture
@@ -714,8 +715,8 @@ struct BotBodyFace: View {
         let basePx = size <= 96 ? 256 : (size <= 126 ? 384 : (size <= 165 ? 512 : 640))
         let px = min(1024, Int((Double(basePx) * overscan).rounded()))
         let effectiveCustom = customPet ?? CustomPetStore.currentOverride
-        let hasPartHDR = effectiveCustom?.hasHDRParts == true
-        let useEDR = (hdrEnabled || hasPartHDR) && !nightDim
+        let hasCustomHDR = effectiveCustom?.hasHDRElements == true
+        let useEDR = (hdrEnabled || hasCustomHDR) && !nightDim
         let effectiveIntensity = hdrEnabled ? hdrIntensity : 0.0
         Color.clear
             .frame(width: size, height: size)
@@ -995,8 +996,8 @@ private struct LiveGazeHost: NSViewRepresentable {
                 workingGlow: config.workingGlow,
                 nightDim: config.nightDim
             )
-            let hasPartHDR = CustomPetStore.currentOverride?.hasHDRParts == true
-            let useHDR = (config.hdrEnabled || hasPartHDR) && !config.nightDim
+            let hasCustomHDR = CustomPetStore.currentOverride?.hasHDRElements == true
+            let useHDR = (config.hdrEnabled || hasCustomHDR) && !config.nightDim
             let effectiveIntensity = config.hdrEnabled ? config.hdrIntensity : 0.0
             let px = config.size <= 96 ? 256 : (config.size <= 126 ? 384 : (config.size <= 165 ? 512 : 640))
             if !force &&

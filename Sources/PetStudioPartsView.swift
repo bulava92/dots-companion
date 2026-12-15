@@ -6,6 +6,7 @@ struct PetStudioPartsEditorView: View {
     let eyeColor: Color
     @ObservedObject private var loc = AppLocalization.shared
     @State private var selectedIndex: Int? = nil
+    @State private var partHdrCancelTick: Int = 0
 
     private struct PartPreset: Identifiable {
         let id: String
@@ -393,13 +394,33 @@ struct PetStudioPartsEditorView: View {
                             .toggleStyle(.switch)
                             .controlSize(.mini)
                             .font(.system(size: 12))
-                        Toggle("HDR", isOn: binding(idx, get: { $0.hdrGlow == true }, set: {
-                            $0.hdrGlow = $1 ? true : nil
-                            if $1 { $0.emissive = true }
-                        }))
-                            .toggleStyle(.switch)
-                            .controlSize(.mini)
-                            .font(.system(size: 12))
+                        HStack(spacing: 5) {
+                            Toggle("HDR", isOn: Binding(
+                                get: { idx < parts.count ? (parts[idx].hdrGlow == true) : false },
+                                set: { enabled in
+                                    if enabled {
+                                        partHdrCancelTick &+= 1
+                                        HDRWarningConfirm.confirmEnable(
+                                            context: .customPart,
+                                            onConfirm: {
+                                                updatePart(idx) {
+                                                    $0.hdrGlow = true
+                                                    $0.emissive = true
+                                                }
+                                            },
+                                            onCancel: { partHdrCancelTick &+= 1 }
+                                        )
+                                    } else {
+                                        updatePart(idx) { $0.hdrGlow = nil }
+                                    }
+                                }
+                            ))
+                                .id("part-hdr-\(idx)-\(partHdrCancelTick)")
+                                .toggleStyle(.switch)
+                                .controlSize(.mini)
+                                .font(.system(size: 12))
+                            HDRWarningBadge(context: .customPart, compact: true)
+                        }
                     }
                     percentSlider(label: LT("Плотность"), value: binding(idx, get: \.opacity, set: { $0.opacity = $1 }), range: 0.15...1.0)
                     if !part.emissive && part.hdrGlow != true {

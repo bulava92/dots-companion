@@ -713,12 +713,6 @@ struct ControlCenterSidebarView: View {
             if model.petLink.unreadCount > 0 { return L("Новых: \(model.petLink.unreadCount)", "New: \(model.petLink.unreadCount)") }
             return model.petLink.isConnected ? L("Онлайн (\(model.petLink.peers.count))", "Online (\(model.petLink.peers.count))") : model.petLink.status.label
         case .macUtilities:
-            if model.lidAwakeModuleEnabled && model.utilities.lidAwake.installed && model.utilities.lidAwake.isEnabled {
-                return "Lid Awake"
-            }
-            if model.magSafeModuleEnabled && model.utilities.magSafe.installed && model.utilities.magSafe.currentMode != .system {
-                return "LED: \(model.utilities.magSafe.currentMode.shortTitle)"
-            }
             return LT("Lid · LED · Монитор")
         case .gateway:
             return model.gateway.shortStatusLabel

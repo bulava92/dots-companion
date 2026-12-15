@@ -22,6 +22,8 @@ import { isEnglishUi, useUiLanguage } from "../lib/i18n";
 import { IconFolder, IconSend, IconSliders, IconTrash } from "./Icons";
 import { cleanReactionBody, resolveReactionTheme } from "./NotificationCard";
 import { PetChatGameCard, PetGameLauncher } from "./PetChatGames";
+import { SharedPetChatCard } from "./CustomPetThumb";
+import { formatSharedPetPreview, parseSharedPetMessage } from "../lib/customPetShare";
 
 type ChatMode = "chat" | "card";
 
@@ -595,7 +597,7 @@ export const PetChatWindow: React.FC = () => {
                       onClick={() => { if (m.replyToId) jumpToMessage(m.replyToId); }}
                     >
                       {m.replyToSender && <span className="pc-reply-quote-sender">{m.replyToSender}</span>}
-                      <span className="pc-reply-quote-text">{m.replyToText}</span>
+                      <span className="pc-reply-quote-text">{formatSharedPetPreview(m.replyToText)}</span>
                     </button>
                   )}
                   {m.imageBase64 && (
@@ -721,6 +723,8 @@ export const PetChatWindow: React.FC = () => {
                         )}
                       </div>
                     </div>
+                  ) : parseSharedPetMessage(m.text) ? (
+                    <SharedPetChatCard pet={parseSharedPetMessage(m.text)!} isOut={m.direction === "out"} />
                   ) : (
                     (m.kind !== "image" || (m.text && m.text !== "Картинка" && m.text !== "Image")) && (
                       <div className="pc-msg-text">

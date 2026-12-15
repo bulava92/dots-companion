@@ -542,12 +542,15 @@ struct AIQuickAskView: View {
         .frame(width: 568, alignment: .leading)
         .fixedSize(horizontal: false, vertical: true)
         .background(
-            RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .fill(.ultraThinMaterial)
-                .overlay(
-                    RoundedRectangle(cornerRadius: 18, style: .continuous)
-                        .strokeBorder(Color.white.opacity(0.14), lineWidth: 1)
-                )
+            ZStack {
+                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                    .fill(.ultraThinMaterial)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 18, style: .continuous)
+                            .strokeBorder(Color.white.opacity(0.14), lineWidth: 1)
+                    )
+                AIWindowDragBackground()
+            }
         )
         .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
         .background(
@@ -774,7 +777,7 @@ struct AIQuickAskView: View {
         HStack(alignment: .bottom, spacing: 6) {
             TextField(
                 vm.messages.isEmpty
-                    ? LT("Спроси Пикси или дай команду (таймер, напоминание, музыка)…")
+                    ? LT("Спроси Пикси или дай команду (таймер, напоминание)…")
                     : LT("Напиши продолжение…"),
                 text: $vm.promptText,
                 axis: .vertical

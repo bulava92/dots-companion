@@ -6,6 +6,7 @@ import type {
   CustomPetPart,
 } from "../lib/customPets";
 import { useUiLanguage } from "../lib/i18n";
+import { HdrWarningBadge, useHdrConfirm } from "./HdrWarningBadge";
 
 interface CustomPetPartsEditorProps {
   parts: CustomPetPart[];
@@ -150,6 +151,7 @@ function clonePart(part: CustomPetPart): CustomPetPart {
 
 export const CustomPetPartsEditor: React.FC<CustomPetPartsEditorProps> = ({ parts, onChange }) => {
   const { t } = useUiLanguage();
+  const { confirmHdrEnable, hdrConfirmDialog } = useHdrConfirm();
   const [selectedIndex, setSelectedIndex] = useState<number | null>(parts.length > 0 ? 0 : null);
 
   useEffect(() => {
@@ -368,19 +370,25 @@ export const CustomPetPartsEditor: React.FC<CustomPetPartsEditorProps> = ({ part
               />
               <span>{t("Светится")}</span>
             </label>
-            <label className="cps-insp-check">
-              <input
-                type="checkbox"
-                checked={Boolean(selectedPart.hdrGlow)}
-                onChange={(e) =>
-                  updateSelected({
-                    hdrGlow: e.target.checked ? true : undefined,
-                    ...(e.target.checked ? { emissive: true } : {}),
-                  })
-                }
-              />
-              <span>HDR</span>
-            </label>
+            <span className="cps-insp-check">
+              <label className="cps-insp-check">
+                <input
+                  type="checkbox"
+                  checked={Boolean(selectedPart.hdrGlow)}
+                  onChange={(e) => {
+                    if (e.target.checked) {
+                      confirmHdrEnable(() =>
+                        updateSelected({ hdrGlow: true, emissive: true })
+                      );
+                    } else {
+                      updateSelected({ hdrGlow: undefined });
+                    }
+                  }}
+                />
+                <span>HDR</span>
+              </label>
+              <HdrWarningBadge compact />
+            </span>
             <label className="cps-insp-color">
               <span>{t("Цвет")}</span>
               <input
@@ -531,6 +539,7 @@ export const CustomPetPartsEditor: React.FC<CustomPetPartsEditorProps> = ({ part
           </div>
         </div>
       )}
+      {hdrConfirmDialog}
     </div>
   );
 };

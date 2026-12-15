@@ -7,7 +7,9 @@ import { BehaviorTab } from "./BehaviorTab";
 import { SystemTab } from "./SystemTab";
 import { PetLinkSettingsTab } from "./PetLinkSettingsTab";
 import { AIBrainTab } from "./AIBrainTab";
+import { encodeSharedPetChatPayload } from "../lib/customPetShare";
 import { SwitchRow } from "./SwitchRow";
+import { HdrWarningBadge, useHdrConfirm } from "./HdrWarningBadge";
 import {
   UpdateBanner,
   UpdateSidebarButton,
@@ -132,6 +134,7 @@ function initialTabFromUrl(): TabId {
 
 export const ControlCenter: React.FC = () => {
   const { t } = useUiLanguage();
+  const { confirmHdrEnable, hdrConfirmDialog } = useHdrConfirm();
   const [tab, setTab] = useState<TabId>(initialTabFromUrl);
   const [settings, setSettings] = useState<AppSettings | null>(null);
   const [runtimeDir, setRuntimeDir] = useState("");
@@ -849,9 +852,16 @@ export const ControlCenter: React.FC = () => {
               <div className="cc-switch-stack">
                 <SwitchRow
                   title={t("HDR-режим")}
+                  titleAddon={<HdrWarningBadge />}
                   subtitle={t("Усиленное свечение глаз, акцентов и бликов металла (и Display P3, если экран поддерживает); ночью приглушается")}
                   checked={!!settings.hdrGlow}
-                  onChange={(v) => void patchSettings({ hdrGlow: v })}
+                  onChange={(v) => {
+                    if (v) {
+                      confirmHdrEnable(() => void patchSettings({ hdrGlow: true }));
+                    } else {
+                      void patchSettings({ hdrGlow: false });
+                    }
+                  }}
                 />
                 {settings.hdrGlow && (
                   <div className="cc-inline-field" style={{ gap: 10, paddingTop: 4 }}>
@@ -865,6 +875,21 @@ export const ControlCenter: React.FC = () => {
 
             <CustomPetSection
               activeCustomId={activeCustomId}
+              connectedRooms={
+                settings.petLinkEnabled && petSnap.status === "connected"
+                  ? (petSnap.rooms ?? [])
+                      .filter((r) => (petSnap.joinedRoomIds ?? []).includes(r.id))
+                      .map((r) => ({ id: r.id, name: r.name }))
+                  : []
+              }
+              onShareToRoom={(pet, room) => {
+                const b = bridgeRef.current;
+                if (!b) return;
+                const prevRoom = petSnap.activeRoomId;
+                if (prevRoom && prevRoom !== room.id) b.selectRoom(room.id);
+                b.sendChat(encodeSharedPetChatPayload(pet), "");
+                if (prevRoom && prevRoom !== room.id) b.selectRoom(prevRoom);
+              }}
               onOpenStudio={(pet) => {
                 setStudioInitialPet(pet);
                 setStudioOpen(true);
@@ -1431,6 +1456,7 @@ export const ControlCenter: React.FC = () => {
           </div>
         );
       })()}
+      {hdrConfirmDialog}
     </div>
   );
 };

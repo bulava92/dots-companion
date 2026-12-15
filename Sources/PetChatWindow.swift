@@ -37,9 +37,15 @@ final class PetChatWindowController: NSObject, NSWindowDelegate {
 
     func show() {
         if window == nil {
-            let root = PetChatWindowView(onOpenSettings: onOpenSettings, onTogglePin: { [weak self] pinned in
-                self?.setPinned(pinned)
-            })
+            let root = PetChatWindowView(
+                onOpenSettings: onOpenSettings,
+                onTogglePin: { [weak self] pinned in
+                    self?.setPinned(pinned)
+                },
+                onClose: { [weak self] in
+                    self?.hide()
+                }
+            )
             let hosting = NSHostingController(rootView: root)
             hosting.sizingOptions = []
             let win = SmoothScrollWindow(
@@ -53,8 +59,12 @@ final class PetChatWindowController: NSObject, NSWindowDelegate {
                 title: LT("Мини-чат питомцев"),
                 minSize: NSSize(width: 370, height: 480),
                 maxSize: NSSize(width: 620, height: 920),
-                pinKey: Self.pinKey
+                pinKey: Self.pinKey,
+                movableByBackground: true
             )
+            win.standardWindowButton(.closeButton)?.isHidden = true
+            win.standardWindowButton(.miniaturizeButton)?.isHidden = true
+            win.standardWindowButton(.zoomButton)?.isHidden = true
             win.contentViewController = hosting
             if let f = savedFrame { win.setFrame(f, display: false) } else { win.center() }
             win.delegate = self
@@ -169,6 +179,7 @@ struct SafePointingCursorModifier: ViewModifier {
 struct PetChatWindowView: View {
     let onOpenSettings: () -> Void
     var onTogglePin: (Bool) -> Void = { _ in }
+    var onClose: () -> Void = {}
     @ObservedObject private var link = PetLinkManager.shared
     @ObservedObject private var loc = AppLocalization.shared
 
@@ -179,8 +190,6 @@ struct PetChatWindowView: View {
     @State private var cardStyle: CardStyle = .note
     @State private var cardSpeak = false
     @State private var confirmClearHistory = false
-    @State private var hoveredStatus = false
-    @State private var hoveredPeerChip: String?
     @State private var hoveredMode: PetChatMode?
     @State private var hoveredQuickReaction: String?
     @State private var hoveredGridReaction: String?
@@ -194,7 +203,6 @@ struct PetChatWindowView: View {
     @State private var reactionPickerMessageId: String?
     @State private var highlightedMessageId: String?
     @State private var highlightTask: Task<Void, Never>?
-    @State private var isWindowPinned: Bool = UserDefaults.standard.bool(forKey: PetChatWindowController.pinKey)
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var colorScheme
 
@@ -248,11 +256,17 @@ struct PetChatWindowView: View {
                     NativeWindowBackground(
                         material: .underWindowBackground,
                         tintOpacity: 0.42,
-                        accent: eyeColor.swiftUIColor
+                        accent: accent
                     )
 
                     VStack(spacing: 0) {
-                        headerBar
+                        PetChatHeaderView(
+                            accent: accent,
+                            onOpenSettings: onOpenSettings,
+                            onTogglePin: onTogglePin,
+                            onRequestClearHistory: { confirmClearHistory = true },
+                            onClose: onClose
+                        )
 
                         if !link.enabled || !link.canSendNow {
                             connectionBanner
@@ -294,259 +308,6 @@ struct PetChatWindowView: View {
             Button(LT("Отмена"), role: .cancel) {}
         } message: {
             Text(LT("Все сообщения в этом окне будут удалены."))
-        }
-    }
-
-    private var headerBar: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 8) {
-                Spacer().frame(width: 68)
-
-                let otherRoomUnread = link.unreadByRoom
-                    .filter { $0.key != link.activeRoomId }
-                    .values.reduce(0, +)
-                Menu {
-                    ForEach(link.rooms) { room in
-                        let cnt = link.otherPeers(in: room.id).count
-                        let unr = link.unreadByRoom[room.id] ?? 0
-                        Button {
-                            link.selectRoom(room.id)
-                        } label: {
-                            let badge = (cnt > 0 ? " (\(cnt))" : "") + (unr > 0 ? " · +\(unr)" : "")
-                            Label(
-                                "\(room.name)\(badge)",
-                                systemImage: room.id == link.activeRoomId ? "checkmark" : (room.isPublic ? "globe" : "lock.fill")
-                            )
-                        }
-                    }
-                    Divider()
-                    if !link.hasPublicRoom {
-                        Button {
-                            link.addPublicRoom()
-                        } label: {
-                            Label(LT("Добавить общую комнату"), systemImage: "globe")
-                        }
-                    }
-                    Button {
-                        onOpenSettings()
-                    } label: {
-                        Label(LT("Управление комнатами…"), systemImage: "slider.horizontal.3")
-                    }
-                } label: {
-                    HStack(spacing: 5) {
-                        Image(systemName: link.activeRoom?.isPublic == true ? "globe" : "lock.fill")
-                            .font(.system(size: 10, weight: .semibold))
-                            .foregroundStyle(.secondary)
-                        Text(link.activeRoom?.name ?? LT("Мини-чат"))
-                            .font(.system(size: 13, weight: .semibold))
-                            .foregroundStyle(.primary)
-                            .lineLimit(1)
-                        if !link.canSendNow {
-                            Circle()
-                                .fill(link.status.color)
-                                .frame(width: 5.5, height: 5.5)
-                        } else if otherRoomUnread > 0 {
-                            Circle()
-                                .fill(accent)
-                                .frame(width: 5.5, height: 5.5)
-                        }
-                    }
-                    .padding(.horizontal, 6).padding(.vertical, 3)
-                }
-                .menuStyle(.borderlessButton).focusEffectDisabled().fixedSize().layoutPriority(2)
-                .dotsInteractiveHover(tint: accent, cornerRadius: 7)
-                .help(link.status.label)
-
-                Spacer(minLength: 8)
-
-                HStack(spacing: 4) {
-                    Circle()
-                        .fill(link.myStatus.color)
-                        .frame(width: 6, height: 6)
-                    Menu {
-                        ForEach(PetLinkPresenceStatus.allCases) { st in
-                            Button {
-                                link.myStatus = st
-                            } label: {
-                                Label(st.title, systemImage: st.symbol)
-                            }
-                        }
-                    } label: {
-                        Text(link.myStatus.shortTitle)
-                            .font(.system(size: 11, weight: .medium))
-                            .foregroundStyle(hoveredStatus ? Color.primary : .secondary)
-                    }
-                    .menuStyle(.borderlessButton)
-                    .focusEffectDisabled()
-                    .fixedSize()
-                }
-                .padding(.horizontal, 6)
-                .frame(height: 24)
-                .background(
-                    RoundedRectangle(cornerRadius: 6, style: .continuous)
-                        .fill(Color.primary.opacity(hoveredStatus ? 0.08 : 0.0))
-                )
-                .onHover { inside in
-                    withAnimation(reduceMotion ? nil : .easeOut(duration: 0.12)) {
-                        hoveredStatus = inside
-                    }
-                }
-                .modifier(SafePointingCursorModifier(active: hoveredStatus))
-                .help(LT("Твой статус для собеседника"))
-
-                Menu {
-                    Button {
-                        isWindowPinned.toggle()
-                        UserDefaults.standard.set(isWindowPinned, forKey: PetChatWindowController.pinKey)
-                        onTogglePin(isWindowPinned)
-                    } label: {
-                        Label(
-                            isWindowPinned ? LT("Открепить окно") : LT("Закрепить поверх окон"),
-                            systemImage: isWindowPinned ? "pin.slash" : "pin"
-                        )
-                    }
-
-                    Button {
-                        onOpenSettings()
-                    } label: {
-                        Label(LT("Настройки…"), systemImage: "gearshape")
-                    }
-
-                    if !link.messages.isEmpty {
-                        Divider()
-                        Button(role: .destructive) {
-                            confirmClearHistory = true
-                        } label: {
-                            Label(LT("Очистить историю чата"), systemImage: "trash")
-                        }
-                    }
-                } label: {
-                    Image(systemName: isWindowPinned ? "pin.circle.fill" : "ellipsis.circle")
-                        .font(.system(size: 14, weight: .regular))
-                        .foregroundStyle(isWindowPinned ? accent : .secondary)
-                        .frame(width: 24, height: 24)
-                }
-                .menuStyle(.borderlessButton).menuIndicator(.hidden).focusEffectDisabled()
-                .dotsInteractiveHover(tint: accent, cornerRadius: 7, scale: DotsHoverTokens.buttonScale)
-                .fixedSize()
-                .help(LT("Действия чата"))
-            }
-            .padding(.horizontal, 14)
-            .frame(height: 38)
-
-            if link.otherPeers.count == 1, let peer = link.otherPeers.first {
-                let st = link.peerStatuses[peer.peerId] ?? .free
-                let isLAN = link.lanPeerIds.contains(peer.peerId)
-                let isTyping = link.typingPeers[peer.peerId] != nil
-                HStack(spacing: 6) {
-                    Circle()
-                        .fill(isTyping ? accent : st.color)
-                        .frame(width: 6.5, height: 6.5)
-                    Text(peer.name)
-                        .font(.system(size: 11.5, weight: .medium))
-                        .foregroundStyle(.primary.opacity(0.88))
-                        .lineLimit(1)
-                    Text("·")
-                        .foregroundStyle(.tertiary)
-                    if isTyping {
-                        HStack(spacing: 4) {
-                            Image(systemName: "ellipsis.bubble.fill")
-                                .font(.system(size: 9.5, weight: .semibold))
-                            Text(L("печатает…", "typing…"))
-                                .font(.system(size: 11, weight: .medium))
-                        }
-                        .foregroundStyle(accent)
-                        .transition(.opacity)
-                    } else {
-                        Text(st.shortTitle)
-                            .font(.system(size: 11, weight: .regular))
-                            .foregroundStyle(.secondary)
-                            .transition(.opacity)
-                    }
-                    if isLAN {
-                        Image(systemName: "bolt.fill")
-                            .font(.system(size: 9, weight: .semibold))
-                            .foregroundStyle(.green.opacity(0.85))
-                            .help(LT("Напрямую по локальной сети (LAN P2P)"))
-                    }
-                    Spacer(minLength: 0)
-                }
-                .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: isTyping)
-                .padding(.horizontal, 14)
-                .padding(.top, 1)
-                .padding(.bottom, 8)
-            } else if link.otherPeers.count > 1 {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 6) {
-                        let allSelected = link.selectedTargetPeerId == nil
-                        let allHovered = hoveredPeerChip == "__all__"
-                        Button {
-                            link.selectedTargetPeerId = nil
-                        } label: {
-                            Text(L("Все (\(link.otherPeers.count))", "All (\(link.otherPeers.count))"))
-                                .font(.system(size: 11, weight: allSelected ? .semibold : .medium))
-                                .foregroundStyle(allSelected ? accent : .secondary)
-                                .padding(.horizontal, 9)
-                                .padding(.vertical, 3.5)
-                                .background(Capsule().fill(allSelected ? accent.opacity(0.14) : Color.primary.opacity(allHovered ? 0.08 : 0.04)))
-                        }
-                        .buttonStyle(.plain)
-                        .focusEffectDisabled()
-                        .onHover { inside in
-                            hoveredPeerChip = inside ? "__all__" : (hoveredPeerChip == "__all__" ? nil : hoveredPeerChip)
-                        }
-
-                        ForEach(link.otherPeers) { peer in
-                            let st = link.peerStatuses[peer.peerId] ?? .free
-                            let selected = link.selectedTargetPeerId == peer.peerId
-                            let isHovered = hoveredPeerChip == peer.peerId
-                            let isLAN = link.lanPeerIds.contains(peer.peerId)
-                            let isTyping = link.typingPeers[peer.peerId] != nil
-                            let dup = link.hasDuplicateName(peer)
-                            Button {
-                                link.selectedTargetPeerId = selected ? nil : peer.peerId
-                            } label: {
-                                HStack(spacing: 5) {
-                                    Circle()
-                                        .fill(isTyping ? accent : st.color)
-                                        .frame(width: 6, height: 6)
-                                    Text(dup ? "\(peer.name) · \(peer.platform == "windows" ? "Win" : "Mac")" : peer.name)
-                                        .font(.system(size: 11, weight: selected ? .semibold : .medium))
-                                        .foregroundStyle(selected ? Color.primary : Color.primary.opacity(0.82))
-                                    if isLAN {
-                                        Image(systemName: "bolt.fill")
-                                            .font(.system(size: 8.5, weight: .bold))
-                                            .foregroundStyle(.green)
-                                    }
-                                    Text(isTyping ? L("печатает…", "typing…") : st.shortTitle)
-                                        .font(.system(size: 10, weight: isTyping ? .medium : .regular))
-                                        .foregroundStyle(isTyping ? accent : .secondary)
-                                }
-                                .padding(.horizontal, 9)
-                                .padding(.vertical, 3.5)
-                                .background(
-                                    Capsule()
-                                        .fill(selected ? accent.opacity(0.18) : Color.primary.opacity(isHovered ? 0.08 : 0.04))
-                                )
-                            }
-                            .buttonStyle(.plain)
-                            .focusEffectDisabled()
-                            .onHover { inside in
-                                hoveredPeerChip = inside ? peer.peerId : (hoveredPeerChip == peer.peerId ? nil : hoveredPeerChip)
-                            }
-                            .help(selected ? L("Снять личный выбор (писать всем)", "Clear DM filter (message everyone)") : L("Писать лично для \(peer.name)", "Send direct message to \(peer.name)"))
-                        }
-                    }
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 4)
-                }
-                .padding(.bottom, 4)
-            }
-        }
-        .overlay(alignment: .bottom) {
-            Rectangle()
-                .fill(Color(nsColor: .separatorColor).opacity(0.5))
-                .frame(height: 1)
         }
     }
 
@@ -751,7 +512,7 @@ struct PetChatWindowView: View {
                                                                 .foregroundStyle(accent)
                                                                 .lineLimit(1)
                                                         }
-                                                        Text(rText)
+                                                        Text(CustomPetShare.displayPreview(for: rText))
                                                             .font(.system(size: 11))
                                                             .foregroundStyle(.secondary)
                                                             .lineLimit(2)
@@ -874,6 +635,8 @@ struct PetChatWindowView: View {
                                             }
                                         } else if let rxTheme {
                                             PetChatReactionMessageBody(theme: rxTheme, rawText: msg.text)
+                                        } else if let sharedPet = CustomPetShare.parseSharedPet(from: msg.text) {
+                                            SharedPetChatCardView(pet: sharedPet, accent: accent, isOut: isOut)
                                         } else if msg.kind != "image" || (msg.text != "Картинка" && msg.text != "Image" && !msg.text.isEmpty) {
                                             Text(msg.text)
                                                 .font(.system(size: 12.5))

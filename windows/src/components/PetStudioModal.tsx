@@ -17,6 +17,7 @@ import { generateRandomCustomPet } from "../lib/customPetRandomizer";
 import { useUiLanguage } from "../lib/i18n";
 import { Bot3DCanvas } from "./Bot3DCanvas";
 import { CustomPetPartsEditor } from "./CustomPetPartsEditor";
+import { HdrWarningBadge, useHdrConfirm } from "./HdrWarningBadge";
 import { SwitchRow } from "./SwitchRow";
 import type { Bot3DPose, VisorMood } from "../types/companion";
 
@@ -144,6 +145,7 @@ export const PetStudioModal: React.FC<PetStudioModalProps> = ({
   onClose,
 }) => {
   const { t } = useUiLanguage();
+  const { confirmHdrEnable, hdrConfirmDialog } = useHdrConfirm();
   const base = initialPet ?? CUSTOM_PET_PRESETS[0];
   const isEditingExisting = Boolean(initialPet && existingIds.has(initialPet.id));
   const [editingExistingId, setEditingExistingId] = useState<string | null>(
@@ -924,6 +926,59 @@ export const PetStudioModal: React.FC<PetStudioModalProps> = ({
                   </div>
 
                   <div className="cps-section-card">
+                    <div className="cps-section-title">{t("HDR-свечение глаз", "HDR Eye Glow")}</div>
+                    <SwitchRow
+                      title={t("HDR для глаз", "HDR Eyes")}
+                      titleAddon={<HdrWarningBadge />}
+                      subtitle={t(
+                        "Яркое неоновое свечение визора даже при выключенном общем HDR",
+                        "Vivid neon visor glow even when global HDR is off"
+                      )}
+                      checked={Boolean(draft.visor.hdrGlow)}
+                      onChange={(v) => {
+                        if (v) {
+                          confirmHdrEnable(() =>
+                            setDraft((prev) => ({
+                              ...prev,
+                              visor: {
+                                ...prev.visor,
+                                hdrGlow: true,
+                                hdrIntensity: prev.visor.hdrIntensity ?? 1.2,
+                              },
+                            }))
+                          );
+                        } else {
+                          setDraft((prev) => ({
+                            ...prev,
+                            visor: { ...prev.visor, hdrGlow: undefined },
+                          }));
+                        }
+                      }}
+                    />
+                    {draft.visor.hdrGlow && (
+                      <div className="cps-slider-row">
+                        <span className="cps-slider-lbl">{t("Яркость HDR", "HDR Brightness")}</span>
+                        <input
+                          type="range"
+                          min={0.5}
+                          max={2.0}
+                          step={0.05}
+                          value={draft.visor.hdrIntensity ?? 1.2}
+                          onChange={(e) =>
+                            setDraft({
+                              ...draft,
+                              visor: { ...draft.visor, hdrIntensity: Number(e.target.value) },
+                            })
+                          }
+                        />
+                        <span className="cps-slider-val">
+                          {Math.round((draft.visor.hdrIntensity ?? 1.2) * 100)}%
+                        </span>
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="cps-section-card">
                     <div className="cps-section-title">{t("Детали лица", "Face details")}</div>
                     <SwitchRow
                       title={t("Румянец на визоре", "Visor blush")}
@@ -1004,6 +1059,7 @@ export const PetStudioModal: React.FC<PetStudioModalProps> = ({
           </div>
         </div>
       </div>
+      {hdrConfirmDialog}
     </div>
   );
 };

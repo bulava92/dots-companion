@@ -39,6 +39,7 @@ interface Bot3DCanvasProps {
   size: number;
   poseRef: React.MutableRefObject<Bot3DPose>;
   customPetOverride?: CustomPetSpec | null;
+  onFrameRendered?: (canvas: HTMLCanvasElement) => void;
 }
 
 function createStudioEnvTexture(renderer: THREE.WebGLRenderer): THREE.Texture {
@@ -121,9 +122,17 @@ function drawVisorCanvas(
   eyeColor: BotEyeColor,
   label: string | null,
   nightDim: boolean,
-  customVisor?: { eyeColor: string; eyeGlow: string; eyeStyle?: CustomEyeStyle; blush: boolean } | null,
-  hdrGlow = false
+  customVisor?: {
+    eyeColor: string;
+    eyeGlow: string;
+    eyeStyle?: CustomEyeStyle;
+    blush: boolean;
+    hdrGlow?: boolean;
+    hdrIntensity?: number;
+  } | null,
+  hdrGlow: boolean | number = false
 ) {
+  const glowBoost = typeof hdrGlow === "number" ? hdrGlow : hdrGlow ? 1.0 : 0;
   const w = 256;
   const h = 192;
   ctx.save();
@@ -151,7 +160,7 @@ function drawVisorCanvas(
     const midY = ry + rh / 2;
     ctx.save();
     ctx.shadowColor = glow;
-    ctx.shadowBlur = nightDim ? 8 : (hdrGlow ? 28 : 16);
+    ctx.shadowBlur = nightDim ? 8 : (glowBoost > 0 ? Math.round(22 + glowBoost * 10) : 16);
     ctx.fillStyle = color;
     if (ah > 14 && eyeStyle === "dots") {
       const d = Math.min(pw * 1.12, rh * 0.94);
@@ -234,7 +243,7 @@ function drawVisorCanvas(
   const drawHappyArc = (cx: number, cy: number, aw: number, ah: number) => {
     ctx.save();
     ctx.shadowColor = nightDim ? glowCol : "#94f5ea";
-    ctx.shadowBlur = nightDim ? 8 : 14;
+    ctx.shadowBlur = nightDim ? 8 : (glowBoost > 0 ? Math.round(20 + glowBoost * 8) : 14);
     ctx.strokeStyle = eyeCol;
     ctx.lineWidth = 11;
     ctx.lineCap = "round";
@@ -248,7 +257,7 @@ function drawVisorCanvas(
   const drawWinkChevron = (cx: number, cy: number, aw: number, ah: number) => {
     ctx.save();
     ctx.shadowColor = glowCol;
-    ctx.shadowBlur = 14;
+    ctx.shadowBlur = nightDim ? 8 : (glowBoost > 0 ? Math.round(20 + glowBoost * 8) : 14);
     ctx.strokeStyle = eyeCol;
     ctx.lineWidth = 10;
     ctx.lineCap = "round";
@@ -264,7 +273,7 @@ function drawVisorCanvas(
   const drawHeart = (cx: number, cy: number, r: number, color: string) => {
     ctx.save();
     ctx.shadowColor = color;
-    ctx.shadowBlur = 15;
+    ctx.shadowBlur = nightDim ? 8 : (glowBoost > 0 ? Math.round(22 + glowBoost * 8) : 15);
     ctx.fillStyle = color;
     ctx.beginPath();
     ctx.moveTo(cx, cy + r * 0.85);
@@ -422,12 +431,14 @@ function drawVisorCanvas(
   ctx.restore();
 }
 
-export const Bot3DCanvas: React.FC<Bot3DCanvasProps> = ({ size, poseRef, customPetOverride }) => {
+export const Bot3DCanvas: React.FC<Bot3DCanvasProps> = ({ size, poseRef, customPetOverride, onFrameRendered }) => {
   const hostRef = useRef<HTMLDivElement | null>(null);
   const rendererRef = useRef<THREE.WebGLRenderer | null>(null);
   const cameraRef = useRef<THREE.PerspectiveCamera | null>(null);
   const customOverrideRef = useRef<CustomPetSpec | null | undefined>(customPetOverride);
   customOverrideRef.current = customPetOverride;
+  const onFrameRenderedRef = useRef(onFrameRendered);
+  onFrameRenderedRef.current = onFrameRendered;
   const [contextKey, setContextKey] = useState(0);
 
   useEffect(() => {
@@ -1144,10 +1155,21 @@ export const Bot3DCanvas: React.FC<Bot3DCanvasProps> = ({ size, poseRef, customP
           : "amount" in pose.mood
           ? `${pose.mood.type}:${Math.round(pose.mood.amount * 12)}`
           : `${pose.mood.type}:${Math.round(pose.mood.t * (pose.mood.type === "scan" ? 40 : 16))}`;
+      const eyeHdrOn = Boolean(effectiveCustom?.visor.hdrGlow) && !pose.nightDim;
+      const eyeHdrInt = eyeHdrOn
+        ? Math.min(2.0, Math.max(0.5, effectiveCustom?.visor.hdrIntensity ?? 1.2))
+        : 0;
+      const hdrActive = !!pose.hdrGlow && !pose.nightDim;
+      const hdrInt = Math.min(2.0, Math.max(0.5, pose.hdrIntensity ?? 1.0));
+      const visorGlowBoost = eyeHdrOn
+        ? Math.max(eyeHdrInt, hdrActive ? hdrInt : 0)
+        : hdrActive
+          ? hdrInt
+          : 0;
       const customVisorSig = effectiveCustom
-        ? `${effectiveCustom.visor.eyeColor}|${effectiveCustom.visor.eyeGlow}|${effectiveCustom.visor.eyeStyle ?? "led"}|${effectiveCustom.visor.blush ? 1 : 0}`
+        ? `${effectiveCustom.visor.eyeColor}|${effectiveCustom.visor.eyeGlow}|${effectiveCustom.visor.eyeStyle ?? "led"}|${effectiveCustom.visor.blush ? 1 : 0}|${eyeHdrOn ? Math.round(eyeHdrInt * 20) : 0}`
         : "";
-      const visorKey = `${moodKey}|${pose.eyeColor}|${pose.visorLabel ?? ""}|${pose.nightDim ? 1 : 0}|${pose.hdrGlow ? 1 : 0}|${customVisorSig}`;
+      const visorKey = `${moodKey}|${pose.eyeColor}|${pose.visorLabel ?? ""}|${pose.nightDim ? 1 : 0}|${Math.round(visorGlowBoost * 20)}|${customVisorSig}`;
       if (visorKey !== lastVisorKey) {
         const quantizedMood: VisorMood =
           pose.mood.type === "neutral"
@@ -1166,21 +1188,19 @@ export const Bot3DCanvas: React.FC<Bot3DCanvasProps> = ({ size, poseRef, customP
           pose.visorLabel,
           pose.nightDim,
           effectiveCustom?.visor ?? null,
-          !!pose.hdrGlow && !pose.nightDim
+          visorGlowBoost
         );
         visorTex.needsUpdate = true;
         lastVisorKey = visorKey;
       }
 
-      const hdrActive = !!pose.hdrGlow && !pose.nightDim;
-      const hdrInt = Math.min(2.0, Math.max(0.5, pose.hdrIntensity ?? 1.0));
-      const hdrState = hdrActive ? Math.round(hdrInt * 20) : 0;
+      const hdrState = (hdrActive ? Math.round(hdrInt * 20) : 0) * 1000 + (eyeHdrOn ? Math.round(eyeHdrInt * 20) : 0);
       if (hdrState !== lastHdrActive) {
         lastHdrActive = hdrState;
         const glCtx = renderer.getContext() as WebGL2RenderingContext & { drawingBufferColorSpace?: string };
         try {
           if ("drawingBufferColorSpace" in glCtx) {
-            glCtx.drawingBufferColorSpace = hdrActive ? "display-p3" : "srgb";
+            glCtx.drawingBufferColorSpace = hdrActive || eyeHdrOn ? "display-p3" : "srgb";
           }
         } catch {
           // ignore unsupported color space
@@ -1190,7 +1210,9 @@ export const Bot3DCanvas: React.FC<Bot3DCanvasProps> = ({ size, poseRef, customP
         keyLight.intensity = hdrActive ? 1.35 * lightBoost : 1.35;
         rimRight.intensity = hdrActive ? 1.85 * lightBoost : 1.85;
         rimLeft.intensity = hdrActive ? 1.15 * lightBoost : 1.15;
-        visorEyeMat.color.setScalar(hdrActive ? 1.0 + 0.22 * hdrInt : 1.0);
+        const eyeScale = eyeHdrOn ? 1.30 + (eyeHdrInt - 0.5) * 0.42 : 1.0;
+        const globalEyeScale = hdrActive ? 1.0 + 0.22 * hdrInt : 1.0;
+        visorEyeMat.color.setScalar(Math.max(eyeScale, globalEyeScale));
         emissiveAccentMat.emissiveIntensity = hdrActive ? 1.65 + 1.35 * hdrInt : 1.65;
         renderer.domElement.style.filter = hdrActive
           ? `contrast(${(1.0 + 0.03 * hdrInt).toFixed(2)}) saturate(${(1.0 + 0.12 * hdrInt).toFixed(2)})`
@@ -1260,6 +1282,7 @@ export const Bot3DCanvas: React.FC<Bot3DCanvasProps> = ({ size, poseRef, customP
       }
 
       renderer.render(scene, camera);
+      onFrameRenderedRef.current?.(renderer.domElement);
       if (animatedParts.length > 0 || pose.mood.type !== "neutral" || pose.prop.type !== "none") {
         rafId = requestAnimationFrame(renderFrame);
       } else {

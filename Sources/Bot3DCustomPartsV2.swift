@@ -989,3 +989,99 @@ enum Bot3DCustomPartsV2 {
         return animState
     }
 }
+
+extension Bot3DScene {
+    private func cachedVisorTexture(
+        qMood: VisorMood,
+        eyeColor: BotEyeColor,
+        label: String?,
+        customVisor: CustomPetVisor?,
+        sig: String,
+        includeBlush: Bool
+    ) -> CGImage {
+        let cacheKeyStr = visorCacheKey(qMood, eyeColor, label).map { "\($0)|\(sig)|\(includeBlush ? 1 : 0)" }
+        if let key = cacheKeyStr, let cached = visorCache[key] {
+            return cached
+        }
+        let tex = Bot3DTextures.visor(
+            mood: qMood,
+            eyeColor: eyeColor,
+            label: label,
+            customVisor: customVisor,
+            includeBlush: includeBlush
+        )
+        if let key = cacheKeyStr {
+            visorCache[key] = tex
+            visorCacheOrder.append(key)
+            if visorCacheOrder.count > maxVisorCacheEntries {
+                visorCache.removeValue(forKey: visorCacheOrder.removeFirst())
+            }
+        }
+        return tex
+    }
+
+    func applyVisorTextureAndHDR(
+        pose: Bot3DPose,
+        customSpec: CustomPetSpec?,
+        edrEnabled: Bool,
+        globalHDR: Bool
+    ) {
+        let qMood = quantizeMood(pose.mood)
+        let eyeHDR = !pose.nightDim && (customSpec?.visor.hdrGlow == true)
+        let splitBlush = eyeHDR && (customSpec?.visor.blush == true)
+        let baseVisorSig = customSpec.map {
+            "\($0.visor.eyeColor)|\($0.visor.eyeGlow)|\($0.visor.eyeStyle.rawValue)|\($0.visor.blush)"
+        } ?? ""
+        let customVisorSig = "\(baseVisorSig)|\(splitBlush ? 1 : 0)"
+        if lastVisorKey == nil ||
+            lastVisorKey!.0 != qMood ||
+            lastVisorKey!.1 != pose.eyeColor ||
+            lastVisorKey!.2 != pose.visorLabel ||
+            lastVisorKey!.3 != customVisorSig {
+            let diffuseTex = cachedVisorTexture(
+                qMood: qMood,
+                eyeColor: pose.eyeColor,
+                label: pose.visorLabel,
+                customVisor: customSpec?.visor,
+                sig: baseVisorSig,
+                includeBlush: true
+            )
+            let emissionTex: CGImage
+            if splitBlush {
+                emissionTex = cachedVisorTexture(
+                    qMood: qMood,
+                    eyeColor: pose.eyeColor,
+                    label: pose.visorLabel,
+                    customVisor: customSpec?.visor,
+                    sig: baseVisorSig,
+                    includeBlush: false
+                )
+            } else {
+                emissionTex = diffuseTex
+            }
+            visorEyeMaterial.diffuse.contents = diffuseTex
+            visorEyeMaterial.emission.contents = emissionTex
+            lastVisorKey = (qMood, pose.eyeColor, pose.visorLabel, customVisorSig)
+        }
+
+        if pose.nightDim {
+            visorEyeMaterial.multiply.contents = NSColor(red: 0.92, green: 0.50, blue: 0.24, alpha: 1.0)
+            visorEyeMaterial.emission.intensity = 0.12
+        } else if eyeHDR {
+            visorEyeMaterial.multiply.contents = NSColor.white
+            let eyeInt = customSpec?.visor.effectiveHDRIntensity ?? 1.2
+            if edrEnabled {
+                visorEyeMaterial.emission.intensity = globalHDR
+                    ? CGFloat(0.95 + (eyeInt - 0.5) * 1.20)
+                    : CGFloat(0.65 + (eyeInt - 0.5) * 1.50)
+            } else {
+                visorEyeMaterial.emission.intensity = 1.35
+            }
+        } else {
+            visorEyeMaterial.multiply.contents = NSColor.white
+            // When EDR is active only for custom HDR parts (global HDR off, eye HDR off), keep eyes strictly SDR
+            visorEyeMaterial.emission.intensity = (edrEnabled && !globalHDR) ? 0.0 : 1.2
+        }
+        visorEyeMaterial.transparency = 1.0
+    }
+}

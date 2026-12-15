@@ -968,7 +968,7 @@ final class AppLocalization: ObservableObject {
         "Разбери проблему или ошибку на этом скрине/в файле и скажи, как починить.": "Diagnose the error in this screenshot/file and suggest a fix.",
         "В Напоминания": "To Reminders",
         "Выдели задачи из этого файла и создай напоминания через mac_reminders_create (если шлюз доступен).": "Extract action items from this file and create Apple Reminders via mac_reminders_create if available.",
-        "Спроси Пикси или дай команду (таймер, напоминание, музыка)…": "Ask Pixie or give a command (timer, reminder, music)…",
+        "Спроси Пикси или дай команду (таймер, напоминание)…": "Ask Pixie or give a command (timer, reminder)…",
         "Голосовой ввод (⌃⌥V)": "Voice input (⌃⌥V)",
         "Слушаю… говори, и я отправлю после паузы": "Listening… speak and I will send after a pause",
         "Скопировано": "Copied",
@@ -1178,7 +1178,21 @@ final class AppLocalization: ObservableObject {
         "Загрузка…": "Loading…",
         "Тема окна из скина": "Window theme from skin",
         "В Студию": "Edit in Studio",
-        "Базовый": "Base skin"
+        "Базовый": "Base skin",
+        "HDR-свечение глаз": "HDR Eye Glow",
+        "HDR для глаз": "HDR Eyes",
+        "Яркое XDR-свечение визора даже при выключенном общем HDR": "Vivid XDR visor glow even when global HDR is off",
+        "На OLED-экранах длительный статичный HDR может ускорять выгорание пикселей. Для Mini-LED и IPS безопасно — чуть выше расход батареи и яркость в темноте.": "On OLED displays, prolonged static HDR can accelerate pixel burn-in. Safe on Mini-LED and IPS, with slightly higher battery draw and brightness in the dark.",
+        "Статичная HDR-метка на OLED повышает риск выгорания пикселей. Для Mini-LED и IPS безопасно — чуть выше расход батареи и яркость в темноте.": "A static HDR badge increases burn-in risk on OLED displays. Safe on Mini-LED and IPS, with slightly higher battery draw and brightness in the dark.",
+        "Включить HDR-свечение?": "Enable HDR Glow?",
+        "ОК": "OK",
+        "✨ Скин Пикси": "✨ Pixie Skin",
+        "Скопировать JSON скина": "Copy Skin JSON",
+        "Поделиться в комнате или скопировать скин": "Share in room or copy skin",
+        "Скопировать скин (JSON) для отправки": "Copy skin (JSON) to share",
+        "Скин Пикси": "Pixie Skin",
+        "Применить": "Apply",
+        "Применён": "Applied"
     ]
 }
 

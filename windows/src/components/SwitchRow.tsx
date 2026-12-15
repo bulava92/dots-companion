@@ -2,6 +2,7 @@ import React from "react";
 
 export interface SwitchRowProps {
   title: string;
+  titleAddon?: React.ReactNode;
   subtitle?: string;
   checked: boolean;
   onChange: (next: boolean) => void;
@@ -10,6 +11,7 @@ export interface SwitchRowProps {
 
 export const SwitchRow: React.FC<SwitchRowProps> = ({
   title,
+  titleAddon,
   subtitle,
   checked,
   onChange,
@@ -29,7 +31,10 @@ export const SwitchRow: React.FC<SwitchRowProps> = ({
     }}
   >
     <div className="cc-switch-text">
-      <span className="cc-switch-label">{title}</span>
+      <span className="cc-switch-label cc-switch-label-row">
+        <span>{title}</span>
+        {titleAddon}
+      </span>
       {subtitle && <span className="cc-switch-sub">{subtitle}</span>}
     </div>
     <span className={`cc-switch ${checked ? "is-on" : ""}`}>
