@@ -49,7 +49,7 @@ struct AppearanceTabView: View {
                         )
                         .frame(width: 118, height: 118)
                     BotBodyFace(
-                        size: 108,
+                        size: 92,
                         mood: previewMood,
                         skin: model.skin,
                         eyeColor: model.eyeColor,
@@ -59,15 +59,16 @@ struct AppearanceTabView: View {
                         hdrEnabled: model.hdrGlow,
                         hdrIntensity: model.hdrIntensity
                     )
-                    .frame(width: 108, height: 108)
+                    .frame(width: 96, height: 96)
+                    .offset(y: 5)
                 }
                 .contentShape(Circle())
                 .dotsPointerHover()
                 .onTapGesture { previewMoodIndex += 1 }
                 .help(LT("Нажми, чтобы сменить эмоцию"))
 
-                VStack(alignment: .leading, spacing: 10) {
-                    VStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: 9) {
+                    VStack(alignment: .leading, spacing: 3) {
                         Text(activeCustom?.name ?? model.skin.title)
                             .font(.system(size: 15, weight: .semibold))
                         Text(activeCustom != nil
@@ -75,32 +76,22 @@ struct AppearanceTabView: View {
                              : L("Глаза: \(model.eyeColor.title) • Размер: \(ControlCenterModel.sizeNames[model.sizeIndex]) (\(Int(CompanionDelegate.sizes[model.sizeIndex])) pt)", "Eyes: \(model.eyeColor.title) • Size: \(ControlCenterModel.sizeNames[model.sizeIndex]) (\(Int(CompanionDelegate.sizes[model.sizeIndex])) pt)"))
                             .font(.system(size: 11.5))
                             .foregroundStyle(.secondary)
-                    }
-
-                    if let activeCustom {
-                        ChipFlowLayout(spacing: 7, lineSpacing: 7) {
+                        if activeCustom != nil {
                             HStack(spacing: 6) {
                                 Circle()
                                     .fill(uiAccent)
-                                    .frame(width: 9, height: 9)
-                                    .shadow(color: uiAccent.opacity(0.8), radius: 3)
+                                    .frame(width: 8, height: 8)
+                                    .shadow(color: uiAccent.opacity(0.85), radius: 3)
                                 Text(LT("Тема окна из скина"))
                                     .font(.system(size: 11, weight: .medium))
                                     .foregroundStyle(.secondary)
-                                    .lineLimit(1)
                             }
-                            .fixedSize(horizontal: true, vertical: false)
-                            .padding(.horizontal, 9)
-                            .padding(.vertical, 5)
-                            .background(
-                                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                    .fill(uiAccent.opacity(0.14))
-                            )
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                    .strokeBorder(uiAccent.opacity(0.45), lineWidth: 1)
-                            )
+                            .padding(.top, 1)
+                        }
+                    }
 
+                    if let activeCustom {
+                        HStack(spacing: 8) {
                             PillButton(title: LT("В Студию"), symbol: "wand.and.stars", active: true, tint: uiAccent, compact: true) {
                                 editingPet = activeCustom
                                 studioOpen = true
@@ -144,7 +135,7 @@ struct AppearanceTabView: View {
                         }
                     }
                 }
-                Spacer()
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
             .padding(14)
             .background(
