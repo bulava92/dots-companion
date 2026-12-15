@@ -1,0 +1,477 @@
+.mcp-tab {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.mcp-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.mcp-title {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: rgba(255, 255, 255, 0.94);
+  margin-right: auto;
+}
+
+.mcp-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-right: 2px;
+}
+
+.mcp-card {
+  padding: 10px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.055);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.mcp-card.is-disabled {
+  background: rgba(255, 255, 255, 0.03);
+  border-color: rgba(255, 255, 255, 0.06);
+}
+
+.mcp-card-top {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.mcp-icon-badge {
+  width: 24px;
+  height: 24px;
+  border-radius: 7px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 11px;
+  font-weight: 700;
+  flex-shrink: 0;
+}
+
+.mcp-icon-badge.is-http {
+  background: rgba(56, 189, 248, 0.16);
+  color: #38bdf8;
+}
+
+.mcp-icon-badge.is-stdio {
+  background: rgba(167, 139, 250, 0.18);
+  color: #a78bfa;
+}
+
+.mcp-card-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+}
+
+.mcp-card-title-row {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+
+.mcp-card-name {
+  font-size: 12px;
+  font-weight: 600;
+  color: rgba(255, 255, 255, 0.94);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mcp-card.is-disabled .mcp-card-name {
+  color: rgba(255, 255, 255, 0.55);
+}
+
+.mcp-pill {
+  font-size: 9.5px;
+  font-weight: 600;
+  padding: 1.5px 6px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  color: rgba(255, 255, 255, 0.72);
+  white-space: nowrap;
+}
+
+.mcp-pill.is-mint {
+  background: rgba(52, 211, 153, 0.15);
+  color: #34d399;
+}
+
+.mcp-pill.is-cyan {
+  background: rgba(56, 189, 248, 0.15);
+  color: #38bdf8;
+}
+
+.mcp-pill.is-green {
+  background: rgba(74, 222, 128, 0.16);
+  color: #4ade80;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.mcp-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  display: inline-block;
+  flex-shrink: 0;
+}
+
+.mcp-dot.is-mint {
+  background: #34d399;
+}
+
+.mcp-dot.is-green {
+  background: #4ade80;
+}
+
+.mcp-endpoint {
+  font-size: 10.5px;
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  color: rgba(255, 255, 255, 0.52);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mcp-card-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.mcp-switch {
+  position: relative;
+  width: 30px;
+  height: 17px;
+  border-radius: 999px;
+  border: none;
+  padding: 0;
+  cursor: pointer;
+  background: rgba(255, 255, 255, 0.16);
+  transition: background 140ms ease;
+  flex-shrink: 0;
+}
+
+.mcp-switch.is-on {
+  background: #34d399;
+}
+
+.mcp-switch::after {
+  content: "";
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 13px;
+  height: 13px;
+  border-radius: 50%;
+  background: #ffffff;
+  transition: transform 140ms ease;
+}
+
+.mcp-switch.is-on::after {
+  transform: translateX(13px);
+}
+
+.mcp-err {
+  padding: 6px 8px;
+  border-radius: 8px;
+  background: rgba(251, 146, 60, 0.14);
+  color: #fdba74;
+  font-size: 10.5px;
+  line-height: 1.35;
+  word-break: break-word;
+}
+
+.mcp-disclosure {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.mcp-disclosure-btn {
+  background: transparent;
+  border: none;
+  padding: 0;
+  color: rgba(255, 255, 255, 0.68);
+  font-size: 10.5px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.mcp-disclosure-btn:hover {
+  color: rgba(255, 255, 255, 0.94);
+}
+
+.mcp-drawer {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding-top: 6px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.mcp-drawer-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.mcp-drawer-bar .aiask-select {
+  max-width: 190px;
+  padding: 3px 8px;
+  font-size: 10.5px;
+}
+
+.mcp-search {
+  width: 100%;
+  box-sizing: border-box;
+  background: rgba(0, 0, 0, 0.24);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 8px;
+  padding: 5px 9px;
+  color: rgba(255, 255, 255, 0.92);
+  font-size: 11.5px;
+  outline: none;
+}
+
+.mcp-search:focus {
+  border-color: rgba(52, 211, 153, 0.55);
+}
+
+.mcp-tool-list {
+  max-height: 185px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.mcp-tool-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  padding: 3px 4px;
+  border-radius: 6px;
+  cursor: pointer;
+  user-select: none;
+}
+
+.mcp-tool-row:hover {
+  background: rgba(255, 255, 255, 0.05);
+}
+
+.mcp-tool-row input[type="checkbox"] {
+  margin-top: 2px;
+  accent-color: #34d399;
+}
+
+.mcp-tool-info {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1;
+}
+
+.mcp-tool-name {
+  font-size: 11px;
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  color: rgba(255, 255, 255, 0.9);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mcp-tool-desc {
+  font-size: 10px;
+  color: rgba(255, 255, 255, 0.54);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mcp-empty {
+  padding: 12px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.035);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.mcp-empty-title {
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.mcp-empty-desc {
+  font-size: 11px;
+  color: rgba(255, 255, 255, 0.62);
+  line-height: 1.4;
+}
+
+.mcp-notice {
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: rgba(56, 189, 248, 0.1);
+  color: rgba(255, 255, 255, 0.72);
+  font-size: 10.5px;
+  line-height: 1.4;
+}
+
+.mcp-form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.mcp-field {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.mcp-field-row {
+  display: flex;
+  gap: 8px;
+  align-items: flex-end;
+}
+
+.mcp-field-label {
+  font-size: 10.5px;
+  font-weight: 500;
+  color: rgba(255, 255, 255, 0.65);
+}
+
+.mcp-input,
+.mcp-textarea {
+  width: 100%;
+  box-sizing: border-box;
+  background: rgba(0, 0, 0, 0.24);
+  border: 1px solid rgba(255, 255, 255, 0.11);
+  border-radius: 8px;
+  padding: 6px 8px;
+  color: rgba(255, 255, 255, 0.94);
+  font-size: 11.5px;
+  outline: none;
+}
+
+.mcp-input.is-mono,
+.mcp-textarea {
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+}
+
+.mcp-textarea {
+  resize: vertical;
+  min-height: 54px;
+}
+
+.mcp-input:focus,
+.mcp-textarea:focus {
+  border-color: rgba(52, 211, 153, 0.55);
+}
+
+.mcp-seg {
+  display: inline-flex;
+  border-radius: 8px;
+  background: rgba(0, 0, 0, 0.24);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  padding: 2px;
+  gap: 2px;
+}
+
+.mcp-seg-btn {
+  border: none;
+  border-radius: 6px;
+  padding: 4px 10px;
+  font-size: 11px;
+  font-weight: 600;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.65);
+  cursor: pointer;
+}
+
+.mcp-seg-btn.is-active {
+  background: rgba(255, 255, 255, 0.14);
+  color: #ffffff;
+}
+
+.mcp-form-footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.aiask-chip.is-active-mint {
+  background: rgba(52, 211, 153, 0.2);
+  border-color: rgba(52, 211, 153, 0.65);
+  color: #6ee7b7;
+}
+
+.aiask-chip.is-active-orange {
+  background: rgba(251, 146, 60, 0.2);
+  border-color: rgba(251, 146, 60, 0.65);
+  color: #fdba74;
+}
+
+.aiask-chip-with-dot {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.aiask-mode-select {
+  max-width: 132px;
+}
+
+.aiask-mode-select.is-deep {
+  background: rgba(168, 85, 247, 0.2);
+  border-color: rgba(168, 85, 247, 0.6);
+  color: #d8b4fe;
+}
+
+.aiask-mode-select.is-orch {
+  background: rgba(34, 211, 238, 0.2);
+  border-color: rgba(34, 211, 238, 0.6);
+  color: #67e8f9;
+}
+
+.aiask-md-code {
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-size: 11.5px;
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.11);
+}
+
+.aiask-md-link {
+  color: #7eb0ff;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}

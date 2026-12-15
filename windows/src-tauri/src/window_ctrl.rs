@@ -478,6 +478,28 @@ pub fn open_pet_shelf_window(app: &AppHandle) {
     });
 }
 
+fn ai_ask_pos_path() -> std::path::PathBuf {
+    crate::protocol::primary_runtime_dir().join("aiask-pos.json")
+}
+
+fn load_ai_ask_pos() -> Option<(i32, i32)> {
+    let raw = std::fs::read_to_string(ai_ask_pos_path()).ok()?;
+    let val: serde_json::Value = serde_json::from_str(&raw).ok()?;
+    let x = val.get("x")?.as_i64()? as i32;
+    let y = val.get("y")?.as_i64()? as i32;
+    Some((x, y))
+}
+
+fn save_ai_ask_pos(x: i32, y: i32) {
+    if x < -10000 || y < -10000 {
+        return;
+    }
+    let payload = serde_json::json!({ "x": x, "y": y });
+    if let Ok(text) = serde_json::to_string(&payload) {
+        let _ = std::fs::write(ai_ask_pos_path(), text);
+    }
+}
+
 pub fn open_ai_ask_window(app: &AppHandle, payload: crate::ai_brain::AIAskLaunchPayload) {
     crate::ai_brain::set_pending_ai_ask(payload.clone());
     if let Some(win) = app.get_webview_window("aiask") {
@@ -503,7 +525,7 @@ pub fn open_ai_ask_window(app: &AppHandle, payload: crate::ai_brain::AIAskLaunch
             WebviewUrl::App("index.html?view=aiask".into()),
         )
         .title("Спроси Пикси — Dots Companion")
-        .inner_size(540.0, 520.0)
+        .inner_size(560.0, 520.0)
         .min_inner_size(480.0, 320.0)
         .max_inner_size(760.0, 820.0)
         .center()
@@ -513,11 +535,37 @@ pub fn open_ai_ask_window(app: &AppHandle, payload: crate::ai_brain::AIAskLaunch
         .build()
         {
             apply_native_dark_titlebar(&win, (22, 21, 23));
+            if let Some((sx, sy)) = load_ai_ask_pos() {
+                let on_screen = win
+                    .available_monitors()
+                    .ok()
+                    .map(|mons| {
+                        mons.iter().any(|m| {
+                            let pos = m.position();
+                            let sz = m.size();
+                            sx + 120 >= pos.x
+                                && sx + 120 <= pos.x + sz.width as i32
+                                && sy + 60 >= pos.y
+                                && sy + 60 <= pos.y + sz.height as i32
+                        })
+                    })
+                    .unwrap_or(false);
+                if on_screen {
+                    let _ = win.set_position(tauri::PhysicalPosition::new(sx, sy));
+                }
+            }
             let app_clone = handle.clone();
-            win.on_window_event(move |event| {
-                if let tauri::WindowEvent::Focused(true) = event {
+            win.on_window_event(move |event| match event {
+                tauri::WindowEvent::Focused(true) => {
                     raise_main_above_topmost(&app_clone);
                 }
+                tauri::WindowEvent::Moved(pos) => {
+                    save_ai_ask_pos(pos.x, pos.y);
+                }
+                tauri::WindowEvent::Destroyed => {
+                    crate::mcp_client::stop_all_stdio_sessions();
+                }
+                _ => {}
             });
         }
     });

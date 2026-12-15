@@ -11,7 +11,12 @@ AGENTS_DIR="$HOME/Library/LaunchAgents"
 GW_LABEL="guru.shd.dots.gateway"
 TUNNEL_LABEL="guru.shd.dots.tunnel"
 PORT="${DOTS_GATEWAY_PORT:-18766}"
-SIGN_ID="${DOTS_GATEWAY_SIGN_IDENTITY:--}"
+if [[ -n "${DOTS_GATEWAY_SIGN_IDENTITY:-}" ]]; then
+  SIGN_ID="$DOTS_GATEWAY_SIGN_IDENTITY"
+else
+  AUTO_SIGN="$(security find-identity -v -p codesigning 2>/dev/null | awk -F'"' '/Apple Development:/ {print $2; exit}')"
+  SIGN_ID="${AUTO_SIGN:--}"
+fi
 UID_NUM="$(id -u)"
 
 if [[ "$EUID" -eq 0 ]]; then

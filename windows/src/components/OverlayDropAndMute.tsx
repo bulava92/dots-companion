@@ -483,8 +483,8 @@ export function useOverlayDropAndPaste(cb: DropAndPasteCallbacks) {
   };
 
   const handleFilePaths = async (paths: string[], sendNow: boolean) => {
-    const first = paths[0];
-    if (!first) return;
+    const cleanPaths = paths.map((p) => p.trim()).filter(Boolean);
+    if (!cleanPaths.length) return;
     const host = cbRef.current.petLinkHostRef.current;
     const canPush = sendNow && !!host && host.canSendNow() && host.getOtherPeers().length > 0;
     const snap = host?.getSnapshot();
@@ -494,22 +494,55 @@ export function useOverlayDropAndPaste(cb: DropAndPasteCallbacks) {
     cbRef.current.onChime(canPush ? "glass" : "pop");
 
     if (canPush && host) {
-      const res = await host.sendFilePath(first);
-      if (res.ok) {
-        cbRef.current.onCard(t(`Отправила ${targetDesc}: ${res.fileName}`, `Sent ${targetDesc}: ${res.fileName}`), "praise", "miniChat");
-      } else {
-        const err = res.error ?? t("ошибка", "error");
+      let sentCount = 0;
+      let lastFileName = "";
+      let lastErr = "";
+      for (const filePath of cleanPaths) {
+        const res = await host.sendFilePath(filePath);
+        if (res.ok) {
+          sentCount += 1;
+          lastFileName = res.fileName ?? filePath.split(/[\\/]/).filter(Boolean).pop() ?? filePath;
+        } else {
+          lastErr = res.error ?? t("ошибка", "error");
+        }
+      }
+      if (sentCount === 1 && cleanPaths.length === 1) {
         cbRef.current.onCard(
-          t(`Не удалось отправить файл: ${err}`, `Failed to send file: ${err}`),
+          t(`Отправила ${targetDesc}: ${lastFileName}`, `Sent ${targetDesc}: ${lastFileName}`),
+          "praise",
+          "miniChat"
+        );
+      } else if (sentCount > 0) {
+        const suffix = sentCount < cleanPaths.length ? ` (${sentCount}/${cleanPaths.length})` : ` (${sentCount})`;
+        cbRef.current.onCard(
+          t(`Отправила файлы ${targetDesc}${suffix}`, `Sent files ${targetDesc}${suffix}`),
+          "praise",
+          "miniChat"
+        );
+      } else {
+        cbRef.current.onCard(
+          t(`Не удалось отправить файл: ${lastErr}`, `Failed to send file: ${lastErr}`),
           "important",
           "miniChat"
         );
       }
     } else {
-      const item = addShelfFile(first, false);
-      const name = first.split(/[\\/]/).filter(Boolean).pop() || first;
-      cbRef.current.onCard(t(`Поймала в кармашек: ${name}`, `Saved to pocket: ${name}`), "praise", "shelf");
-      void maybeOpenSmartDrop(item);
+      let firstItem: PetShelfItem | null = null;
+      for (const filePath of cleanPaths) {
+        const item = addShelfFile(filePath, false);
+        if (!firstItem) firstItem = item;
+      }
+      if (cleanPaths.length === 1) {
+        const name = cleanPaths[0].split(/[\\/]/).filter(Boolean).pop() || cleanPaths[0];
+        cbRef.current.onCard(t(`Поймала в кармашек: ${name}`, `Saved to pocket: ${name}`), "praise", "shelf");
+        if (firstItem) void maybeOpenSmartDrop(firstItem);
+      } else {
+        cbRef.current.onCard(
+          t(`Поймала в кармашек файлы (${cleanPaths.length})`, `Saved ${cleanPaths.length} files to pocket`),
+          "praise",
+          "shelf"
+        );
+      }
     }
   };
 
@@ -523,9 +556,11 @@ export function useOverlayDropAndPaste(cb: DropAndPasteCallbacks) {
     cbRef.current.onReactionHop();
     cbRef.current.onChime(canPush ? "glass" : "pop");
 
-    const file = dt.files?.[0];
-    if (file && file.type.startsWith("image/")) {
-      await ingestImageBlob(file, file.name || t("Картинка"), sendNow);
+    const imageFiles = Array.from(dt.files ?? []).filter((f) => f.type.startsWith("image/"));
+    if (imageFiles.length > 0) {
+      for (const imgFile of imageFiles) {
+        await ingestImageBlob(imgFile, imgFile.name || t("Картинка"), sendNow);
+      }
       return;
     }
     const text = (dt.getData("text/uri-list") || dt.getData("text/plain") || "").trim();

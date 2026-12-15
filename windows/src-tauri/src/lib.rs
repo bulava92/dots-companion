@@ -1,5 +1,6 @@
 mod ai_brain;
 mod clean_mode;
+mod mcp_client;
 mod pet_extras;
 mod protocol;
 mod screenshot_clipboard;
@@ -736,7 +737,21 @@ pub fn run() {
             ai_brain::ai_hooks_install_codex,
             ai_brain::ai_hooks_uninstall_codex,
             ai_brain::ai_hooks_send_test,
+            mcp_client::mcp_read_servers,
+            mcp_client::mcp_write_servers,
+            mcp_client::mcp_read_cache,
+            mcp_client::mcp_write_cache,
+            mcp_client::mcp_http_rpc,
+            mcp_client::mcp_stdio_rpc,
+            mcp_client::mcp_stdio_stop,
+            mcp_client::mcp_stdio_stop_all,
+            mcp_client::mcp_stdio_running_ids,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running Dots Companion");
+        .build(tauri::generate_context!())
+        .expect("error while building Dots Companion")
+        .run(|_app_handle, event| {
+            if let tauri::RunEvent::Exit = event {
+                mcp_client::stop_all_stdio_sessions();
+            }
+        });
 }

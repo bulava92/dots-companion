@@ -277,6 +277,7 @@ export const PetChatWindow: React.FC = () => {
     bridgeRef.current?.notifyTyping(false);
     bridgeRef.current?.sendChat(clean, null, activeReply);
     setChatDraft("");
+    requestAnimationFrame(() => chatInputRef.current?.focus());
   };
 
   const submitCard = () => {

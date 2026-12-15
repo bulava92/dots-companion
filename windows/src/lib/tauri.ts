@@ -632,3 +632,86 @@ export async function aiHooksUninstallCodex(): Promise<AIHooksStatus> {
 export async function aiHooksSendTest(): Promise<void> {
   await invoke("ai_hooks_send_test");
 }
+
+// MARK: - MCP Client Tauri IPC
+
+export interface McpHttpResponse {
+  status: number;
+  contentType: string;
+  sessionId: string | null;
+  body: string;
+}
+
+export interface McpStdioSpec {
+  serverId: string;
+  command: string;
+  args: string[];
+  env: Record<string, string>;
+  workingDirectory: string;
+}
+
+export interface McpStdioRpcResponse {
+  result: Record<string, unknown>;
+  instructions: string | null;
+  serverInfoName: string | null;
+  serverInfoVersion: string | null;
+}
+
+export async function mcpReadServers(): Promise<string | null> {
+  if (!isTauriEnv()) return null;
+  return invoke<string | null>("mcp_read_servers").catch(() => null);
+}
+
+export async function mcpWriteServers(jsonText: string): Promise<void> {
+  if (!isTauriEnv()) return;
+  await invoke("mcp_write_servers", { jsonText });
+}
+
+export async function mcpReadCache(): Promise<string | null> {
+  if (!isTauriEnv()) return null;
+  return invoke<string | null>("mcp_read_cache").catch(() => null);
+}
+
+export async function mcpWriteCache(jsonText: string): Promise<void> {
+  if (!isTauriEnv()) return;
+  await invoke("mcp_write_cache", { jsonText });
+}
+
+export async function mcpHttpRpc(params: {
+  url: string;
+  headers: Record<string, string>;
+  body: string;
+}): Promise<McpHttpResponse> {
+  return invoke<McpHttpResponse>("mcp_http_rpc", {
+    url: params.url,
+    headers: params.headers,
+    body: params.body,
+  });
+}
+
+export async function mcpStdioRpc(params: {
+  spec: McpStdioSpec;
+  method: string;
+  params: Record<string, unknown>;
+}): Promise<McpStdioRpcResponse> {
+  return invoke<McpStdioRpcResponse>("mcp_stdio_rpc", {
+    spec: params.spec,
+    method: params.method,
+    params: params.params,
+  });
+}
+
+export async function mcpStdioStop(serverId: string): Promise<void> {
+  if (!isTauriEnv()) return;
+  await invoke("mcp_stdio_stop", { serverId }).catch(() => {});
+}
+
+export async function mcpStdioStopAll(): Promise<void> {
+  if (!isTauriEnv()) return;
+  await invoke("mcp_stdio_stop_all").catch(() => {});
+}
+
+export async function mcpStdioRunningIds(): Promise<string[]> {
+  if (!isTauriEnv()) return [];
+  return invoke<string[]>("mcp_stdio_running_ids").catch(() => []);
+}

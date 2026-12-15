@@ -33,6 +33,14 @@ import {
 } from "../lib/aiOrchestrator";
 import { addShelfText, type PetShelfItem } from "../lib/petShelf";
 import { t, useUiLanguage } from "../lib/i18n";
+import {
+  loadMcpState,
+  mcpStdioRunningIds,
+  mcpStdioStopAll,
+  type AIMCPServerCache,
+  type AIMCPServerConfig,
+} from "../lib/aiMcp";
+import { AIMCPTabView, AIMarkdownText } from "./AIMCPTabView";
 import { WindowPinButton } from "./WindowPinButton";
 
 type QuickContext =
@@ -81,6 +89,10 @@ export const AIQuickAskWindow: React.FC = () => {
   const [prompt, setPrompt] = useState("");
   const [deepMode, setDeepMode] = useState(false);
   const [orchestratorMode, setOrchestratorMode] = useState(false);
+  const [showMcpTab, setShowMcpTab] = useState(false);
+  const [mcpServers, setMcpServers] = useState<AIMCPServerConfig[]>([]);
+  const [mcpCaches, setMcpCaches] = useState<Record<string, AIMCPServerCache>>({});
+  const [mcpRunningIds, setMcpRunningIds] = useState<string[]>([]);
   const [messages, setMessages] = useState<QuickChatMessage[]>([]);
   const [activeSteps, setActiveSteps] = useState<AIOrchestratorStep[]>([]);
   const [manualRoute, setManualRoute] = useState<AIRouteBinding | null>(null);
@@ -100,6 +112,17 @@ export const AIQuickAskWindow: React.FC = () => {
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
   const messagesRef = useRef<QuickChatMessage[]>([]);
   const voiceTriggeredRef = useRef(false);
+  const activeRequestIdRef = useRef(0);
+  const showMcpTabRef = useRef(false);
+
+  useEffect(() => {
+    showMcpTabRef.current = showMcpTab;
+    if (!showMcpTab) {
+      setTimeout(() => inputRef.current?.focus(), 40);
+    }
+  }, [showMcpTab]);
+
+  const enabledMcpCount = useMemo(() => mcpServers.filter((s) => s.enabled).length, [mcpServers]);
 
   useEffect(() => {
     messagesRef.current = messages;
@@ -154,6 +177,8 @@ export const AIQuickAskWindow: React.FC = () => {
 
   const handleNewChat = () => {
     stopVoice(false);
+    activeRequestIdRef.current += 1;
+    setBusy(false);
     setMessages([]);
     setActiveSteps([]);
     setContext({ kind: "plain" });
@@ -169,6 +194,10 @@ export const AIQuickAskWindow: React.FC = () => {
     let unlisten: (() => void) | null = null;
     (async () => {
       await reloadConfig();
+      const [mcpState, running] = await Promise.all([loadMcpState(), mcpStdioRunningIds()]);
+      setMcpServers(mcpState.servers);
+      setMcpCaches(mcpState.caches);
+      setMcpRunningIds(running);
       const pending = await aiTakePendingAsk();
       if (pending) {
         await applyLaunch(pending);
@@ -182,8 +211,13 @@ export const AIQuickAskWindow: React.FC = () => {
 
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
+        if (showMcpTabRef.current) {
+          setShowMcpTab(false);
+          return;
+        }
         stopVoice(false);
-        void getCurrentWindow().hide().catch(() => {});
+        void mcpStdioStopAll();
+        void getCurrentWindow().close().catch(() => {});
       }
     };
     window.addEventListener("keydown", onKey);
@@ -374,6 +408,8 @@ export const AIQuickAskWindow: React.FC = () => {
         : t("Коротко разбери содержимое этого файла и выдели главное."));
 
     stopVoice(false);
+    const reqId = activeRequestIdRef.current + 1;
+    activeRequestIdRef.current = reqId;
     const historySnapshot: AIChatTurn[] = messagesRef.current.map((m) => ({
       role: m.role,
       text: m.text,
@@ -406,6 +442,7 @@ export const AIQuickAskWindow: React.FC = () => {
     setErrorText("");
     setActiveSteps([]);
     setStatusText(`${t("Думает")} ${activeMeta.shortName}…`);
+    requestAnimationFrame(() => inputRef.current?.focus());
 
     const wasVoice = fromVoice || voiceTriggeredRef.current;
     voiceTriggeredRef.current = false;
@@ -426,8 +463,12 @@ export const AIQuickAskWindow: React.FC = () => {
           attachment,
           history: historySnapshot,
           enableTools,
-          onStatus: (st) => setStatusText(st),
-          onStepsUpdate: (st) => setActiveSteps(st),
+          onStatus: (st) => {
+            if (activeRequestIdRef.current === reqId) setStatusText(st);
+          },
+          onStepsUpdate: (st) => {
+            if (activeRequestIdRef.current === reqId) setActiveSteps(st);
+          },
         });
         res = orch.reply;
         planSummary = orch.planSummary;
@@ -446,10 +487,14 @@ export const AIQuickAskWindow: React.FC = () => {
           attachment,
           history: historySnapshot,
           enableTools,
-          onStatus: (st) => setStatusText(st),
+          onStatus: (st) => {
+            if (activeRequestIdRef.current === reqId) setStatusText(st);
+          },
         });
         label = `${getProviderMeta(res.route.provider).shortName} · ${res.route.model}`;
       }
+
+      if (activeRequestIdRef.current !== reqId) return;
 
       const botMsg: QuickChatMessage = {
         id: `a-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
@@ -485,14 +530,17 @@ export const AIQuickAskWindow: React.FC = () => {
       }
       await aiEmitCommands(cmds);
     } catch (err) {
+      if (activeRequestIdRef.current !== reqId) return;
       setMessages((prev) => prev.filter((m) => m.id !== userMsgId));
       setPrompt((cur) => (cur ? cur : userQuery));
       setErrorText(err instanceof Error ? err.message : String(err));
     } finally {
-      setBusy(false);
-      setStatusText("");
-      setActiveSteps([]);
-      setTimeout(() => inputRef.current?.focus(), 40);
+      if (activeRequestIdRef.current === reqId) {
+        setBusy(false);
+        setStatusText("");
+        setActiveSteps([]);
+        void mcpStdioRunningIds().then(setMcpRunningIds);
+      }
     }
   };
 
@@ -555,32 +603,29 @@ export const AIQuickAskWindow: React.FC = () => {
             ))}
           </select>
 
-          <button
-            type="button"
-            className={`aiask-chip ${deepMode && !orchestratorMode ? "is-active-purple" : ""}`}
-            onClick={() => {
-              setDeepMode((v) => {
-                const next = !v;
-                if (next) setOrchestratorMode(false);
-                return next;
-              });
+          <select
+            className={`aiask-select aiask-mode-select ${orchestratorMode ? "is-orch" : deepMode ? "is-deep" : ""}`}
+            value={orchestratorMode ? "orchestrator" : deepMode ? "deep" : "fast"}
+            onChange={(e) => {
+              const mode = e.target.value;
+              setDeepMode(mode === "deep");
+              setOrchestratorMode(mode === "orchestrator");
             }}
           >
-            {t("Глубже")}
-          </button>
+            <option value="fast">⚡ {t("Быстрый")}</option>
+            <option value="deep">🧠 {t("Глубже")}</option>
+            <option value="orchestrator">◈ {t("Оркестратор")}</option>
+          </select>
 
           <button
             type="button"
-            className={`aiask-chip ${orchestratorMode ? "is-active-cyan" : ""}`}
-            onClick={() => {
-              setOrchestratorMode((v) => {
-                const next = !v;
-                if (next) setDeepMode(false);
-                return next;
-              });
-            }}
+            className={`aiask-chip aiask-chip-with-dot ${showMcpTab ? "is-active-mint" : ""}`}
+            onClick={() => setShowMcpTab((v) => !v)}
           >
-            {t("Оркестратор")}
+            {(mcpRunningIds.length > 0 || enabledMcpCount > 0) && (
+              <span className={`mcp-dot ${mcpRunningIds.length > 0 ? "is-green" : "is-mint"}`} />
+            )}
+            <span>{enabledMcpCount > 0 ? `MCP · ${enabledMcpCount}` : "MCP"}</span>
           </button>
         </div>
 
@@ -607,7 +652,19 @@ export const AIQuickAskWindow: React.FC = () => {
         </div>
       </div>
 
-      {orchestratorMode && (
+      {showMcpTab ? (
+        <AIMCPTabView
+          servers={mcpServers}
+          caches={mcpCaches}
+          isCLIProvider={Boolean(activeMeta.isCLI)}
+          onServersChange={setMcpServers}
+          onCachesChange={setMcpCaches}
+          onRunningIdsChange={setMcpRunningIds}
+          onBackToChat={() => setShowMcpTab(false)}
+        />
+      ) : (
+        <>
+          {orchestratorMode && (
         <div className="aiask-orch-banner">
           <span className="aiask-orch-text">
             {t("Оркестратор")}: {activeMeta.shortName} → {workerCatalogSummary}
@@ -671,7 +728,7 @@ export const AIQuickAskWindow: React.FC = () => {
                     )}
                   </div>
                 )}
-                <div className="aiask-msg-text">{msg.text}</div>
+                <AIMarkdownText text={msg.text} />
                 <div className="aiask-reply-footer">
                   <span className="aiask-route-meta">{msg.routeLabel}</span>
                   <div className="aiask-reply-actions">
@@ -812,7 +869,6 @@ export const AIQuickAskWindow: React.FC = () => {
           className="aiask-input"
           type="text"
           value={prompt}
-          disabled={busy}
           placeholder={
             messages.length > 0
               ? t("Напиши продолжение…")
@@ -828,10 +884,17 @@ export const AIQuickAskWindow: React.FC = () => {
         >
           {listening ? "■" : "🎙"}
         </button>
-        <button type="submit" className="aiask-send-btn" disabled={busy} title={t("Отправить")}>
+        <button
+          type="submit"
+          className="aiask-send-btn"
+          disabled={!prompt.trim() && context.kind === "plain"}
+          title={t("Отправить")}
+        >
           ↑
         </button>
       </form>
+        </>
+      )}
     </div>
   );
 };

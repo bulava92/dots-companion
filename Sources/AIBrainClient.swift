@@ -286,70 +286,7 @@ final class AIToolExecutor {
             || FileManager.default.fileExists(atPath: CompanionRuntime.gatewayDir.appendingPathComponent("mcp-rich-token").path)
             || FileManager.default.fileExists(atPath: CompanionRuntime.gatewayDir.appendingPathComponent("mcp-token").path)
         if includeGateway && gatewayAvailable {
-            defs.append(contentsOf: [
-                AIToolDefinition(
-                    name: "mac_reminders_list",
-                    description: "List active Apple Reminders on this Mac via DotsGateway.",
-                    parameters: [
-                        "type": "object",
-                        "properties": [
-                            "list_name": ["type": "string", "description": "Optional list name filter"],
-                            "limit": ["type": "integer", "description": "Max items (default 15)"]
-                        ]
-                    ]
-                ),
-                AIToolDefinition(
-                    name: "mac_reminders_create",
-                    description: "Create a new Apple Reminder on this Mac via DotsGateway.",
-                    parameters: [
-                        "type": "object",
-                        "properties": [
-                            "title": ["type": "string"],
-                            "list_name": ["type": "string", "description": "Optional target Reminders list name"],
-                            "notes": ["type": "string"],
-                            "due_iso": ["type": "string", "description": "Optional ISO-8601 due date/time"]
-                        ],
-                        "required": ["title"]
-                    ]
-                ),
-                AIToolDefinition(
-                    name: "mac_music",
-                    description: "Check status or control Apple Music playback on this Mac.",
-                    parameters: [
-                        "type": "object",
-                        "properties": [
-                            "action": ["type": "string", "enum": ["status", "play", "pause", "next", "previous"]],
-                            "query": ["type": "string", "description": "Optional track/artist/playlist to play"]
-                        ],
-                        "required": ["action"]
-                    ]
-                ),
-                AIToolDefinition(
-                    name: "mac_files_find",
-                    description: "Recursively search files and folders by name inside allowed folders on this Mac. Returns relative paths (folders end with /). Use root=\"all\" to search all allowed folders at once.",
-                    parameters: [
-                        "type": "object",
-                        "properties": [
-                            "root": ["type": "string", "enum": ["all", "downloads", "documents", "desktop", "pictures", "music", "movies", "developer", "icloud"]],
-                            "query": ["type": "string"]
-                        ],
-                        "required": ["query"]
-                    ]
-                ),
-                AIToolDefinition(
-                    name: "mac_open_path",
-                    description: "Open a folder in Finder (or open/reveal a file) inside an allowed folder on this Mac. Pass the alias as root and the relative path returned by mac_files_find (or omit path to open the root folder itself).",
-                    parameters: [
-                        "type": "object",
-                        "properties": [
-                            "root": ["type": "string", "enum": ["downloads", "documents", "desktop", "pictures", "music", "movies", "developer", "icloud"]],
-                            "path": ["type": "string", "description": "Relative path inside root (optional)"],
-                            "reveal": ["type": "boolean", "description": "If true, reveal a file in Finder instead of opening it"]
-                        ],
-                        "required": ["root"]
-                    ]
-                )
-            ])
+            defs.append(contentsOf: MacGatewayToolBridge.toolDefinitions())
         }
         let reserved = Set(defs.map(\.name))
         mcpExposure = AIMCPManager.shared.buildToolExposure(reservedNames: reserved)
@@ -449,41 +386,10 @@ final class AIToolExecutor {
             }
             return ("{\"ok\":false}", "Empty text")
 
-        case "mac_reminders_list":
-            let out = await MacGatewayToolBridge.shared.remindersList(
-                listName: args["list_name"] as? String,
-                limit: (args["limit"] as? Int) ?? 15
-            )
-            return (out, LT("Проверила Напоминания"))
-
-        case "mac_reminders_create":
-            let title = args["title"] as? String ?? ""
-            let out = await MacGatewayToolBridge.shared.remindersCreate(
-                title: title,
-                listName: args["list_name"] as? String,
-                notes: args["notes"] as? String
-            )
-            return (out, L("Напоминание: \(title)", "Reminder: \(title)"))
-
-        case "mac_music":
-            let action = (args["action"] as? String ?? "status").lowercased()
-            let out = await MacGatewayToolBridge.shared.musicControl(action: action)
-            return (out, "Apple Music (\(action))")
-
-        case "mac_files_find":
-            let root = (args["root"] as? String)?.lowercased() ?? "all"
-            let query = args["query"] as? String ?? ""
-            let out = await MacGatewayToolBridge.shared.findFiles(root: root, query: query)
-            let label = root == "all" ? LT("Поиск по файлам") : L("Поиск в \(root)", "Search in \(root)")
-            return (out, label)
-
-        case "mac_open_path":
-            let root = args["root"] as? String ?? ""
-            let path = args["path"] as? String
-            let reveal = (args["reveal"] as? Bool) ?? false
-            return await MacGatewayToolBridge.shared.openInFinder(root: root, relativePath: path, reveal: reveal)
-
         default:
+            if let gwRes = await MacGatewayToolBridge.shared.executeTool(call) {
+                return gwRes
+            }
             if let mcpRes = await AIMCPManager.shared.executeTool(call: call, exposure: mcpExposure) {
                 return mcpRes
             }
@@ -938,7 +844,7 @@ final class AIBrainClient {
         df.timeZone = .current
         var parts = [
             "You are Pixie (Dots Companion), a concise, warm, capable desktop companion living on the user's Mac.",
-            "Reply in \(lang) unless the user writes in another language. Keep answers crisp and directly readable in a compact floating card (prefer 1–5 short lines unless detailed explanation is asked).",
+            "Reply in \(lang) unless the user writes in another language. When writing in Russian, speak in the first-person feminine (e.g. проверила, создала, отметила). Keep answers crisp and directly readable in a compact floating card (prefer 1–5 short lines unless detailed explanation is asked).",
             "Current local time: \(df.string(from: Date()))."
         ]
         if hasTools {

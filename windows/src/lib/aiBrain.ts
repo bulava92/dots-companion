@@ -12,6 +12,12 @@ import {
   type DetectedProviderKey,
 } from "./tauri";
 import { getUiLanguage } from "./i18n";
+import {
+  buildMCPToolExposure,
+  executeMCPTool,
+  sanitizeSchemaForGemini,
+  type AIMCPToolExposure,
+} from "./aiMcp";
 
 export type AIProviderKind =
   | "deepseek"
@@ -542,6 +548,19 @@ function normalizeHistory(raw?: AIChatTurn[]): AIChatTurn[] {
   return out;
 }
 
+async function executeTool(
+  name: string,
+  args: Record<string, unknown>,
+  mcpExposure: AIMCPToolExposure | null
+): Promise<{ output: string; summary: string }> {
+  const isPixie = PIXIE_TOOLS.some((t) => t.name === name);
+  if (!isPixie && mcpExposure) {
+    const mcpRes = await executeMCPTool(name, args, mcpExposure);
+    if (mcpRes) return mcpRes;
+  }
+  return executePixieTool(name, args);
+}
+
 export async function askAIBrain(params: {
   config: AIBrainConfig;
   externalKeys: Record<string, DetectedProviderKey>;
@@ -564,17 +583,28 @@ export async function askAIBrain(params: {
     throw new Error(`Не задан API-ключ для ${meta.title}. Открой Панель управления → Нейросети.`);
   }
 
-  const tools = params.enableTools === false ? [] : PIXIE_TOOLS;
+  let tools: ToolDef[] = params.enableTools === false ? [] : [...PIXIE_TOOLS];
+  let mcpExposure: AIMCPToolExposure | null = null;
+  if (params.enableTools !== false && !meta.isCLI) {
+    mcpExposure = await buildMCPToolExposure(new Set(tools.map((t) => t.name)));
+    if (mcpExposure.definitions.length > 0) {
+      tools = [...tools, ...mcpExposure.definitions];
+    }
+  }
+
   const lang = getUiLanguage() === "en" ? "English" : "Russian";
   const sysParts = [
     "You are Pixie (Dots Companion), a concise, warm, capable desktop companion living on the user's desktop.",
-    `Reply in ${lang} unless the user writes in another language. Keep answers crisp and directly readable (1-5 short lines unless detail is requested).`,
+    `Reply in ${lang} unless the user writes in another language. When writing in Russian, speak in the first-person feminine (e.g. проверила, создала, отметила). Keep answers crisp and directly readable (1-5 short lines unless detail is requested).`,
     `Current local time: ${new Date().toISOString()}.`,
   ];
   if (tools.length > 0) {
     sysParts.push(
       "Use available tools whenever the user asks to set timers, Pomodoro, Do Not Disturb, animations, save to Pocket, or speak aloud. Confirm briefly after executing a tool."
     );
+  }
+  if (mcpExposure?.systemPromptFragment) {
+    sysParts.push(mcpExposure.systemPromptFragment);
   }
   if (params.config.customSystemPrompt.trim()) {
     sysParts.push(params.config.customSystemPrompt.trim());
@@ -638,15 +668,15 @@ export async function askAIBrain(params: {
   }
 
   if (provider === "openai") {
-    return runOpenAIResponses(route, baseURL, apiKey!, systemPrompt, history, userText, params.attachment ?? null, tools, params.onStatus);
+    return runOpenAIResponses(route, baseURL, apiKey!, systemPrompt, history, userText, params.attachment ?? null, tools, mcpExposure, params.onStatus);
   }
   if (provider === "claude") {
-    return runClaudeMessages(route, baseURL, apiKey!, systemPrompt, history, userText, params.attachment ?? null, tools, params.onStatus);
+    return runClaudeMessages(route, baseURL, apiKey!, systemPrompt, history, userText, params.attachment ?? null, tools, mcpExposure, params.onStatus);
   }
   if (provider === "gemini") {
-    return runGeminiGenerate(route, baseURL, apiKey!, systemPrompt, history, userText, params.attachment ?? null, tools, params.onStatus);
+    return runGeminiGenerate(route, baseURL, apiKey!, systemPrompt, history, userText, params.attachment ?? null, tools, mcpExposure, params.onStatus);
   }
-  return runOpenAIChat(route, baseURL, apiKey, systemPrompt, history, userText, params.attachment ?? null, tools, params.onStatus);
+  return runOpenAIChat(route, baseURL, apiKey, systemPrompt, history, userText, params.attachment ?? null, tools, mcpExposure, params.onStatus);
 }
 
 async function postJsonOrThrow(url: string, headers: Record<string, string>, payload: unknown): Promise<any> {
@@ -671,6 +701,7 @@ async function runOpenAIResponses(
   userText: string,
   attachment: AIFileAttachmentPayload | null,
   tools: ToolDef[],
+  mcpExposure: AIMCPToolExposure | null,
   onStatus?: (s: string) => void
 ): Promise<AIBrainReply> {
   const userParts: any[] = [{ type: "input_text", text: userText }];
@@ -685,7 +716,7 @@ async function runOpenAIResponses(
   const respTools = tools.map((t) => ({ type: "function", name: t.name, description: t.description, parameters: t.parameters }));
   const toolSummaries: string[] = [];
 
-  for (let step = 0; step < 5; step++) {
+  for (let step = 0; step < 8; step++) {
     const body: any = { model: route.model, instructions: systemPrompt, input: nextInput };
     if (previousResponseId) body.previous_response_id = previousResponseId;
     if (respTools.length) body.tools = respTools;
@@ -702,7 +733,7 @@ async function runOpenAIResponses(
         }
       }
     }
-    if (!fnCalls.length || step === 4) {
+    if (!fnCalls.length || step === 7) {
       const final = texts.join("\n").trim() || toolSummaries.join(" · ");
       if (!final) throw new Error("Модель вернула пустой ответ.");
       return { text: final, route, toolSummaries };
@@ -716,7 +747,7 @@ async function runOpenAIResponses(
         args = {};
       }
       onStatus?.(`Выполняю: ${fc.name}…`);
-      const res = await executePixieTool(fc.name, args);
+      const res = await executeTool(fc.name, args, mcpExposure);
       toolSummaries.push(res.summary);
       callOutputs.push({ type: "function_call_output", call_id: fc.call_id, output: res.output });
     }
@@ -734,6 +765,7 @@ async function runOpenAIChat(
   userText: string,
   attachment: AIFileAttachmentPayload | null,
   tools: ToolDef[],
+  mcpExposure: AIMCPToolExposure | null,
   onStatus?: (s: string) => void
 ): Promise<AIBrainReply> {
   const userContent =
@@ -757,7 +789,7 @@ async function runOpenAIChat(
   if (apiKey) headers.Authorization = `Bearer ${apiKey}`;
   const toolSummaries: string[] = [];
 
-  for (let step = 0; step < 5; step++) {
+  for (let step = 0; step < 8; step++) {
     const body: any = { model: route.model, messages };
     if (openAITools.length) {
       body.tools = openAITools;
@@ -768,7 +800,7 @@ async function runOpenAIChat(
     if (!msg) throw new Error("Некорректный ответ API.");
     const text = typeof msg.content === "string" ? msg.content : "";
     const calls: any[] = msg.tool_calls ?? [];
-    if (!calls.length || step === 4) {
+    if (!calls.length || step === 7) {
       const final = text.trim() || toolSummaries.join(" · ");
       if (!final) throw new Error("Модель вернула пустой ответ.");
       return { text: final, route, toolSummaries };
@@ -783,7 +815,7 @@ async function runOpenAIChat(
       }
       const name = tc.function?.name || "";
       onStatus?.(`Выполняю: ${name}…`);
-      const res = await executePixieTool(name, args);
+      const res = await executeTool(name, args, mcpExposure);
       toolSummaries.push(res.summary);
       messages.push({ role: "tool", tool_call_id: tc.id, content: res.output });
     }
@@ -800,6 +832,7 @@ async function runClaudeMessages(
   userText: string,
   attachment: AIFileAttachmentPayload | null,
   tools: ToolDef[],
+  mcpExposure: AIMCPToolExposure | null,
   onStatus?: (s: string) => void
 ): Promise<AIBrainReply> {
   const userBlocks: any[] = [];
@@ -820,14 +853,14 @@ async function runClaudeMessages(
   const headers = { "x-api-key": apiKey, "anthropic-version": "2023-06-01" };
   const toolSummaries: string[] = [];
 
-  for (let step = 0; step < 5; step++) {
+  for (let step = 0; step < 8; step++) {
     const body: any = { model: route.model, max_tokens: 1200, system: systemPrompt, messages };
     if (claudeTools.length) body.tools = claudeTools;
     const json = await postJsonOrThrow(`${baseURL}/messages`, headers, body);
     const blocks: any[] = json.content ?? [];
     const textParts = blocks.filter((b) => b.type === "text").map((b) => b.text);
     const toolUses = blocks.filter((b) => b.type === "tool_use");
-    if (!toolUses.length || step === 4) {
+    if (!toolUses.length || step === 7) {
       const final = textParts.join("\n").trim() || toolSummaries.join(" · ");
       if (!final) throw new Error("Модель вернула пустой ответ.");
       return { text: final, route, toolSummaries };
@@ -836,7 +869,7 @@ async function runClaudeMessages(
     const results: any[] = [];
     for (const tu of toolUses) {
       onStatus?.(`Выполняю: ${tu.name}…`);
-      const res = await executePixieTool(tu.name, tu.input ?? {});
+      const res = await executeTool(tu.name, tu.input ?? {}, mcpExposure);
       toolSummaries.push(res.summary);
       results.push({ type: "tool_result", tool_use_id: tu.id, content: res.output });
     }
@@ -854,6 +887,7 @@ async function runGeminiGenerate(
   userText: string,
   attachment: AIFileAttachmentPayload | null,
   tools: ToolDef[],
+  mcpExposure: AIMCPToolExposure | null,
   onStatus?: (s: string) => void
 ): Promise<AIBrainReply> {
   const userParts: any[] = [];
@@ -871,19 +905,25 @@ async function runGeminiGenerate(
     contents.push({ role: "user", parts: userParts });
   }
   const url = `${baseURL}/models/${encodeURIComponent(route.model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+  const geminiDecls = tools.map((t) => {
+    const sanitized = sanitizeSchemaForGemini(t.parameters);
+    const decl: Record<string, unknown> = { name: t.name, description: t.description };
+    if (sanitized.properties) decl.parameters = sanitized;
+    return decl;
+  });
   const toolSummaries: string[] = [];
 
-  for (let step = 0; step < 5; step++) {
+  for (let step = 0; step < 8; step++) {
     const body: any = {
       systemInstruction: { parts: [{ text: systemPrompt }] },
       contents,
     };
-    if (tools.length) body.tools = [{ functionDeclarations: tools }];
+    if (geminiDecls.length) body.tools = [{ functionDeclarations: geminiDecls }];
     const json = await postJsonOrThrow(url, {}, body);
     const parts: any[] = json.candidates?.[0]?.content?.parts ?? [];
     const textParts = parts.filter((p) => typeof p.text === "string").map((p) => p.text);
     const fnCalls = parts.filter((p) => p.functionCall).map((p) => p.functionCall);
-    if (!fnCalls.length || step === 4) {
+    if (!fnCalls.length || step === 7) {
       const final = textParts.join("\n").trim() || toolSummaries.join(" · ");
       if (!final) throw new Error("Модель вернула пустой ответ.");
       return { text: final, route, toolSummaries };
@@ -892,7 +932,7 @@ async function runGeminiGenerate(
     const responseParts: any[] = [];
     for (const fc of fnCalls) {
       onStatus?.(`Выполняю: ${fc.name}…`);
-      const res = await executePixieTool(fc.name, fc.args ?? {});
+      const res = await executeTool(fc.name, fc.args ?? {}, mcpExposure);
       toolSummaries.push(res.summary);
       responseParts.push({ functionResponse: { name: fc.name, response: { result: res.output } } });
     }
