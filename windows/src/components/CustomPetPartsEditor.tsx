@@ -359,9 +359,27 @@ export const CustomPetPartsEditor: React.FC<CustomPetPartsEditorProps> = ({ part
               <input
                 type="checkbox"
                 checked={Boolean(selectedPart.emissive)}
-                onChange={(e) => updateSelected({ emissive: e.target.checked })}
+                onChange={(e) =>
+                  updateSelected({
+                    emissive: e.target.checked,
+                    ...(e.target.checked ? {} : { hdrGlow: undefined }),
+                  })
+                }
               />
               <span>{t("Светится")}</span>
+            </label>
+            <label className="cps-insp-check">
+              <input
+                type="checkbox"
+                checked={Boolean(selectedPart.hdrGlow)}
+                onChange={(e) =>
+                  updateSelected({
+                    hdrGlow: e.target.checked ? true : undefined,
+                    ...(e.target.checked ? { emissive: true } : {}),
+                  })
+                }
+              />
+              <span>HDR</span>
             </label>
             <label className="cps-insp-color">
               <span>{t("Цвет")}</span>
@@ -474,7 +492,7 @@ export const CustomPetPartsEditor: React.FC<CustomPetPartsEditorProps> = ({ part
                 onChange={(e) => updateSelected({ opacity: Number(e.target.value) })}
               />
             </label>
-            {!selectedPart.emissive && (
+            {!selectedPart.emissive && !selectedPart.hdrGlow && (
               <>
                 <label className="cps-insp-slider">
                   <span className="cps-insp-slider-head">

@@ -669,7 +669,7 @@ struct PetShelfWindowView: View {
     @State private var ocrBusyId: String?
     @Environment(\.colorScheme) private var colorScheme
 
-    private var accent: Color { BotEyeColor.selected().uiAccent(for: colorScheme) }
+    private var accent: Color { CustomPetStore.effectiveUIAccent(for: colorScheme) }
     private static let timeFmt: DateFormatter = {
         let f = DateFormatter()
         f.dateFormat = "HH:mm"

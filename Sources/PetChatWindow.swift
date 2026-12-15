@@ -200,7 +200,7 @@ struct PetChatWindowView: View {
 
     private static let bottomAnchorId = "pet-chat-bottom-anchor"
 
-    private var accent: Color { BotEyeColor.selected().uiAccent(for: colorScheme) }
+    private var accent: Color { CustomPetStore.effectiveUIAccent(for: colorScheme) }
     private var skin: BotSkin { BotSkin.selected() }
     private var eyeColor: BotEyeColor { BotEyeColor.selected() }
 

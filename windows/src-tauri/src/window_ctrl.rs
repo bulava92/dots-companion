@@ -68,6 +68,8 @@ pub struct InnerState {
     pub last_win_size_scale: Option<f64>,
     pub dragging: bool,
     pub drag_offset_phys: (f64, f64),
+    pub drag_samples: Vec<(f64, f64, Instant)>,
+    pub fling: Option<crate::fling::FlingState>,
     pub last_ignore_cursor: Option<bool>,
     pub pomodoro: PomodoroTraySummary,
     pub quick_timer_active: bool,
@@ -112,6 +114,8 @@ impl AppState {
                 last_win_size_scale: None,
                 dragging: false,
                 drag_offset_phys: (0.0, 0.0),
+                drag_samples: Vec::new(),
+                fling: None,
                 last_ignore_cursor: None,
                 pomodoro: PomodoroTraySummary::default(),
                 quick_timer_active: false,
@@ -864,6 +868,7 @@ fn track_cursor(
     };
 
     let mut emit_pos: Option<MascotLocalPos> = None;
+    let mut emit_bounce: Option<crate::fling::FlingBounceEvent> = None;
     let mut emit_cursor: Option<CursorTelemetry> = None;
     let mut emit_edge: Option<(Option<String>, bool)> = None;
     let mut set_ignore: Option<bool> = None;
@@ -875,6 +880,7 @@ fn track_cursor(
             let nx = cursor.x - st.drag_offset_phys.0;
             let ny = cursor.y - st.drag_offset_phys.1;
             st.mascot_phys = Some((nx, ny));
+            crate::fling::record_drag_sample(&mut st.drag_samples, nx, ny);
             let local = sync_main_window_position(app, &mut st);
             emit_pos = Some(local);
             if st.last_ignore_cursor != Some(false) {
@@ -882,6 +888,15 @@ fn track_cursor(
                 set_ignore = Some(false);
             }
             sleep_ms = 16;
+        } else if st.fling.is_some() {
+            let (local, bounce) = crate::fling::step_fling(app, &mut st);
+            emit_pos = local;
+            emit_bounce = bounce;
+            if st.last_ignore_cursor != Some(false) {
+                st.last_ignore_cursor = Some(false);
+                set_ignore = Some(false);
+            }
+            sleep_ms = 8;
         } else {
             if let Some(outer) = outer_pos {
                 st.win_origin_phys = outer;
@@ -1003,6 +1018,9 @@ fn track_cursor(
     }
     if let Some(pos) = emit_pos {
         let _ = app.emit("companion://mascot-pos", pos);
+    }
+    if let Some(bounce) = emit_bounce {
+        let _ = app.emit("companion://fling-bounce", bounce);
     }
     if let Some(telemetry) = emit_cursor {
         let _ = app.emit("companion://cursor", telemetry);

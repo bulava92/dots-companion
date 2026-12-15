@@ -1,6 +1,7 @@
 mod ai_brain;
 mod ai_stream;
 mod clean_mode;
+mod fling;
 mod hotkeys;
 mod mcp_client;
 mod pet_extras;
@@ -178,6 +179,8 @@ fn begin_drag(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> 
     let mut inner = state.inner.lock().map_err(|_| "lock poisoned".to_string())?;
     let (cx, cy) = inner.mascot_phys.unwrap_or((cursor.x, cursor.y));
     inner.dragging = true;
+    inner.fling = None;
+    inner.drag_samples.clear();
     inner.drag_offset_phys = (cursor.x - cx, cursor.y - cy);
     inner.last_ignore_cursor = Some(false);
     let _ = win.set_ignore_cursor_events(false);
@@ -191,16 +194,26 @@ fn end_drag(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
     {
         let mut inner = state.inner.lock().map_err(|_| "lock poisoned".to_string())?;
         inner.dragging = false;
-        edge_out = detect_edge_dock(&app, &inner);
-        inner.docked_edge = edge_out.clone();
-        inner.tucked = false;
-        if edge_out.is_none() {
-            emit_pos = Some(sync_main_window_position(&app, &mut inner));
-        }
-        if let Some((cx, cy)) = inner.mascot_phys {
-            inner.settings.mascot_x = Some(cx);
-            inner.settings.mascot_y = Some(cy);
-            save_settings(&inner.runtime_dir, &inner.settings);
+        let flung = fling::try_start_fling(&inner.drag_samples, inner.scale_factor);
+        inner.drag_samples.clear();
+        if let Some(f) = flung {
+            inner.fling = Some(f);
+            edge_out = None;
+            inner.docked_edge = None;
+            inner.tucked = false;
+        } else {
+            inner.fling = None;
+            edge_out = detect_edge_dock(&app, &inner);
+            inner.docked_edge = edge_out.clone();
+            inner.tucked = false;
+            if edge_out.is_none() {
+                emit_pos = Some(sync_main_window_position(&app, &mut inner));
+            }
+            if let Some((cx, cy)) = inner.mascot_phys {
+                inner.settings.mascot_x = Some(cx);
+                inner.settings.mascot_y = Some(cy);
+                save_settings(&inner.runtime_dir, &inner.settings);
+            }
         }
     }
     if let Some(local) = emit_pos {

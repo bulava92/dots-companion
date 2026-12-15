@@ -17,7 +17,7 @@ struct AIBrainSection: View {
     @State private var copiedCLI: Bool = false
 
     private var accent: Color {
-        model.eyeColor.swiftUIColor
+        model.uiAccentColor
     }
 
     var body: some View {
@@ -62,7 +62,7 @@ struct AIBrainSection: View {
                     Spacer()
                 }
 
-                HStack(spacing: 8) {
+                ChipFlowLayout(spacing: 8, lineSpacing: 8) {
                     PillButton(title: hotKeys.withShortcutLabel(LT("Спроси Пикси"), for: .aiQuickAsk), symbol: "sparkles", active: true, tint: accent, compact: true) {
                         model.delegate.openAIQuickAsk()
                     }
@@ -145,7 +145,7 @@ struct AIBrainSection: View {
                                 .font(.system(size: 11.5, design: .monospaced))
                         }
 
-                        HStack(spacing: 8) {
+                        ChipFlowLayout(spacing: 8, lineSpacing: 8) {
                             PillButton(title: LT("Сохранить"), symbol: "checkmark", active: true, tint: accent, compact: true) {
                                 saveDraft(for: selectedProvider)
                                 store.refreshCLIBinaryCache()
@@ -164,7 +164,6 @@ struct AIBrainSection: View {
                                 testAndFetchModels(for: selectedProvider)
                             }
                             .disabled(testingProvider)
-                            Spacer()
                         }
 
                         if !providerTestStatus.isEmpty {
@@ -221,7 +220,7 @@ struct AIBrainSection: View {
                                 .font(.system(size: 11.5, design: .monospaced))
                         }
 
-                        HStack(spacing: 8) {
+                        ChipFlowLayout(spacing: 8, lineSpacing: 8) {
                             PillButton(title: LT("Сохранить"), symbol: "checkmark", active: true, tint: accent, compact: true) {
                                 saveDraft(for: selectedProvider)
                                 providerTestIsError = false
@@ -245,7 +244,6 @@ struct AIBrainSection: View {
                                     saveDraft(for: selectedProvider)
                                 }
                             }
-                            Spacer()
                         }
 
                         if !providerTestStatus.isEmpty {

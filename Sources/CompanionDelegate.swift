@@ -121,8 +121,8 @@ import IOKit.ps
         guard let p=panel else { return nil }
         let point=CGPoint(x:screenPoint.x-p.frame.minX,y:p.frame.maxY-screenPoint.y)
         if let face=regions["face"] {
-            let rx = max(16, figure.size * 0.35)
-            let ry = max(18, figure.size * 0.40)
+            let rx = max(20, figure.size * 0.46)
+            let ry = max(22, figure.size * 0.48)
             let nx = (point.x - face.midX) / rx
             let ny = (point.y - face.midY) / ry
             if nx * nx + ny * ny <= 1.0 { return "face" }
@@ -246,7 +246,7 @@ import IOKit.ps
     }
     @objc private func motionPreferenceChanged(_ note:Notification) { restartAmbient() }
     func updateTracking() {
-        if RunLoop.current.currentMode == .eventTracking || DotsScrollCoordinator.scrolling { return }
+        if RunLoop.current.currentMode == .eventTracking || DotsScrollCoordinator.scrolling { refreshPanelHitTestingNow(); return }
         guard let p=panel,p.isVisible,!interacting,!screenLocked else {
             hoverPasteHotKey?.setArmed(false)
             return
@@ -649,13 +649,11 @@ import IOKit.ps
     var mouseTrackingFast = false
     func startMouseTracking() {
         guard panel?.isVisible==true,mouseTimer==nil else {return}
-        scheduleMouseTimer(fast: false)
+        scheduleMouseTimer(fast: false); installInstantHitMonitors()
     }
     private func stopMouseTracking() {
-        mouseTimer?.cancel()
-        mouseTimer = nil
-        mouseTrackingFast = false
-        lastTrackingTick = 0
+        mouseTimer?.cancel(); mouseTimer = nil; removeInstantHitMonitors()
+        mouseTrackingFast = false; lastTrackingTick = 0
     }
     func setMouseTrackingFast(_ fast: Bool) {
         guard mouseTrackingFast != fast, panel?.isVisible == true else { return }
@@ -895,6 +893,7 @@ import IOKit.ps
     }
     func leftClick(_ event:NSEvent) {
         guard let p=panel, region(at:p.convertPoint(toScreen:event.locationInWindow))=="face" else {return}
+        PetFlingPhysics.shared.cancel(); PetFlingPhysics.shared.resetSamples()
         interacting=true
         figureClickCount=event.clickCount
         figureDragged=false
@@ -924,6 +923,7 @@ import IOKit.ps
             self.figure.dragTilt = 0
         }
         lastDragSample = (to, now)
+        PetFlingPhysics.shared.recordSample(to, at: now)
         p.setFrameOrigin(NSPoint(x:from.window.x+to.x-from.pointer.x,y:from.window.y+to.y-from.pointer.y))
         alignBubble(fastMove: true)
     }
@@ -942,7 +942,8 @@ import IOKit.ps
         figureClickCount=0
         figureDragged=false
         var docked = false
-        if dragged,UserDefaults.standard.bool(forKey:edgePreference),
+        let flung = dragged && PetFlingPhysics.shared.tryStartFling(delegate: self)
+        if dragged && !flung,UserDefaults.standard.bool(forKey:edgePreference),
            let face=avatarFrame(),
            let display=NSScreen.screens.first(where:{$0.frame.contains(NSEvent.mouseLocation)}) ?? activeScreen(face),
            let dock=makePetDock(face:face,origin:p.frame.origin,screen:display.visibleFrame,
@@ -952,11 +953,11 @@ import IOKit.ps
             if figure.card != nil {moveDock(tucked:false,animated:true)}
             else {moveDock(tucked:true,animated:true)}
         }
-        if dragged && !docked {
+        if dragged && !docked && !flung {
             figure.triggerLandingBounce()
             alignPomodoroHUD(animated: false)
         }
-        UserDefaults.standard.set(NSStringFromPoint(edgeDock?.openOrigin ?? p.frame.origin),forKey:"figure-origin-v3")
+        if !flung { UserDefaults.standard.set(NSStringFromPoint(edgeDock?.openOrigin ?? p.frame.origin),forKey:"figure-origin-v3") }
         interacting=false
         updateTracking()
         finishPetGestureRelease(clickCount: clickCount, dragged: dragged, releasedOnFace: releasedOnFace)

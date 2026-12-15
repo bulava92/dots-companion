@@ -1175,7 +1175,10 @@ final class AppLocalization: ObservableObject {
         "Некорректный URL DeepSeek": "Invalid DeepSeek URL",
         "DeepSeek TTS поддерживает EN, ZH, JA, KO и др. (русский официально пока не поддерживается).": "DeepSeek TTS supports EN, ZH, JA, KO, etc. (Russian is not officially supported yet).",
         "Из аккаунта": "From account",
-        "Загрузка…": "Loading…"
+        "Загрузка…": "Loading…",
+        "Тема окна из скина": "Window theme from skin",
+        "В Студию": "Edit in Studio",
+        "Базовый": "Base skin"
     ]
 }
 

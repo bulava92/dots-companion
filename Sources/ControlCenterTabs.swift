@@ -15,7 +15,7 @@ struct AppearanceTabView: View {
     @State private var importFeedback: String? = nil
 
     private var uiAccent: Color {
-        model.eyeColor.uiAccent(for: colorScheme)
+        model.uiAccent(for: colorScheme)
     }
 
     private var previewMood: VisorMood {
@@ -77,36 +77,70 @@ struct AppearanceTabView: View {
                             .foregroundStyle(.secondary)
                     }
 
-                    LazyVGrid(columns: [GridItem(.flexible(), spacing: 7), GridItem(.flexible(), spacing: 7)], spacing: 7) {
-                        ForEach(BotEyeColor.allCases, id: \.rawValue) { color in
-                            Button {
-                                model.pickEyeColor(color)
-                            } label: {
-                                HStack(spacing: 6) {
-                                    Circle()
-                                        .fill(color.swiftUIColor)
-                                        .frame(width: 10, height: 10)
-                                        .shadow(color: color.swiftUIColor.opacity(0.8), radius: 3)
-                                    Text(color.title)
-                                        .font(.system(size: 11.5, weight: model.eyeColor == color ? .semibold : .medium))
-                                        .lineLimit(1)
-                                    Spacer(minLength: 0)
-                                }
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 6.5)
-                                .frame(maxWidth: .infinity)
-                                .background(
-                                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                        .fill(model.eyeColor == color ? color.swiftUIColor.opacity(0.22) : Color.primary.opacity(0.055))
-                                )
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                        .strokeBorder(model.eyeColor == color ? color.swiftUIColor.opacity(0.85) : Color.primary.opacity(0.08), lineWidth: 1)
-                                )
-                                .dotsInteractiveHover(tint: color.swiftUIColor, cornerRadius: 8, scale: DotsHoverTokens.buttonScale)
+                    if let activeCustom {
+                        ChipFlowLayout(spacing: 7, lineSpacing: 7) {
+                            HStack(spacing: 6) {
+                                Circle()
+                                    .fill(uiAccent)
+                                    .frame(width: 9, height: 9)
+                                    .shadow(color: uiAccent.opacity(0.8), radius: 3)
+                                Text(LT("Тема окна из скина"))
+                                    .font(.system(size: 11, weight: .medium))
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
                             }
-                            .buttonStyle(.plain)
-                            .focusEffectDisabled()
+                            .fixedSize(horizontal: true, vertical: false)
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 5)
+                            .background(
+                                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                    .fill(uiAccent.opacity(0.14))
+                            )
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                    .strokeBorder(uiAccent.opacity(0.45), lineWidth: 1)
+                            )
+
+                            PillButton(title: LT("В Студию"), symbol: "wand.and.stars", active: true, tint: uiAccent, compact: true) {
+                                editingPet = activeCustom
+                                studioOpen = true
+                            }
+                            PillButton(title: LT("Базовый"), compact: true) {
+                                customStore.select(id: nil)
+                            }
+                        }
+                    } else {
+                        LazyVGrid(columns: [GridItem(.flexible(), spacing: 7), GridItem(.flexible(), spacing: 7)], spacing: 7) {
+                            ForEach(BotEyeColor.allCases, id: \.rawValue) { color in
+                                Button {
+                                    model.pickEyeColor(color)
+                                } label: {
+                                    HStack(spacing: 6) {
+                                        Circle()
+                                            .fill(color.swiftUIColor)
+                                            .frame(width: 10, height: 10)
+                                            .shadow(color: color.swiftUIColor.opacity(0.8), radius: 3)
+                                        Text(color.title)
+                                            .font(.system(size: 11.5, weight: model.eyeColor == color ? .semibold : .medium))
+                                            .lineLimit(1)
+                                        Spacer(minLength: 0)
+                                    }
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 6.5)
+                                    .frame(maxWidth: .infinity)
+                                    .background(
+                                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                            .fill(model.eyeColor == color ? color.swiftUIColor.opacity(0.22) : Color.primary.opacity(0.055))
+                                    )
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                            .strokeBorder(model.eyeColor == color ? color.swiftUIColor.opacity(0.85) : Color.primary.opacity(0.08), lineWidth: 1)
+                                    )
+                                    .dotsInteractiveHover(tint: color.swiftUIColor, cornerRadius: 8, scale: DotsHoverTokens.buttonScale)
+                                }
+                                .buttonStyle(.plain)
+                                .focusEffectDisabled()
+                            }
                         }
                     }
                 }
@@ -119,7 +153,7 @@ struct AppearanceTabView: View {
             )
             .overlay(
                 RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .strokeBorder(model.eyeColor.swiftUIColor.opacity(0.24), lineWidth: 1)
+                    .strokeBorder(uiAccent.opacity(0.28), lineWidth: 1)
             )
 
             SectionCard(title: LT("Скин корпуса и размер")) {
@@ -248,7 +282,7 @@ struct AppearanceTabView: View {
                 subtitle: LT("Создай своего питомца вручную или вставь JSON из ChatGPT / Claude / Gemini по подписке")
             ) {
                 VStack(alignment: .leading, spacing: 10) {
-                    HStack(spacing: 8) {
+                    ChipFlowLayout(spacing: 8, lineSpacing: 8) {
                         PillButton(title: LT("Конструктор"), symbol: "wand.and.stars", active: true, tint: uiAccent, compact: true) {
                             editingPet = customStore.activePet ?? CustomPetSpec.presets[0]
                             studioOpen = true
@@ -268,7 +302,6 @@ struct AppearanceTabView: View {
                                 importFeedback = LT("В буфере не найден валидный pet.json")
                             }
                         }
-                        Spacer()
                         if customStore.activePetId != nil {
                             PillButton(title: LT("Сбросить на базовый"), compact: true) {
                                 customStore.select(id: nil)
@@ -395,7 +428,7 @@ struct PomodoroTabView: View {
     @Environment(\.colorScheme) private var colorScheme
 
     private var uiAccent: Color {
-        model.eyeColor.uiAccent(for: colorScheme)
+        model.uiAccent(for: colorScheme)
     }
 
     var body: some View {
@@ -427,7 +460,7 @@ struct PomodoroTabView: View {
                     .frame(width: 112, height: 112)
 
                     VStack(alignment: .leading, spacing: 11) {
-                        HStack(spacing: 8) {
+                        ChipFlowLayout(spacing: 8, lineSpacing: 8) {
                             PillButton(
                                 title: p.isActive ? LT("Стоп") : LT("Старт"),
                                 symbol: p.isActive ? "stop.fill" : "play.fill",

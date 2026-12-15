@@ -611,7 +611,7 @@ struct MacGatewayTabView: View {
                     }
 
                     Divider().opacity(0.35)
-                    HStack(spacing: 8) {
+                    ChipFlowLayout(spacing: 8, lineSpacing: 8) {
                         PillButton(
                             title: snap.appInstalled ? LT("Пересобрать шлюз") : LT("Установить шлюз"),
                             symbol: "hammer",
@@ -625,8 +625,6 @@ struct MacGatewayTabView: View {
                         PillButton(title: LT("Копировать MCP URL"), symbol: "doc.on.doc", compact: true) {
                             gateway.copyMCPURL()
                         }
-
-                        Spacer()
 
                         if snap.appInstalled {
                             PillButton(title: LT("Удалить шлюз"), symbol: "trash", compact: true) {
@@ -765,7 +763,7 @@ struct MacGatewayTabView: View {
                     .font(.system(size: 12))
                     .foregroundStyle(.secondary)
 
-                    HStack(spacing: 8) {
+                    ChipFlowLayout(spacing: 8, lineSpacing: 8) {
                         PillButton(title: LT("Доступ к Напоминаниям"), symbol: "checklist", active: !remindersGranted, compact: true) {
                             gateway.requestRemindersAccess()
                         }

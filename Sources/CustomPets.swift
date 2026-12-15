@@ -335,6 +335,7 @@ struct CustomPetPart: Codable, Equatable {
     var roughness: Double = 0.35
     var opacity: Double = 1.0
     var emissive: Bool = false
+    var hdrGlow: Bool? = nil
     var anim: CustomPartAnim = .none
     var mirror: Bool = false
 
@@ -353,6 +354,7 @@ struct CustomPetPart: Codable, Equatable {
         roughness: Double = 0.35,
         opacity: Double = 1.0,
         emissive: Bool = false,
+        hdrGlow: Bool? = nil,
         anim: CustomPartAnim = .none,
         mirror: Bool = false
     ) {
@@ -366,6 +368,7 @@ struct CustomPetPart: Codable, Equatable {
         self.roughness = roughness
         self.opacity = opacity
         self.emissive = emissive
+        self.hdrGlow = hdrGlow
         self.anim = anim
         self.mirror = mirror
     }
@@ -383,6 +386,7 @@ struct CustomPetPart: Codable, Equatable {
         roughness = (try? c.decode(Double.self, forKey: .roughness)) ?? 0.35
         opacity = (try? c.decode(Double.self, forKey: .opacity)) ?? 1.0
         emissive = (try? c.decode(Bool.self, forKey: .emissive)) ?? false
+        hdrGlow = try? c.decodeIfPresent(Bool.self, forKey: .hdrGlow)
         anim = (try? c.decode(CustomPartAnim.self, forKey: .anim)) ?? .none
         mirror = (try? c.decode(Bool.self, forKey: .mirror)) ?? false
     }
@@ -551,13 +555,33 @@ struct CustomPetSpec: Codable, Identifiable, Equatable {
         return result
     }
 
+    var hasAnimatedParts: Bool {
+        (parts ?? []).contains { $0.attach == .orbit || $0.anim != .none }
+    }
+
+    var hasHDRParts: Bool {
+        (parts ?? []).contains { $0.hdrGlow == true }
+    }
+
+    func uiAccent(for scheme: ColorScheme) -> Color {
+        let base = NSColor(hexString: visor.eyeGlow) ?? NSColor(hexString: visor.eyeColor) ?? .controlAccentColor
+        guard scheme == .light, let srgb = base.usingColorSpace(.sRGB) else {
+            return Color(nsColor: base)
+        }
+        var h: CGFloat = 0, s: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 1
+        srgb.getHue(&h, saturation: &s, brightness: &b, alpha: &a)
+        let darkB = min(b, 0.62)
+        let richS = max(s, 0.55)
+        return Color(nsColor: NSColor(hue: h, saturation: richS, brightness: darkB, alpha: 1))
+    }
+
     var signature: String {
         let accSig = effectiveAccessories.map(\.rawValue).joined(separator: ",")
         let fhSig = forehead.map { "\($0.style.rawValue):\($0.color):\($0.glow)" } ?? ""
         let outSig = outfit.map { "\($0.style.rawValue):\($0.color):\($0.accentColor):\(Int($0.opacity * 100)):\($0.pin.rawValue)" } ?? ""
         let armSig = arms?.style.rawValue ?? CustomArmStyle.classic.rawValue
         let partsSig = (parts ?? []).map { p in
-            "\(p.shape.rawValue):\(p.attach.rawValue):\(p.pos.map { Int($0 * 100) }):\(p.rot.map { Int($0 * 100) }):\(p.scale.map { Int($0 * 100) }):\(p.color):\(Int(p.metalness * 100)):\(Int(p.roughness * 100)):\(Int(p.opacity * 100)):\(p.emissive):\(p.anim.rawValue):\(p.mirror)"
+            "\(p.shape.rawValue):\(p.attach.rawValue):\(p.pos.map { Int($0 * 100) }):\(p.rot.map { Int($0 * 100) }):\(p.scale.map { Int($0 * 100) }):\(p.color):\(Int(p.metalness * 100)):\(Int(p.roughness * 100)):\(Int(p.opacity * 100)):\(p.emissive):\(p.hdrGlow == true):\(p.anim.rawValue):\(p.mirror)"
         }.joined(separator: ";")
         return "\(id)|\(body.shape.rawValue)|\(body.color)|\(body.trimColor)|\(Int(body.metalness*100))|\(Int(body.roughness*100))|\(Int(body.opacity*100))|\(Int(body.iridescence*100))|\(Int(body.clearcoat*100))|\(Int(body.sheen*100))|\(body.sheenColor ?? "")|\(ears.style.rawValue)|\(Int(ears.scale*100))|\(ears.innerColor ?? "")|\(visor.eyeColor)|\(visor.eyeGlow)|\(visor.eyeStyle.rawValue)|\(visor.blush)|\(accSig)|\(fhSig)|\(outSig)|\(armSig)|\(partsSig)"
     }
@@ -874,6 +898,14 @@ final class CustomPetStore: ObservableObject {
         let mapped = lowered.unicodeScalars.map { allowed.contains($0) ? Character($0) : "-" }
         let collapsed = String(mapped).trimmingCharacters(in: CharacterSet(charactersIn: "-_"))
         return collapsed.isEmpty ? "pet-\(Int(Date().timeIntervalSince1970))" : String(collapsed.prefix(36))
+    }
+
+    @MainActor
+    static func effectiveUIAccent(for scheme: ColorScheme, fallback: BotEyeColor = BotEyeColor.selected()) -> Color {
+        if let custom = currentOverride {
+            return custom.uiAccent(for: scheme)
+        }
+        return fallback.uiAccent(for: scheme)
     }
 
     static var aiPromptTemplate: String {

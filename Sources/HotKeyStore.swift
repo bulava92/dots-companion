@@ -323,7 +323,7 @@ struct HotKeysDisclosureSection: View {
     @State private var keyMonitor: Any? = nil
 
     private var uiAccent: Color {
-        model.eyeColor.uiAccent(for: colorScheme)
+        model.uiAccent(for: colorScheme)
     }
 
     private var actions: [GlobalHotKeyManager.Action] {

@@ -255,3 +255,57 @@ struct PetGesturesCardView: View {
         }
     }
 }
+
+@MainActor
+private final class PetInstantHitMonitorStore {
+    static let shared = PetInstantHitMonitorStore()
+    var globalMonitor: Any?
+    var localMonitor: Any?
+
+    func remove() {
+        if let m = globalMonitor { NSEvent.removeMonitor(m); globalMonitor = nil }
+        if let m = localMonitor { NSEvent.removeMonitor(m); localMonitor = nil }
+    }
+}
+
+extension CompanionDelegate {
+    /// Updates `panel.ignoresMouseEvents` immediately from pointer position so the
+    /// very first click onto the mascot grabs it cleanly (never waiting for the 420ms idle timer).
+    func refreshPanelHitTestingNow(wakeFast: Bool = false) {
+        guard let p = panel, p.isVisible, !interacting, !screenLocked else { return }
+        let pointer = NSEvent.mouseLocation
+        let fsHidden = SmartBehaviorRuntime.shared.hiddenForFullscreenVideo
+        let onFace = edgeMotion == nil && !isTucked && region(at: pointer) == "face"
+        let ignore = fsHidden || (!onFace && !figure.dropTargeted)
+        if p.ignoresMouseEvents != ignore {
+            p.ignoresMouseEvents = ignore
+        }
+        if wakeFast && (onFace || p.frame.insetBy(dx: -24, dy: -24).contains(pointer)) {
+            setMouseTrackingFast(true)
+        }
+    }
+
+    func installInstantHitMonitors() {
+        let store = PetInstantHitMonitorStore.shared
+        guard store.globalMonitor == nil && store.localMonitor == nil else { return }
+        let handleMove: @MainActor () -> Void = { [weak self] in
+            guard let self, let p = self.panel, p.isVisible, !self.interacting, !self.screenLocked else { return }
+            let pointer = NSEvent.mouseLocation
+            let near = p.frame.insetBy(dx: -24, dy: -24).contains(pointer)
+            if near || !p.ignoresMouseEvents {
+                self.refreshPanelHitTestingNow(wakeFast: near)
+            }
+        }
+        store.globalMonitor = NSEvent.addGlobalMonitorForEvents(matching: .mouseMoved) { _ in
+            Task { @MainActor in handleMove() }
+        }
+        store.localMonitor = NSEvent.addLocalMonitorForEvents(matching: .mouseMoved) { event in
+            MainActor.assumeIsolated { handleMove() }
+            return event
+        }
+    }
+
+    func removeInstantHitMonitors() {
+        PetInstantHitMonitorStore.shared.remove()
+    }
+}

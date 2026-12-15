@@ -126,7 +126,8 @@ final class ControlCenterModel: ObservableObject {
                 pomodoroIntegration.objectWillChange.map { _ in () }.eraseToAnyPublisher(),
                 healthMonitor.objectWillChange.map { _ in () }.eraseToAnyPublisher(),
                 petLink.objectWillChange.map { _ in () }.eraseToAnyPublisher(),
-                gateway.objectWillChange.map { _ in () }.eraseToAnyPublisher()
+                gateway.objectWillChange.map { _ in () }.eraseToAnyPublisher(),
+                CustomPetStore.shared.objectWillChange.map { _ in () }.eraseToAnyPublisher()
             ])
             .throttle(for: .milliseconds(250), scheduler: RunLoop.main, latest: true)
             .sink { [weak self] _ in self?.objectWillChange.send() }
@@ -137,6 +138,14 @@ final class ControlCenterModel: ObservableObject {
         } else {
             cancellables.removeAll()
         }
+    }
+
+    func uiAccent(for scheme: ColorScheme) -> Color {
+        CustomPetStore.effectiveUIAccent(for: scheme, fallback: eyeColor)
+    }
+
+    var uiAccentColor: Color {
+        CustomPetStore.effectiveUIAccent(for: .dark, fallback: eyeColor)
     }
 
     var visibleTabs: [ControlCenterTab] {
@@ -476,7 +485,7 @@ struct ControlCenterToolbarView: View {
     @Environment(\.colorScheme) private var colorScheme
 
     private var uiAccent: Color {
-        model.eyeColor.uiAccent(for: colorScheme)
+        model.uiAccent(for: colorScheme)
     }
 
     var body: some View {
@@ -516,7 +525,7 @@ struct ControlCenterSidebarView: View {
     @Environment(\.colorScheme) private var colorScheme
 
     private var uiAccent: Color {
-        model.eyeColor.uiAccent(for: colorScheme)
+        model.uiAccent(for: colorScheme)
     }
 
     private struct SidebarSection: Identifiable {
@@ -553,7 +562,7 @@ struct ControlCenterSidebarView: View {
                     .frame(width: 36, height: 36)
                     .background(
                         Circle()
-                            .fill(model.eyeColor.swiftUIColor.opacity(0.18))
+                            .fill(uiAccent.opacity(0.18))
                             .blur(radius: 8)
                     )
 
@@ -656,7 +665,7 @@ struct ControlCenterSidebarView: View {
             if model.companion.isWorking { return .orange }
             return model.companion.active ? .green : .secondary
         case .appearance:
-            return model.eyeColor.swiftUIColor
+            return model.uiAccentColor
         case .behavior:
             return model.companion.nightVisorActive ? BotEyeColor.amber.swiftUIColor : nil
         case .voice:
@@ -723,7 +732,7 @@ struct ControlCenterDetailView: View {
     @Environment(\.colorScheme) private var colorScheme
 
     private var uiAccent: Color {
-        model.eyeColor.uiAccent(for: colorScheme)
+        model.uiAccent(for: colorScheme)
     }
 
     var body: some View {
@@ -979,6 +988,7 @@ struct PillButton: View {
             }
             .padding(.horizontal, compact ? 10 : 12)
             .padding(.vertical, compact ? 6 : 7)
+            .fixedSize(horizontal: !fullWidth, vertical: false)
             .frame(maxWidth: fullWidth ? .infinity : nil)
             .background(
                 RoundedRectangle(cornerRadius: 8, style: .continuous)

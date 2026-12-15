@@ -1207,8 +1207,8 @@ struct VoiceAndSoundTabView: View {
                             .font(.system(size: 12.5, weight: .medium))
                         Spacer()
                     }
-                    HStack(spacing: 7) {
-                        PillButton(title: LT("Выкл"), active: !model.isDNDNow, tint: model.eyeColor.swiftUIColor, compact: true) {
+                    ChipFlowLayout(spacing: 7, lineSpacing: 7) {
+                        PillButton(title: LT("Выкл"), active: !model.isDNDNow, tint: model.uiAccentColor, compact: true) {
                             model.setDND(until: 0)
                         }
                         PillButton(title: LT("30 мин"), active: model.dndRemaining > 0 && model.dndRemaining <= 1800, tint: .orange, compact: true) {

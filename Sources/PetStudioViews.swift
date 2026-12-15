@@ -238,16 +238,38 @@ struct PetStudioSheetView: View {
                                     .frame(width: 126, height: 22)
                                     .offset(y: 78)
 
-                                BotBodyFace(
-                                    size: 192,
-                                    mood: previewMood,
-                                    skin: .obsidian,
-                                    eyeColor: .ice,
-                                    yaw: yawAngle,
-                                    pitch: pitchAngle,
-                                    customPet: draft
-                                )
+                                TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: !draft.hasAnimatedParts)) { tick in
+                                    BotBodyFace(
+                                        size: 192,
+                                        mood: previewMood,
+                                        skin: .obsidian,
+                                        eyeColor: .ice,
+                                        yaw: yawAngle,
+                                        pitch: pitchAngle,
+                                        customPet: draft,
+                                        hdrEnabled: BotHDRMode.isEnabled(),
+                                        liveMetal: true,
+                                        isolatedScene: true,
+                                        animTick: draft.hasAnimatedParts ? tick.date.timeIntervalSinceReferenceDate : 0
+                                    )
+                                }
                                 .frame(width: 196, height: 196)
+                            }
+                            .contentShape(Rectangle())
+                            .gesture(
+                                DragGesture()
+                                    .onChanged { val in
+                                        yawAngle = dragStartYaw + Double(val.translation.width) * 0.9
+                                        pitchAngle = max(-25, min(25, dragStartPitch + Double(val.translation.height) * 0.25))
+                                    }
+                                    .onEnded { _ in
+                                        dragStartYaw = yawAngle
+                                        dragStartPitch = pitchAngle
+                                    }
+                            )
+                            .onTapGesture(count: 2) {
+                                yawAngle = 16; pitchAngle = -5
+                                dragStartYaw = 16; dragStartPitch = -5
                             }
 
                             HStack(spacing: 5) {
@@ -279,22 +301,6 @@ struct PetStudioSheetView: View {
                         }
                     }
                     .frame(height: 244)
-                    .contentShape(Rectangle())
-                    .gesture(
-                        DragGesture()
-                            .onChanged { val in
-                                yawAngle = dragStartYaw + Double(val.translation.width) * 0.9
-                                pitchAngle = max(-25, min(25, dragStartPitch + Double(val.translation.height) * 0.25))
-                            }
-                            .onEnded { _ in
-                                dragStartYaw = yawAngle
-                                dragStartPitch = pitchAngle
-                            }
-                    )
-                    .onTapGesture(count: 2) {
-                        yawAngle = 16; pitchAngle = -5
-                        dragStartYaw = 16; dragStartPitch = -5
-                    }
 
                     // Emotion preview bar
                     HStack(spacing: 4) {

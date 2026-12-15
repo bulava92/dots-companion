@@ -201,7 +201,7 @@ struct LidAwakeTabView: View {
                 )
             )
 
-            DaemonStatusBanner(utilities: model.utilities, accent: model.eyeColor.swiftUIColor)
+            DaemonStatusBanner(utilities: model.utilities, accent: model.uiAccentColor)
 
             // Hero Status Card
             VStack(alignment: .leading, spacing: 12) {
@@ -236,7 +236,7 @@ struct LidAwakeTabView: View {
                     Spacer()
                 }
 
-                HStack(spacing: 8) {
+                ChipFlowLayout(spacing: 8, lineSpacing: 8) {
                     PillButton(
                         title: LT("Включить"),
                         symbol: "lock.open",
@@ -395,14 +395,13 @@ struct LidAwakeTabView: View {
                 .font(.system(size: 12.5))
             }
 
-            HStack(spacing: 8) {
+            ChipFlowLayout(spacing: 8, lineSpacing: 8) {
                 PillButton(title: LT("Открыть журнал"), symbol: "doc.text", compact: true) {
                     model.utilities.lidAwakeOpenLog()
                 }
                 PillButton(title: LT("Диагностика"), symbol: "stethoscope", compact: true) {
                     model.utilities.lidAwakeLoadDiagnostics()
                 }
-                Spacer()
                 if model.utilities.daemonRunning {
                     PillButton(title: LT("Удалить помощник"), symbol: "trash", compact: true) {
                         model.utilities.uninstallDaemonInteractive()
@@ -415,7 +414,7 @@ struct LidAwakeTabView: View {
                 title: LT("Расписание Lid Awake"),
                 initial: lid.settings.schedule,
                 options: LidScheduleAction.allCases.map { ScheduleActionOption(rawValue: $0.rawValue, title: $0.title) },
-                accent: model.eyeColor.swiftUIColor,
+                accent: model.uiAccentColor,
                 onSave: { updated in
                     model.utilities.lidAwakeSaveSchedule(updated)
                     showScheduleEditor = false
@@ -454,7 +453,7 @@ struct MagSafeTabView: View {
                 )
             )
 
-            DaemonStatusBanner(utilities: model.utilities, accent: model.eyeColor.swiftUIColor)
+            DaemonStatusBanner(utilities: model.utilities, accent: model.uiAccentColor)
 
             // Hero MagSafe Connector Preview + Modes Grid
             VStack(alignment: .leading, spacing: 14) {
@@ -593,7 +592,7 @@ struct MagSafeTabView: View {
                     model.utilities.cliToolsInstalled
                         ? AnyView(InfoChip(symbol: "checkmark.circle.fill", text: LT("CLI установлен"), tint: .green))
                         : AnyView(
-                            PillButton(title: LT("Установить CLI"), symbol: "terminal", active: true, tint: model.eyeColor.swiftUIColor, compact: true) {
+                            PillButton(title: LT("Установить CLI"), symbol: "terminal", active: true, tint: model.uiAccentColor, compact: true) {
                                 model.utilities.installCLIToolsInteractive()
                             }
                         )
@@ -704,11 +703,10 @@ struct MagSafeTabView: View {
                         .font(.system(size: 11, design: .monospaced))
                         .foregroundStyle(.secondary)
 
-                    HStack(spacing: 6) {
+                    ChipFlowLayout(spacing: 6, lineSpacing: 6) {
                         PillButton(title: LT("Тест: Работа"), compact: true) { model.utilities.magSafeTriggerAutomation("working", testDuration: 5) }
                         PillButton(title: LT("Тест: Успех"), compact: true) { model.utilities.magSafeTriggerAutomation("success") }
                         PillButton(title: LT("Тест: Ошибка"), compact: true) { model.utilities.magSafeTriggerAutomation("error") }
-                        Spacer()
                     }
                 }
                 .font(.system(size: 12.5))
@@ -728,7 +726,7 @@ struct MagSafeTabView: View {
                 title: LT("Расписание MagSafe LED"),
                 initial: ms.config.schedule,
                 options: MagSafeLEDMode.allCases.map { ScheduleActionOption(rawValue: $0.rawValue, title: $0.title) },
-                accent: model.eyeColor.swiftUIColor,
+                accent: model.uiAccentColor,
                 onSave: { updated in
                     model.utilities.magSafeSaveSchedule(updated)
                     showScheduleEditor = false

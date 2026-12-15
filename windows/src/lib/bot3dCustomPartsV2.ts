@@ -742,11 +742,11 @@ export function buildCustomParts(
     const col = part.color || "#ffffff";
     const opacity = part.opacity ?? 1.0;
     const mat = ownMat(
-      part.emissive
+      part.emissive || part.hdrGlow
         ? new THREE.MeshStandardMaterial({
             color: col,
             emissive: new THREE.Color(col),
-            emissiveIntensity: 1.55,
+            emissiveIntensity: part.hdrGlow ? 2.6 : 1.45,
             roughness: part.roughness ?? 0.2,
             transparent: opacity < 0.99,
             opacity,

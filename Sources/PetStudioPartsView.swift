@@ -386,13 +386,23 @@ struct PetStudioPartsEditorView: View {
                         ColorPicker(LT("Цвет детали"), selection: colorBinding(idx), supportsOpacity: false)
                             .font(.system(size: 12))
                         Spacer()
-                        Toggle(LT("Свечение"), isOn: binding(idx, get: \.emissive, set: { $0.emissive = $1 }))
+                        Toggle(LT("Свечение"), isOn: binding(idx, get: \.emissive, set: {
+                            $0.emissive = $1
+                            if !$1 { $0.hdrGlow = nil }
+                        }))
+                            .toggleStyle(.switch)
+                            .controlSize(.mini)
+                            .font(.system(size: 12))
+                        Toggle("HDR", isOn: binding(idx, get: { $0.hdrGlow == true }, set: {
+                            $0.hdrGlow = $1 ? true : nil
+                            if $1 { $0.emissive = true }
+                        }))
                             .toggleStyle(.switch)
                             .controlSize(.mini)
                             .font(.system(size: 12))
                     }
                     percentSlider(label: LT("Плотность"), value: binding(idx, get: \.opacity, set: { $0.opacity = $1 }), range: 0.15...1.0)
-                    if !part.emissive {
+                    if !part.emissive && part.hdrGlow != true {
                         percentSlider(label: LT("Металл"), value: binding(idx, get: \.metalness, set: { $0.metalness = $1 }), range: 0...1.0)
                         percentSlider(label: LT("Матовость"), value: binding(idx, get: \.roughness, set: { $0.roughness = $1 }), range: 0.05...1.0)
                     }

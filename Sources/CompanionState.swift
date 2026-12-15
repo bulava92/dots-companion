@@ -320,8 +320,11 @@ struct QueuedCard {
     let gaze = GazeState()
     @Published var dragTilt = 0.0
     @Published var landingBounce = false
+    @Published var impactScaleX = 1.0
+    @Published var impactScaleY = 1.0
     @Published var dragging = false
     private var landingGeneration = UUID()
+    private var impactGeneration = UUID()
     @Published var isWorking = false
     @Published var workingStatus: String?
     @Published var skin: BotSkin = BotSkin.selected()
@@ -401,6 +404,26 @@ struct QueuedCard {
         Task { @MainActor in
             try? await Task.sleep(nanoseconds: 140_000_000)
             if landingGeneration == mark { landingBounce = false }
+        }
+    }
+    func triggerWallImpact(horizontal: Bool, intensity: Double) {
+        guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
+        let k = min(1.0, max(0.25, intensity))
+        let mark = UUID()
+        impactGeneration = mark
+        if horizontal {
+            impactScaleX = 1.0 - 0.24 * k
+            impactScaleY = 1.0 + 0.18 * k
+        } else {
+            impactScaleX = 1.0 + 0.20 * k
+            impactScaleY = 1.0 - 0.24 * k
+        }
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 115_000_000)
+            if impactGeneration == mark {
+                impactScaleX = 1.0
+                impactScaleY = 1.0
+            }
         }
     }
     func triggerClickReaction() {

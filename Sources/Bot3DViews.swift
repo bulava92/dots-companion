@@ -54,6 +54,15 @@ private final class SharedHDRMetalPipeline {
             return;
         }
         float3 rgb = c.rgb / max(c.a, 0.001f);
+        float ceiling = max(1.0f, p.maxEDR);
+        // When intensity < 0.05 (per-part HDR only, global HDR off), pass scene linear HDR values straight
+        // through without boosting non-HDR body/eyes, clamping uniformly only to display EDR headroom.
+        if (p.intensity < 0.05f) {
+            float outMax = max(rgb.r, max(rgb.g, rgb.b));
+            float3 outRgb = outMax > ceiling ? rgb * (ceiling / outMax) : rgb;
+            outTex.write(half4(float4(outRgb * c.a, c.a)), gid);
+            return;
+        }
         float peak = max(rgb.r, max(rgb.g, rgb.b));
         float mn = min(rgb.r, min(rgb.g, rgb.b));
         float sat = peak > 0.001f ? (peak - mn) / peak : 0.0f;
@@ -77,7 +86,6 @@ private final class SharedHDRMetalPipeline {
         float3 outRgb = satRgb * gain;
         // Scale uniformly if any channel exceeds current display EDR ceiling to prevent per-channel white clipping
         float outMax = max(outRgb.r, max(outRgb.g, outRgb.b));
-        float ceiling = max(1.0f, p.maxEDR);
         if (outMax > ceiling) {
             outRgb *= (ceiling / outMax);
         }
@@ -116,6 +124,8 @@ private struct EDRParams {
 @MainActor
 final class HDRMetalBotView: NSView {
     private let pipeline: SharedHDRMetalPipeline
+    private let ownBot: Bot3DScene?
+    private let ownRenderer: SCNRenderer?
     private let metalLayer = CAMetalLayer()
     private var msaaColorTex: MTLTexture?
     private var resolveColorTex: MTLTexture?
@@ -130,9 +140,25 @@ final class HDRMetalBotView: NSView {
     private var lastEDREnabled: Bool = true
     private var hasRenderedFrame = false
 
-    init?(metal: Void) {
+    init?(metal: Void, isolatedScene: Bool = false) {
         guard let shared = SharedHDRMetalPipeline.shared else { return nil }
         self.pipeline = shared
+        if isolatedScene {
+            let b = Bot3DScene()
+            b.scene.lightingEnvironment.intensity = 1.12
+            for node in b.scene.rootNode.childNodes {
+                if let light = node.light, light.type == .directional {
+                    light.intensity *= 1.15
+                }
+            }
+            let r = SCNRenderer(device: shared.device, options: nil)
+            r.scene = b.scene
+            self.ownBot = b
+            self.ownRenderer = r
+        } else {
+            self.ownBot = nil
+            self.ownRenderer = nil
+        }
         super.init(frame: .zero)
 
         wantsLayer = true
@@ -190,7 +216,7 @@ final class HDRMetalBotView: NSView {
     }
 
     private func ensureAttachments(width: Int, height: Int, edrEnabled: Bool) {
-        let colorFmt: MTLPixelFormat = edrEnabled ? .rgba16Float : .bgra8Unorm
+        let colorFmt: MTLPixelFormat = edrEnabled ? .rgba16Float : .bgra8Unorm_srgb
         let needsResolveTex = edrEnabled
         if lastTexSize.0 == width &&
             lastTexSize.1 == height &&
@@ -240,7 +266,7 @@ final class HDRMetalBotView: NSView {
     }
 
     @discardableResult
-    func render(pose: Bot3DPose, customPet: CustomPetSpec? = nil, intensity: Double = BotHDRMode.intensity(), edrEnabled: Bool = true) -> Bool {
+    func render(pose: Bot3DPose, customPet: CustomPetSpec? = nil, intensity: Double = BotHDRMode.intensity(), edrEnabled: Bool = true, forceRender: Bool = false) -> Bool {
         let scale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2.0
         if metalLayer.contentsScale != scale { metalLayer.contentsScale = scale }
         let (w, h) = targetDrawableSize(scale: scale)
@@ -257,9 +283,11 @@ final class HDRMetalBotView: NSView {
         let currentEDR = edrEnabled ? Double(screen?.maximumExtendedDynamicRangeColorComponentValue ?? 1.0) : 1.0
         let maxEDR = edrEnabled ? min(3.5, max(1.0, currentEDR)) : 1.0
         let edrKey = edrEnabled ? Int((maxEDR * 20).rounded()) : 0
-        let clampedIntensity = edrEnabled ? min(2.0, max(0.5, intensity)) : 0.0
+        let clampedIntensity = edrEnabled ? (intensity < 0.05 ? 0.0 : min(2.0, max(0.5, intensity))) : 0.0
+        let hasAnimated = effectiveCustom?.hasAnimatedParts == true
 
-        if hasRenderedFrame,
+        if !forceRender && !hasAnimated,
+           hasRenderedFrame,
            lastPose == pose,
            lastCustomSig == customSig,
            lastEDREnabled == edrEnabled,
@@ -270,9 +298,10 @@ final class HDRMetalBotView: NSView {
             return true
         }
 
-        if lastEDREnabled != edrEnabled || metalLayer.wantsExtendedDynamicRangeContent != edrEnabled {
+        let targetFmt: MTLPixelFormat = edrEnabled ? .rgba16Float : .bgra8Unorm_srgb
+        if lastEDREnabled != edrEnabled || metalLayer.wantsExtendedDynamicRangeContent != edrEnabled || metalLayer.pixelFormat != targetFmt {
             metalLayer.wantsExtendedDynamicRangeContent = edrEnabled
-            metalLayer.pixelFormat = edrEnabled ? .rgba16Float : .bgra8Unorm
+            metalLayer.pixelFormat = targetFmt
             metalLayer.colorspace = edrEnabled
                 ? CGColorSpace(name: CGColorSpace.extendedLinearDisplayP3)
                 : CGColorSpace(name: CGColorSpace.sRGB)
@@ -293,7 +322,7 @@ final class HDRMetalBotView: NSView {
               let msaaDepth = msaaDepthTex,
               let cmd = pipeline.commandQueue.makeCommandBuffer() else { return false }
 
-        let bot = pipeline.bot
+        let bot = ownBot ?? pipeline.bot
         bot.apply(pose, customPet: effectiveCustom)
 
         let useEDRPass = edrEnabled && pipeline.edrPipeline != nil && resolveColorTex != nil
@@ -308,7 +337,7 @@ final class HDRMetalBotView: NSView {
         rp.depthAttachment.clearDepth = 1.0
         rp.depthAttachment.storeAction = .dontCare
 
-        pipeline.renderer.render(
+        (ownRenderer ?? pipeline.renderer).render(
             atTime: CACurrentMediaTime(),
             viewport: CGRect(x: 0, y: 0, width: w, height: h),
             commandBuffer: cmd,
@@ -371,7 +400,7 @@ final class Bot3DMetalSnapshotRenderer {
     private func ensureTextures(side: Int) {
         if lastSide == side && resolveTex != nil { return }
         lastSide = side
-        let samples = device.supportsTextureSampleCount(2) ? 2 : 1
+        let samples = device.supportsTextureSampleCount(4) ? 4 : (device.supportsTextureSampleCount(2) ? 2 : 1)
         let transientStorage: MTLStorageMode = device.supportsFamily(.apple4) ? .memoryless : .private
 
         if samples > 1 {
@@ -600,15 +629,18 @@ private struct HDRBotPoseView: NSViewRepresentable {
     let pose: Bot3DPose
     let customPet: CustomPetSpec?
     let intensity: Double
+    var edrEnabled: Bool = true
+    var isolatedScene: Bool = false
+    var animTick: Double = 0
 
     func makeNSView(context: Context) -> NSView {
-        let v = HDRMetalBotView(metal: ()) ?? NSView()
-        (v as? HDRMetalBotView)?.render(pose: pose, customPet: customPet, intensity: intensity)
+        let v = HDRMetalBotView(metal: (), isolatedScene: isolatedScene) ?? NSView()
+        (v as? HDRMetalBotView)?.render(pose: pose, customPet: customPet, intensity: intensity, edrEnabled: edrEnabled, forceRender: animTick > 0)
         return v
     }
 
     func updateNSView(_ nsView: NSView, context: Context) {
-        (nsView as? HDRMetalBotView)?.render(pose: pose, customPet: customPet, intensity: intensity)
+        (nsView as? HDRMetalBotView)?.render(pose: pose, customPet: customPet, intensity: intensity, edrEnabled: edrEnabled, forceRender: animTick > 0)
     }
 
     static func dismantleNSView(_ nsView: NSView, coordinator: ()) {
@@ -651,6 +683,9 @@ struct BotBodyFace: View {
     var customPet: CustomPetSpec? = nil
     var hdrEnabled: Bool = false
     var hdrIntensity: Double = BotHDRMode.intensity()
+    var liveMetal: Bool = false
+    var isolatedScene: Bool = false
+    var animTick: Double = 0
     var body: some View {
         let pose = Bot3DPose(
             mood: mood,
@@ -674,10 +709,21 @@ struct BotBodyFace: View {
             armL: armL,
             armR: armR
         )
-        let px = size <= 66 ? 192 : (size <= 96 ? 256 : (size <= 126 ? 384 : (size <= 165 ? 512 : 640)))
+        let px = size <= 96 ? 256 : (size <= 126 ? 384 : (size <= 165 ? 512 : 640))
+        let effectiveCustom = customPet ?? CustomPetStore.currentOverride
+        let hasPartHDR = effectiveCustom?.hasHDRParts == true
+        let useEDR = (hdrEnabled || hasPartHDR) && !nightDim
+        let effectiveIntensity = hdrEnabled ? hdrIntensity : 0.0
         Group {
-            if hdrEnabled && !nightDim {
-                HDRBotPoseView(pose: pose, customPet: customPet, intensity: hdrIntensity)
+            if liveMetal || useEDR {
+                HDRBotPoseView(
+                    pose: pose,
+                    customPet: customPet,
+                    intensity: effectiveIntensity,
+                    edrEnabled: useEDR,
+                    isolatedScene: isolatedScene,
+                    animTick: animTick
+                )
             } else if let snap = Bot3DSnapshot.render(pose: pose, side: px, customPet: customPet) {
                 Image(decorative: snap, scale: 1).resizable().interpolation(.high)
             } else {
@@ -745,7 +791,8 @@ struct MusicGrooveFace: View {
                     workingGlow: workingGlow,
                     nightDim: nightDim,
                     hdrEnabled: hdrEnabled,
-                    hdrIntensity: hdrIntensity
+                    hdrIntensity: hdrIntensity,
+                    liveMetal: true
                 )
             }
             .onChange(of: playing) { _, isPlaying in
@@ -790,6 +837,7 @@ struct LiveGazeFace: NSViewRepresentable {
         private var lastRenderedHDR: Bool = false
         private var lastRenderedHDRIntensity: Double = -1
         private var lastRenderedCustomSig: String = ""
+        private var partAnimTimer: Timer?
 
         init(_ config: LiveGazeFace) {
             self.config = config
@@ -798,8 +846,36 @@ struct LiveGazeFace: NSViewRepresentable {
                 .sink { [weak self] _ in
                     guard let self else { return }
                     self.lastCustomSig = CustomPetStore.currentOverride?.signature ?? ""
-                    self.draw(head: self.config.gaze.look, eye: self.config.gaze.eyeLook)
+                    self.draw(head: self.config.gaze.look, eye: self.config.gaze.eyeLook, force: true)
                 }
+        }
+
+        deinit {
+            partAnimTimer?.invalidate()
+            partAnimTimer = nil
+        }
+
+        func stopPartAnimTimer() {
+            partAnimTimer?.invalidate()
+            partAnimTimer = nil
+        }
+
+        private func syncPartAnimTimer() {
+            let needsAnim = CustomPetStore.currentOverride?.hasAnimatedParts == true
+            if needsAnim && partAnimTimer == nil {
+                let t = Timer(timeInterval: 1.0 / 30.0, repeats: true) { [weak self] _ in
+                    MainActor.assumeIsolated {
+                        guard let self else { return }
+                        if DotsScrollCoordinator.scrolling { return }
+                        self.draw(head: self.config.gaze.look, eye: self.config.gaze.eyeLook, force: true)
+                    }
+                }
+                t.tolerance = 0.008
+                RunLoop.main.add(t, forMode: .default)
+                partAnimTimer = t
+            } else if !needsAnim && partAnimTimer != nil {
+                stopPartAnimTimer()
+            }
         }
 
         func bind(view: NSView, layer: CALayer, gaze: GazeState) {
@@ -837,10 +913,12 @@ struct LiveGazeFace: NSViewRepresentable {
             } else if visualChanged {
                 draw(head: config.gaze.look, eye: config.gaze.eyeLook)
             }
+            syncPartAnimTimer()
         }
 
-        func draw(head: CGPoint, eye: CGPoint) {
+        func draw(head: CGPoint, eye: CGPoint, force: Bool = false) {
             guard let layer = targetLayer else { return }
+            syncPartAnimTimer()
             let hx = Double(head.x)
             let hy = Double(head.y)
             let ex = Double(eye.x)
@@ -858,12 +936,15 @@ struct LiveGazeFace: NSViewRepresentable {
                 workingGlow: config.workingGlow,
                 nightDim: config.nightDim
             )
-            let useHDR = config.hdrEnabled && !config.nightDim
-            let px = config.size <= 96 ? 192 : (config.size <= 126 ? 320 : (config.size <= 165 ? 448 : 576))
-            if lastRenderedPose == pose &&
+            let hasPartHDR = CustomPetStore.currentOverride?.hasHDRParts == true
+            let useHDR = (config.hdrEnabled || hasPartHDR) && !config.nightDim
+            let effectiveIntensity = config.hdrEnabled ? config.hdrIntensity : 0.0
+            let px = config.size <= 96 ? 256 : (config.size <= 126 ? 384 : (config.size <= 165 ? 512 : 640))
+            if !force &&
+                lastRenderedPose == pose &&
                 lastRenderedPx == px &&
                 lastRenderedHDR == useHDR &&
-                (!useHDR || lastRenderedHDRIntensity == config.hdrIntensity) &&
+                (!useHDR || lastRenderedHDRIntensity == effectiveIntensity) &&
                 lastRenderedCustomSig == lastCustomSig {
                 return
             }
@@ -878,12 +959,12 @@ struct LiveGazeFace: NSViewRepresentable {
                 }
                 if let hv = hdrView {
                     hv.frame = host.bounds
-                    let rendered = hv.render(pose: pose, intensity: config.hdrIntensity, edrEnabled: useHDR)
+                    let rendered = hv.render(pose: pose, intensity: effectiveIntensity, edrEnabled: useHDR, forceRender: force)
                     if rendered {
                         lastRenderedPose = pose
                         lastRenderedPx = px
                         lastRenderedHDR = useHDR
-                        lastRenderedHDRIntensity = useHDR ? config.hdrIntensity : -1
+                        lastRenderedHDRIntensity = useHDR ? effectiveIntensity : -1
                         lastRenderedCustomSig = lastCustomSig
                         CATransaction.begin()
                         CATransaction.setDisableActions(true)
@@ -931,6 +1012,9 @@ struct LiveGazeFace: NSViewRepresentable {
         } else {
             context.coordinator.update(self)
         }
+    }
+    static func dismantleNSView(_ nsView: NSView, coordinator: Coordinator) {
+        coordinator.stopPartAnimTimer()
     }
 }
 
@@ -986,6 +1070,6 @@ struct ExpressionFace: View {
     var nightDim: Bool = false
     var hdrEnabled: Bool = false
     var body: some View {
-        BotBodyFace(size: size, mood: expression.mood, skin: skin, eyeColor: eyeColor, nightDim: nightDim, hdrEnabled: hdrEnabled)
+        BotBodyFace(size: size, mood: expression.mood, skin: skin, eyeColor: eyeColor, nightDim: nightDim, hdrEnabled: hdrEnabled, liveMetal: true)
     }
 }

@@ -70,6 +70,7 @@ final class DotsScrollCoordinator {
     private weak var lastCursor: NSCursor?
     private var pointerActive: Bool = false
     private var observersInstalled = false
+    private var scrollWheelMonitor: Any?
 
     private init() {
         installObserversIfNeeded()
@@ -95,6 +96,12 @@ final class DotsScrollCoordinator {
             MainActor.assumeIsolated {
                 self?.endLiveScroll(window: (note.object as? NSView)?.window)
             }
+        }
+        scrollWheelMonitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self] event in
+            MainActor.assumeIsolated {
+                self?.markScrollActivity(in: event.window)
+            }
+            return event
         }
     }
 

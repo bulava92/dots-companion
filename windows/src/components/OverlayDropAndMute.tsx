@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
+import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { ORIGINAL_MOTIONS, SIGNATURE_MOTIONS } from "../lib/animations";
 import { playChime } from "../lib/audio";
@@ -32,6 +33,30 @@ export function useOverlayPetLinkHost(params: {
 }) {
   const hostRef = useRef<PetLinkHost | null>(null);
   const { settings, settingsRef, playOriginal, playSignature, showCard, setBurst, setPetHearts } = params;
+
+  useEffect(() => {
+    if (!isTauriEnv()) return;
+    let unlisten: (() => void) | null = null;
+    void listen<{ horizontal: boolean; intensity: number; firstHard: boolean }>(
+      "companion://fling-bounce",
+      (ev) => {
+        const { horizontal, intensity, firstHard } = ev.payload;
+        setBurst(true);
+        window.setTimeout(() => setBurst(false), 180);
+        if (settingsRef.current && !isDndActive(settingsRef.current)) {
+          playChime("pop", Math.min(0.45, 0.16 + intensity * 0.26));
+        }
+        if (firstHard) {
+          playOriginal(horizontal ? "tilt" : "hop", true);
+        }
+      }
+    ).then((fn) => {
+      unlisten = fn;
+    });
+    return () => {
+      unlisten?.();
+    };
+  }, [playOriginal, setBurst, settingsRef]);
 
   useEffect(() => {
     const host = new PetLinkHost({

@@ -52,6 +52,7 @@ export interface CustomPetPart {
   roughness?: number;
   opacity?: number;
   emissive?: boolean;
+  hdrGlow?: boolean;
   mirror?: boolean;
   anim?: CustomPartAnim;
 }

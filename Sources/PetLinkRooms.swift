@@ -286,7 +286,7 @@ struct PetLinkTabView: View {
                                     link.disconnect(keepEnabled: true)
                                 }
                             } else {
-                                PillButton(title: LT("Подключиться"), symbol: "bolt.horizontal.fill", active: true, tint: model.eyeColor.swiftUIColor, compact: true) {
+                                PillButton(title: LT("Подключиться"), symbol: "bolt.horizontal.fill", active: true, tint: model.uiAccentColor, compact: true) {
                                     link.connect()
                                 }
                             }
@@ -332,7 +332,7 @@ struct PetLinkTabView: View {
                                         .foregroundStyle(.orange)
                                 }
                                 HStack(spacing: 6) {
-                                    PillButton(title: LT("Добавить"), symbol: "plus.circle.fill", active: true, tint: model.eyeColor.swiftUIColor, compact: true) {
+                                    PillButton(title: LT("Добавить"), symbol: "plus.circle.fill", active: true, tint: model.uiAccentColor, compact: true) {
                                         let code = newRoomCode.trimmingCharacters(in: .whitespacesAndNewlines)
                                         let finalCode = code.isEmpty ? PetLinkCrypto.generateInviteCode() : code
                                         let name = newRoomName.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -436,14 +436,14 @@ struct PetLinkTabView: View {
                             .padding(.vertical, 8.5)
                             .background(
                                 RoundedRectangle(cornerRadius: 9.5, style: .continuous)
-                                    .fill(model.eyeColor.swiftUIColor.gradient)
+                                    .fill(model.uiAccentColor.gradient)
                             )
                             .foregroundStyle(.black.opacity(0.88))
-                            .shadow(color: model.eyeColor.swiftUIColor.opacity(0.24), radius: 6, y: 2)
+                            .shadow(color: model.uiAccentColor.opacity(0.24), radius: 6, y: 2)
                         }
                         .buttonStyle(.plain)
                         .focusEffectDisabled()
-                        .dotsInteractiveHover(tint: model.eyeColor.swiftUIColor, cornerRadius: 9.5, scale: DotsHoverTokens.buttonScale)
+                        .dotsInteractiveHover(tint: model.uiAccentColor, cornerRadius: 9.5, scale: DotsHoverTokens.buttonScale)
 
                         Spacer()
 
@@ -486,7 +486,7 @@ struct PetLinkTabView: View {
                 HStack(spacing: 7) {
                     Image(systemName: room.isPublic ? "globe" : (room.password.isEmpty ? "lock.fill" : "key.fill"))
                         .font(.system(size: 11))
-                        .foregroundStyle(isActive ? model.eyeColor.swiftUIColor : .secondary)
+                        .foregroundStyle(isActive ? model.uiAccentColor : .secondary)
                     Text(room.name)
                         .font(.system(size: 12, weight: isActive ? .semibold : .medium))
                         .foregroundStyle(isActive ? .primary : .secondary)
@@ -505,7 +505,7 @@ struct PetLinkTabView: View {
                             .foregroundStyle(.black)
                             .padding(.horizontal, 5)
                             .padding(.vertical, 1)
-                            .background(Capsule().fill(model.eyeColor.swiftUIColor))
+                            .background(Capsule().fill(model.uiAccentColor))
                     }
                     Spacer()
                     Text(room.isPublic ? LT("публичная") : (room.code.isEmpty ? LT("без кода") : String(room.code.prefix(9)) + (room.code.count > 9 ? "…" : "")))
@@ -516,15 +516,15 @@ struct PetLinkTabView: View {
                 .padding(.vertical, 6.5)
                 .background(
                     RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .fill(isActive ? model.eyeColor.swiftUIColor.opacity(0.14) : Color.white.opacity(0.03))
+                        .fill(isActive ? model.uiAccentColor.opacity(0.14) : Color.white.opacity(0.03))
                 )
                 .overlay(
                     RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .stroke(isActive ? model.eyeColor.swiftUIColor.opacity(0.42) : Color.white.opacity(0.06), lineWidth: 1)
+                        .stroke(isActive ? model.uiAccentColor.opacity(0.42) : Color.white.opacity(0.06), lineWidth: 1)
                 )
             }
             .buttonStyle(.plain)
-            .dotsInteractiveHover(tint: model.eyeColor.swiftUIColor, cornerRadius: 8)
+            .dotsInteractiveHover(tint: model.uiAccentColor, cornerRadius: 8)
 
             if link.rooms.count > 1 {
                 DotsIconButton(symbol: "trash", tint: .red, size: 24, iconSize: 11, helpText: LT("Удалить комнату")) {

@@ -1173,11 +1173,14 @@ final class Bot3DScene {
         )
     }
 
+    private var customPartAnimState = Bot3DCustomPartsV2.CustomPartAnimState()
+
     private func applyCustomPet(_ spec: CustomPetSpec?) {
         let sig = spec?.signature ?? ""
         guard sig != lastCustomSig else { return }
         lastCustomSig = sig
         guard let spec else {
+            customPartAnimState = .init()
             appliedBodyShape = .classic
             Bot3DCustomPartsV2.updateShellGeometry(for: .classic, shellNode: shellNode, ceramicMaterial: ceramicMaterial)
             applyBodyMetrics(.forShape(.classic))
@@ -1218,7 +1221,7 @@ final class Bot3DScene {
         customV2Node.childNodes.forEach { $0.removeFromParentNode() }
         Bot3DCustomPartsV2.buildForehead(forehead: spec.forehead, metrics: currentMetrics, parent: customV2Node)
         Bot3DCustomPartsV2.buildOutfit(outfit: spec.outfit, metrics: currentMetrics, parent: customV2Node, mats: materialSet)
-        Bot3DCustomPartsV2.buildCustomParts(parts: spec.parts, metrics: currentMetrics, bodyRoot: customV2Node, leftArm: leftArmNode, rightArm: rightArmNode)
+        customPartAnimState = Bot3DCustomPartsV2.buildCustomParts(parts: spec.parts, metrics: currentMetrics, bodyRoot: customV2Node, leftArm: leftArmNode, rightArm: rightArmNode)
     }
 
     func apply(_ pose: Bot3DPose, customPet: CustomPetSpec? = nil) {
@@ -1227,6 +1230,9 @@ final class Bot3DScene {
         let customSpec = customPet ?? CustomPetStore.currentOverride
         if let customSpec {
             applyCustomPet(customSpec)
+            if !customPartAnimState.isEmpty {
+                Bot3DCustomPartsV2.updateAnimations(customPartAnimState, at: CACurrentMediaTime())
+            }
         } else {
             if !lastCustomSig.isEmpty { applyCustomPet(nil) }
             if currentSkin != pose.skin { applySkin(pose.skin) }

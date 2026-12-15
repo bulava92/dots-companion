@@ -23,28 +23,20 @@ enum Bot3DCustomPartsV2 {
 
     static func heartPath(size: CGFloat) -> NSBezierPath {
         let path = NSBezierPath()
-        let s = size
-        path.move(to: NSPoint(x: 0, y: -s * 0.85))
-        path.curve(
-            to: NSPoint(x: -s, y: s * 0.25),
-            controlPoint1: NSPoint(x: -s * 0.55, y: -s * 0.45),
-            controlPoint2: NSPoint(x: -s, y: -s * 0.15)
-        )
-        path.curve(
-            to: NSPoint(x: 0, y: s * 0.52),
-            controlPoint1: NSPoint(x: -s, y: s * 0.85),
-            controlPoint2: NSPoint(x: -s * 0.22, y: s * 0.92)
-        )
-        path.curve(
-            to: NSPoint(x: s, y: s * 0.25),
-            controlPoint1: NSPoint(x: s * 0.22, y: s * 0.92),
-            controlPoint2: NSPoint(x: s, y: s * 0.85)
-        )
-        path.curve(
-            to: NSPoint(x: 0, y: -s * 0.85),
-            controlPoint1: NSPoint(x: s, y: -s * 0.15),
-            controlPoint2: NSPoint(x: s * 0.55, y: -s * 0.45)
-        )
+        let steps = 48
+        let s = size / 16.0
+        for i in 0..<steps {
+            let t = CGFloat(i) * (2.0 * CGFloat.pi / CGFloat(steps))
+            let sinT = sin(t)
+            let x = 16.0 * sinT * sinT * sinT * s
+            let y = (13.0 * cos(t) - 5.0 * cos(2.0 * t) - 2.0 * cos(3.0 * t) - cos(4.0 * t) + 1.5) * s
+            let pt = NSPoint(x: x, y: y)
+            if i == 0 {
+                path.move(to: pt)
+            } else {
+                path.line(to: pt)
+            }
+        }
         path.close()
         return path
     }
@@ -86,6 +78,7 @@ enum Bot3DCustomPartsV2 {
     }
 
     static func makeShapeGeometry(path: NSBezierPath, depth: CGFloat, chamfer: CGFloat, material: SCNMaterial) -> SCNGeometry {
+        path.flatness = 0.002
         let shape = SCNShape(path: path, extrusionDepth: depth)
         shape.chamferRadius = chamfer
         shape.chamferMode = .both
@@ -530,14 +523,54 @@ enum Bot3DCustomPartsV2 {
 
     // MARK: - Custom Parts[]
 
+    struct CustomPartAnimState {
+        struct PartHandle {
+            let node: SCNNode
+            let anim: CustomPartAnim
+            let baseScale: SCNVector3
+            let dir: CGFloat
+        }
+        var orbitAnchor: SCNNode? = nil
+        var parts: [PartHandle] = []
+        var isEmpty: Bool { orbitAnchor == nil && parts.isEmpty }
+    }
+
+    static func updateAnimations(_ state: CustomPartAnimState, at time: Double) {
+        if let orbit = state.orbitAnchor {
+            let ang = CGFloat((time.truncatingRemainder(dividingBy: 6.5) / 6.5) * 2.0 * Double.pi)
+            orbit.eulerAngles = SCNVector3(0, ang, 0)
+        }
+        for h in state.parts {
+            switch h.anim {
+            case .none:
+                break
+            case .float:
+                h.node.position = SCNVector3(0, CGFloat(sin(time * (2.0 * Double.pi / 2.7)) * 0.055), 0)
+            case .sway:
+                h.node.eulerAngles = SCNVector3(0, 0, CGFloat(sin(time * (2.0 * Double.pi / 2.5)) * 0.16) * h.dir)
+            case .spin:
+                let ang = CGFloat((time.truncatingRemainder(dividingBy: 3.6) / 3.6) * 2.0 * Double.pi)
+                h.node.eulerAngles = SCNVector3(0, ang, 0)
+            case .pulse:
+                let f = CGFloat(1.0 + 0.07 * (1.0 - cos(time * (2.0 * Double.pi / 2.1))))
+                h.node.scale = SCNVector3(h.baseScale.x * f, h.baseScale.y * f, h.baseScale.z * f)
+            }
+        }
+    }
+
+    @discardableResult
     static func buildCustomParts(
         parts: [CustomPetPart]?,
         metrics: BotBodyMetrics,
         bodyRoot: SCNNode,
         leftArm: SCNNode,
         rightArm: SCNNode
-    ) {
-        guard let parts, !parts.isEmpty else { return }
+    ) -> CustomPartAnimState {
+        var animState = CustomPartAnimState()
+        for arm in [leftArm, rightArm] {
+            arm.childNodes.filter { $0.name == "custom-part-arm" }.forEach { $0.removeFromParentNode() }
+        }
+        guard let parts, !parts.isEmpty else { return animState }
 
         let headAnchor = SCNNode()
         headAnchor.position = SCNVector3(0, metrics.topY, 0)
@@ -548,18 +581,18 @@ enum Bot3DCustomPartsV2 {
         bodyRoot.addChildNode(backAnchor)
 
         let orbitAnchor = SCNNode()
-        orbitAnchor.runAction(SCNAction.repeatForever(SCNAction.rotateBy(x: 0, y: CGFloat.pi * 2.0, z: 0, duration: 6.5)))
         bodyRoot.addChildNode(orbitAnchor)
+        var hasOrbitPart = false
 
         for p in parts.prefix(24) {
             let col = NSColor(hexString: p.color) ?? .white
             let mat = SCNMaterial()
             let op = CGFloat(max(0.1, min(1.0, p.opacity)))
-            if p.emissive {
+            if p.emissive || p.hdrGlow == true {
                 mat.lightingModel = .constant
                 mat.diffuse.contents = col
                 mat.emission.contents = col
-                mat.emission.intensity = 1.55
+                mat.emission.intensity = (p.hdrGlow == true) ? 2.6 : 1.45
                 mat.transparency = op
             } else {
                 mat.lightingModel = .physicallyBased
@@ -624,33 +657,17 @@ enum Bot3DCustomPartsV2 {
                 wrapper.eulerAngles = SCNVector3(rx, isMirrored ? -ry : ry, isMirrored ? -rz : rz)
 
                 let meshNode = SCNNode(geometry: geo)
-                meshNode.scale = SCNVector3(sx, sy, sz)
+                let baseScale = SCNVector3(sx, sy, sz)
+                meshNode.scale = baseScale
                 wrapper.addChildNode(meshNode)
 
-                switch p.anim {
-                case .none:
-                    break
-                case .float:
-                    let up = SCNAction.moveBy(x: 0, y: 0.055, z: 0, duration: 1.35)
-                    up.timingMode = .easeInEaseOut
-                    let down = up.reversed()
-                    meshNode.runAction(SCNAction.repeatForever(SCNAction.sequence([up, down])))
-                case .sway:
-                    let dir: CGFloat = isMirrored ? -1.0 : 1.0
-                    let a = SCNAction.rotateBy(x: 0, y: 0, z: 0.16 * dir, duration: 1.25)
-                    a.timingMode = .easeInEaseOut
-                    let b = SCNAction.rotateBy(x: 0, y: 0, z: -0.32 * dir, duration: 2.5)
-                    b.timingMode = .easeInEaseOut
-                    let c = SCNAction.rotateBy(x: 0, y: 0, z: 0.16 * dir, duration: 1.25)
-                    c.timingMode = .easeInEaseOut
-                    meshNode.runAction(SCNAction.repeatForever(SCNAction.sequence([a, b, c])))
-                case .spin:
-                    meshNode.runAction(SCNAction.repeatForever(SCNAction.rotateBy(x: 0, y: CGFloat.pi * 2.0, z: 0, duration: 3.6)))
-                case .pulse:
-                    let grow = SCNAction.scale(by: 1.14, duration: 1.05)
-                    grow.timingMode = .easeInEaseOut
-                    let shrink = grow.reversed()
-                    meshNode.runAction(SCNAction.repeatForever(SCNAction.sequence([grow, shrink])))
+                if p.anim != .none {
+                    animState.parts.append(.init(
+                        node: meshNode,
+                        anim: p.anim,
+                        baseScale: baseScale,
+                        dir: isMirrored ? -1.0 : 1.0
+                    ))
                 }
 
                 let targetAnchor: SCNNode
@@ -667,6 +684,10 @@ enum Bot3DCustomPartsV2 {
                     targetAnchor = backAnchor
                 case .orbit:
                     targetAnchor = orbitAnchor
+                    hasOrbitPart = true
+                }
+                if p.attach == .leftArm || p.attach == .rightArm {
+                    wrapper.name = "custom-part-arm"
                 }
                 targetAnchor.addChildNode(wrapper)
             }
@@ -676,5 +697,9 @@ enum Bot3DCustomPartsV2 {
                 attachInstance(true)
             }
         }
+        if hasOrbitPart {
+            animState.orbitAnchor = orbitAnchor
+        }
+        return animState
     }
 }
