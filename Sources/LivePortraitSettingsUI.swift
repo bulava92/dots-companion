@@ -1,0 +1,568 @@
+import AppKit
+import SwiftUI
+import UniformTypeIdentifiers
+
+// MARK: - Live Portrait Settings Tab
+
+struct LivePortraitSettingsView: View {
+    @ObservedObject var model: ControlCenterModel
+    @ObservedObject private var store = LivePortraitStore.shared
+    @ObservedObject private var loc = AppLocalization.shared
+    @Environment(\.colorScheme) private var colorScheme
+
+    private var uiAccent: Color {
+        model.uiAccent(for: colorScheme)
+    }
+
+    private var heroThumb: NSImage? {
+        guard let entry = store.activeEntry else { return nil }
+        return store.thumbnailImage(for: entry)
+    }
+
+    private static let testReactions: [(LivePortraitReaction, String)] = [
+        (.smile, "face.smiling"),
+        (.coySmile, "sparkles"),
+        (.kiss, "mouth"),
+        (.airKiss, "heart.fill"),
+        (.wink, "eye"),
+        (.talk, "waveform")
+    ]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            heroCard
+
+            if let err = store.lastError, !err.isEmpty {
+                errorBanner(err)
+            }
+
+            if store.isActiveOnScreen {
+                reactionsCard
+            }
+
+            galleryCard
+            frameAndSizeCard
+            behaviorCard
+            modelsAndCacheCard
+        }
+    }
+
+    // MARK: - Hero Card
+
+    private var heroCard: some View {
+        HStack(spacing: 16) {
+            ZStack {
+                Circle()
+                    .fill(
+                        RadialGradient(
+                            colors: [uiAccent.opacity(0.32), .clear],
+                            center: .center,
+                            startRadius: 8,
+                            endRadius: 58
+                        )
+                    )
+                    .frame(width: 110, height: 110)
+
+                if let img = heroThumb {
+                    Image(nsImage: img)
+                        .resizable()
+                        .scaledToFill()
+                        .frame(width: 88, height: 88)
+                        .clipShape(Circle())
+                        .overlay(
+                            Circle()
+                                .strokeBorder(uiAccent.opacity(store.isActiveOnScreen ? 0.85 : 0.35), lineWidth: 2)
+                        )
+                        .shadow(color: uiAccent.opacity(0.28), radius: 10)
+                } else {
+                    Circle()
+                        .fill(Color.primary.opacity(0.06))
+                        .frame(width: 88, height: 88)
+                        .overlay(
+                            Image(systemName: "person.crop.circle.badge.sparkles")
+                                .font(.system(size: 32, weight: .light))
+                                .foregroundStyle(uiAccent.opacity(0.85))
+                        )
+                        .overlay(
+                            Circle()
+                                .strokeBorder(Color.primary.opacity(0.10), lineWidth: 1)
+                        )
+                }
+
+                if store.isBaking || store.isLoadingPack {
+                    Circle()
+                        .fill(Color.black.opacity(0.45))
+                        .frame(width: 88, height: 88)
+                        .overlay {
+                            ProgressView()
+                                .controlSize(.small)
+                                .tint(.white)
+                        }
+                }
+            }
+
+            VStack(alignment: .leading, spacing: 8) {
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack(spacing: 7) {
+                        Text(store.activeEntry?.name ?? LT("Живой портрет"))
+                            .font(.system(size: 15, weight: .semibold))
+                            .lineLimit(1)
+
+                        statusPill
+                    }
+
+                    Text(heroSubtitle)
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(2)
+                }
+
+                if store.isBaking {
+                    VStack(alignment: .leading, spacing: 5) {
+                        ProgressView(value: store.bakeProgress, total: 1.0)
+                            .tint(uiAccent)
+                        HStack {
+                            Text(store.bakeStatusText.isEmpty ? LT("Запекание портрета...") : store.bakeStatusText)
+                                .font(.system(size: 11, weight: .medium))
+                                .foregroundStyle(.secondary)
+                            Spacer()
+                            Text("\(Int(store.bakeProgress * 100))%")
+                                .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                                .foregroundStyle(uiAccent)
+                        }
+                    }
+                    .padding(.top, 2)
+                } else {
+                    HStack(spacing: 8) {
+                        if store.activeEntry != nil {
+                            if store.enabled {
+                                PillButton(
+                                    title: LT("Вернуть 3D Пикси"),
+                                    symbol: "cube.transparent",
+                                    active: false,
+                                    tint: uiAccent,
+                                    compact: true
+                                ) {
+                                    store.enabled = false
+                                }
+                            } else {
+                                PillButton(
+                                    title: LT("Показать на экране"),
+                                    symbol: "sparkles",
+                                    active: true,
+                                    tint: uiAccent,
+                                    compact: true
+                                ) {
+                                    store.enabled = true
+                                }
+                            }
+                        }
+
+                        PillButton(
+                            title: LT("Выбрать фото…"),
+                            symbol: "photo.badge.plus",
+                            active: store.activeEntry == nil,
+                            tint: uiAccent,
+                            compact: true
+                        ) {
+                            choosePhotoAndBake()
+                        }
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .padding(14)
+        .background(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .fill(Color(nsColor: .controlBackgroundColor).opacity(0.78))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .strokeBorder(uiAccent.opacity(store.isActiveOnScreen ? 0.38 : 0.18), lineWidth: 1)
+        )
+    }
+
+    @ViewBuilder
+    private var statusPill: some View {
+        let (label, color): (String, Color) = {
+            if store.isBaking { return (LT("Генерация"), .orange) }
+            if store.isLoadingPack { return (LT("Загрузка…"), .orange) }
+            if store.isActiveOnScreen { return (LT("На экране · 120 Hz"), .green) }
+            if store.activeEntry != nil { return (LT("Готов"), .secondary) }
+            return (LT("Не выбран"), .secondary)
+        }()
+        HStack(spacing: 4) {
+            Circle()
+                .fill(color)
+                .frame(width: 6, height: 6)
+            Text(label)
+                .font(.system(size: 10, weight: .semibold))
+                .foregroundStyle(color == .secondary ? .secondary : color)
+        }
+        .padding(.horizontal, 7)
+        .padding(.vertical, 2.5)
+        .background(Capsule().fill(color.opacity(0.14)))
+    }
+
+    private var heroSubtitle: String {
+        if let entry = store.activeEntry {
+            let mb = max(1, Int(round(Double(entry.packSizeBytes) / (1024 * 1024))))
+            let codec = entry.isASTC ? "ASTC 4×4" : "RGBA8"
+            return L(
+                "\(store.frameStyle.title) • \(Int(store.portraitSize)) pt • \(codec) (\(mb) MB)",
+                "\(store.frameStyle.title) • \(Int(store.portraitSize)) pt • \(codec) (\(mb) MB)"
+            )
+        }
+        return LT("Загрузи любой портрет — за ~35 секунд соберётся живой 120 Hz компаньон с эмоциями, физикой волос и Lip-Sync")
+    }
+
+    private func errorBanner(_ message: String) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .foregroundStyle(.orange)
+            Text(message)
+                .font(.system(size: 11.5))
+                .foregroundStyle(.primary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            Button {
+                store.lastError = nil
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 10, weight: .bold))
+                    .foregroundStyle(.secondary)
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(11)
+        .background(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(Color.orange.opacity(0.12))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .strokeBorder(Color.orange.opacity(0.35), lineWidth: 1)
+        )
+    }
+
+    // MARK: - Quick Emotion Test
+
+    private var reactionsCard: some View {
+        SectionCard(
+            title: LT("Проверить эмоции"),
+            subtitle: LT("Мгновенная реакция прямо на экране")
+        ) {
+            LazyVGrid(
+                columns: [GridItem(.adaptive(minimum: 108), spacing: 7)],
+                spacing: 7
+            ) {
+                ForEach(Self.testReactions, id: \.0.rawValue) { reaction, symbol in
+                    PillButton(
+                        title: reaction.title,
+                        symbol: symbol,
+                        active: false,
+                        tint: uiAccent,
+                        compact: true,
+                        fullWidth: true
+                    ) {
+                        store.triggerReaction(reaction)
+                    }
+                }
+            }
+        }
+    }
+
+    // MARK: - Gallery
+
+    private var galleryCard: some View {
+        SectionCard(
+            title: LT("Галерея портретов"),
+            subtitle: store.entries.isEmpty
+                ? LT("Пока пусто — добавь первое фото, и оно сохранится локально")
+                : L("Готовые паки на диске (\(store.entries.count)) — переключение мгновенное",
+                    "Ready packs on disk (\(store.entries.count)) — instant switching"),
+            trailing: AnyView(
+                PillButton(
+                    title: LT("Добавить"),
+                    symbol: "plus",
+                    active: false,
+                    tint: uiAccent,
+                    compact: true
+                ) {
+                    choosePhotoAndBake()
+                }
+                .disabled(store.isBaking)
+            )
+        ) {
+            if store.entries.isEmpty {
+                Text(LT("Лучше всего работают портреты по плечи или грудь с хорошим светом и взглядом примерно в камеру."))
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(.secondary)
+                    .padding(.vertical, 4)
+            } else {
+                VStack(spacing: 7) {
+                    ForEach(store.entries) { entry in
+                        portraitRow(entry)
+                    }
+                }
+            }
+        }
+    }
+
+    private func portraitRow(_ entry: LivePortraitEntry) -> some View {
+        let isSelected = store.activeEntry?.id == entry.id
+        let isOnScreen = isSelected && store.enabled
+        let mb = max(1, Int(round(Double(entry.packSizeBytes) / (1024 * 1024))))
+        return HStack(spacing: 11) {
+            if let thumb = store.thumbnailImage(for: entry) {
+                Image(nsImage: thumb)
+                    .resizable()
+                    .scaledToFill()
+                    .frame(width: 40, height: 40)
+                    .clipShape(Circle())
+                    .overlay(
+                        Circle()
+                            .strokeBorder(isOnScreen ? uiAccent : Color.white.opacity(0.22), lineWidth: isOnScreen ? 1.8 : 1)
+                    )
+            } else {
+                Circle()
+                    .fill(Color.primary.opacity(0.08))
+                    .frame(width: 40, height: 40)
+            }
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text(entry.name)
+                    .font(.system(size: 12.5, weight: isSelected ? .semibold : .medium))
+                    .lineLimit(1)
+                Text("\(entry.isASTC ? "ASTC 4×4" : "RGBA8") · \(mb) MB")
+                    .font(.system(size: 10.5, design: .monospaced))
+                    .foregroundStyle(.secondary)
+            }
+
+            Spacer(minLength: 6)
+
+            if isOnScreen {
+                Image(systemName: "checkmark.circle.fill")
+                    .font(.system(size: 15))
+                    .foregroundStyle(uiAccent)
+            } else {
+                PillButton(
+                    title: LT("Включить"),
+                    active: false,
+                    tint: uiAccent,
+                    compact: true
+                ) {
+                    store.selectPortrait(id: entry.id, activate: true)
+                }
+                .disabled(store.isBaking)
+            }
+
+            if store.cachedSourcePath(for: entry) != nil {
+                Button {
+                    store.rebakePortrait(id: entry.id)
+                } label: {
+                    Image(systemName: "arrow.clockwise")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 26, height: 26)
+                        .background(Circle().fill(Color.primary.opacity(0.05)))
+                }
+                .buttonStyle(.plain)
+                .help(LT("Перепечь портрет"))
+                .disabled(store.isBaking)
+            }
+
+            Button {
+                store.deletePortrait(id: entry.id)
+            } label: {
+                Image(systemName: "trash")
+                    .font(.system(size: 11.5, weight: .medium))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 26, height: 26)
+                    .background(Circle().fill(Color.primary.opacity(0.05)))
+            }
+            .buttonStyle(.plain)
+            .help(LT("Удалить портрет из кэша"))
+            .disabled(store.isBaking)
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+        .background(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(isOnScreen ? uiAccent.opacity(0.14) : Color.primary.opacity(0.038))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .strokeBorder(isOnScreen ? uiAccent.opacity(0.55) : Color.primary.opacity(0.06), lineWidth: 1)
+        )
+        .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .onTapGesture {
+            guard !store.isBaking else { return }
+            store.selectPortrait(id: entry.id, activate: true)
+        }
+    }
+
+    // MARK: - Frame & Size
+
+    private var frameAndSizeCard: some View {
+        SectionCard(title: LT("Оформление и размер")) {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(LT("Стиль рамки"))
+                            .font(.system(size: 12.5, weight: .medium))
+                        Text(LT("Медальон или карточка со скруглением"))
+                            .font(.system(size: 11))
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer(minLength: 8)
+                    CompactSegmentedPicker(
+                        options: LivePortraitFrameStyle.allCases,
+                        titleFor: { $0.title },
+                        selection: $store.frameStyle
+                    )
+                }
+
+                HStack(spacing: 5) {
+                    ForEach(0..<LivePortraitStore.portraitSizes.count, id: \.self) { idx in
+                        let sz = LivePortraitStore.portraitSizes[idx]
+                        let isSelected = abs(store.portraitSize - sz) < 0.5
+                        Button {
+                            store.portraitSize = sz
+                        } label: {
+                            VStack(spacing: 2) {
+                                Text(LivePortraitStore.portraitSizeNames[idx])
+                                    .font(.system(size: 11, weight: isSelected ? .semibold : .medium))
+                                    .lineLimit(1)
+                                    .minimumScaleFactor(0.78)
+                                Text("\(Int(sz)) pt")
+                                    .font(.system(size: 9.5, design: .monospaced))
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                            }
+                            .padding(.horizontal, 3)
+                            .padding(.vertical, 6.5)
+                            .frame(maxWidth: .infinity)
+                            .background(
+                                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                    .fill(isSelected ? uiAccent.opacity(0.16) : Color.primary.opacity(0.045))
+                            )
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                    .strokeBorder(isSelected ? uiAccent.opacity(0.65) : Color.clear, lineWidth: 1)
+                            )
+                            .dotsInteractiveHover(tint: uiAccent, cornerRadius: 8, scale: DotsHoverTokens.buttonScale)
+                        }
+                        .buttonStyle(.plain)
+                        .focusEffectDisabled()
+                    }
+                }
+            }
+        }
+    }
+
+    // MARK: - Behavior
+
+    private var behaviorCard: some View {
+        SectionCard(title: LT("Живость и озвучка")) {
+            VStack(spacing: 10) {
+                SwitchRow(
+                    title: LT("Холостые эмоции"),
+                    subtitle: LT("Периодические улыбки, подмигивания, чмок и воздушные поцелуи в покое"),
+                    isOn: $store.idleEmotionsEnabled
+                )
+                Divider().opacity(0.25)
+                SwitchRow(
+                    title: LT("Физика волос"),
+                    subtitle: LT("Мягкая инерция прядей при поворотах головы и резких движениях курсора"),
+                    isOn: $store.hairPhysicsEnabled
+                )
+                Divider().opacity(0.25)
+                SwitchRow(
+                    title: LT("Синхронизация губ с озвучкой (Lip-Sync)"),
+                    subtitle: LT("Рот открывается в такт голосу ElevenLabs, OpenAI, Gemini, DeepSeek и macOS"),
+                    isOn: $store.lipSyncEnabled
+                )
+                Divider().opacity(0.25)
+                SwitchRow(
+                    title: LT("Тема окон из палитры портрета"),
+                    subtitle: LT("Подбирает акцент интерфейса под светлую окантовку активного портрета"),
+                    isOn: $store.themeFromPortrait
+                )
+            }
+        }
+    }
+
+    // MARK: - Models & Cache
+
+    private var modelsAndCacheCard: some View {
+        let modelMB = max(0, Int(round(Double(store.modelsSizeBytes) / (1024 * 1024))))
+        let cacheMB = max(0, Int(round(Double(store.totalCacheBytes) / (1024 * 1024))))
+        return SectionCard(title: LT("Локальные модели и кэш")) {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 10) {
+                    Circle()
+                        .fill(store.modelsAvailable ? Color.green : Color.orange)
+                        .frame(width: 8, height: 8)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(store.modelsAvailable
+                             ? L("CoreML LivePortrait готовы · \(modelMB) MB", "CoreML LivePortrait ready · \(modelMB) MB")
+                             : LT("Модели LivePortrait не найдены"))
+                            .font(.system(size: 12, weight: .medium))
+                        Text("~/.cache/dots-liveportrait")
+                            .font(.system(size: 10.5, design: .monospaced))
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    PillButton(
+                        title: LT("Проверить"),
+                        symbol: "arrow.clockwise",
+                        compact: true
+                    ) {
+                        store.refreshModelsStatus()
+                    }
+                }
+
+                Divider().opacity(0.25)
+
+                HStack(spacing: 10) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(L("Кэш портретов: \(cacheMB) MB", "Portrait cache: \(cacheMB) MB"))
+                            .font(.system(size: 12, weight: .medium))
+                        Text(LT("Сжатие ASTC 4×4 экономит до 4× памяти GPU и диска; при переключении на 3D Пикси VRAM освобождается"))
+                            .font(.system(size: 10.5))
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    if store.entries.count > 1 {
+                        PillButton(
+                            title: LT("Очистить лишние"),
+                            symbol: "trash",
+                            compact: true
+                        ) {
+                            store.clearUnusedCache()
+                        }
+                        .disabled(store.isBaking)
+                    }
+                }
+            }
+        }
+    }
+
+    // MARK: - Photo Picker
+
+    private func choosePhotoAndBake() {
+        let panel = NSOpenPanel()
+        panel.title = LT("Выбери портретное фото")
+        panel.allowedContentTypes = [.image]
+        panel.allowsMultipleSelection = false
+        panel.canChooseDirectories = false
+        panel.canChooseFiles = true
+        panel.begin { response in
+            guard response == .OK, let url = panel.url else { return }
+            DispatchQueue.main.async {
+                store.bakeNewPortrait(from: url, activateOnComplete: true)
+            }
+        }
+    }
+}

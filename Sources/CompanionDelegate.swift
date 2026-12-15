@@ -121,8 +121,8 @@ import IOKit.ps
         guard let p=panel else { return nil }
         let point=CGPoint(x:screenPoint.x-p.frame.minX,y:p.frame.maxY-screenPoint.y)
         if let face=regions["face"] {
-            let rx = max(20, figure.size * 0.46)
-            let ry = max(22, figure.size * 0.48)
+            let rx = max(20, max(figure.size, face.width) * 0.46)
+            let ry = max(22, max(figure.size, face.height) * 0.48)
             let nx = (point.x - face.midX) / rx
             let ny = (point.y - face.midY) / ry
             if nx * nx + ny * ny <= 1.0 { return "face" }

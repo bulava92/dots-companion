@@ -403,9 +403,33 @@ extension View {
 struct OverlayView: View {
     @ObservedObject var app: Companion
     @ObservedObject private var petLink = PetLinkManager.shared
+    @ObservedObject private var livePortrait = LivePortraitStore.shared
     let regions: ([String: CGRect]) -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    private var activeVisualSize: Double {
+        livePortrait.isActiveOnScreen ? livePortrait.portraitSize : app.size
+    }
+    private var portraitEventToken: String {
+        if let run = app.signature {
+            switch run.motion {
+            case .heart: return "heart-\(run.id)"
+            case .doze: return "doze-\(run.id)"
+            default: return "smile-\(run.id)"
+            }
+        }
+        if let clip = app.originalClip {
+            switch clip.kind {
+            case .wink: return "wink-\(clip.marker)"
+            case .hop, .pirouette, .backflip, .confetti: return "smile-\(clip.marker)"
+            default: return "kiss-\(clip.marker)"
+            }
+        }
+        if app.petHearts { return "pet-hearts" }
+        if app.burst { return "smile-burst" }
+        return ""
+    }
     var body: some View {
+        let sz = activeVisualSize
         let still = reduceMotion || app.dragging
         let hovered = !still && app.hoveringFace
         let dropHot = !reduceMotion && app.dropTargeted
@@ -417,22 +441,39 @@ struct OverlayView: View {
         VStack(alignment: .trailing, spacing: 8) {
             ZStack(alignment:.bottomTrailing) {
                 Group {
-                    let isMusicMode = app.musicVisible && !app.onCallIndicator && !app.lowBattery
-                    if let run=app.signature { SignatureFace(run:run,size:app.size,skin:app.skin,eyeColor:app.effectiveEyeColor,visorLabel:app.activeVisorLabel,ringAlert:app.ringAlertActive,nightDim:app.nightVisorActive,gaze:app.gaze,hdrEnabled:app.hdrGlow,musicActive:isMusicMode,musicStartedAt:app.musicStartedAt,musicStoppedAt:app.musicStoppedAt,musicStopStartMix:app.musicStopStartMix).id(run.id).transition(.identity) }
-                    else if let clip=app.originalClip { OriginalMotionFace(clip:clip,size:app.size,skin:app.skin,eyeColor:app.effectiveEyeColor,visorLabel:app.activeVisorLabel,ringAlert:app.ringAlertActive,workingGlow:app.isWorking ? 1 : 0,nightDim:app.nightVisorActive,gaze:app.gaze,hdrEnabled:app.hdrGlow,musicActive:isMusicMode,musicStartedAt:app.musicStartedAt,musicStoppedAt:app.musicStoppedAt,musicStopStartMix:app.musicStopStartMix).id(clip.marker).transition(.identity) }
-                    else if let e=app.stillExpression { ExpressionFace(expression:e,size:app.size,skin:app.skin,eyeColor:app.effectiveEyeColor,nightDim:app.nightVisorActive,hdrEnabled:app.hdrGlow).transition(.identity) }
-                    else if app.petHearts {
-                        let a = botGazeAngles(lookX: Double(app.gaze.look.x), lookY: Double(app.gaze.look.y))
-                        BotBodyFace(size:app.size,mood:.happy(1),skin:app.skin,eyeColor:app.effectiveEyeColor,visorLabel:app.activeVisorLabel,ringAlert:app.ringAlertActive,yaw:a.yaw,pitch:a.pitch,roll:a.roll,workingGlow:app.isWorking ? 1 : 0,nightDim:app.nightVisorActive,hdrEnabled:app.hdrGlow,hdrIntensity:app.hdrIntensity,liveMetal:true).transition(.identity)
-                    }
-                    else if isMusicMode {
-                        MusicGrooveFace(size:app.size,skin:app.skin,eyeColor:app.effectiveEyeColor,visorLabel:app.activeVisorLabel,ringAlert:app.ringAlertActive,workingGlow:app.isWorking ? 1 : 0,playing:app.musicPlaying,entryLook:app.musicEntryLook,startedAt:app.musicStartedAt,stoppedAt:app.musicStoppedAt,stopStartMix:app.musicStopStartMix,nightDim:app.nightVisorActive,hdrEnabled:app.hdrGlow,hdrIntensity:app.hdrIntensity).transition(.identity)
-                    }
-                    else {
-                        LiveGazeFace(size:app.size,skin:app.skin,eyeColor:app.effectiveEyeColor,visorLabel:app.activeVisorLabel,ringAlert:app.ringAlertActive,sleepy:app.lowBattery,blink:app.blink,sly:(hovered || app.dropTargeted) ? 0.92 : 0.35,gaze:app.gaze,workingGlow:app.isWorking ? 1 : 0,nightDim:app.nightVisorActive,hdrEnabled:app.hdrGlow,hdrIntensity:app.hdrIntensity)
-                            .frame(width:app.size,height:app.size)
-                            .accessibilityLabel(CompanionBranding.name())
-                            .transition(.identity)
+                    if livePortrait.enabled, let pack = livePortrait.loadedPack {
+                        LivePortraitOverlayHost(
+                            pack: pack,
+                            frameStyle: livePortrait.frameStyle,
+                            idleEmotionsEnabled: livePortrait.idleEmotionsEnabled,
+                            hairPhysicsEnabled: livePortrait.hairPhysicsEnabled,
+                            lipSyncEnabled: livePortrait.lipSyncEnabled,
+                            dragTiltDeg: reduceMotion ? 0 : app.dragTilt,
+                            hovered: hovered,
+                            reactionRequest: livePortrait.reactionRequest,
+                            companionEventToken: portraitEventToken
+                        )
+                        .frame(width: sz, height: sz)
+                        .accessibilityLabel(pack.name)
+                        .transition(.identity)
+                    } else {
+                        let isMusicMode = app.musicVisible && !app.onCallIndicator && !app.lowBattery
+                        if let run=app.signature { SignatureFace(run:run,size:app.size,skin:app.skin,eyeColor:app.effectiveEyeColor,visorLabel:app.activeVisorLabel,ringAlert:app.ringAlertActive,nightDim:app.nightVisorActive,gaze:app.gaze,hdrEnabled:app.hdrGlow,musicActive:isMusicMode,musicStartedAt:app.musicStartedAt,musicStoppedAt:app.musicStoppedAt,musicStopStartMix:app.musicStopStartMix).id(run.id).transition(.identity) }
+                        else if let clip=app.originalClip { OriginalMotionFace(clip:clip,size:app.size,skin:app.skin,eyeColor:app.effectiveEyeColor,visorLabel:app.activeVisorLabel,ringAlert:app.ringAlertActive,workingGlow:app.isWorking ? 1 : 0,nightDim:app.nightVisorActive,gaze:app.gaze,hdrEnabled:app.hdrGlow,musicActive:isMusicMode,musicStartedAt:app.musicStartedAt,musicStoppedAt:app.musicStoppedAt,musicStopStartMix:app.musicStopStartMix).id(clip.marker).transition(.identity) }
+                        else if let e=app.stillExpression { ExpressionFace(expression:e,size:app.size,skin:app.skin,eyeColor:app.effectiveEyeColor,nightDim:app.nightVisorActive,hdrEnabled:app.hdrGlow).transition(.identity) }
+                        else if app.petHearts {
+                            let a = botGazeAngles(lookX: Double(app.gaze.look.x), lookY: Double(app.gaze.look.y))
+                            BotBodyFace(size:app.size,mood:.happy(1),skin:app.skin,eyeColor:app.effectiveEyeColor,visorLabel:app.activeVisorLabel,ringAlert:app.ringAlertActive,yaw:a.yaw,pitch:a.pitch,roll:a.roll,workingGlow:app.isWorking ? 1 : 0,nightDim:app.nightVisorActive,hdrEnabled:app.hdrGlow,hdrIntensity:app.hdrIntensity,liveMetal:true).transition(.identity)
+                        }
+                        else if isMusicMode {
+                            MusicGrooveFace(size:app.size,skin:app.skin,eyeColor:app.effectiveEyeColor,visorLabel:app.activeVisorLabel,ringAlert:app.ringAlertActive,workingGlow:app.isWorking ? 1 : 0,playing:app.musicPlaying,entryLook:app.musicEntryLook,startedAt:app.musicStartedAt,stoppedAt:app.musicStoppedAt,stopStartMix:app.musicStopStartMix,nightDim:app.nightVisorActive,hdrEnabled:app.hdrGlow,hdrIntensity:app.hdrIntensity).transition(.identity)
+                        }
+                        else {
+                            LiveGazeFace(size:app.size,skin:app.skin,eyeColor:app.effectiveEyeColor,visorLabel:app.activeVisorLabel,ringAlert:app.ringAlertActive,sleepy:app.lowBattery,blink:app.blink,sly:(hovered || app.dropTargeted) ? 0.92 : 0.35,gaze:app.gaze,workingGlow:app.isWorking ? 1 : 0,nightDim:app.nightVisorActive,hdrEnabled:app.hdrGlow,hdrIntensity:app.hdrIntensity)
+                                .frame(width:app.size,height:app.size)
+                                .accessibilityLabel(CompanionBranding.name())
+                                .transition(.identity)
+                        }
                     }
                 }
                 .transaction { tx in tx.disablesAnimations = false }
@@ -451,8 +492,8 @@ struct OverlayView: View {
                             let ringColor = app.dropSendMode
                                 ? Color(red: 0.22, green: 0.74, blue: 1.0)
                                 : Color(red: 1.0, green: 0.72, blue: 0.24)
-                            let ringDiameter = app.size * hoverScale * 1.10
-                            let ringCenterY = hoverLift - (hoverScale - 1.0) * app.size * 0.5
+                            let ringDiameter = sz * hoverScale * 1.10
+                            let ringCenterY = hoverLift - (hoverScale - 1.0) * sz * 0.5
                             Circle()
                                 .strokeBorder(ringColor.opacity(0.92), style: StrokeStyle(lineWidth: app.dropSendMode ? 3.0 : 2.2, dash: app.dropSendMode ? [] : [6, 4]))
                                 .frame(width: ringDiameter, height: ringDiameter)
@@ -484,8 +525,8 @@ struct OverlayView: View {
                             }
                         } else if let progress = app.transferRingProgress {
                             let ringColor = Color(red: 0.22, green: 0.74, blue: 1.0)
-                            let ringDiameter = app.size * hoverScale * 1.10
-                            let ringCenterY = hoverLift - (hoverScale - 1.0) * app.size * 0.5
+                            let ringDiameter = sz * hoverScale * 1.10
+                            let ringCenterY = hoverLift - (hoverScale - 1.0) * sz * 0.5
                             let remaining = max(0.0, min(1.0, 1.0 - progress))
                             ZStack {
                                 Circle()
@@ -501,17 +542,17 @@ struct OverlayView: View {
                             .offset(y: ringCenterY)
                             .transition(.opacity)
                         }
-                        if app.burst { Confetti(size: app.size).offset(y: -app.size * 0.12) }
-                        if app.petHearts { PetHearts(size: app.size).offset(y: -app.size * 0.22) }
+                        if app.burst { Confetti(size: sz).offset(y: -sz * 0.12) }
+                        if app.petHearts { PetHearts(size: sz).offset(y: -sz * 0.22) }
                     }
                     .allowsHitTesting(false)
                 }
                 .animation(.spring(response: 0.24, dampingFraction: 0.72), value: app.dropTargeted)
                 .animation(.spring(response: 0.22, dampingFraction: 0.74), value: app.dropSendMode)
                 if petLink.unreadCount > 0 && !app.dropTargeted && app.transferRingProgress == nil {
-                    let badgeH: CGFloat = app.size <= 48 ? 16 : (app.size <= 76 ? 19 : 22)
+                    let badgeH: CGFloat = sz <= 48 ? 16 : (sz <= 76 ? 19 : 22)
                     let label = petLink.unreadCount > 9 ? "9+" : "\(petLink.unreadCount)"
-                    let badgeY = hoverLift - (hoverScale - 1.0) * app.size * 0.5 - app.size + badgeH * 0.85
+                    let badgeY = hoverLift - (hoverScale - 1.0) * sz * 0.5 - sz + badgeH * 0.85
                     Group {
                         if app.hdrUnreadBadge && !app.nightVisorActive {
                             let badgeW = HDRUnreadBadgeView.badgeWidth(label: label, badgeH: badgeH)
@@ -546,7 +587,7 @@ struct OverlayView: View {
                     .transition(.scale(scale: 0.55).combined(with: .opacity))
                 }
                 if app.micMuted {
-                    let badgeSize: CGFloat = app.size <= 48 ? 16 : (app.size <= 76 ? 19 : 22)
+                    let badgeSize: CGFloat = sz <= 48 ? 16 : (sz <= 76 ? 19 : 22)
                     ZStack {
                         Circle()
                             .fill(Color(red: 0.92, green: 0.22, blue: 0.24))
@@ -561,10 +602,10 @@ struct OverlayView: View {
                     .allowsHitTesting(false)
                     .transition(.scale(scale: 0.6).combined(with: .opacity))
                 }
-            }.frame(width:max(150,app.size+24),height:max(138,app.size+12),alignment:.bottomTrailing)
+            }.frame(width:max(150,sz+24),height:max(138,sz+12),alignment:.bottomTrailing)
             .animation(.spring(response: 0.24, dampingFraction: 0.72), value: app.micMuted)
             .animation(.spring(response: 0.24, dampingFraction: 0.68), value: petLink.unreadCount)
-        }.padding(.trailing,83).padding(.bottom,35)
+        }.padding(.trailing, livePortrait.isActiveOnScreen ? 20 : 83).padding(.bottom, livePortrait.isActiveOnScreen ? 16 : 35)
         .frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.bottomTrailing)
         .coordinateSpace(name:"overlay")
         .onPreferenceChange(Regions.self,perform:regions)

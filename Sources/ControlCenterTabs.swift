@@ -8,11 +8,27 @@ private struct PetStudioSession: Identifiable {
     let pet: CustomPetSpec?
 }
 
+private enum AppearanceModeTab: Int, CaseIterable, Identifiable {
+    case pixie3D = 0
+    case livePortrait = 1
+
+    var id: Int { rawValue }
+
+    var title: String {
+        switch self {
+        case .pixie3D: return LT("3D Пикси")
+        case .livePortrait: return LT("Живой портрет")
+        }
+    }
+}
+
 struct AppearanceTabView: View {
     @ObservedObject var model: ControlCenterModel
     @ObservedObject private var loc = AppLocalization.shared
     @ObservedObject private var customStore = CustomPetStore.shared
+    @ObservedObject private var livePortrait = LivePortraitStore.shared
     @Environment(\.colorScheme) private var colorScheme
+    @State private var modeTab: AppearanceModeTab = LivePortraitStore.shared.enabled ? .livePortrait : .pixie3D
     @State private var previewMoodIndex = 0
     @State private var studioSession: PetStudioSession? = nil
     @State private var hdrCancelTick: Int = 0
@@ -33,10 +49,55 @@ struct AppearanceTabView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            PageHeader(
-                title: LT("Внешность"),
-                subtitle: LT("Живое 3D-превью скина, LED-глаза, размер и отображение")
-            )
+            HStack(alignment: .top, spacing: 12) {
+                PageHeader(
+                    title: LT("Внешность"),
+                    subtitle: modeTab == .livePortrait
+                        ? LT("120 Hz живой портрет из фото, эмоции, физика волос и Lip-Sync")
+                        : LT("Живое 3D-превью скина, LED-глаза, размер и отображение")
+                )
+                Spacer(minLength: 8)
+                CompactSegmentedPicker(
+                    options: AppearanceModeTab.allCases,
+                    titleFor: { $0.title },
+                    selection: $modeTab
+                )
+                .padding(.top, 2)
+            }
+
+            if modeTab == .livePortrait {
+                LivePortraitSettingsView(model: model)
+            } else {
+            if livePortrait.enabled {
+                HStack(spacing: 10) {
+                    Image(systemName: "person.crop.circle.badge.sparkles")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(uiAccent)
+                    Text(LT("Сейчас на экране включён Живой портрет"))
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(.primary)
+                    Spacer()
+                    PillButton(
+                        title: LT("Включить 3D Пикси"),
+                        symbol: "cube.transparent",
+                        active: true,
+                        tint: uiAccent,
+                        compact: true
+                    ) {
+                        livePortrait.enabled = false
+                    }
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 9)
+                .background(
+                    RoundedRectangle(cornerRadius: 11, style: .continuous)
+                        .fill(uiAccent.opacity(0.11))
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 11, style: .continuous)
+                        .strokeBorder(uiAccent.opacity(0.32), lineWidth: 1)
+                )
+            }
 
             // Live 3D Hero Preview Card
             let activeCustom = customStore.activePet
@@ -395,6 +456,7 @@ struct AppearanceTabView: View {
                 PetStudioSheetView(initial: session.pet) {
                     studioSession = nil
                 }
+            }
             }
 
             SectionCard(title: LT("Имя и отображение")) {

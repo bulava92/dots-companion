@@ -1,5 +1,6 @@
 import AppKit
 import AVFoundation
+import QuartzCore
 import SwiftUI
 
 enum VoiceTTSProvider: String, CaseIterable, Identifiable {
@@ -435,7 +436,7 @@ func parseSampleRate(fromMimeType mime: String?) -> UInt32 {
 }
 
 @MainActor
-final class VoiceTTSManager: NSObject, ObservableObject, NSSoundDelegate, AVSpeechSynthesizerDelegate {
+final class VoiceTTSManager: NSObject, ObservableObject, AVAudioPlayerDelegate, AVSpeechSynthesizerDelegate {
     static let shared = VoiceTTSManager()
 
     @Published var isLoading = false
@@ -445,8 +446,15 @@ final class VoiceTTSManager: NSObject, ObservableObject, NSSoundDelegate, AVSpee
     @Published var elevenLabsVoices: [(id: String, label: String)] = []
     @Published var isLoadingElevenVoices = false
 
+    // Real-time audio lip-sync telemetry (read at 120Hz by LivePortraitMTKView without triggering SwiftUI redraws)
+    var liveMouthLevel: Float = 0
+    var liveVisemeKind: Int = 0 // 0 = A (open), 1 = O/U (round), 2 = E/I (wide)
+
     private var currentTask: Task<Void, Never>?
-    private var currentSound: NSSound?
+    private var currentPlayer: AVAudioPlayer?
+    private var meterTimer: Timer?
+    private var localMouthDecayAt: TimeInterval = 0
+    private var lipTimeline: [(open: Float, viseme: Int)] = []
     private let localSynthesizer = AVSpeechSynthesizer()
     private var cache: [String: Data] = [:]
     private var cacheOrder: [String] = []
@@ -461,14 +469,16 @@ final class VoiceTTSManager: NSObject, ObservableObject, NSSoundDelegate, AVSpee
     func stop() {
         currentTask?.cancel()
         currentTask = nil
-        if let snd = currentSound {
-            snd.delegate = nil
-            snd.stop()
-            currentSound = nil
+        stopMetering()
+        if let player = currentPlayer {
+            player.delegate = nil
+            player.stop()
+            currentPlayer = nil
         }
         if localSynthesizer.isSpeaking {
             localSynthesizer.stopSpeaking(at: .immediate)
         }
+        liveMouthLevel = 0
         isLoading = false
         isSpeaking = false
         activeText = nil
@@ -508,6 +518,7 @@ final class VoiceTTSManager: NSObject, ObservableObject, NSSoundDelegate, AVSpee
             utterance.volume = volume
             utterance.rate = Float(VoiceTTSPrefs.localRate)
             isSpeaking = true
+            startLocalSpeechMetering()
             localSynthesizer.speak(utterance)
             return
         }
@@ -593,36 +604,240 @@ final class VoiceTTSManager: NSObject, ObservableObject, NSSoundDelegate, AVSpee
     }
 
     private func playAudioData(_ data: Data, volume: Float) {
-        guard let sound = NSSound(data: data) else {
+        do {
+            let player: AVAudioPlayer
+            if let direct = try? AVAudioPlayer(data: data) {
+                player = direct
+            } else {
+                player = try AVAudioPlayer(data: data, fileTypeHint: AVFileType.mp3.rawValue)
+            }
+            player.volume = volume
+            player.isMeteringEnabled = true
+            player.delegate = self
+            player.prepareToPlay()
+            lipTimeline = Self.buildPCMLipTimeline(from: data)
+            currentPlayer = player
+            isSpeaking = true
+            liveVisemeKind = 0
+            startAudioMetering()
+            if !player.play() {
+                stopMetering()
+                lastError = LT("Не удалось воспроизвести аудио")
+                currentPlayer = nil
+                isSpeaking = false
+                activeText = nil
+            }
+        } catch {
             lastError = LT("Не удалось декодировать аудио от API")
-            isSpeaking = false
-            activeText = nil
-            return
-        }
-        sound.volume = volume
-        sound.delegate = self
-        currentSound = sound
-        isSpeaking = true
-        if !sound.play() {
-            lastError = LT("Не удалось воспроизвести аудио")
-            currentSound = nil
             isSpeaking = false
             activeText = nil
         }
     }
 
-    nonisolated func sound(_ sound: NSSound, didFinishPlaying flag: Bool) {
+    private static func buildPCMLipTimeline(from data: Data) -> [(open: Float, viseme: Int)] {
+        // Decode full TTS audio buffer into mono PCM (~5 ms) and build a 60Hz syllable-articulated lip timeline
+        // synced directly to AVAudioPlayer.currentTime (avoids AVAudioPlayer.peakPower's 800ms hold bug!).
+        let tmpURL = FileManager.default.temporaryDirectory.appendingPathComponent("dots-tts-\(UUID().uuidString).audio")
+        defer { try? FileManager.default.removeItem(at: tmpURL) }
+        guard (try? data.write(to: tmpURL, options: .atomic)) != nil,
+              let file = try? AVAudioFile(forReading: tmpURL),
+              file.length > 0,
+              let monoFmt = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: file.processingFormat.sampleRate, channels: 1, interleaved: false),
+              let conv = AVAudioConverter(from: file.processingFormat, to: monoFmt) else {
+            return []
+        }
+        let totalFrames = AVAudioFrameCount(min(file.length, AVAudioFramePosition(file.processingFormat.sampleRate * 120)))
+        guard let inBuf = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: totalFrames),
+              let outBuf = AVAudioPCMBuffer(pcmFormat: monoFmt, frameCapacity: totalFrames),
+              (try? file.read(into: inBuf)) != nil else {
+            return []
+        }
+        var err: NSError?
+        var consumed = false
+        conv.convert(to: outBuf, error: &err) { _, outStatus in
+            if consumed { outStatus.pointee = .endOfStream; return nil }
+            consumed = true
+            outStatus.pointee = .haveData
+            return inBuf
+        }
+        guard let ch = outBuf.floatChannelData?[0], outBuf.frameLength > 0 else { return [] }
+        let sr = monoFmt.sampleRate
+        let n = Int(outBuf.frameLength)
+        let hop = max(1, Int(sr / 60.0))
+        let win = max(hop, Int(sr * 0.024))
+        var rmsList = [Float]()
+        var freqList = [Float]()
+        rmsList.reserveCapacity(n / hop + 1)
+        freqList.reserveCapacity(n / hop + 1)
+        var pos = 0
+        while pos < n {
+            let end = min(n, pos + win)
+            let cnt = max(1, end - pos)
+            var sumSq: Float = 0
+            var zc = 0
+            var prev = ch[pos]
+            for i in pos..<end {
+                let s = ch[i]
+                sumSq += s * s
+                if (s >= 0 && prev < 0) || (s < 0 && prev >= 0) { zc += 1 }
+                prev = s
+            }
+            rmsList.append(sqrt(sumSq / Float(cnt)))
+            freqList.append(Float(zc) / Float(cnt) * Float(sr) * 0.5)
+            pos += hop
+        }
+        let voiced = rmsList.filter { $0 > 0.004 }.sorted()
+        guard !voiced.isEmpty else { return [] }
+        let p92 = voiced[min(voiced.count - 1, Int(Float(voiced.count) * 0.92))]
+        let floor = max(0.005, p92 * 0.08)
+        let span = max(0.01, p92 - floor)
+        let normList = rmsList.map { r -> Float in
+            r <= floor ? 0.0 : min(1.0, (r - floor) / span)
+        }
+
+        // Emphasize syllable peaks against a local 200ms running mean so connected speech articulates every syllable!
+        let count = normList.count
+        var rawOpen = [Float](repeating: 0, count: count)
+        for i in 0..<count {
+            let norm = normList[i]
+            if norm < 0.06 { continue }
+            let lo = max(0, i - 6), hi = min(count - 1, i + 6)
+            var sum: Float = 0
+            for j in lo...hi { sum += normList[j] }
+            let localMean = sum / Float(hi - lo + 1)
+            let syl = min(1.0, max(0.0, (norm - localMean * 0.74) / 0.38))
+            rawOpen[i] = min(1.0, max(0.0, pow(norm * 0.26 + syl * 0.86, 0.90)))
+        }
+        // Light 3-tap temporal smoothing removes 60Hz jitter while keeping crisp syllable opens & closes
+        var smoothOpen = rawOpen
+        if count >= 3 {
+            for i in 1..<(count - 1) {
+                smoothOpen[i] = rawOpen[i - 1] * 0.22 + rawOpen[i] * 0.56 + rawOpen[i + 1] * 0.22
+            }
+        }
+        // Hold one viseme per syllable (latch at syllable onset instead of flickering every 16ms)
+        var result = [(open: Float, viseme: Int)]()
+        result.reserveCapacity(count)
+        var curVis = 0
+        var wasLow = true
+        var sylIdx = 0
+        for i in 0..<count {
+            let o = smoothOpen[i]
+            if o < 0.22 {
+                wasLow = true
+            } else if wasLow && o >= 0.26 {
+                wasLow = false
+                sylIdx += 1
+                // Look slightly ahead into the vowel core (~50ms) to pick the right viseme for this syllable
+                let core = min(count - 1, i + 3)
+                let f = freqList[core]
+                if f > 1250 { curVis = 2 }                     // "E/I" wide
+                else if f < 360 && sylIdx % 3 == 0 { curVis = 1 } // "O/U" round
+                else { curVis = (sylIdx % 4 == 2) ? 2 : 0 }    // natural "A" / "E" alternation
+            }
+            result.append((o, curVis))
+        }
+        return result
+    }
+
+    private func startAudioMetering() {
+        stopMetering()
+        let timer = Timer(timeInterval: 1.0 / 60.0, repeats: true) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self, let player = self.currentPlayer, player.isPlaying else {
+                    self?.liveMouthLevel = 0
+                    return
+                }
+                if !self.lipTimeline.isEmpty {
+                    let fIdx = player.currentTime * 60.0
+                    let i0 = max(0, min(self.lipTimeline.count - 1, Int(fIdx)))
+                    let i1 = min(self.lipTimeline.count - 1, i0 + 1)
+                    let frac = Float(max(0.0, min(1.0, fIdx - Double(i0))))
+                    let a = self.lipTimeline[i0], b = self.lipTimeline[i1]
+                    self.liveMouthLevel = a.open * (1.0 - frac) + b.open * frac
+                    self.liveVisemeKind = a.viseme
+                } else {
+                    // Fallback if AVAudioFile couldn't decode container: use averagePower only (never peakPower!)
+                    player.updateMeters()
+                    let avgDb = player.averagePower(forChannel: 0)
+                    let lin = pow(10.0, avgDb / 20.0)
+                    self.liveMouthLevel = lin < 0.015 ? 0 : min(1.0, pow(lin * 2.4, 1.25))
+                    self.liveVisemeKind = 0
+                }
+            }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        meterTimer = timer
+    }
+
+    private func startLocalSpeechMetering() {
+        stopMetering()
+        localMouthDecayAt = 0
+        let startedAt = CACurrentMediaTime()
+        let timer = Timer(timeInterval: 1.0 / 60.0, repeats: true) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self, self.isSpeaking else {
+                    self?.liveMouthLevel = 0
+                    return
+                }
+                let now = CACurrentMediaTime()
+                if self.localMouthDecayAt > 0 {
+                    if now < self.localMouthDecayAt {
+                        let rem = Float((self.localMouthDecayAt - now) / 0.24)
+                        let pulse = 0.45 + 0.55 * abs(sin(Float(now) * 18.0))
+                        self.liveMouthLevel = min(1.0, max(0.0, rem * pulse))
+                    } else {
+                        self.liveMouthLevel *= 0.80
+                    }
+                } else if now - startedAt > 0.12 {
+                    // Fallback syllable cadence if macOS Enhanced/Siri voice omits willSpeakRange callbacks
+                    let t = Float(now - startedAt)
+                    let syl = max(0.0, sin(t * 14.0) * 0.55 + 0.45) * (0.62 + 0.38 * sin(t * 5.7))
+                    self.liveMouthLevel = min(1.0, syl)
+                    self.liveVisemeKind = Int(t * 3.2) % 3
+                }
+            }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        meterTimer = timer
+    }
+
+    private func stopMetering() {
+        meterTimer?.invalidate()
+        meterTimer = nil
+        lipTimeline.removeAll(keepingCapacity: false)
+        liveMouthLevel = 0
+    }
+
+    nonisolated func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
         Task { @MainActor [weak self] in
-            guard let self, self.currentSound === sound else { return }
-            self.currentSound = nil
+            guard let self, self.currentPlayer === player else { return }
+            self.stopMetering()
+            self.currentPlayer = nil
             self.isSpeaking = false
             self.activeText = nil
+        }
+    }
+
+    nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, willSpeakRangeOfSpeechString characterRange: NSRange, utterance: AVSpeechUtterance) {
+        let full = utterance.speechString as NSString
+        let word = (characterRange.location + characterRange.length <= full.length)
+            ? full.substring(with: characterRange).lowercased()
+            : ""
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            self.localMouthDecayAt = CACurrentMediaTime() + 0.24
+            self.liveMouthLevel = 0.85
+            if word.contains(where: { "оуёou".contains($0) }) { self.liveVisemeKind = 1 }
+            else if word.contains(where: { "иеэейiy".contains($0) }) { self.liveVisemeKind = 2 }
+            else { self.liveVisemeKind = 0 }
         }
     }
 
     nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
         Task { @MainActor [weak self] in
             guard let self, !self.localSynthesizer.isSpeaking else { return }
+            self.stopMetering()
             self.isSpeaking = false
             self.activeText = nil
         }
@@ -631,6 +846,7 @@ final class VoiceTTSManager: NSObject, ObservableObject, NSSoundDelegate, AVSpee
     nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didCancel utterance: AVSpeechUtterance) {
         Task { @MainActor [weak self] in
             guard let self, !self.localSynthesizer.isSpeaking else { return }
+            self.stopMetering()
             self.isSpeaking = false
             self.activeText = nil
         }

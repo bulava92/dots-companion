@@ -924,6 +924,9 @@ final class CustomPetStore: ObservableObject {
 
     @MainActor
     static func effectiveUIAccent(for scheme: ColorScheme, fallback: BotEyeColor = BotEyeColor.selected()) -> Color {
+        if let portraitAccent = LivePortraitStore.shared.effectiveAccentColor {
+            return portraitAccent
+        }
         if let custom = currentOverride {
             return custom.uiAccent(for: scheme)
         }

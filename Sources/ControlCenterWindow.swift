@@ -127,7 +127,8 @@ final class ControlCenterModel: ObservableObject {
                 healthMonitor.objectWillChange.map { _ in () }.eraseToAnyPublisher(),
                 petLink.objectWillChange.map { _ in () }.eraseToAnyPublisher(),
                 gateway.objectWillChange.map { _ in () }.eraseToAnyPublisher(),
-                CustomPetStore.shared.objectWillChange.map { _ in () }.eraseToAnyPublisher()
+                CustomPetStore.shared.objectWillChange.map { _ in () }.eraseToAnyPublisher(),
+                LivePortraitStore.shared.objectWillChange.map { _ in () }.eraseToAnyPublisher()
             ])
             .throttle(for: .milliseconds(250), scheduler: RunLoop.main, latest: true)
             .sink { [weak self] _ in self?.objectWillChange.send() }
@@ -522,6 +523,7 @@ struct ControlCenterSidebarView: View {
     @ObservedObject var model: ControlCenterModel
     @ObservedObject private var loc = AppLocalization.shared
     @ObservedObject private var aiConfig = AIConfigStore.shared
+    @ObservedObject private var livePortrait = LivePortraitStore.shared
     @Environment(\.colorScheme) private var colorScheme
 
     private var uiAccent: Color {
@@ -550,21 +552,33 @@ struct ControlCenterSidebarView: View {
         ScrollView(.vertical, showsIndicators: false) {
             VStack(alignment: .leading, spacing: 14) {
                 HStack(spacing: 10) {
-                    BotBodyFace(
-                        size: 36,
-                        mood: .neutral(blink: 0, lookX: 0.12, lookY: 0, sly: 0.25),
-                        skin: model.skin,
-                        eyeColor: model.eyeColor,
-                        yaw: 12,
-                        pitch: -4,
-                        hdrEnabled: false
-                    )
-                    .frame(width: 36, height: 36)
-                    .background(
-                        Circle()
-                            .fill(uiAccent.opacity(0.18))
-                            .blur(radius: 8)
-                    )
+                    if livePortrait.isActiveOnScreen,
+                       let entry = livePortrait.activeEntry,
+                       let thumb = livePortrait.thumbnailImage(for: entry) {
+                        Image(nsImage: thumb)
+                            .resizable()
+                            .scaledToFill()
+                            .frame(width: 36, height: 36)
+                            .clipShape(Circle())
+                            .overlay(Circle().strokeBorder(uiAccent.opacity(0.65), lineWidth: 1.5))
+                            .shadow(color: uiAccent.opacity(0.28), radius: 6)
+                    } else {
+                        BotBodyFace(
+                            size: 36,
+                            mood: .neutral(blink: 0, lookX: 0.12, lookY: 0, sly: 0.25),
+                            skin: model.skin,
+                            eyeColor: model.eyeColor,
+                            yaw: 12,
+                            pitch: -4,
+                            hdrEnabled: false
+                        )
+                        .frame(width: 36, height: 36)
+                        .background(
+                            Circle()
+                                .fill(uiAccent.opacity(0.18))
+                                .blur(radius: 8)
+                        )
+                    }
 
                     VStack(alignment: .leading, spacing: 2) {
                         Text(model.companionName)
@@ -697,6 +711,9 @@ struct ControlCenterSidebarView: View {
         case .overview:
             return model.companion.isWorking ? LT("В работе") : (model.companion.active ? LT("На экране") : LT("Скрыта"))
         case .appearance:
+            if livePortrait.enabled {
+                return livePortrait.activeEntry?.name ?? LT("Живой портрет")
+            }
             return model.skin.title
         case .behavior:
             return model.companion.nightVisorActive ? LT("Ночной визор") : nil
