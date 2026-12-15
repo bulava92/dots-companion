@@ -1194,9 +1194,10 @@ struct PetChatWindowView: View {
     private func installPasteMonitor() {
         guard pasteMonitor == nil else { return }
         pasteMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
-            MainActor.assumeIsolated {
+            let consumed = MainActor.assumeIsolated {
                 handleLocalKeyDown(event)
             }
+            return consumed ? nil : event
         }
     }
 
@@ -1209,25 +1210,25 @@ struct PetChatWindowView: View {
         pasteToastTask = nil
     }
 
-    private func handleLocalKeyDown(_ event: NSEvent) -> NSEvent? {
+    private func handleLocalKeyDown(_ event: NSEvent) -> Bool {
         let mods = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
-        guard mods == .command else { return event }
+        guard mods == .command else { return false }
         let isV = event.keyCode == 9 || event.charactersIgnoringModifiers?.lowercased() == "v"
-        guard isV else { return event }
-        guard event.window?.contentViewController is NSHostingController<PetChatWindowView> else { return event }
-        guard mode == .chat, link.enabled, link.canSendNow else { return event }
+        guard isV else { return false }
+        guard event.window?.contentViewController is NSHostingController<PetChatWindowView> else { return false }
+        guard mode == .chat, link.enabled, link.canSendNow else { return false }
 
         let pb = NSPasteboard.general
         guard let text = pb.string(forType: .string),
               text.count > PetLinkManager.longPasteFileThreshold else {
-            return event
+            return false
         }
         if let urls = pb.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL],
            !urls.isEmpty {
-            return event
+            return false
         }
         if let img = NSImage(pasteboard: pb), img.size.width > 1, img.size.height > 1 {
-            return event
+            return false
         }
 
         link.notifyTyping(false)
@@ -1239,7 +1240,7 @@ struct PetChatWindowView: View {
                 showPasteToast(L("Ошибка отправки файла: \(err.localizedDescription)", "File send failed: \(err.localizedDescription)"))
             }
         }
-        return nil
+        return true
     }
 
     private func showPasteToast(_ message: String) {
