@@ -245,6 +245,9 @@ final class LivePortraitStore: ObservableObject {
 
     @Published var activePortraitId: String? {
         didSet {
+            guard oldValue != activePortraitId else { return }
+            invalidatePackRequest()
+            LivePortraitSpeechEngine.shared.stopSpeech()
             UserDefaults.standard.set(activePortraitId, forKey: Keys.activeId)
             if enabled {
                 ensureActivePackLoaded()
@@ -269,7 +272,10 @@ final class LivePortraitStore: ObservableObject {
     }
 
     @Published var lipSyncEnabled: Bool {
-        didSet { UserDefaults.standard.set(lipSyncEnabled, forKey: Keys.lipSync) }
+        didSet {
+            UserDefaults.standard.set(lipSyncEnabled, forKey: Keys.lipSync)
+            if !lipSyncEnabled { LivePortraitSpeechEngine.shared.stopSpeech() }
+        }
     }
 
     @Published var themeFromPortrait: Bool {
@@ -383,7 +389,7 @@ final class LivePortraitStore: ObservableObject {
 
     var canUseDittoSpeech: Bool {
         guard enabled, lipSyncEnabled, speechModelsAvailable,
-              let entry = activeEntry, loadedPack != nil else { return false }
+              let entry = activeEntry, loadedPack?.id == entry.id else { return false }
         return cachedSourcePath(for: entry) != nil
     }
 
@@ -584,12 +590,9 @@ final class LivePortraitStore: ObservableObject {
 
     func selectPortrait(id: String, activate: Bool = true) {
         guard entries.contains(where: { $0.id == id }) else { return }
-        activePortraitId = id
-        if activate && !enabled {
-            enabled = true
-        } else if enabled {
-            ensureActivePackLoaded()
-        }
+        if activePortraitId != id { activePortraitId = id }
+        else if enabled { ensureActivePackLoaded() }
+        if activate && !enabled { enabled = true }
     }
 
     func cachedSourcePath(for entry: LivePortraitEntry) -> String? {
@@ -692,8 +695,10 @@ final class LivePortraitStore: ObservableObject {
                         self.saveMetadata()
                     }
                     let oldPack = self.loadedPack
-                    self.activePortraitId = id
+                    self.invalidatePackRequest()
+                    LivePortraitSpeechEngine.shared.unloadRuntimeNow()
                     self.loadedPack = result.pack
+                    self.activePortraitId = id
                     self.isBaking = false
                     self.bakeProgress = 1.0
                     self.bakeStatusText = ""
@@ -776,8 +781,10 @@ final class LivePortraitStore: ObservableObject {
                     self.entries.insert(entry, at: 0)
                     self.saveMetadata()
                     let oldPack = self.loadedPack
-                    self.activePortraitId = entry.id
+                    self.invalidatePackRequest()
+                    LivePortraitSpeechEngine.shared.unloadRuntimeNow()
                     self.loadedPack = result.pack
+                    self.activePortraitId = entry.id
                     self.isBaking = false
                     self.bakeProgress = 1.0
                     self.bakeStatusText = ""
@@ -802,12 +809,19 @@ final class LivePortraitStore: ObservableObject {
         }
     }
 
+    private var packRequest: UUID?
+
+    private func invalidatePackRequest() {
+        packRequest = nil
+        isLoadingPack = false
+    }
+
     func ensureActivePackLoaded() {
         guard let entry = activeEntry else {
             unloadActivePack()
             return
         }
-        if loadedPack?.id == entry.id { return }
+        if loadedPack?.id == entry.id || packRequest != nil { return }
         guard let dev = ensureMetalDevice(), let queue = sharedQueue else { return }
 
         let packURL = cacheDirectory.appendingPathComponent(entry.packFileName)
@@ -816,6 +830,8 @@ final class LivePortraitStore: ObservableObject {
             return
         }
 
+        let request = UUID()
+        packRequest = request
         isLoadingPack = true
         lastError = nil
         let targetId = entry.id
@@ -831,7 +847,8 @@ final class LivePortraitStore: ObservableObject {
                 name: targetName
             )
             DispatchQueue.main.async {
-                self.isLoadingPack = false
+                guard self.packRequest == request else { return }
+                self.invalidatePackRequest()
                 guard let loaded else {
                     if self.cachedSourcePath(for: entry) != nil, self.modelsAvailable, !self.isBaking {
                         self.rebakePortrait(id: targetId)
@@ -854,6 +871,7 @@ final class LivePortraitStore: ObservableObject {
     }
 
     func unloadActivePack() {
+        invalidatePackRequest()
         LivePortraitSpeechEngine.shared.unloadRuntimeNow()
         let old = loadedPack
         loadedPack = nil

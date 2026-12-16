@@ -39,6 +39,9 @@ struct LPRenderUniforms {
     float2 eyeLead;
     float2 motionTilt;
     float2 speechParams; // x = Ditto live speech mixAlpha, y = frame blend (texA -> texB)
+    float4 lipLine;
+    float4 speechPose;
+    float4 speechExpression;
     float4 rimColor;
     float4 rotDelta;
     float4 hairSway;
@@ -265,6 +268,41 @@ inline float4 lpSampleCrisp2D(texture2d<float> tex, sampler samp, float2 uv, flo
     return float4(rgb, 1.0f);
 }
 
+// Nine cross-sections from LivePortraitArticulation, in mouth widths.
+constant float lpLipStep = 0.09f;
+
+inline float2 lpLipEdges(constant float2 *edges, float x) {
+    float index = clamp(x / lpLipStep + 4.0f, 0.0f, 8.0f);
+    uint i = min(uint(index), 7u);
+    return mix(edges[i], edges[i + 1], index - float(i));
+}
+
+// Translate each lip outside the opening. Use a single linear map inside:
+// a second inset at the edge squeezes teeth into a bright one-pixel stripe.
+inline float lpLipOffset(float y, float2 target, float2 source) {
+    float gap = max(0.00001f, target.y - target.x);
+    float v = clamp((y - target.x) / gap, 0.0f, 1.0f);
+    return mix(source.x - target.x, source.y - target.y, v);
+}
+
+inline float3 lpSampleLip(texture2d<float> tex, sampler samp, float2 uv,
+                          constant float2 *edges, float4 line, float2 down,
+                          float x, float crease, float shade) {
+    float3 color = lpSampleCrisp2D(tex, samp, uv, 0.16f).rgb;
+    // Do not spread the central teeth into an already closed corner.
+    crease *= 1.0f - smoothstep(0.001f, 0.007f, edges[4].y - edges[4].x);
+    if (crease < 0.001f) return color;
+    // Sample the measured crease at three points along the mouth and
+    // interpolate the shadow without magnifying individual texels.
+    float span = 3.0f * lpLipStep;
+    float3 left = tex.sample(samp, line.xy - span * line.zw + down * edges[1].x).rgb;
+    float3 mid = tex.sample(samp, line.xy + down * edges[4].x).rgb;
+    float3 right = tex.sample(samp, line.xy + span * line.zw + down * edges[7].x).rgb;
+    float t = clamp(0.5f + x / (2.0f * span), 0.0f, 1.0f);
+    float3 shadow = mix(mix(left, mid, t), mix(mid, right, t), t);
+    return mix(color, shadow * shade, crease);
+}
+
 fragment float4 lpFragment(
     LPVOut in [[stage_in]],
     texture2d_array<float> frames [[texture(0)]],
@@ -274,6 +312,9 @@ fragment float4 lpFragment(
     texture2d<float> speechTexA [[texture(4)]],
     texture2d<float> speechTexB [[texture(5)]],
     texture2d<float> speechFlow [[texture(6)]],
+    constant float2 *neutralEdges [[buffer(3)]],
+    constant float2 *edgesA [[buffer(1)]],
+    constant float2 *edgesB [[buffer(2)]],
     constant LPRenderUniforms &u [[buffer(0)]]
 ) {
     constexpr sampler samp(mag_filter::linear, min_filter::linear, address::clamp_to_edge);
@@ -349,7 +390,31 @@ fragment float4 lpFragment(
     float2 eyeMid = (u.leftEyeCenter + u.rightEyeCenter) * 0.5f;
     float eyeSpan = max(0.08f, length(u.rightEyeCenter - u.leftEyeCenter));
 
+    // Apply the same neck motion to the portrait, eyelids and hair mask.
+    float2 neck = eyeMid + float2(0.0f, 1.42f * eyeSpan);
+    float2 local = (baseUV - eyeMid) / eyeSpan;
+    float head = (1.0f - smoothstep(0.86f, 1.90f, local.y))
+               * (1.0f - smoothstep(1.12f, 2.36f, abs(local.x)));
+    // The centre of the face travels farther than the temples on a turn.
+    float2 depthUV = (local - float2(0.0f, 0.32f)) * float2(1.16f, 0.90f);
+    float depth = 0.55f + 0.45f * exp(-dot(depthUV, depthUV));
+    baseUV = clamp(neck + lpRot2d(baseUV - neck, -u.speechPose.z * head)
+                   - u.speechPose.xy * eyeSpan * (head * depth), 0.002f, 0.998f);
+    float2 face = lpRot2d(baseUV - eyeMid, -u.eyeTilt) / eyeSpan;
     float2 sampleUV = baseUV;
+    if (u.speechPose.w > 0.001f) {
+        // Keep eyelid edges fixed while shifting the centre of each open eye.
+        float2 delta = baseUV - (face.x < 0.0f ? u.leftEyeCenter : u.rightEyeCenter);
+        float2 radius = face.x < 0.0f ? u.leftEyeRadius : u.rightEyeRadius;
+        float eye = 1.0f - smoothstep(0.18f, 0.95f, length(lpRot2d(delta, -u.eyeTilt) / max(radius, float2(0.01f))));
+        float2 cheek = (abs(face) - float2(0.40f, 0.73f)) / float2(0.33f, 0.40f);
+        float lift = exp(-dot(cheek, cheek)) * smoothstep(0.0f, 0.30f, face.y);
+        float2 brow = (float2(abs(face.x), face.y) - float2(0.48f, -0.32f)) / float2(0.46f, 0.19f);
+        float raise = exp(-dot(brow, brow));
+        float2 offset = float2(-face.x * lift * 0.038f, lift * 0.035f) * u.speechExpression.x;
+        offset.y += raise * u.speechExpression.y * 0.042f;
+        sampleUV += eyeSpan * (lpRot2d(offset, u.eyeTilt) - u.eyeLead * eye * (1.0f - u.blinkT));
+    }
     float hw = 0.0f;
     if (abs(u.hairSway.x) > 0.0005f || abs(u.hairSway.y) > 0.0005f || abs(u.hairSway.z) > 0.01f) {
         float2 relLive = lpRot2d(baseUV - eyeMid, -u.eyeTilt);
@@ -368,24 +433,80 @@ fragment float4 lpFragment(
 
     float4 col4 = lpSampleCAS(frames, flows, samp, sampleUV, u.slices, u.flowH, u.flowV, u.cellFrac, u.is2D, u.sharpen);
     float3 col = col4.rgb;
-    if (u.speechParams.x > 0.002f) {
+    // Confine Ditto to the face. The outer contour, hair and background stay in DP03.
+    float2 oval = (face - float2(0.0f, 0.36f)) / float2(1.02f, 1.30f);
+    float speechMix = u.speechParams.x * (1.0f - smoothstep(0.70f, 1.0f, length(oval)));
+    if (speechMix > 0.002f) {
         float tSp = clamp(u.speechParams.y, 0.0f, 1.0f);
         float spSharp = 0.16f + 4.0f * tSp * (1.0f - tSp) * 0.24f;
         float3 spCol;
         if (tSp <= 0.002f) {
-            spCol = lpSampleCrisp2D(speechTexA, samp, baseUV, spSharp).rgb;
+            spCol = lpSampleCrisp2D(speechTexA, samp, sampleUV, spSharp).rgb;
         } else if (tSp >= 0.998f) {
-            spCol = lpSampleCrisp2D(speechTexB, samp, baseUV, spSharp).rgb;
+            spCol = lpSampleCrisp2D(speechTexB, samp, sampleUV, spSharp).rgb;
         } else {
-            // Bidirectional GPU optical flow warp -> silky 120fps jaw/lip motion with zero ghosting!
-            float4 fl = speechFlow.sample(samp, baseUV);
-            float2 uvA = clamp(baseUV - fl.xy * (12.0f / 512.0f) * tSp, 0.002f, 0.998f);
-            float2 uvB = clamp(baseUV - fl.zw * (12.0f / 512.0f) * (1.0f - tSp), 0.002f, 0.998f);
+            // Warp both frames to the playback timestamp.
+            float4 fl = speechFlow.sample(samp, sampleUV);
+            float2 uvA = clamp(sampleUV - fl.xy * (12.0f / 512.0f) * tSp, 0.002f, 0.998f);
+            float2 uvB = clamp(sampleUV - fl.zw * (12.0f / 512.0f) * (1.0f - tSp), 0.002f, 0.998f);
             float3 spA = lpSampleCrisp2D(speechTexA, samp, uvA, spSharp).rgb;
             float3 spB = lpSampleCrisp2D(speechTexB, samp, uvB, spSharp).rgb;
             spCol = mix(spA, spB, tSp);
         }
-        col = mix(col, spCol, u.speechParams.x);
+        col = mix(col, spCol, speechMix);
+        // Include the neutral portrait in the same deformation when speech starts
+        // or stops. A flat dissolve at either end would expose two rows of teeth.
+        float width = length(u.lipLine.zw);
+        if (width > 0.01f && u.is2D < 0.5f) {
+            float2 axis = u.lipLine.zw / width;
+            float2 down = float2(-axis.y, axis.x);
+            float2 rel = sampleUV - u.lipLine.xy;
+            float x = dot(rel, axis) / width;
+            float y = dot(rel, down);
+            float mask = (1.0f - smoothstep(0.28f, 0.48f, abs(x)))
+                       * (1.0f - smoothstep(0.23f, 0.49f, abs(y / width - 0.10f)));
+            if (mask > 0.001f) {
+                float2 a = lpLipEdges(edgesA, x);
+                float2 b = lpLipEdges(edgesB, x);
+                float2 rest = lpLipEdges(neutralEdges, x);
+                float2 spoken = mix(a, b, tSp);
+                float2 target = mix(rest, spoken, speechMix);
+                float2 delta = max(abs(a - b), abs(spoken - rest) * (1.0f - step(0.999f, speechMix)));
+                mask *= smoothstep(0.0015f, 0.009f, max(delta.x, delta.y));
+                float3 gaps = float3(a.y - a.x, b.y - b.x, rest.y - rest.x);
+                float gap = target.y - target.x;
+                float edge = min(y - target.x, target.y - y);
+                float3 weights = float3((1.0f - tSp) * speechMix, tSp * speechMix, 1.0f - speechMix);
+                // Widen the feather at both edges in proportion to the
+                // aperture mismatch of the frames that actually contribute.
+                float feather = 0.003f + 0.5f * dot(weights, abs(gaps - gap));
+                float inside = smoothstep(0.0f, feather, edge) * smoothstep(0.004f, 0.018f, gap);
+                float3 coverage = smoothstep(float3(0.0005f), float3(0.014f), gaps);
+                float3 outer = 1.0f - 0.96f * smoothstep(float3(0.0005f), float3(0.019f), gaps - gap);
+                // Near a complete seal, keep the lip crease until there is space
+                // for the interior. The limit tracks face scale and pixel size.
+                float clearance = clamp(width * 0.065f, 2.0f / 512.0f, 6.0f / 512.0f);
+                float seal = (1.0f - smoothstep(0.35f, 1.35f, gap / clearance))
+                           * smoothstep(0.008f, 0.09f, dot(weights, 1.0f - coverage));
+                float3 exposed = mix(outer, 0.005f + coverage, inside);
+                weights *= mix(exposed, 1.0f - 0.997f * coverage, seal);
+                weights /= max(0.00001f, dot(weights, float3(1.0f)));
+                // Only reconstruct a near-closed seam when stretched. The
+                // shadow deepens smoothly from both edges to the middle.
+                float2 crease = (1.0f - coverage.xy) * smoothstep(float2(0.0f), float2(0.006f), gap - gaps.xy)
+                              * smoothstep(-0.001f, 0.002f, edge);
+                float depth = 2.0f * edge * (gap - edge) / max(gap, 0.00001f);
+                float shade = 1.0f - 0.43f * smoothstep(0.0f, 0.75f * clearance, depth);
+                float2 lipA = sampleUV + down * lpLipOffset(y, target, a);
+                float2 lipB = sampleUV + down * lpLipOffset(y, target, b);
+                float3 lips = lpSampleLip(speechTexA, samp, lipA, edgesA, u.lipLine, down, x, crease.x, shade) * weights.x;
+                lips += lpSampleLip(speechTexB, samp, lipB, edgesB, u.lipLine, down, x, crease.y, shade) * weights.y;
+                if (weights.z > 0.0f) {
+                    lips += frames.sample(samp, sampleUV + down * lpLipOffset(y, target, rest), u.slices.x).rgb * weights.z;
+                }
+                col = mix(col, lips, mask);
+            }
+        }
     }
     float fgAlpha = (u.mode >= 1.5f)
         ? lpSampleAlpha(fgMasks, samp, sampleUV, u.slices, u.cellFrac, u.is2D)
@@ -397,24 +518,25 @@ fragment float4 lpFragment(
         col = clamp(col * (1.0f + sheenAmt), 0.0f, 1.0f);
     }
 
-    if (u.blinkT > 0.01f) {
+    float2 lids = max(float2(u.blinkT), u.speechExpression.zw);
+    if (max(lids.x, lids.y) > 0.01f) {
         float mL = lpEyeBlendMask(baseUV, u.leftEyeCenter, u.leftEyeRadius, u.eyeTilt);
         float mR = lpEyeBlendMask(baseUV, u.rightEyeCenter, u.rightEyeRadius, u.eyeTilt);
         uint halfSlice = u.blinkSlice;
         uint fullSlice = u.blinkSlice + 9;
         float bRot = u.rotDelta.x;
-        if (mL > 0.002f) {
+        if (mL > 0.002f && lids.x > 0.01f) {
             float2 uvL = clamp(u.leftEyeCenter + lpRot2d(baseUV - u.leftEyeCenter, bRot) + u.blinkShiftL, 0.002f, 0.998f);
-            float3 bL = (u.blinkT < 0.5f)
-                ? mix(col, frames.sample(samp, uvL, halfSlice).rgb, u.blinkT * 2.0f)
-                : mix(frames.sample(samp, uvL, halfSlice).rgb, frames.sample(samp, uvL, fullSlice).rgb, (u.blinkT - 0.5f) * 2.0f);
+            float3 bL = (lids.x < 0.5f)
+                ? mix(col, frames.sample(samp, uvL, halfSlice).rgb, lids.x * 2.0f)
+                : mix(frames.sample(samp, uvL, halfSlice).rgb, frames.sample(samp, uvL, fullSlice).rgb, (lids.x - 0.5f) * 2.0f);
             col = mix(col, bL, mL);
         }
-        if (mR > 0.002f) {
+        if (mR > 0.002f && lids.y > 0.01f) {
             float2 uvR = clamp(u.rightEyeCenter + lpRot2d(baseUV - u.rightEyeCenter, bRot) + u.blinkShiftR, 0.002f, 0.998f);
-            float3 bR = (u.blinkT < 0.5f)
-                ? mix(col, frames.sample(samp, uvR, halfSlice).rgb, u.blinkT * 2.0f)
-                : mix(frames.sample(samp, uvR, halfSlice).rgb, frames.sample(samp, uvR, fullSlice).rgb, (u.blinkT - 0.5f) * 2.0f);
+            float3 bR = (lids.y < 0.5f)
+                ? mix(col, frames.sample(samp, uvR, halfSlice).rgb, lids.y * 2.0f)
+                : mix(frames.sample(samp, uvR, halfSlice).rgb, frames.sample(samp, uvR, fullSlice).rgb, (lids.y - 0.5f) * 2.0f);
             col = mix(col, bR, mR);
         }
     }
@@ -506,6 +628,9 @@ private struct LPRenderUniformsSwift {
     var eyeLead: SIMD2<Float>
     var motionTilt: SIMD2<Float>
     var speechParams: SIMD2<Float> = .zero
+    var lipLine: SIMD4<Float>
+    var speechPose: SIMD4<Float>
+    var speechExpression: SIMD4<Float>
     var rimColor: SIMD4<Float>
     var rotDelta: SIMD4<Float>
     var hairSway: SIMD4<Float>
@@ -583,6 +708,16 @@ final class LivePortraitMTKView: MTKView, MTKViewDelegate {
 
     private var startTime = CACurrentMediaTime()
     private var lastFrameTime = CACurrentMediaTime()
+    private var headTarget = SIMD3<Float>.zero
+    private var headPose = SIMD3<Float>.zero
+    private var speechWeight: Float = 0
+    private var speechEnergy: Float = 0
+    private var speechBaseline: Float = 0
+    private var speechAffect = SIMD2<Float>.zero
+    private var gazeJitter = SIMD2<Float>.zero
+    private var nextSaccade: Double = 0
+    private var gaze = SIMD2<Float>.zero
+    private var burstStarted: Double = 0
     private var lastHighFPSTime = CACurrentMediaTime()
     private var nextBlinkTime = CACurrentMediaTime() + 2.8
     private var blinkStartTime: CFTimeInterval = -10
@@ -648,6 +783,7 @@ final class LivePortraitMTKView: MTKView, MTKViewDelegate {
     func trigger(_ reaction: LivePortraitReaction) {
         guard reaction != .none else { return }
         let now = CACurrentMediaTime()
+        burstStarted = now
         burstMood = reaction.rawValue
         autoIdlePeakFrac = 1.0
         heartTriggeredForBurst = false
@@ -720,29 +856,31 @@ final class LivePortraitMTKView: MTKView, MTKViewDelegate {
         }
         wasTTSLoading = tts.isLoading
         let preCenterForSpeech = lipSyncEnabled && tts.isLoading && !tts.isSpeaking && LivePortraitStore.shared.canUseDittoSpeech
+        let playbackTime = tts.currentPlaybackTime
+        let mouth = tts.mouthPose(at: playbackTime)
         let dittoFrame = (lipSyncEnabled && tts.isSpeaking)
-            ? LivePortraitSpeechEngine.shared.currentSpeechFrame(at: tts.currentPlaybackTime, isSpeaking: tts.isSpeaking)
+            ? LivePortraitSpeechEngine.shared.currentSpeechFrame(at: playbackTime, isSpeaking: tts.isSpeaking)
             : nil
         let realSpeaking = lipSyncEnabled && tts.isSpeaking
         let previewTalking = (now < burstUntil && burstMood == 3)
         let speakingNow = realSpeaking || previewTalking
         let liveMouthRaw: Float = realSpeaking
-            ? tts.liveMouthLevel
+            ? mouth.open
             : (previewTalking ? Float(max(0.0, 0.45 + 0.45 * sin(t * 14.5) * (0.65 + 0.35 * cos(t * 6.3)))) : 0)
         let liveViseme: Int = realSpeaking
-            ? tts.liveVisemeKind
+            ? mouth.viseme
             : (previewTalking ? (Int(t * 3.2) % 3) : activeLipViseme)
 
-        // Adaptive ProMotion FPS with 6s hysteresis so MTKView never stutters recreating CVDisplayLink on quick pauses!
+        // Use a short hold after a gesture so blinks leave room for idle frames.
         let heartActive = (now - heartStartTime) >= 0 && (now - heartStartTime) < 1.35
         let blinkActive = (now - blinkStartTime) >= -0.02 && (now - blinkStartTime) < blinkDur + 0.06
         let glanceActive = (now - glanceStartTime) >= 0 && (now - glanceStartTime) < glanceDuration + 0.08
-        let hairMoving = simd_length(hairVel) > 0.015 || simd_length(gridVel) > 0.12
+        let hairMoving = simd_length(hairVel) > 0.015 || simd_length(gridVel) > 0.45
         let needsHighFPS = !isIdleNow || speakingNow || preCenterForSpeech || autoIdleMood != 0 || now < burstUntil || heartActive || blinkActive || glanceActive || hairMoving || abs(externalDragTiltDeg) > 0.5
         if needsHighFPS {
             lastHighFPSTime = now
         }
-        let targetFPS = (needsHighFPS || (now - lastHighFPSTime) < 6.0) ? 120 : 60
+        let targetFPS = (needsHighFPS || (now - lastHighFPSTime) < 0.65) ? 120 : 30
         if preferredFramesPerSecond != targetFPS {
             preferredFramesPerSecond = targetFPS
         }
@@ -1087,6 +1225,48 @@ final class LivePortraitMTKView: MTKView, MTKViewDelegate {
             talkGlow = max(talkGlow, df.talkGlow * centerGate)
         }
 
+        // A slow envelope follows phrases. The difference from the baseline
+        // produces a small nod on accents without following every phoneme.
+        let talking: Float = speakingNow && activeMood == 3 ? centerGate : 0
+        speechWeight += (talking - speechWeight) * (1 - exp(-dt * 10))
+        speechEnergy += (liveMouthRaw - speechEnergy) * (1 - exp(-dt * 7))
+        speechBaseline += (speechEnergy - speechBaseline) * (1 - exp(-dt * 2.3))
+        let accent = max(-0.35, min(0.45, speechEnergy - speechBaseline))
+        if now >= nextSaccade {
+            gazeJitter = SIMD2(Float.random(in: -0.003...0.003), Float.random(in: -0.0015...0.0015))
+            nextSaccade = now + Double.random(in: 0.38...1.45)
+        }
+        // Follow the speaker's changes in pose, independent of the source
+        // photo's orientation. Bound travel in eye spans and roll in radians.
+        let angles = dittoFrame?.headAngles ?? .zero
+        let gesture = dittoFrame?.gestureWeight ?? 1
+        let turn = gesture * 0.034 * tanh(angles.y * 0.58) + smoothTilt.x * 0.025
+        let nod = gesture * (0.042 * tanh(angles.x * 0.48) + accent * 0.048)
+                  + smoothTilt.y * 0.016 + breathCentered * 0.005
+        let roll = gesture * 0.024 * tanh(angles.z * 1.35) - smoothTilt.x * 0.012
+        // Two stages soften changes of velocity, including the release after audio ends.
+        let follow = 1 - exp(-dt * 19)
+        headTarget += (SIMD3(turn, nod, roll) * talking - headTarget) * follow
+        headPose += (headTarget - headPose) * follow
+        let pose = SIMD4<Float>(headPose, speechWeight)
+        let counterGaze = SIMD2(headPose.x, headPose.y) * 0.16
+        let gazeGoal = smoothTilt * SIMD2<Float>(0.018, 0.010) + gazeJitter - counterGaze
+        gaze += (gazeGoal - gaze) * (1 - exp(-dt * 32))
+        let reaction = now < burstUntil ? LivePortraitReaction(rawValue: burstMood) : nil
+        var affect = SIMD2<Float>(0.14 + max(0, accent) * 0.38, max(0, accent) * 0.65)
+        var wink = SIMD2<Float>.zero
+        switch reaction {
+        case .smile, .coySmile, .shySmile: affect.x = 1
+        case .surprised, .curious: affect.y = 1
+        case .wink, .winkRight, .airKiss:
+            let pulse = 1 - min(1, abs(Float(now - burstStarted) - 0.36) / 0.23)
+            wink[reaction == .winkRight ? 1 : 0] = pulse * pulse * (3 - 2 * pulse)
+            affect.x = 0.72
+        default: break
+        }
+        speechAffect += (affect - speechAffect) * (1 - exp(-dt * 9))
+        let expression = SIMD4<Float>(speechAffect.x, speechAffect.y, wink.x, wink.y) * speechWeight
+
         var u = LPRenderUniformsSwift(
             tilt: glassTilt, cellFrac: cellFrac, slices: slices,
             shift00: shift00, shift10: shift10, shift01: shift01, shift11: shift11,
@@ -1099,10 +1279,11 @@ final class LivePortraitMTKView: MTKView, MTKViewDelegate {
             leftEyeCenter: eyeBox.leftCenter, leftEyeRadius: eyeBox.leftRadius,
             rightEyeCenter: eyeBox.rightCenter, rightEyeRadius: eyeBox.rightRadius,
             time: t, hoverScale: 1.0,
-            eyeLead: .zero, motionTilt: .zero,
+            eyeLead: gaze * speechWeight, motionTilt: .zero,
             speechParams: speechParams,
+            lipLine: dittoFrame?.lipLine ?? .zero, speechPose: pose, speechExpression: expression,
             rimColor: pack.rimColor, rotDelta: rotDelta,
-            hairSway: (hairPhysicsEnabled && speechParams.x < 0.5) ? SIMD4(hairPos.x, hairPos.y, max(-1.5, min(1.5, hairVel.x * 3.0)), t) : .zero,
+            hairSway: hairPhysicsEnabled ? SIMD4(hairPos.x, hairPos.y, max(-1.5, min(1.5, hairVel.x * 3.0)), t) : .zero,
             kissHeart: SIMD4(heartProg, heartDriftSign, 1.0, 0.0),
             flowH: flowH, flowV: flowV
         )
@@ -1116,6 +1297,12 @@ final class LivePortraitMTKView: MTKView, MTKViewDelegate {
         enc.setFragmentTexture(dittoFrame?.texB ?? pack.hairMask, index: 5)
         enc.setFragmentTexture(dittoFrame?.flowAB ?? zeroFlowTex, index: 6)
         enc.setFragmentBytes(&u, length: MemoryLayout<LPRenderUniformsSwift>.stride, index: 0)
+        let neutralEdges = dittoFrame?.neutralEdges ?? LivePortraitArticulation.emptyEdges
+        neutralEdges.withUnsafeBytes { enc.setFragmentBytes($0.baseAddress!, length: $0.count, index: 3) }
+        let edgesA = dittoFrame?.edgesA ?? LivePortraitArticulation.emptyEdges
+        let edgesB = dittoFrame?.edgesB ?? LivePortraitArticulation.emptyEdges
+        edgesA.withUnsafeBytes { enc.setFragmentBytes($0.baseAddress!, length: $0.count, index: 1) }
+        edgesB.withUnsafeBytes { enc.setFragmentBytes($0.baseAddress!, length: $0.count, index: 2) }
         enc.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4)
         enc.endEncoding()
         cmd.present(drawable)

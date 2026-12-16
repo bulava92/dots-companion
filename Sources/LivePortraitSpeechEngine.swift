@@ -298,13 +298,22 @@ private struct LPSpeechCopyParamsSwift { var strideC, strideH, strideW, pad: UIn
 struct LivePortraitSpeechFrame {
     let texA: MTLTexture
     let texB: MTLTexture
+    let headAngles: SIMD3<Float>
+    let gestureWeight: Float
+    let lipLine: SIMD4<Float>
+    let neutralEdges: [SIMD2<Float>]
+    let edgesA: [SIMD2<Float>]
+    let edgesB: [SIMD2<Float>]
     let flowAB: MTLTexture?
     let blend: Float
     let mixAlpha: Float
     let talkGlow: Float
 }
 
-final class LivePortraitSpeechEngine {
+// The main actor owns the playback callback. stateLock protects session state,
+// caches and idle work. workQueue owns model lifetime and waits for gpuQueue
+// before reusing a runtime. Each GPU slot is released only after its copy.
+final class LivePortraitSpeechEngine: @unchecked Sendable {
     static let shared = LivePortraitSpeechEngine()
 
     private struct DittoConfig {
@@ -329,6 +338,7 @@ final class LivePortraitSpeechEngine {
         let roll66: [Float]
         let tVec: [Float] // 3
         let exp63: [Float]
+        let articulation: LivePortraitArticulation
         let kpC: [SIMD3<Float>]
         let kpS: [SIMD3<Float>]
         let gain: SIMD4<Float>
@@ -482,11 +492,22 @@ final class LivePortraitSpeechEngine {
 
     private var sessionToken: UInt64 = 0
     private var isActive = false
-    private var renderFPS: Double = 12.5
+    private var timing: LivePortraitSpeechTiming?
+    // Start with a 90 ms budget until the first GPU timings arrive.
+    private var frameCost = 0.090
     private var totalDurationSec: Double = 0
-    private var totalKeyframes: Int = 0
     private var lastSampledKeyframe: Int = 0
-    private var frameCache: [Int: MTLTexture] = [:]
+    private struct SpeechSample {
+        let texture: MTLTexture
+        let headAngles: SIMD3<Float>
+        let articulation: LivePortraitArticulation
+        let edges: [SIMD2<Float>]
+        var gap: Float {
+            let mid = edges[3] + 2 * edges[4] + edges[5]
+            return (mid.y - mid.x) * 0.25
+        }
+    }
+    private var frameCache: [Int: SpeechSample] = [:]
     private var freeTextures: [MTLTexture] = []
     private var flowCache: [Int: MTLTexture] = [:]
     private var freeFlowTextures: [MTLTexture] = []
@@ -522,21 +543,30 @@ final class LivePortraitSpeechEngine {
         return total
     }
 
-    func stopSpeech() {
+    @MainActor private var pendingStart: ((Bool) -> Void)?
+
+    @MainActor private func finishStart(_ success: Bool) {
+        let callback = pendingStart
+        pendingStart = nil
+        callback?(success)
+    }
+
+    @MainActor func stopSpeech() {
         stateLock.lock()
         sessionToken &+= 1
         isActive = false
-        for tex in frameCache.values { freeTextures.append(tex) }
+        for sample in frameCache.values { freeTextures.append(sample.texture) }
         frameCache.removeAll(keepingCapacity: false)
         for ft in flowCache.values { freeFlowTextures.append(ft) }
         flowCache.removeAll(keepingCapacity: false)
-        totalKeyframes = 0
+        timing = nil
         lastSampledKeyframe = 0
         stateLock.unlock()
         scheduleIdleUnload()
+        finishStart(false)
     }
 
-    func unloadRuntimeNow() {
+    @MainActor func unloadRuntimeNow() {
         stopSpeech()
         cancelIdleUnload()
         workQueue.async { [weak self] in
@@ -561,16 +591,14 @@ final class LivePortraitSpeechEngine {
     func currentSpeechFrame(at playbackTime: Double, isSpeaking: Bool) -> LivePortraitSpeechFrame? {
         stateLock.lock()
         defer { stateLock.unlock() }
-        guard isActive, isSpeaking, totalKeyframes > 0 else { return nil }
+        guard isActive, isSpeaking, let timing, playbackTime < totalDurationSec else { return nil }
         let t = max(0.0, playbackTime)
-        let fPos = t * renderFPS
-        let idxA = max(0, min(totalKeyframes - 1, Int(floor(fPos))))
-        let idxB = max(0, min(totalKeyframes - 1, idxA + 1))
-        let frac = Float(max(0.0, min(1.0, fPos - Double(idxA))))
+        let idxA = timing.index(at: t)
+        let idxB = min(timing.times.count - 1, idxA + 1)
         lastSampledKeyframe = idxA
 
         // Pick closest available frames if renderer is catching up
-        func lookup(_ target: Int) -> MTLTexture? {
+        func lookup(_ target: Int) -> SpeechSample? {
             if let exact = frameCache[target] { return exact }
             var bestKey: Int?
             var bestDist = Int.max
@@ -580,21 +608,29 @@ final class LivePortraitSpeechEngine {
             }
             return bestKey.flatMap { frameCache[$0] }
         }
-        guard let texA = lookup(idxA) else { return nil }
-        let texB = lookup(idxB) ?? texA
+        guard let a = lookup(idxA) else { return nil }
+        let b = lookup(idxB) ?? a
+        let texA = a.texture, texB = b.texture
 
-        // Smooth fade-in (0.18s) and fade-out (0.24s) into the live 11x7 medallion!
-        let fadeIn = Float(min(1.0, max(0.0, t / 0.18)))
-        let rem = max(0.0, totalDurationSec - t)
-        let fadeOut = totalDurationSec > 0.4 ? Float(min(1.0, max(0.0, rem / 0.24))) : 1.0
+        // Short utterances need time at full articulation between both ramps.
+        let ramp = min(0.072, totalDurationSec * 0.18)
+        let fadeIn = Float(min(1, t / ramp))
+        let fadeOut = Float(min(1, max(0, totalDurationSec - t) / ramp))
         let sIn = fadeIn * fadeIn * (3.0 - 2.0 * fadeIn)
         let sOut = fadeOut * fadeOut * (3.0 - 2.0 * fadeOut)
-        let flowAB: MTLTexture? = (texA !== texB && frameCache[idxA] === texA && frameCache[idxB] === texB) ? flowCache[idxA] : nil
+        let flowAB: MTLTexture? = (texA !== texB && frameCache[idxA]?.texture === texA && frameCache[idxB]?.texture === texB) ? flowCache[idxA] : nil
+        let blend = timing.progress(at: t, index: idxA,
+            before: frameCache[idxA - 1]?.gap ?? a.gap, from: a.gap, to: b.gap,
+            after: frameCache[idxB + 1]?.gap ?? b.gap)
+        let phase = idxA == idxB ? 0 : Float((t - timing.times[idxA]) / (timing.times[idxB] - timing.times[idxA]))
         return LivePortraitSpeechFrame(
-            texA: texA,
-            texB: texB,
+            texA: texA, texB: texB,
+            headAngles: a.headAngles + (b.headAngles - a.headAngles) * phase,
+            gestureWeight: timing.gestureWeight(at: t),
+            lipLine: a.articulation.lipLine, neutralEdges: a.articulation.neutralEdges,
+            edgesA: a.edges, edgesB: b.edges,
             flowAB: flowAB,
-            blend: (texA === texB) ? 0.0 : frac,
+            blend: (texA === texB) ? 0.0 : blend,
             mixAlpha: min(sIn, sOut),
             talkGlow: min(1.0, 0.45 + 0.50 * sIn * sOut)
         )
@@ -624,30 +660,34 @@ final class LivePortraitSpeechEngine {
     }
 
     /// Prepares HuBERT + Ditto LMDM motion + first preroll frames, calls `onReady(true)` right when audio should start!
-    func prepareSpeech(
+    @MainActor func prepareSpeech(
         audioData: Data,
         portraitId: String,
         sourcePhotoPath: String,
         device: MTLDevice,
-        onReady: @escaping @MainActor (Bool) -> Void
+        onReady callback: @escaping @MainActor (Bool) -> Void
     ) {
         cancelIdleUnload()
         stateLock.lock()
         sessionToken &+= 1
         let myToken = sessionToken
         isActive = false
-        for tex in frameCache.values { freeTextures.append(tex) }
+        for sample in frameCache.values { freeTextures.append(sample.texture) }
         frameCache.removeAll(keepingCapacity: false)
         for ft in flowCache.values { freeFlowTextures.append(ft) }
         flowCache.removeAll(keepingCapacity: false)
         lastSampledKeyframe = 0
         stateLock.unlock()
 
+        finishStart(false)
+        pendingStart = callback
+        let onReady: @MainActor (Bool) -> Void = { [weak self] success in
+            guard let self, self.isTokenCurrent(myToken) else { return }
+            if success { self.finishStart(true) } else { self.stopSpeech() }
+        }
+
         workQueue.async { [weak self] in
-            guard let self else {
-                Task { @MainActor in onReady(false) }
-                return
-            }
+            guard let self else { return }
             guard let samples16k = Self.decodeAudioTo16kMono(audioData), samples16k.count >= 1600 else {
                 Task { @MainActor in onReady(false) }
                 return
@@ -666,147 +706,151 @@ final class LivePortraitSpeechEngine {
             let silentPrefix = 10 // 0.40s guaranteed silent anchor in exact LMDM latent space!
             let totalFrames25 = numFrames25 + silentPrefix
 
-            // 1. HuBERT CoreML (ANE, ~5.4 ms/chunk) with Wav2Vec2 global zero-mean unit-var normalization
-            guard let audFeat = self.runHuBERT(rt: rt, audio: samples16k, silentPrefix: silentPrefix, numFrames25: totalFrames25, token: myToken) else {
-                Task { @MainActor in onReady(false) }
-                return
-            }
-            guard self.isTokenCurrent(myToken) else { return }
-
-            // 2. Ditto LMDM CoreML (ANE, 25 DDIM steps = ~105 ms per 3.2s clip, matching reference quality!)
-            guard let allMotions = self.runDittoLMDM(rt: rt, audFeat: audFeat, numFrames25: totalFrames25, steps: 25, token: myToken),
-                  allMotions.count > silentPrefix else {
-                Task { @MainActor in onReady(false) }
-                return
-            }
-            guard self.isTokenCurrent(myToken) else { return }
-
-            // Average guaranteed silent frames [4..<8] as clean closed-mouth baseline d0!
+            // Keep the time base fixed within an utterance. Budget for the slower stage
+            // and leave room for the next motion window and display work.
+            self.stateLock.lock()
+            let targetFPS = min(25.0, max(8.0, floor(0.90 / self.frameCost)))
+            self.stateLock.unlock()
+            let timing = LivePortraitSpeechTiming(audio: samples16k, fps: targetFPS)
+            let frameCount = timing.times.count
+            var initialAngles = SIMD3<Float>.zero
             var silentD0 = [Float](repeating: 0, count: 265)
-            let sLo = min(4, allMotions.count - 1), sHi = min(8, allMotions.count)
-            let sCnt = max(1, sHi - sLo)
-            for k in sLo..<sHi {
-                for d in 0..<265 { silentD0[d] += allMotions[k][d] }
-            }
-            let invSCnt = 1.0 / Float(sCnt)
-            for d in 0..<265 { silentD0[d] *= invSCnt }
-            let rawMotions = Array(allMotions[silentPrefix..<min(allMotions.count, silentPrefix + numFrames25)])
-
-            // 3. Steady 12.0 fps (83.3 ms/keyframe > ~77 ms GPU time -> zero buffer underruns/stutter!) + GPU Optical Flow -> 120 fps!
-            let kp25 = self.buildFullFaceKeypoints(rt: rt, pCtx: pCtx, motions: rawMotions, d0: silentD0, audio16k: samples16k, numFrames25: rawMotions.count)
-            let targetFPS: Double = 12.0
-            let numOutFrames = max(1, Int(ceil(durationSec * targetFPS)))
-            var keyframes = [[SIMD3<Float>]]()
-            keyframes.reserveCapacity(numOutFrames)
-            if !kp25.isEmpty {
-                for k in 0..<numOutFrames {
-                    let f25 = (Double(k) / targetFPS) * 25.0
-                    let i0 = max(0, min(kp25.count - 1, Int(floor(f25))))
-                    let i1 = max(0, min(kp25.count - 1, i0 + 1))
-                    let a = Float(max(0.0, min(1.0, f25 - Double(i0))))
-                    if i0 == i1 || a < 0.001 {
-                        keyframes.append(kp25[i0])
-                    } else {
-                        let k0 = kp25[i0], k1 = kp25[i1]
-                        keyframes.append((0..<21).map { k0[$0] * (1.0 - a) + k1[$0] * a })
-                    }
-                }
-            }
-            if keyframes.isEmpty {
-                Task { @MainActor in onReady(false) }
-                return
-            }
-
+            var nextFrame = 0
             self.stateLock.lock()
             guard self.sessionToken == myToken else { self.stateLock.unlock(); return }
-            self.renderFPS = targetFPS
+            self.timing = timing
             self.totalDurationSec = durationSec
-            self.totalKeyframes = keyframes.count
             self.isActive = true
             self.stateLock.unlock()
 
-            // 4. 2-stage ANE (Wcore 48ms) || GPU (G 77ms) pipeline!
-            // Preroll 6 keyframes (0.50s headroom) so playback never starves or stutters even under OS load!
-            let prerollCount = min(keyframes.count, 6)
+            // The first pair and its outgoing velocity are known at pose three.
+            let prerollCount = min(frameCount, 3)
             var audioStarted = false
             let gpuSlotSem = DispatchSemaphore(value: 2)
             let gpuGroup = DispatchGroup()
 
-            for k in 0..<keyframes.count {
-                guard self.isTokenCurrent(myToken) else { break }
-
-                // Backpressure: don't render more than 12 keyframes ahead of playback to keep VRAM tiny (~18 MB)
-                while self.isTokenCurrent(myToken) {
-                    self.stateLock.lock()
-                    let lead = k - self.lastSampledKeyframe
-                    let started = audioStarted
-                    self.stateLock.unlock()
-                    if !started || lead < 12 { break }
-                    Thread.sleep(forTimeInterval: 0.020)
-                }
-                guard self.isTokenCurrent(myToken) else { break }
-
-                gpuSlotSem.wait()
-                let slot = k & 1
-                self.runStageANE(rt: rt, pCtx: pCtx, kpDIn: keyframes[k], slot: slot)
-
-                gpuGroup.enter()
-                let frameIndex = k
-                self.gpuQueue.async { [weak self] in
-                    defer { gpuGroup.leave() }
-                    guard let self, self.isTokenCurrent(myToken) else {
-                        gpuSlotSem.signal()
-                        return
+            let completed = self.streamMotions(rt: rt, audio: samples16k, silentPrefix: silentPrefix,
+                numFrames25: totalFrames25, steps: 25, token: myToken) { motions, start, end in
+                if start == 0 {
+                    initialAngles = Self.headAngles(motions[silentPrefix])
+                    for k in 4..<8 {
+                        for d in 202..<265 { silentD0[d] += motions[k][d] * 0.25 }
                     }
-                    let tex = self.runStageGPU(rt: rt, pCtx: pCtx, slot: slot)
-                    // Release double-buffer slot immediately after G+copy so ANE/G never wait on optical flow!
-                    gpuSlotSem.signal()
-                    if let tex {
-                        var shouldSignalReady = false
-                        var prevTexForFlow: MTLTexture?
+                }
+                let lo = max(silentPrefix, start - 5)
+                let hi = min(totalFrames25, end + 4)
+                let kp = self.buildFullFaceKeypoints(rt: rt, pCtx: pCtx, motions: Array(motions[lo..<hi]),
+                    d0: silentD0, offset: lo - silentPrefix, numFrames25: numFrames25)
+                let limit = end - silentPrefix
+                while nextFrame < frameCount {
+                    // Drop obsolete work after an underrun, preserving the alternating
+                    // ANE/GPU slot order and the original audio timestamps.
+                    self.stateLock.lock()
+                    let cursor = self.lastSampledKeyframe
+                    self.stateLock.unlock()
+                    if nextFrame < cursor {
+                        nextFrame += ((cursor - nextFrame) / 2) * 2
+                    }
+                    let time = timing.times[nextFrame]
+                    let pos = time * 25
+                    let left = min(numFrames25 - 1, Int(pos))
+                    let right = min(numFrames25 - 1, left + 1)
+                    if right >= limit { break }
+                    let index = left + silentPrefix - lo
+                    let points = pCtx.articulation.pose(in: kp, at: Double(index) + (pos - Double(left)),
+                        source: pCtx.kpS, scale: pCtx.scale, audio: samples16k, time: time)
+                    let aperture = pCtx.articulation.aperture(of: points, source: pCtx.kpS, scale: pCtx.scale)
+                    let a = Self.headAngles(motions[left + silentPrefix])
+                    let b = Self.headAngles(motions[right + silentPrefix])
+                    let angles = a + (b - a) * Float(pos - Double(left)) - initialAngles
+                    let k = nextFrame
+                    nextFrame += 1
+                    // Backpressure: don't render more than 12 keyframes ahead of playback to keep VRAM tiny (~18 MB)
+                    while self.isTokenCurrent(myToken) {
                         self.stateLock.lock()
-                        if self.sessionToken == myToken {
-                            prevTexForFlow = self.frameCache[frameIndex - 1]
-                        }
+                        let lead = k - self.lastSampledKeyframe
+                        let started = audioStarted
                         self.stateLock.unlock()
+                        if !started || lead < 12 { break }
+                        Thread.sleep(forTimeInterval: 0.020)
+                    }
+                    guard self.isTokenCurrent(myToken) else { return false }
 
-                        let computedFlow: MTLTexture? = prevTexForFlow.flatMap { self.computeFlowPair(rt: rt, texA: $0, texB: tex) }
+                    gpuSlotSem.wait()
+                    let slot = k & 1
+                    let begin = CACurrentMediaTime()
+                    guard self.runStageANE(rt: rt, pCtx: pCtx, kpDIn: points, slot: slot) else {
+                        gpuSlotSem.signal()
+                        return false
+                    }
+                    let aneTime = CACurrentMediaTime() - begin
 
-                        self.stateLock.lock()
-                        if self.sessionToken == myToken {
-                            self.frameCache[frameIndex] = tex
-                            if let cf = computedFlow { self.flowCache[frameIndex - 1] = cf }
-                            // Recycle old frames & flows behind playback cursor
-                            let evictBefore = self.lastSampledKeyframe - 2
-                            if evictBefore > 0 {
-                                for oldKey in self.frameCache.keys where oldKey < evictBefore {
-                                    if let recycled = self.frameCache.removeValue(forKey: oldKey) {
-                                        self.freeTextures.append(recycled)
-                                    }
-                                    if let rFlow = self.flowCache.removeValue(forKey: oldKey) {
-                                        self.freeFlowTextures.append(rFlow)
+                    gpuGroup.enter()
+                    let frameIndex = k
+                    self.gpuQueue.async { [weak self] in
+                        defer { gpuGroup.leave() }
+                        guard let self, self.isTokenCurrent(myToken) else {
+                            gpuSlotSem.signal()
+                            return
+                        }
+                        let gpuStart = CACurrentMediaTime()
+                        let tex = self.runStageGPU(rt: rt, pCtx: pCtx, slot: slot)
+                        let edges = tex == nil ? LivePortraitArticulation.emptyEdges
+                            : pCtx.articulation.edges(image: rt.imgArrs[slot], aperture: aperture)
+                        gpuSlotSem.signal()
+                        if let tex {
+                            var shouldSignalReady = false
+                            var prevTexForFlow: MTLTexture?
+                            self.stateLock.lock()
+                            if self.sessionToken == myToken {
+                                prevTexForFlow = self.frameCache[frameIndex - 1]?.texture
+                            }
+                            self.stateLock.unlock()
+
+                            let computedFlow: MTLTexture? = prevTexForFlow.flatMap { self.computeFlowPair(rt: rt, texA: $0, texB: tex) }
+
+                            self.stateLock.lock()
+                            if self.sessionToken == myToken {
+                                let cost = max(aneTime, CACurrentMediaTime() - gpuStart)
+                                self.frameCost += (min(0.25, cost) - self.frameCost) * 0.12
+                                self.frameCache[frameIndex] = SpeechSample(texture: tex, headAngles: angles,
+                                    articulation: pCtx.articulation, edges: edges)
+                                if let cf = computedFlow { self.flowCache[frameIndex - 1] = cf }
+                                // Always retain the latest pair if audio outruns rendering.
+                                let evictBefore = min(self.lastSampledKeyframe - 2, frameIndex - 1)
+                                if evictBefore > 0 {
+                                    for oldKey in self.frameCache.keys where oldKey < evictBefore {
+                                        if let recycled = self.frameCache.removeValue(forKey: oldKey) {
+                                            self.freeTextures.append(recycled.texture)
+                                        }
+                                        if let rFlow = self.flowCache.removeValue(forKey: oldKey) {
+                                            self.freeFlowTextures.append(rFlow)
+                                        }
                                     }
                                 }
+                                if !audioStarted && self.frameCache.count >= prerollCount {
+                                    audioStarted = true
+                                    shouldSignalReady = true
+                                }
+                            } else {
+                                self.freeTextures.append(tex)
+                                if let cf = computedFlow { self.freeFlowTextures.append(cf) }
                             }
-                            if !audioStarted && self.frameCache.count >= prerollCount {
-                                audioStarted = true
-                                shouldSignalReady = true
+                            self.stateLock.unlock()
+                            if shouldSignalReady {
+                                Task { @MainActor in onReady(true) }
                             }
                         } else {
-                            self.freeTextures.append(tex)
-                            if let cf = computedFlow { self.freeFlowTextures.append(cf) }
-                        }
-                        self.stateLock.unlock()
-                        if shouldSignalReady {
-                            Task { @MainActor in onReady(true) }
+                            Task { @MainActor in onReady(false) }
                         }
                     }
                 }
-            }
 
+                return true
+            }
             gpuGroup.wait()
-            if !audioStarted && self.isTokenCurrent(myToken) {
-                Task { @MainActor in onReady(true) }
+            if (!completed || !audioStarted) && self.isTokenCurrent(myToken) {
+                Task { @MainActor in onReady(false) }
             }
             self.scheduleIdleUnload()
         }
@@ -862,6 +906,7 @@ final class LivePortraitSpeechEngine {
     }
 
     private func cancelIdleUnload() {
+        stateLock.lock(); defer { stateLock.unlock() }
         unloadWorkItem?.cancel()
         unloadWorkItem = nil
     }
@@ -884,7 +929,10 @@ final class LivePortraitSpeechEngine {
                 self.portraitCtx = nil
             }
         }
+        stateLock.lock()
+        unloadWorkItem?.cancel()
         unloadWorkItem = item
+        stateLock.unlock()
         workQueue.asyncAfter(deadline: .now() + 60.0, execute: item)
     }
 
@@ -945,10 +993,11 @@ final class LivePortraitSpeechEngine {
             fsBuf: copyBuf(fsArr), fsStrides: fsArr.strides.map(\.intValue),
             compBuf: copyBuf(compArr), compStrides: compArr.strides.map(\.intValue),
             scale: scale, pitch66: pitch66, yaw66: yaw66, roll66: roll66, tVec: tVec, exp63: exp63,
+            articulation: LivePortraitArticulation(source: cropped),
             kpC: kpC, kpS: kpS, gain: SIMD4(1, 1, 1, 1), bias: .zero
         )
-        runStageANE(rt: rt, pCtx: tmpCtx, kpDIn: kpS, slot: 0)
-        _ = try? rt.modelG.prediction(from: MLDictionaryFeatureProvider(dictionary: ["feature": rt.featArrs[0]]), options: rt.gOpts[0])
+        guard runStageANE(rt: rt, pCtx: tmpCtx, kpDIn: kpS, slot: 0),
+              (try? rt.modelG.prediction(from: MLDictionaryFeatureProvider(dictionary: ["feature": rt.featArrs[0]]), options: rt.gOpts[0])) != nil else { return nil }
         let (genMean, genStd) = Self.f16ImgStats(rt.imgArrs[0])
         let gain3 = SIMD3<Float>(
             min(1.18, max(0.86, 1.0 + ((srcStd.x / max(0.02, genStd.x)) - 1.0) * 0.65)),
@@ -958,11 +1007,14 @@ final class LivePortraitSpeechEngine {
         let bias3 = (srcMean - genMean * gain3) * 0.65
         let detailStrength = Self.calibrateDetailStrength(orig512: orig512RGBA, genArr: rt.imgArrs[0], gain: gain3, bias: bias3)
 
+        var articulation = tmpCtx.articulation
+        articulation.calibrateNeutral(rt.imgArrs[0], scale: scale)
         let finalCtx = PortraitContext(
             portraitId: portraitId,
             fsBuf: tmpCtx.fsBuf, fsStrides: tmpCtx.fsStrides,
             compBuf: tmpCtx.compBuf, compStrides: tmpCtx.compStrides,
             scale: scale, pitch66: pitch66, yaw66: yaw66, roll66: roll66, tVec: tVec, exp63: exp63,
+            articulation: articulation,
             kpC: kpC, kpS: kpS,
             gain: SIMD4(gain3.x, gain3.y, gain3.z, 1),
             bias: SIMD4(bias3.x, bias3.y, bias3.z, detailStrength)
@@ -971,7 +1023,8 @@ final class LivePortraitSpeechEngine {
         return finalCtx
     }
 
-    private func runHuBERT(rt: LoadedRuntime, audio: [Float], silentPrefix: Int, numFrames25: Int, token: UInt64) -> [[Float]]? {
+    private func streamMotions(rt: LoadedRuntime, audio: [Float], silentPrefix: Int, numFrames25: Int,
+                               steps: Int, token: UInt64, consume: (ArraySlice<[Float]>, Int, Int) -> Bool) -> Bool {
         // Exact Wav2Vec2FeatureExtractor (do_normalize = true): zero-mean unit-variance over the utterance!
         var sum: Double = 0
         for x in audio { sum += Double(x) }
@@ -993,34 +1046,33 @@ final class LivePortraitSpeechEngine {
             }
         }
 
-        guard let inArr = try? MLMultiArray(shape: [1, 6480], dataType: .float32) else { return nil }
+        guard let inArr = try? MLMultiArray(shape: [1, 6480], dataType: .float32) else { return false }
         let inPtr = inArr.dataPointer.assumingMemoryBound(to: Float.self)
 
         var frames = [[Float]]()
-        frames.reserveCapacity(numFrames25 + 5)
-        var i = 0
-        while i < numFrames25 {
-            guard isTokenCurrent(token) else { return nil }
-            let sss = i * 640
-            _ = padded.withUnsafeBufferPointer { buf in
-                memcpy(inPtr, buf.baseAddress!.advanced(by: sss), splitLen * 4)
-            }
-            guard let out = try? rt.modelHuBERT.prediction(from: MLDictionaryFeatureProvider(dictionary: ["audio_chunk": inArr])),
-                  let feat = out.featureValue(for: "feat")?.multiArrayValue else { return nil }
-            let fPtr = feat.dataPointer.assumingMemoryBound(to: Float16.self)
-            let s1 = feat.strides[1].intValue, s2 = feat.strides[2].intValue
-            for t in 0..<5 {
-                var row = [Float](repeating: 0, count: 1024)
-                let base = t * s1
-                for d in 0..<1024 { row[d] = Float(fPtr[base + d * s2]) }
-                frames.append(row)
-            }
-            i += 5
-        }
-        return Array(frames.prefix(numFrames25))
-    }
 
-    private func runDittoLMDM(rt: LoadedRuntime, audFeat: [[Float]], numFrames25: Int, steps: Int, token: UInt64) -> [[Float]]? {
+        var i = 0
+        func extendFeatures(to end: Int) -> Bool {
+            while i < end {
+                guard isTokenCurrent(token) else { return false }
+                let sss = i * 640
+                _ = padded.withUnsafeBufferPointer { buf in
+                    memcpy(inPtr, buf.baseAddress!.advanced(by: sss), splitLen * 4)
+                }
+                guard let out = try? rt.modelHuBERT.prediction(from: MLDictionaryFeatureProvider(dictionary: ["audio_chunk": inArr])),
+                      let feat = out.featureValue(for: "feat")?.multiArrayValue else { return false }
+                let fPtr = feat.dataPointer.assumingMemoryBound(to: Float16.self)
+                let s1 = feat.strides[1].intValue, s2 = feat.strides[2].intValue
+                for t in 0..<5 {
+                    var row = [Float](repeating: 0, count: 1024)
+                    let base = t * s1
+                    for d in 0..<1024 { row[d] = Float(fPtr[base + d * s2]) }
+                    frames.append(row)
+                }
+                i += 5
+            }
+            return true
+        }
         let seqLen = 80, overlap = 10, validLen = seqLen - overlap
         let cfg = rt.cfg
 
@@ -1030,7 +1082,7 @@ final class LivePortraitSpeechEngine {
         guard let xArr = try? MLMultiArray(shape: [1, 80, 265], dataType: .float16),
               let cfArr = try? MLMultiArray(shape: [1, 265], dataType: .float16),
               let ceArr = try? MLMultiArray(shape: [1, 80, 1103], dataType: .float16),
-              let tcArr = try? MLMultiArray(shape: [1], dataType: .int32) else { return nil }
+              let tcArr = try? MLMultiArray(shape: [1], dataType: .int32) else { return false }
 
         let xPtr = xArr.dataPointer.assumingMemoryBound(to: Float16.self)
         let cfPtr = cfArr.dataPointer.assumingMemoryBound(to: Float16.self)
@@ -1058,14 +1110,15 @@ final class LivePortraitSpeechEngine {
         }
 
         var kpCond = cfg.xs0
-        var resSeq = [[Float]]()
+        var resSeq = ArraySlice<[Float]>()
         var pos = 0
 
         while pos < numFrames25 {
-            guard isTokenCurrent(token) else { return nil }
+            guard isTokenCurrent(token) else { return false }
+            guard extendFeatures(to: min(numFrames25, pos + seqLen)) else { return false }
             for d in 0..<265 { cfPtr[d] = Float16(kpCond[d]) }
             for t in 0..<seqLen {
-                let af = audFeat[min(audFeat.count - 1, pos + t)]
+                let af = frames[min(numFrames25 - 1 - pos, t)]
                 let row = t * ceS1
                 for d in 0..<1024 { cePtr[row + d * ceS2] = Float16(af[d]) }
                 for d in 0..<8    { cePtr[row + (1024 + d) * ceS2] = Float16(emo[d]) }
@@ -1078,7 +1131,7 @@ final class LivePortraitSpeechEngine {
             for k in 0..<xCur.count { xCur[k] = nextNormal() }
 
             for sIdx in 0..<steps {
-                guard isTokenCurrent(token) else { return nil }
+                guard isTokenCurrent(token) else { return false }
                 let tCur = max(0, min(999, times[sIdx]))
                 let tNext = times[sIdx + 1]
                 tcPtr[0] = Int32(tCur)
@@ -1089,7 +1142,7 @@ final class LivePortraitSpeechEngine {
                 guard let out = try? rt.modelLMDM.prediction(from: MLDictionaryFeatureProvider(dictionary: [
                     "x": xArr, "cond_frame": cfArr, "cond": ceArr, "time_cond": tcArr
                 ])),
-                let xsArr = out.featureValue(for: "x_start")?.multiArrayValue else { return nil }
+                let xsArr = out.featureValue(for: "x_start")?.multiArrayValue else { return false }
                 let xsPtr = xsArr.dataPointer.assumingMemoryBound(to: Float16.self)
                 let oS1 = xsArr.strides[1].intValue, oS2 = xsArr.strides[2].intValue
 
@@ -1125,9 +1178,9 @@ final class LivePortraitSpeechEngine {
                 clipFrames.append(Array(xCur[base..<(base + 265)]))
             }
             if resSeq.isEmpty {
-                resSeq = clipFrames
+                resSeq = clipFrames[...]
             } else {
-                let rStart = resSeq.count - overlap
+                let rStart = resSeq.endIndex - overlap
                 for k in 0..<overlap {
                     let alpha = Float(k) / Float(overlap)
                     for d in 0..<265 {
@@ -1136,28 +1189,27 @@ final class LivePortraitSpeechEngine {
                 }
                 resSeq.append(contentsOf: clipFrames[overlap...])
             }
-            let idxCond = max(0, resSeq.count - overlap - 1)
+            let idxCond = resSeq.endIndex - overlap - 1
             kpCond = cfg.xs0
             for d in 0..<202 { kpCond[d] = resSeq[idxCond][d] }
+            // The next window rewrites ten overlapping frames. Hold four more
+            // for the symmetric brow filter and interpolate across the boundary.
+            let final = resSeq.endIndex >= numFrames25
+            let start = max(0, pos - 4)
+            let end = final ? numFrames25 : pos + validLen - 4
+            for i in pos..<min(numFrames25, resSeq.endIndex) {
+                for d in 202..<265 {
+                    resSeq[i][d] = min(cfg.vMax[d], max(cfg.vMin[d], resSeq[i][d]))
+                }
+            }
+            guard consume(resSeq, start, end) else { return false }
+            if final { return true }
             pos += validLen
+            frames.removeFirst(validLen)
+            // Retain the overlap, brow history and a left interpolation sample.
+            resSeq.removeFirst(pos - 9 - resSeq.startIndex)
         }
-
-        // Smooth pose [:202] over 5 frames + clip to [vMin, vMax]
-        let nOut = min(numFrames25, resSeq.count)
-        var out = [[Float]](repeating: [Float](repeating: 0, count: 265), count: nOut)
-        for i in 0..<nOut {
-            let lo = max(0, i - 2), hi = min(nOut - 1, i + 2)
-            let invCnt = 1.0 / Float(hi - lo + 1)
-            for d in 0..<202 {
-                var s: Float = 0
-                for j in lo...hi { s += resSeq[j][d] }
-                out[i][d] = min(cfg.vMax[d], max(cfg.vMin[d], s * invCnt))
-            }
-            for d in 202..<265 {
-                out[i][d] = min(cfg.vMax[d], max(cfg.vMin[d], resSeq[i][d]))
-            }
-        }
-        return out
+        return true
     }
 
     private func buildFullFaceKeypoints(
@@ -1165,8 +1217,7 @@ final class LivePortraitSpeechEngine {
         pCtx: PortraitContext,
         motions: [[Float]],
         d0: [Float],
-        audio16k: [Float],
-        numFrames25: Int
+        offset: Int, numFrames25: Int
     ) -> [[SIMD3<Float>]] {
         guard !motions.isEmpty else { return [] }
         let n = motions.count
@@ -1175,41 +1226,23 @@ final class LivePortraitSpeechEngine {
         let pitchS = Self.bin66ToDeg(pCtx.pitch66)
         let rollS = Self.bin66ToDeg(pCtx.roll66)
 
-        // Crisp silence gate: closes lips cleanly on true pauses without dampening speech syllables!
-        var vad = [Float](repeating: 0, count: n)
-        for f in 0..<n {
-            let s0 = max(0, (f - 1) * 640 + 320), s1 = min(audio16k.count, (f + 1) * 640 + 320)
-            if s1 > s0 {
-                var sumSq: Float = 0
-                for k in s0..<s1 { let v = audio16k[k]; sumSq += v * v }
-                let rms = sqrt(sumSq / Float(s1 - s0))
-                let u = min(1.0, max(0.0, (rms - 0.004) / 0.012))
-                vad[f] = u * u * (3.0 - 2.0 * u)
-            }
-        }
-        var vadS = vad
-        if n >= 3 {
-            for f in 1..<(n - 1) { vadS[f] = 0.20 * vad[f - 1] + 0.60 * vad[f] + 0.20 * vad[f + 1] }
-        }
-
-        // Grounded head (zero pitch/yaw/roll/XY wobble!) + clear jaw/lips [6,12,14,17,19,20] + smooth LMDM brows [1,2]!
+        // The renderer applies head motion to all layers after lip synthesis.
         let lipIndices: Set<Int> = [6, 12, 14, 17, 19, 20]
-        let fadeN = 7
+        let fadeN = min(4, max(1, numFrames25 / 4))
         var out = [[SIMD3<Float>]]()
         out.reserveCapacity(n)
 
         for i in 0..<n {
             let m = motions[i]
-            var env: Float = 1.0
-            if i < fadeN { env = Float(i) / Float(fadeN) }
-            else if i >= n - fadeN { env = Float(n - 1 - i) / Float(fadeN) }
+            let edge = min(i + offset, numFrames25 - 1 - i - offset)
+            var env = min(1, Float(edge + 1) / Float(fadeN))
             env = env * env * (3.0 - 2.0 * env)
 
-            let lipGate: Float = 0.08 + 0.92 * vadS[i]
+            // The renderer already fades the face at both ends of the utterance.
             var expV = (0..<21).map { kp in
                 SIMD3(pCtx.exp63[kp * 3], pCtx.exp63[kp * 3 + 1], pCtx.exp63[kp * 3 + 2])
             }
-            let lipW = scaleRatio * 1.05 * lipGate * env
+            let lipW = scaleRatio * 1.05
             for kp in lipIndices {
                 let bx = 202 + kp * 3
                 expV[kp] += SIMD3(
@@ -1221,8 +1254,8 @@ final class LivePortraitSpeechEngine {
             // Smooth symmetric LMDM brow intonation (9-frame window, 0.55x, zero head wobble!)
             let bLo = max(0, i - 4), bHi = min(n - 1, i + 4)
             let bInv = 1.0 / Float(bHi - bLo + 1)
-            let browW = scaleRatio * 0.55 * env
-            for kp in [1, 2] {
+            for kp in [1, 2, 3, 7] {
+                let weight = scaleRatio * (kp < 3 ? 0.55 : 0.32) * env
                 let bx = 202 + kp * 3
                 var sx: Float = 0, sy: Float = 0, sz: Float = 0
                 for j in bLo...bHi {
@@ -1230,7 +1263,7 @@ final class LivePortraitSpeechEngine {
                     sy += motions[j][bx + 1] - d0[bx + 1]
                     sz += motions[j][bx + 2] - d0[bx + 2]
                 }
-                expV[kp] += SIMD3(sx * bInv * browW, sy * bInv * browW, sz * bInv * browW)
+                expV[kp] += SIMD3(sx * bInv * weight, sy * bInv * weight, sz * bInv * weight)
             }
 
             out.append(Self.transformKP(kpC: pCtx.kpC, exp: expV, pitchDeg: pitchS, yawDeg: yawS, rollDeg: rollS, scale: pCtx.scale, t: SIMD2(pCtx.tVec[0], pCtx.tVec[1])))
@@ -1238,7 +1271,7 @@ final class LivePortraitSpeechEngine {
         return out
     }
 
-    private func runStageANE(rt: LoadedRuntime, pCtx: PortraitContext, kpDIn: [SIMD3<Float>], slot: Int) {
+    private func runStageANE(rt: LoadedRuntime, pCtx: PortraitContext, kpDIn: [SIMD3<Float>], slot: Int) -> Bool {
         let kpD = kpDIn
         // Skip S.mlmodelc global dtx/dty stitching when head pose == source so hair, eyes & shoulders stay rock-solid!
 
@@ -1249,8 +1282,9 @@ final class LivePortraitSpeechEngine {
             enc.setBytes(&hgP, length: MemoryLayout<LPSpeechHGParamsSwift>.stride, index: 2)
             enc.dispatchThreads(MTLSize(width: 64, height: 64, depth: 16), threadsPerThreadgroup: MTLSize(width: 8, height: 8, depth: 2))
             enc.endEncoding(); cmd.commit(); cmd.waitUntilCompleted()
-        }
-        _ = try? rt.modelWcore.prediction(from: MLDictionaryFeatureProvider(dictionary: ["hg_in": rt.hgInArr]), options: rt.wcoreOpts)
+            guard cmd.status == .completed else { return false }
+        } else { return false }
+        guard (try? rt.modelWcore.prediction(from: MLDictionaryFeatureProvider(dictionary: ["hg_in": rt.hgInArr]), options: rt.wcoreOpts)) != nil else { return false }
 
         var wP = LPSpeechWarpParamsSwift(s: pCtx.kpS, d: kpD, fs: pCtx.fsStrides, ms: rt.maskArr.strides.map(\.intValue), os: rt.warpedArr.strides.map(\.intValue))
         if let cmd = rt.queue.makeCommandBuffer(), let enc = cmd.makeComputeCommandEncoder() {
@@ -1259,8 +1293,9 @@ final class LivePortraitSpeechEngine {
             enc.setBytes(&wP, length: MemoryLayout<LPSpeechWarpParamsSwift>.stride, index: 3)
             enc.dispatchThreads(MTLSize(width: 64, height: 64, depth: 16), threadsPerThreadgroup: MTLSize(width: 8, height: 8, depth: 2))
             enc.endEncoding(); cmd.commit(); cmd.waitUntilCompleted()
-        }
-        _ = try? rt.modelWtail.prediction(from: MLDictionaryFeatureProvider(dictionary: ["warped": rt.warpedArr]), options: rt.wtailOpts[slot])
+            guard cmd.status == .completed else { return false }
+        } else { return false }
+        guard (try? rt.modelWtail.prediction(from: MLDictionaryFeatureProvider(dictionary: ["warped": rt.warpedArr]), options: rt.wtailOpts[slot])) != nil else { return false }
 
         var oP = LPSpeechOccParamsSwift(
             featStrideC: UInt32(rt.featArrs[slot].strides[1].intValue),
@@ -1275,7 +1310,9 @@ final class LivePortraitSpeechEngine {
             enc.setBytes(&oP, length: MemoryLayout<LPSpeechOccParamsSwift>.stride, index: 2)
             enc.dispatchThreads(MTLSize(width: 64, height: 64, depth: 1), threadsPerThreadgroup: MTLSize(width: 16, height: 16, depth: 1))
             enc.endEncoding(); cmd.commit(); cmd.waitUntilCompleted()
-        }
+            guard cmd.status == .completed else { return false }
+        } else { return false }
+        return true
     }
 
     private func runStageGPU(rt: LoadedRuntime, pCtx: PortraitContext, slot: Int) -> MTLTexture? {
@@ -1310,7 +1347,8 @@ final class LivePortraitSpeechEngine {
             enc.setBytes(&cP, length: MemoryLayout<LPSpeechCopyParamsSwift>.stride, index: 1)
             enc.dispatchThreads(MTLSize(width: 512, height: 512, depth: 1), threadsPerThreadgroup: MTLSize(width: 16, height: 16, depth: 1))
             enc.endEncoding(); cmd.commit(); cmd.waitUntilCompleted()
-        }
+            guard cmd.status == .completed else { return nil }
+        } else { return nil }
         return tex
     }
 
@@ -1341,7 +1379,8 @@ final class LivePortraitSpeechEngine {
             enc.endEncoding()
             cmd.commit()
             cmd.waitUntilCompleted()
-        }
+            guard cmd.status == .completed else { return nil }
+        } else { return nil }
         return outFlow
     }
 
@@ -1355,7 +1394,7 @@ final class LivePortraitSpeechEngine {
               file.length > 0,
               let dstFmt = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 16000, channels: 1, interleaved: false),
               let conv = AVAudioConverter(from: file.processingFormat, to: dstFmt) else { return nil }
-        let srcFrames = AVAudioFrameCount(min(file.length, AVAudioFramePosition(file.processingFormat.sampleRate * 60)))
+        guard let srcFrames = AVAudioFrameCount(exactly: file.length) else { return nil }
         let dstCap = AVAudioFrameCount(ceil(Double(srcFrames) * (16000.0 / file.processingFormat.sampleRate))) + 256
         guard let inBuf = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: srcFrames),
               let outBuf = AVAudioPCMBuffer(pcmFormat: dstFmt, frameCapacity: dstCap),
@@ -1397,18 +1436,20 @@ final class LivePortraitSpeechEngine {
         return min(0.92, max(0.22, (ratio - 0.98) * 0.85))
     }
 
-    private static func softmax(_ v: [Float]) -> [Float] {
-        let m = v.max() ?? 0
-        let ex = v.map { exp($0 - m) }
-        let s = max(1e-8, ex.reduce(0, +))
-        return ex.map { $0 / s }
+    // Ditto stores pitch, yaw and roll as three consecutive 66-bin distributions.
+    private static func headAngles(_ m: [Float]) -> SIMD3<Float> {
+        SIMD3(bin66ToDeg(m[1..<67]), bin66ToDeg(m[67..<133]), bin66ToDeg(m[133..<199]))
     }
 
-    private static func bin66ToDeg(_ v: [Float]) -> Float {
-        let p = softmax(v)
-        var acc: Float = 0
-        for i in 0..<min(66, p.count) { acc += p[i] * Float(i) }
-        return acc * 3.0 - 97.5
+    private static func bin66ToDeg(_ v: some Collection<Float>) -> Float {
+        let peak = v.max() ?? 0
+        var sum: Float = 0, moment: Float = 0
+        for (i, logit) in v.enumerated() {
+            let weight = exp(logit - peak)
+            sum += weight
+            moment += weight * Float(i)
+        }
+        return 3 * moment / max(sum, 1e-8) - 97.5
     }
 
     private static func transformKP(kpC: [SIMD3<Float>], exp: [SIMD3<Float>], pitchDeg: Float, yawDeg: Float, rollDeg: Float, scale: Float, t: SIMD2<Float>) -> [SIMD3<Float>] {

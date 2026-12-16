@@ -640,6 +640,7 @@ final class VoiceTTSManager: NSObject, ObservableObject, AVAudioPlayerDelegate, 
             player.isMeteringEnabled = true
             player.delegate = self
             player.prepareToPlay()
+            stopMetering()
             lipTimeline = Self.buildPCMLipTimeline(from: data)
             currentPlayer = player
             liveVisemeKind = 0
@@ -647,7 +648,7 @@ final class VoiceTTSManager: NSObject, ObservableObject, AVAudioPlayerDelegate, 
                 guard let self, self.currentPlayer === player else { return }
                 self.isLoading = false
                 self.isSpeaking = true
-                self.startAudioMetering()
+                if self.lipTimeline.isEmpty { self.startAudioMetering() }
                 if !player.play() {
                     self.stopMetering()
                     LivePortraitSpeechEngine.shared.stopSpeech()
@@ -684,7 +685,7 @@ final class VoiceTTSManager: NSObject, ObservableObject, AVAudioPlayerDelegate, 
               let conv = AVAudioConverter(from: file.processingFormat, to: monoFmt) else {
             return []
         }
-        let totalFrames = AVAudioFrameCount(min(file.length, AVAudioFramePosition(file.processingFormat.sampleRate * 120)))
+        guard let totalFrames = AVAudioFrameCount(exactly: file.length) else { return [] }
         guard let inBuf = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: totalFrames),
               let outBuf = AVAudioPCMBuffer(pcmFormat: monoFmt, frameCapacity: totalFrames),
               (try? file.read(into: inBuf)) != nil else {
@@ -701,12 +702,12 @@ final class VoiceTTSManager: NSObject, ObservableObject, AVAudioPlayerDelegate, 
         guard let ch = outBuf.floatChannelData?[0], outBuf.frameLength > 0 else { return [] }
         let sr = monoFmt.sampleRate
         let n = Int(outBuf.frameLength)
-        let hop = max(1, Int(sr / 60.0))
-        let win = max(hop, Int(sr * 0.024))
+        let hop = max(1.0, sr / 60.0)
+        let win = max(1, Int(sr * 0.024))
         var rmsList = [Float]()
         var freqList = [Float]()
-        rmsList.reserveCapacity(n / hop + 1)
-        freqList.reserveCapacity(n / hop + 1)
+        rmsList.reserveCapacity(Int(Double(n) / hop) + 1)
+        freqList.reserveCapacity(Int(Double(n) / hop) + 1)
         var pos = 0
         while pos < n {
             let end = min(n, pos + win)
@@ -722,7 +723,7 @@ final class VoiceTTSManager: NSObject, ObservableObject, AVAudioPlayerDelegate, 
             }
             rmsList.append(sqrt(sumSq / Float(cnt)))
             freqList.append(Float(zc) / Float(cnt) * Float(sr) * 0.5)
-            pos += hop
+            pos = Int(Double(rmsList.count) * hop)
         }
         let voiced = rmsList.filter { $0 > 0.004 }.sorted()
         guard !voiced.isEmpty else { return [] }
@@ -758,50 +759,41 @@ final class VoiceTTSManager: NSObject, ObservableObject, AVAudioPlayerDelegate, 
         result.reserveCapacity(count)
         var curVis = 0
         var wasLow = true
-        var sylIdx = 0
         for i in 0..<count {
             let o = smoothOpen[i]
             if o < 0.22 {
                 wasLow = true
             } else if wasLow && o >= 0.26 {
                 wasLow = false
-                sylIdx += 1
                 // Look slightly ahead into the vowel core (~50ms) to pick the right viseme for this syllable
                 let core = min(count - 1, i + 3)
                 let f = freqList[core]
-                if f > 1250 { curVis = 2 }                     // "E/I" wide
-                else if f < 360 && sylIdx % 3 == 0 { curVis = 1 } // "O/U" round
-                else { curVis = (sylIdx % 4 == 2) ? 2 : 0 }    // natural "A" / "E" alternation
+                curVis = f > 1250 ? 2 : (f < 360 ? 1 : 0)
             }
             result.append((o, curVis))
         }
         return result
     }
 
+    // Sample the same audio clock as Ditto, including displays faster than 60 Hz.
+    func mouthPose(at time: Double) -> (open: Float, viseme: Int) {
+        let frame = max(0, time * 60)
+        guard !lipTimeline.isEmpty else { return (liveMouthLevel, liveVisemeKind) }
+        guard frame < Double(lipTimeline.count) else { return (0, 0) }
+        let index = Int(frame)
+        let a = lipTimeline[index], b = lipTimeline[min(index + 1, lipTimeline.count - 1)]
+        return (a.open + (b.open - a.open) * Float(frame - Double(index)), a.viseme)
+    }
+
     private func startAudioMetering() {
-        stopMetering()
         let timer = Timer(timeInterval: 1.0 / 60.0, repeats: true) { [weak self] _ in
             Task { @MainActor [weak self] in
-                guard let self, let player = self.currentPlayer, player.isPlaying else {
-                    self?.liveMouthLevel = 0
-                    return
-                }
-                if !self.lipTimeline.isEmpty {
-                    let fIdx = player.currentTime * 60.0
-                    let i0 = max(0, min(self.lipTimeline.count - 1, Int(fIdx)))
-                    let i1 = min(self.lipTimeline.count - 1, i0 + 1)
-                    let frac = Float(max(0.0, min(1.0, fIdx - Double(i0))))
-                    let a = self.lipTimeline[i0], b = self.lipTimeline[i1]
-                    self.liveMouthLevel = a.open * (1.0 - frac) + b.open * frac
-                    self.liveVisemeKind = a.viseme
-                } else {
-                    // Fallback if AVAudioFile couldn't decode container: use averagePower only (never peakPower!)
-                    player.updateMeters()
-                    let avgDb = player.averagePower(forChannel: 0)
-                    let lin = pow(10.0, avgDb / 20.0)
-                    self.liveMouthLevel = lin < 0.015 ? 0 : min(1.0, pow(lin * 2.4, 1.25))
-                    self.liveVisemeKind = 0
-                }
+                guard let self, self.lipTimeline.isEmpty, let player = self.currentPlayer, player.isPlaying else { return }
+                player.updateMeters()
+                let avgDb = player.averagePower(forChannel: 0)
+                let lin = pow(10.0, avgDb / 20.0)
+                self.liveMouthLevel = lin < 0.015 ? 0 : min(1.0, pow(lin * 2.4, 1.25))
+                self.liveVisemeKind = 0
             }
         }
         RunLoop.main.add(timer, forMode: .common)
