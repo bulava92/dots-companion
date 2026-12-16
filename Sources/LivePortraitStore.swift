@@ -83,13 +83,17 @@ struct LivePortraitEyePoseBox {
 struct LivePortraitPack {
     let id: String
     let name: String
-    let frames: MTLTexture         // GPU-private texture2d_array (512x512 x 297 slices, opaque ASTC 4x4 or RGBA8)
-    let fgMasks: MTLTexture        // GPU-private texture2d_array (128x128 x 297 slices, r8Unorm silhouette alpha)
+    let frames: MTLTexture         // GPU-private texture2d_array (512x512, opaque ASTC 4x4 or RGBA8)
+    let fgMasks: MTLTexture        // GPU-private texture2d_array (128x128, r8Unorm silhouette alpha)
     let flows: MTLTexture          // GPU-private texture2d_array (128x128 x 272 slices, rg8Snorm bidirectional flows)
     let hairMask: MTLTexture       // 256x256 r8Unorm hair-strand mask
     let poseEyes: [[LivePortraitEyePoseBox]]
     let rimColor: SIMD4<Float>
     let isASTC: Bool
+    let lipLine: SIMD4<Float>
+    let mouthGrid: LivePortraitMouthGrid
+    let sealCorrection: Float
+    let lipCalibration: LivePortraitLipCalibration
 }
 
 enum LivePortraitModelPack: String, CaseIterable, Identifiable {
@@ -228,6 +232,7 @@ final class LivePortraitStore: ObservableObject {
         static let size = "live-portrait-size"
         static let idleEmotions = "live-portrait-idle-emotions"
         static let hairPhysics = "live-portrait-hair-physics"
+        static let bakedLips = "live-portrait-baked-lips"
         static let lipSync = "live-portrait-lip-sync"
         static let themeFromPortrait = "live-portrait-theme-accent"
     }
@@ -271,10 +276,19 @@ final class LivePortraitStore: ObservableObject {
         didSet { UserDefaults.standard.set(hairPhysicsEnabled, forKey: Keys.hairPhysics) }
     }
 
+    @Published var bakedLips: Bool {
+        didSet {
+            UserDefaults.standard.set(bakedLips, forKey: Keys.bakedLips)
+            if bakedLips { LivePortraitSpeechEngine.shared.unloadRuntimeNow() }
+            else { prewarmSpeechIfNeeded() }
+        }
+    }
+
     @Published var lipSyncEnabled: Bool {
         didSet {
             UserDefaults.standard.set(lipSyncEnabled, forKey: Keys.lipSync)
-            if !lipSyncEnabled { LivePortraitSpeechEngine.shared.stopSpeech() }
+            if lipSyncEnabled { prewarmSpeechIfNeeded() }
+            else { LivePortraitSpeechEngine.shared.unloadRuntimeNow() }
         }
     }
 
@@ -351,6 +365,7 @@ final class LivePortraitStore: ObservableObject {
         }
         self.idleEmotionsEnabled = d.object(forKey: Keys.idleEmotions) == nil ? true : d.bool(forKey: Keys.idleEmotions)
         self.hairPhysicsEnabled = d.object(forKey: Keys.hairPhysics) == nil ? true : d.bool(forKey: Keys.hairPhysics)
+        self.bakedLips = d.object(forKey: Keys.bakedLips) == nil || d.bool(forKey: Keys.bakedLips)
         self.lipSyncEnabled = d.object(forKey: Keys.lipSync) == nil ? false : d.bool(forKey: Keys.lipSync)
         self.themeFromPortrait = d.object(forKey: Keys.themeFromPortrait) == nil ? true : d.bool(forKey: Keys.themeFromPortrait)
 
@@ -387,8 +402,12 @@ final class LivePortraitStore: ObservableObject {
         speechModelsSizeBytes = speechModelsAvailable ? LivePortraitSpeechEngine.shared.speechModelsSizeBytes : 0
     }
 
+    var usesPortraitAudio: Bool {
+        enabled && lipSyncEnabled && isActiveOnScreen
+    }
+
     var canUseDittoSpeech: Bool {
-        guard enabled, lipSyncEnabled, speechModelsAvailable,
+        guard !bakedLips, usesPortraitAudio, speechModelsAvailable,
               let entry = activeEntry, loadedPack?.id == entry.id else { return false }
         return cachedSourcePath(for: entry) != nil
     }
@@ -410,11 +429,12 @@ final class LivePortraitStore: ObservableObject {
         )
     }
 
-    func prewarmDittoSpeechIfNeeded() {
-        guard canUseDittoSpeech,
-              let entry = activeEntry,
-              let srcPath = cachedSourcePath(for: entry),
-              let dev = loadedPack?.frames.device else { return }
+    func prewarmSpeechIfNeeded(device: MTLDevice? = nil) {
+        guard enabled, lipSyncEnabled else { return }
+        VoiceTTSManager.shared.prewarmPortraitVoice()
+        guard !bakedLips, speechModelsAvailable,
+              let entry = activeEntry, let srcPath = cachedSourcePath(for: entry),
+              let dev = device ?? loadedPack?.frames.device else { return }
         LivePortraitSpeechEngine.shared.prewarmIfNeeded(
             device: dev,
             portraitId: entry.id,
@@ -578,9 +598,22 @@ final class LivePortraitStore: ObservableObject {
         }
     }
 
+    private var portraitColors: [String: LivePortraitColors] = [:]
+    private var thumbnails: [String: NSImage] = [:]
+
+    func colors(for id: String) -> LivePortraitColors {
+        if let existing = portraitColors[id] { return existing }
+        let colors = LivePortraitColors(id: id)
+        portraitColors[id] = colors
+        return colors
+    }
+
     func thumbnailImage(for entry: LivePortraitEntry) -> NSImage? {
+        if let image = thumbnails[entry.id] { return image }
         let url = cacheDirectory.appendingPathComponent(entry.thumbFileName)
-        return NSImage(contentsOf: url)
+        let image = NSImage(contentsOf: url)
+        thumbnails[entry.id] = image
+        return image
     }
 
     func triggerReaction(_ reaction: LivePortraitReaction) {
@@ -616,8 +649,14 @@ final class LivePortraitStore: ObservableObject {
     func deletePortrait(id: String) {
         guard let idx = entries.firstIndex(where: { $0.id == id }) else { return }
         let entry = entries.remove(at: idx)
+        colors(for: id).removePreferences()
+        portraitColors[id] = nil
+        thumbnails[id] = nil
         let fm = FileManager.default
-        try? fm.removeItem(at: cacheDirectory.appendingPathComponent(entry.packFileName))
+        let pack = cacheDirectory.appendingPathComponent(entry.packFileName)
+        try? fm.removeItem(at: LivePortraitMouthDetail.url(for: pack))
+        try? fm.removeItem(at: LivePortraitArches.url(for: pack))
+        try? fm.removeItem(at: pack)
         try? fm.removeItem(at: cacheDirectory.appendingPathComponent(entry.thumbFileName))
         try? fm.removeItem(at: cacheDirectory.appendingPathComponent("\(entry.id)-src.jpg"))
         saveMetadata()
@@ -689,6 +728,7 @@ final class LivePortraitStore: ObservableObject {
                 }
                 DispatchQueue.main.async {
                     if let curIdx = self.entries.firstIndex(where: { $0.id == id }) {
+                        self.thumbnails[id] = nil
                         self.entries[curIdx].packSizeBytes = result.packBytes
                         self.entries[curIdx].rimColorHex = result.rimHex
                         self.entries[curIdx].isASTC = result.pack.isASTC
@@ -836,13 +876,17 @@ final class LivePortraitStore: ObservableObject {
         lastError = nil
         let targetId = entry.id
         let targetName = entry.name
+        let thumbURL = cacheDirectory.appendingPathComponent(entry.thumbFileName)
+        // Load speech in parallel with the portrait textures, before the
+        // overlay is attached or the first utterance is requested.
+        prewarmSpeechIfNeeded(device: dev)
 
         bgQueue.async { [weak self] in
             guard let self else { return }
             let loaded = LivePortraitPackIO.loadPack(
                 device: dev,
                 queue: queue,
-                url: packURL,
+                url: packURL, thumbURL: thumbURL,
                 id: targetId,
                 name: targetName
             )

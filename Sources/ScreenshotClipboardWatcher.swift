@@ -189,30 +189,12 @@ final class ScreenshotClipboardWatcher: NSObject {
             defer { self?.inFlightPaths.remove(path) }
             guard let self, ScreenshotClipboardPrefs.enabled else { return }
 
-            // Wait briefly for macOS screencapture to finish flushing the file.
-            var lastSize: Int64 = -1
-            var readyData: Data? = nil
-            for attempt in 0..<8 {
-                if attempt > 0 {
-                    try? await Task.sleep(for: .milliseconds(90))
-                } else {
-                    try? await Task.sleep(for: .milliseconds(70))
-                }
-                guard FileManager.default.fileExists(atPath: path) else { return }
-                let st = try? FileManager.default.attributesOfItem(atPath: path)
-                let size = (st?[.size] as? NSNumber)?.int64Value ?? 0
-                if size > 0 && size == lastSize {
-                    if let data = try? Data(contentsOf: url), !data.isEmpty {
-                        readyData = data
-                        break
-                    }
-                }
-                lastSize = size
-            }
-            guard let rawData = readyData ?? (try? Data(contentsOf: url)), !rawData.isEmpty else { return }
-            guard let image = NSImage(data: rawData), image.size.width > 1, image.size.height > 1 else { return }
-
-            let copied = Self.writeImageToClipboard(image: image, rawData: rawData, ext: url.pathExtension.lowercased())
+            let session = self.startedAt
+            guard await Self.waitForFile(url),
+                  let image = await self.encoder.prepare(url),
+                  self.startedAt == session, self.inFlightPaths.contains(path),
+                  ScreenshotClipboardPrefs.enabled else { return }
+            let copied = Self.writeImageToClipboard(image)
             guard copied else { return }
 
             self.processedKeys.insert(dedupKey)
@@ -228,20 +210,49 @@ final class ScreenshotClipboardWatcher: NSObject {
         }
     }
 
-    private static func writeImageToClipboard(image: NSImage, rawData: Data, ext: String) -> Bool {
+    // Keep large reads, PNG decoding and TIFF compression off the display loop.
+    // Serialize conversions so a burst of screenshots doesn't encode in parallel.
+    private let encoder = ScreenshotEncoder()
+
+    private nonisolated static func waitForFile(_ url: URL) async -> Bool {
+        var previous: Int?
+        for attempt in 0..<8 {
+            do {
+                try await Task.sleep(for: .milliseconds(attempt == 0 ? 70 : 90))
+                let attributes = try FileManager.default.attributesOfItem(atPath: url.path)
+                let size = (attributes[.size] as? NSNumber)?.intValue
+                if let size, size > 0, size == previous { return true }
+                previous = size
+            } catch { return false }
+        }
+        return true
+    }
+
+    private struct ClipboardImage: Sendable {
+        let png: Data?
+        let tiff: Data?
+    }
+
+    private actor ScreenshotEncoder {
+        func prepare(_ url: URL) -> ClipboardImage? {
+            autoreleasepool {
+                guard let data = try? Data(contentsOf: url), let image = NSImage(data: data),
+                      image.size.width > 1, image.size.height > 1 else { return nil }
+                let tiff = image.tiffRepresentation
+                let png = url.pathExtension.lowercased() == "png" ? data :
+                    tiff.flatMap { NSBitmapImageRep(data: $0)?.representation(using: .png, properties: [:]) }
+                guard png != nil || tiff != nil else { return nil }
+                return ClipboardImage(png: png, tiff: tiff)
+            }
+        }
+    }
+
+    private static func writeImageToClipboard(_ image: ClipboardImage) -> Bool {
         let pb = NSPasteboard.general
         pb.clearContents()
         var wrote = false
-        if ext == "png" {
-            if pb.setData(rawData, forType: .png) { wrote = true }
-        } else if let tiff = image.tiffRepresentation,
-                  let rep = NSBitmapImageRep(data: tiff),
-                  let png = rep.representation(using: .png, properties: [:]) {
-            if pb.setData(png, forType: .png) { wrote = true }
-        }
-        if let tiff = image.tiffRepresentation {
-            if pb.setData(tiff, forType: .tiff) { wrote = true }
-        }
+        if let png = image.png, pb.setData(png, forType: .png) { wrote = true }
+        if let tiff = image.tiff, pb.setData(tiff, forType: .tiff) { wrote = true }
         return wrote
     }
 }

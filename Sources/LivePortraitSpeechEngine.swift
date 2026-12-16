@@ -493,19 +493,16 @@ final class LivePortraitSpeechEngine: @unchecked Sendable {
     private var sessionToken: UInt64 = 0
     private var isActive = false
     private var timing: LivePortraitSpeechTiming?
+    private var headTrack = LivePortraitHeadTrack()
+    private var jawGaps = [Float]()
     // Start with a 90 ms budget until the first GPU timings arrive.
     private var frameCost = 0.090
     private var totalDurationSec: Double = 0
     private var lastSampledKeyframe: Int = 0
     private struct SpeechSample {
         let texture: MTLTexture
-        let headAngles: SIMD3<Float>
         let articulation: LivePortraitArticulation
         let edges: [SIMD2<Float>]
-        var gap: Float {
-            let mid = edges[3] + 2 * edges[4] + edges[5]
-            return (mid.y - mid.x) * 0.25
-        }
     }
     private var frameCache: [Int: SpeechSample] = [:]
     private var freeTextures: [MTLTexture] = []
@@ -560,6 +557,8 @@ final class LivePortraitSpeechEngine: @unchecked Sendable {
         for ft in flowCache.values { freeFlowTextures.append(ft) }
         flowCache.removeAll(keepingCapacity: false)
         timing = nil
+        headTrack = LivePortraitHeadTrack()
+        jawGaps.removeAll()
         lastSampledKeyframe = 0
         stateLock.unlock()
         scheduleIdleUnload()
@@ -608,24 +607,26 @@ final class LivePortraitSpeechEngine: @unchecked Sendable {
             }
             return bestKey.flatMap { frameCache[$0] }
         }
-        guard let a = lookup(idxA) else { return nil }
+        let neutralStart = idxA < timing.firstRenderedIndex
+        guard let a = lookup(neutralStart ? idxB : idxA) else { return nil }
         let b = lookup(idxB) ?? a
         let texA = a.texture, texB = b.texture
 
         // Short utterances need time at full articulation between both ramps.
         let ramp = min(0.072, totalDurationSec * 0.18)
-        let fadeIn = Float(min(1, t / ramp))
+        let fadeIn = timing.onset(at: t, ramp: ramp)
         let fadeOut = Float(min(1, max(0, totalDurationSec - t) / ramp))
         let sIn = fadeIn * fadeIn * (3.0 - 2.0 * fadeIn)
         let sOut = fadeOut * fadeOut * (3.0 - 2.0 * fadeOut)
         let flowAB: MTLTexture? = (texA !== texB && frameCache[idxA]?.texture === texA && frameCache[idxB]?.texture === texB) ? flowCache[idxA] : nil
+        // The projected aperture is known before the texture arrives. Its
+        // slope stays stable even if the next GPU pass finishes mid-gesture.
         let blend = timing.progress(at: t, index: idxA,
-            before: frameCache[idxA - 1]?.gap ?? a.gap, from: a.gap, to: b.gap,
-            after: frameCache[idxB + 1]?.gap ?? b.gap)
-        let phase = idxA == idxB ? 0 : Float((t - timing.times[idxA]) / (timing.times[idxB] - timing.times[idxA]))
+            before: jawGaps[max(0, idxA - 1)], from: jawGaps[idxA], to: jawGaps[idxB],
+            after: jawGaps[min(jawGaps.count - 1, idxB + 1)])
         return LivePortraitSpeechFrame(
             texA: texA, texB: texB,
-            headAngles: a.headAngles + (b.headAngles - a.headAngles) * phase,
+            headAngles: headTrack.pose(at: t),
             gestureWeight: timing.gestureWeight(at: t),
             lipLine: a.articulation.lipLine, neutralEdges: a.articulation.neutralEdges,
             edgesA: a.edges, edgesB: b.edges,
@@ -713,30 +714,38 @@ final class LivePortraitSpeechEngine: @unchecked Sendable {
             self.stateLock.unlock()
             let timing = LivePortraitSpeechTiming(audio: samples16k, fps: targetFPS)
             let frameCount = timing.times.count
-            var initialAngles = SIMD3<Float>.zero
             var silentD0 = [Float](repeating: 0, count: 265)
-            var nextFrame = 0
+            var nextFrame = timing.firstRenderedIndex
             self.stateLock.lock()
             guard self.sessionToken == myToken else { self.stateLock.unlock(); return }
             self.timing = timing
+            self.headTrack = LivePortraitHeadTrack()
+            self.jawGaps = [Float](repeating: 0, count: frameCount)
             self.totalDurationSec = durationSec
             self.isActive = true
             self.stateLock.unlock()
 
-            // The first pair and its outgoing velocity are known at pose three.
-            let prerollCount = min(frameCount, 3)
+            // Pose zero is normally the neutral portrait already on screen.
+            // The first interval buys time to render the next pose during playback.
+            let prerollCount = min(frameCount, 2) - timing.firstRenderedIndex
             var audioStarted = false
             let gpuSlotSem = DispatchSemaphore(value: 2)
             let gpuGroup = DispatchGroup()
 
             let completed = self.streamMotions(rt: rt, audio: samples16k, silentPrefix: silentPrefix,
-                numFrames25: totalFrames25, steps: 25, token: myToken) { motions, start, end in
+                numFrames25: totalFrames25, steps: 15, token: myToken) { motions, start, end in
                 if start == 0 {
-                    initialAngles = Self.headAngles(motions[silentPrefix])
                     for k in 4..<8 {
                         for d in 202..<265 { silentD0[d] += motions[k][d] * 0.25 }
                     }
                 }
+                // Keep Ditto's native 25 Hz clock for head motion. Append only
+                // the stable part of the window, before the mutable overlap.
+                let head = motions[max(silentPrefix, start)..<end].map(Self.headAngles)
+                self.stateLock.lock()
+                guard self.sessionToken == myToken else { self.stateLock.unlock(); return false }
+                self.headTrack.append(head)
+                self.stateLock.unlock()
                 let lo = max(silentPrefix, start - 5)
                 let hi = min(totalFrames25, end + 4)
                 let kp = self.buildFullFaceKeypoints(rt: rt, pCtx: pCtx, motions: Array(motions[lo..<hi]),
@@ -760,14 +769,13 @@ final class LivePortraitSpeechEngine: @unchecked Sendable {
                     let points = pCtx.articulation.pose(in: kp, at: Double(index) + (pos - Double(left)),
                         source: pCtx.kpS, scale: pCtx.scale, audio: samples16k, time: time)
                     let aperture = pCtx.articulation.aperture(of: points, source: pCtx.kpS, scale: pCtx.scale)
-                    let a = Self.headAngles(motions[left + silentPrefix])
-                    let b = Self.headAngles(motions[right + silentPrefix])
-                    let angles = a + (b - a) * Float(pos - Double(left)) - initialAngles
                     let k = nextFrame
                     nextFrame += 1
                     // Backpressure: don't render more than 12 keyframes ahead of playback to keep VRAM tiny (~18 MB)
                     while self.isTokenCurrent(myToken) {
                         self.stateLock.lock()
+                        guard self.sessionToken == myToken else { self.stateLock.unlock(); return false }
+                        self.jawGaps[k] = aperture
                         let lead = k - self.lastSampledKeyframe
                         let started = audioStarted
                         self.stateLock.unlock()
@@ -813,7 +821,7 @@ final class LivePortraitSpeechEngine: @unchecked Sendable {
                             if self.sessionToken == myToken {
                                 let cost = max(aneTime, CACurrentMediaTime() - gpuStart)
                                 self.frameCost += (min(0.25, cost) - self.frameCost) * 0.12
-                                self.frameCache[frameIndex] = SpeechSample(texture: tex, headAngles: angles,
+                                self.frameCache[frameIndex] = SpeechSample(texture: tex,
                                     articulation: pCtx.articulation, edges: edges)
                                 if let cf = computedFlow { self.flowCache[frameIndex - 1] = cf }
                                 // Always retain the latest pair if audio outruns rendering.
@@ -853,39 +861,6 @@ final class LivePortraitSpeechEngine: @unchecked Sendable {
                 Task { @MainActor in onReady(false) }
             }
             self.scheduleIdleUnload()
-        }
-    }
-
-    /// Synthesizes local macOS voice into WAV data (free, zero API cost) so Ditto Lip-Sync works with Milena/Siri too!
-    static func synthesizeLocalSpeechWAV(text: String, voiceIdentifier: String, rate: Float, completion: @escaping @MainActor (Data?) -> Void) {
-        DispatchQueue.global(qos: .userInitiated).async {
-            let tmpAIFF = FileManager.default.temporaryDirectory.appendingPathComponent("dots-local-\(UUID().uuidString).aiff")
-            defer { try? FileManager.default.removeItem(at: tmpAIFF) }
-            let proc = Process()
-            proc.executableURL = URL(fileURLWithPath: "/usr/bin/say")
-            var args = [String]()
-            if let v = AVSpeechSynthesisVoice(identifier: voiceIdentifier), !v.name.isEmpty {
-                args += ["-v", v.name]
-            }
-            // Map AVSpeechUtterance rate (~0.5 default) to say WPM (~175 default)
-            let wpm = max(110, min(280, Int(round(Float(rate) * 350.0))))
-            args += ["-r", "\(wpm)", "-o", tmpAIFF.path, text]
-            proc.arguments = args
-            proc.standardOutput = Pipe()
-            proc.standardError = Pipe()
-            do {
-                try proc.run()
-                proc.waitUntilExit()
-                guard proc.terminationStatus == 0,
-                      let data = try? Data(contentsOf: tmpAIFF),
-                      data.count > 128 else {
-                    Task { @MainActor in completion(nil) }
-                    return
-                }
-                Task { @MainActor in completion(data) }
-            } catch {
-                Task { @MainActor in completion(nil) }
-            }
         }
     }
 

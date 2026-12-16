@@ -455,8 +455,9 @@ final class VoiceTTSManager: NSObject, ObservableObject, AVAudioPlayerDelegate, 
     private var currentPlayer: AVAudioPlayer?
     private var meterTimer: Timer?
     private var localMouthDecayAt: TimeInterval = 0
-    private var lipTimeline: [(open: Float, viseme: Int)] = []
+    private var lipTimeline: [LivePortraitVoicePose] = []
     private let localSynthesizer = AVSpeechSynthesizer()
+    private let portraitVoice = LivePortraitLocalSpeech()
     private var cache: [String: Data] = [:]
     private var cacheOrder: [String] = []
     private let maxCacheEntries = 24
@@ -467,6 +468,8 @@ final class VoiceTTSManager: NSObject, ObservableObject, AVAudioPlayerDelegate, 
         localSynthesizer.delegate = self
     }
 
+    func prewarmPortraitVoice() { portraitVoice.prewarm() }
+
     func stop() {
         currentTask?.cancel()
         currentTask = nil
@@ -476,6 +479,7 @@ final class VoiceTTSManager: NSObject, ObservableObject, AVAudioPlayerDelegate, 
             player.stop()
             currentPlayer = nil
         }
+        portraitVoice.stop()
         if localSynthesizer.isSpeaking {
             localSynthesizer.stopSpeaking(at: .immediate)
         }
@@ -514,37 +518,27 @@ final class VoiceTTSManager: NSObject, ObservableObject, AVAudioPlayerDelegate, 
             stop()
             lastError = nil
             activeText = rawText
-            if LivePortraitStore.shared.canUseDittoSpeech {
+            let rate = Float(VoiceTTSPrefs.localRate)
+            func utterance() -> AVSpeechUtterance {
+                let result = AVSpeechUtterance(string: text)
+                result.voice = AVSpeechSynthesisVoice(identifier: voice) ?? AVSpeechSynthesisVoice(language: "ru-RU")
+                result.rate = rate
+                return result
+            }
+            if LivePortraitStore.shared.usesPortraitAudio {
                 isLoading = true
-                LivePortraitSpeechEngine.synthesizeLocalSpeechWAV(
-                    text: text,
-                    voiceIdentifier: voice,
-                    rate: Float(VoiceTTSPrefs.localRate)
-                ) { [weak self] data in
-                    guard let self, self.activeText == rawText else { return }
-                    self.isLoading = false
-                    if let data {
-                        self.playAudioData(data, volume: volume)
+                portraitVoice.render(utterance()) { [weak self] audio in
+                    guard let self else { return }
+                    if let audio {
+                        self.playAudioData(audio, volume: volume)
                     } else {
-                        let utterance = AVSpeechUtterance(string: text)
-                        utterance.voice = AVSpeechSynthesisVoice(identifier: voice) ?? AVSpeechSynthesisVoice(language: "ru-RU")
-                        utterance.volume = volume
-                        utterance.rate = Float(VoiceTTSPrefs.localRate)
-                        self.isSpeaking = true
-                        self.startLocalSpeechMetering()
-                        self.localSynthesizer.speak(utterance)
+                        self.isLoading = false
+                        self.speakDirectly(utterance(), volume: volume)
                     }
                 }
-                return
+            } else {
+                speakDirectly(utterance(), volume: volume)
             }
-            let utterance = AVSpeechUtterance(string: text)
-            utterance.voice = AVSpeechSynthesisVoice(identifier: voice)
-                ?? AVSpeechSynthesisVoice(language: "ru-RU")
-            utterance.volume = volume
-            utterance.rate = Float(VoiceTTSPrefs.localRate)
-            isSpeaking = true
-            startLocalSpeechMetering()
-            localSynthesizer.speak(utterance)
             return
         }
 
@@ -603,9 +597,9 @@ final class VoiceTTSManager: NSObject, ObservableObject, AVAudioPlayerDelegate, 
                 }
                 guard !Task.isCancelled else { return }
                 self.storeCache(key: cacheKey, data: audioData)
-                self.isLoading = false
                 self.playAudioData(audioData, volume: volume)
             } catch is CancellationError {
+                guard !Task.isCancelled else { return }
                 self.isLoading = false
             } catch {
                 guard !Task.isCancelled else { return }
@@ -628,52 +622,82 @@ final class VoiceTTSManager: NSObject, ObservableObject, AVAudioPlayerDelegate, 
         }
     }
 
+    private func speakDirectly(_ utterance: AVSpeechUtterance, volume: Float) {
+        utterance.volume = volume
+        isSpeaking = true
+        startLocalSpeechMetering()
+        localSynthesizer.speak(utterance)
+    }
+
     private func playAudioData(_ data: Data, volume: Float) {
-        do {
-            let player: AVAudioPlayer
-            if let direct = try? AVAudioPlayer(data: data) {
-                player = direct
-            } else {
-                player = try AVAudioPlayer(data: data, fileTypeHint: AVFileType.mp3.rawValue)
-            }
-            player.volume = volume
-            player.isMeteringEnabled = true
-            player.delegate = self
-            player.prepareToPlay()
-            stopMetering()
-            lipTimeline = Self.buildPCMLipTimeline(from: data)
-            currentPlayer = player
-            liveVisemeKind = 0
-            let startPlayback: @MainActor () -> Void = { [weak self] in
-                guard let self, self.currentPlayer === player else { return }
+        let text = activeText ?? ""
+        isLoading = true
+        currentTask = Task { [weak self] in
+            guard let self, !Task.isCancelled else { return }
+            // Both tracks must be ready, but neither preparation should block drawing.
+            async let portrait: Void = self.preparePortrait(data)
+            do {
+                let (player, timeline) = try await Self.prepareAudio(data, text: text, volume: volume)
+                await portrait
+                guard !Task.isCancelled else { return }
+                player.delegate = self
+                let started = await Self.startAudio(player)
+                guard !Task.isCancelled else { started?.stop(); return }
                 self.isLoading = false
-                self.isSpeaking = true
-                if self.lipTimeline.isEmpty { self.startAudioMetering() }
-                if !player.play() {
-                    self.stopMetering()
+                guard let started else {
                     LivePortraitSpeechEngine.shared.stopSpeech()
                     self.lastError = LT("Не удалось воспроизвести аудио")
-                    self.currentPlayer = nil
-                    self.isSpeaking = false
                     self.activeText = nil
+                    return
                 }
+                self.stopMetering()
+                self.currentPlayer = started
+                self.lipTimeline = timeline
+                self.liveVisemeKind = 0
+                self.isSpeaking = true
+                if timeline.isEmpty { self.startAudioMetering() }
+            } catch {
+                guard !Task.isCancelled else { return }
+                LivePortraitSpeechEngine.shared.stopSpeech()
+                self.lastError = LT("Не удалось декодировать аудио от API")
+                self.isLoading = false
+                self.isSpeaking = false
+                self.activeText = nil
             }
-            if LivePortraitStore.shared.canUseDittoSpeech {
-                isLoading = true
-                LivePortraitStore.shared.prepareDittoSpeech(audioData: data) { _ in
-                    startPlayback()
-                }
-            } else {
-                startPlayback()
-            }
-        } catch {
-            lastError = LT("Не удалось декодировать аудио от API")
-            isSpeaking = false
-            activeText = nil
         }
     }
 
-    private static func buildPCMLipTimeline(from data: Data) -> [(open: Float, viseme: Int)] {
+    private func preparePortrait(_ data: Data) async {
+        guard !Task.isCancelled, LivePortraitStore.shared.canUseDittoSpeech else { return }
+        await withCheckedContinuation { ready in
+            LivePortraitStore.shared.prepareDittoSpeech(audioData: data) { _ in ready.resume() }
+        }
+    }
+
+    // Opening the output device on first play can block for several display frames.
+    // Hand the player back to the main actor only after that call returns.
+    nonisolated private static func startAudio(_ player: sending AVAudioPlayer) async -> sending AVAudioPlayer? {
+        guard !Task.isCancelled, player.play() else { return nil }
+        return player
+    }
+
+    nonisolated private static func prepareAudio(_ data: Data, text: String, volume: Float) async throws
+        -> sending (AVAudioPlayer, [LivePortraitVoicePose]) {
+        let player: AVAudioPlayer
+        if let direct = try? AVAudioPlayer(data: data) {
+            player = direct
+        } else {
+            player = try AVAudioPlayer(data: data, fileTypeHint: AVFileType.mp3.rawValue)
+        }
+        player.volume = volume
+        let timeline = buildPCMLipTimeline(from: data, text: text)
+        try Task.checkCancellation()
+        player.isMeteringEnabled = timeline.isEmpty
+        player.prepareToPlay()
+        return (player, timeline)
+    }
+
+    nonisolated private static func buildPCMLipTimeline(from data: Data, text: String) -> [LivePortraitVoicePose] {
         // Decode full TTS audio buffer into mono PCM (~5 ms) and build a 60Hz syllable-articulated lip timeline
         // synced directly to AVAudioPlayer.currentTime (avoids AVAudioPlayer.peakPower's 800ms hold bug!).
         let tmpURL = FileManager.default.temporaryDirectory.appendingPathComponent("dots-tts-\(UUID().uuidString).audio")
@@ -700,89 +724,15 @@ final class VoiceTTSManager: NSObject, ObservableObject, AVAudioPlayerDelegate, 
             return inBuf
         }
         guard let ch = outBuf.floatChannelData?[0], outBuf.frameLength > 0 else { return [] }
-        let sr = monoFmt.sampleRate
-        let n = Int(outBuf.frameLength)
-        let hop = max(1.0, sr / 60.0)
-        let win = max(1, Int(sr * 0.024))
-        var rmsList = [Float]()
-        var freqList = [Float]()
-        rmsList.reserveCapacity(Int(Double(n) / hop) + 1)
-        freqList.reserveCapacity(Int(Double(n) / hop) + 1)
-        var pos = 0
-        while pos < n {
-            let end = min(n, pos + win)
-            let cnt = max(1, end - pos)
-            var sumSq: Float = 0
-            var zc = 0
-            var prev = ch[pos]
-            for i in pos..<end {
-                let s = ch[i]
-                sumSq += s * s
-                if (s >= 0 && prev < 0) || (s < 0 && prev >= 0) { zc += 1 }
-                prev = s
-            }
-            rmsList.append(sqrt(sumSq / Float(cnt)))
-            freqList.append(Float(zc) / Float(cnt) * Float(sr) * 0.5)
-            pos = Int(Double(rmsList.count) * hop)
-        }
-        let voiced = rmsList.filter { $0 > 0.004 }.sorted()
-        guard !voiced.isEmpty else { return [] }
-        let p92 = voiced[min(voiced.count - 1, Int(Float(voiced.count) * 0.92))]
-        let floor = max(0.005, p92 * 0.08)
-        let span = max(0.01, p92 - floor)
-        let normList = rmsList.map { r -> Float in
-            r <= floor ? 0.0 : min(1.0, (r - floor) / span)
-        }
-
-        // Emphasize syllable peaks against a local 200ms running mean so connected speech articulates every syllable!
-        let count = normList.count
-        var rawOpen = [Float](repeating: 0, count: count)
-        for i in 0..<count {
-            let norm = normList[i]
-            if norm < 0.06 { continue }
-            let lo = max(0, i - 6), hi = min(count - 1, i + 6)
-            var sum: Float = 0
-            for j in lo...hi { sum += normList[j] }
-            let localMean = sum / Float(hi - lo + 1)
-            let syl = min(1.0, max(0.0, (norm - localMean * 0.74) / 0.38))
-            rawOpen[i] = min(1.0, max(0.0, pow(norm * 0.26 + syl * 0.86, 0.90)))
-        }
-        // Light 3-tap temporal smoothing removes 60Hz jitter while keeping crisp syllable opens & closes
-        var smoothOpen = rawOpen
-        if count >= 3 {
-            for i in 1..<(count - 1) {
-                smoothOpen[i] = rawOpen[i - 1] * 0.22 + rawOpen[i] * 0.56 + rawOpen[i + 1] * 0.22
-            }
-        }
-        // Hold one viseme per syllable (latch at syllable onset instead of flickering every 16ms)
-        var result = [(open: Float, viseme: Int)]()
-        result.reserveCapacity(count)
-        var curVis = 0
-        var wasLow = true
-        for i in 0..<count {
-            let o = smoothOpen[i]
-            if o < 0.22 {
-                wasLow = true
-            } else if wasLow && o >= 0.26 {
-                wasLow = false
-                // Look slightly ahead into the vowel core (~50ms) to pick the right viseme for this syllable
-                let core = min(count - 1, i + 3)
-                let f = freqList[core]
-                curVis = f > 1250 ? 2 : (f < 360 ? 1 : 0)
-            }
-            result.append((o, curVis))
-        }
-        return result
+        return LivePortraitVoicePose.analyze(UnsafeBufferPointer(start: ch, count: Int(outBuf.frameLength)),
+                                             rate: monoFmt.sampleRate, text: text)
     }
 
-    // Sample the same audio clock as Ditto, including displays faster than 60 Hz.
-    func mouthPose(at time: Double) -> (open: Float, viseme: Int) {
-        let frame = max(0, time * 60)
-        guard !lipTimeline.isEmpty else { return (liveMouthLevel, liveVisemeKind) }
-        guard frame < Double(lipTimeline.count) else { return (0, 0) }
-        let index = Int(frame)
-        let a = lipTimeline[index], b = lipTimeline[min(index + 1, lipTimeline.count - 1)]
-        return (a.open + (b.open - a.open) * Float(frame - Double(index)), a.viseme)
+    func mouthPose(at time: Double) -> LivePortraitVoicePose {
+        guard !lipTimeline.isEmpty else {
+            return LivePortraitVoicePose(open: liveMouthLevel, shape: liveVisemeKind == 1 ? -1 : (liveVisemeKind == 2 ? 1 : 0))
+        }
+        return LivePortraitVoicePose.sample(lipTimeline, at: time)
     }
 
     private func startAudioMetering() {
@@ -867,7 +817,7 @@ final class VoiceTTSManager: NSObject, ObservableObject, AVAudioPlayerDelegate, 
 
     nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
         Task { @MainActor [weak self] in
-            guard let self, !self.localSynthesizer.isSpeaking else { return }
+            guard let self, !self.localSynthesizer.isSpeaking, !self.isLoading, self.currentPlayer == nil else { return }
             self.stopMetering()
             self.isSpeaking = false
             self.activeText = nil
@@ -876,7 +826,7 @@ final class VoiceTTSManager: NSObject, ObservableObject, AVAudioPlayerDelegate, 
 
     nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didCancel utterance: AVSpeechUtterance) {
         Task { @MainActor [weak self] in
-            guard let self, !self.localSynthesizer.isSpeaking else { return }
+            guard let self, !self.localSynthesizer.isSpeaking, !self.isLoading, self.currentPlayer == nil else { return }
             self.stopMetering()
             self.isSpeaking = false
             self.activeText = nil

@@ -13,7 +13,7 @@ enum LivePortraitLayout {
     static let gridRows = 7
     static let centerCol = 5
     static let centerRow = 3
-    static let gridCount = gridCols * gridRows // 77 (~4.5° step + bidirectional optical flow)
+    static let gridCount = gridCols * gridRows // 77 (up to 5.7° per step + bidirectional optical flow)
     static let neutralSlice: UInt32 = UInt32(centerRow * gridCols + centerCol) // 38
     static let hFlowCount = gridRows * (gridCols - 1) * 2 // 140
     static let vFlowBase = hFlowCount                     // 140
@@ -36,7 +36,10 @@ enum LivePortraitLayout {
     static let lipRoundBase: UInt32 = UInt32(gridCount + 186) // +8  ("O/U" rounded vowel)
     static let lipWideBase: UInt32  = UInt32(gridCount + 194) // +8  ("E/I" wide vowel)
     static let blinkBase: UInt32    = UInt32(gridCount + 202) // +18 (3x3 x 2 phases)
-    static let totalSlices = gridCount + 220 // 297 slices (~77 MB ASTC 4x4 + 8.5 MB flows!)
+    // Preserve the complete original DP03 layout, including all blink anchors.
+    static let baseSlices = gridCount + 220
+    static let legacyConsonantSlices = baseSlices + 3
+    static let totalSlices = baseSlices + LivePortraitConsonant.allCases.count
 
     static let blinkAnchors: [(Int, Int)] = [
         (centerRow, centerCol),
@@ -62,6 +65,8 @@ struct LivePortraitControl {
     var mouthEee: Float = 0
     var mouthWoo: Float = 0
     var kissPucker: Float = 0
+    var articulationOnly = false
+    var lowerLipTuck: Float = 0
 }
 
 // MARK: - Compute Kernels for LivePortrait Warping
@@ -358,22 +363,25 @@ final class LivePortraitBaker {
         }
         let kpS = Self.transformKeypoints(kp: kpC, exp: expS, pitchDeg: basePitch, yawDeg: baseYaw, rollDeg: baseRoll, scale: scale, t: tVec)
 
+        // Measure once in the model crop. The grid, blinks and speech strips
+        // must agree on the same relaxed mouth when the audio starts or stops.
+        let restingJawOffset = LivePortraitArticulation(source: img256).restingJawOffset
         func synth(_ c: LivePortraitControl, needEyes: Bool = false) throws -> (MTLTexture, LivePortraitEyePoseBox?) {
             let tex = try renderSingle(
                 fsBuf: fsBuf, fsStrides: fsArr.strides.map(\.intValue),
                 compBuf: compBuf, compStrides: compArr.strides.map(\.intValue),
                 kpC: kpC, expS: expS, kpS: kpS,
                 basePitch: basePitch, baseYaw: baseYaw, baseRoll: baseRoll,
-                scale: scale, tVec: tVec, ctrl: c
+                scale: scale, tVec: tVec, restingJawOffset: restingJawOffset, ctrl: c
             )
             return (tex, needEyes ? detectEyes(from: tex) : nil)
         }
 
         // 1. 11x7 2D gaze & head-turn grid with clean LivePortrait limits (keeps right/left sides equally crisp)
         let isTiltedPose = abs(baseRoll) > 10.0
-        let absYawCap: Float = isTiltedPose ? 21.0 : 23.0
-        let maxDeltaYaw: Float = isTiltedPose ? 14.0 : 17.5
-        let minDeepYaw: Float = isTiltedPose ? 7.5 : 11.5
+        let absYawCap: Float = isTiltedPose ? 25.0 : 28.0
+        let maxDeltaYaw: Float = isTiltedPose ? 18.0 : 22.5
+        let minDeepYaw: Float = isTiltedPose ? 9.5 : 14.5
         let absPitchUpCap: Float = isTiltedPose ? 11.5 : 13.5
         let absPitchDownCap: Float = isTiltedPose ? 17.0 : 22.0
         let maxDeltaPitch: Float = isTiltedPose ? 12.0 : 15.2
@@ -384,21 +392,38 @@ final class LivePortraitBaker {
         let maxPitchUp   = min(maxDeltaPitch, max(minDeepPitch, absPitchUpCap + basePitch))
         let maxPitchDown = isTiltedPose ? minDeepPitch : min(maxDeltaPitch, max(minDeepPitch, absPitchDownCap - basePitch))
 
+        // Keep the first step and roll unchanged for idle motion, speech
+        // and the return to centre. Spend the extra yaw only on wider turns.
+        let extraLeft: Float = isTiltedPose ? 0 : min(4, max(0, 32 - baseYaw - maxYawLeft))
+        let extraRight: Float = isTiltedPose ? 0 : min(4.5, max(0, 32 + baseYaw - maxYawRight))
+
         func safeGridControl(r: Int, c: Int, blinkAmt: Float = 0) -> LivePortraitControl {
             let nx = Float(LivePortraitLayout.centerCol - c) / Float(LivePortraitLayout.centerCol)
             let ny = Float(r - LivePortraitLayout.centerRow) / Float(LivePortraitLayout.centerRow)
             let safeYaw = nx >= 0 ? nx * maxYawLeft : nx * maxYawRight
-            let safePitch = ny < 0 ? ny * maxPitchUp : ny * maxPitchDown
+            let outer = max(0, (abs(nx) - 0.2) / 0.8)
+            let yaw = safeYaw + outer * (nx >= 0 ? extraLeft : -extraRight)
+            // Reserve the extra nod for the lower rows. On a wide turn the
+            // far cheek foreshortens earlier, especially beside the nose.
+            let room = isTiltedPose ? 0 : min(5.0, max(0, 25 - basePitch - maxPitchDown))
+            let nod = room * max(0, ny) * max(0, ny) * (1 - 0.72 * nx * nx)
+            let pitch = ny < 0 ? ny * maxPitchUp : ny * maxPitchDown
+            let safePitch = pitch + nod
             let lostYaw = nx * maxDeltaYaw - safeYaw
-            let lostPitch = ny * maxDeltaPitch - safePitch
+            let lostPitch = ny * maxDeltaPitch - pitch
             let rollK: Float = isTiltedPose ? 0.16 : 0.24
             let rawPupilX = -(nx * 7.9 + lostYaw * 0.18)
+            // Downward gaze already lowers the upper lid. Compensate for
+            // the extra droop from pitching the head, fading to zero on closure.
+            let downward = min(1, max(0, safePitch / 15.2))
+            let opening = downward * (1 - min(1, blinkAmt / 16.5))
             let rawPupilY = -(ny * 6.0 + lostPitch * 0.14)
             let gazeDirect = max(0.0, 1.0 - hypot(nx, ny))
             return LivePortraitControl(
-                yawDeg: safeYaw, pitchDeg: safePitch, rollDeg: -safeYaw * rollK,
+                yawDeg: yaw, pitchDeg: safePitch, rollDeg: -safeYaw * rollK,
                 pupilX: max(-9.0, min(9.0, rawPupilX)), pupilY: max(-6.4, min(7.2, rawPupilY)),
-                blink: blinkAmt, eyebrow: -safePitch * 0.34, smile: 0.10 + gazeDirect * 0.06
+                blink: blinkAmt - 4.5 * opening, eyebrow: -safePitch * 0.34 + 4 * downward,
+                smile: 0.10 + gazeDirect * 0.06
             )
         }
 
@@ -508,20 +533,49 @@ final class LivePortraitBaker {
         // 3. Audio-driven Lip-Sync Viseme Ramps ("A" open, "O/U" round, "E/I" wide) calibrated on real speech
         onProgress(0.74, LT("Виземы речи и моргания..."))
         let jawK: Float = isTiltedPose ? 0.78 : 1.0
+        // Match the grid centre, including its smile and stitching transform.
+        // Only the jaw and lip landmarks differ between these complete portraits.
         let lipOpenFrames = try bakeStrip(steps: 10) { t in
-            LivePortraitControl(yawDeg: 2.2 * poseK * t, pitchDeg: -2.0 * t, rollDeg: -1.4 * poseK * t,
-                                eyebrow: 3.4 * t, smile: 0.16 + 0.10 * t,
-                                mouthAaa: 54.0 * jawK * t, mouthEee: 2.5 * t)
+            LivePortraitControl(smile: 0.16, mouthAaa: 47 * jawK * t, mouthEee: 2 * t, articulationOnly: true)
         }
         let lipRoundFrames = try bakeStrip(steps: 8) { t in
-            LivePortraitControl(yawDeg: -2.0 * poseK * t, pitchDeg: -1.6 * t, rollDeg: 1.4 * poseK * t,
-                                eyebrow: 2.6 * t, smile: 0.14 * (1 - 0.35 * t),
-                                mouthAaa: 30.0 * jawK * t, mouthWoo: 15.0 * jawK * t)
+            // The lips protrude before the jaw drops. A narrow У and an
+            // open О both need a rounded contour, even at different apertures.
+            let contour = t * (1.85 - 0.85 * t)
+            return LivePortraitControl(smile: 0.16, mouthAaa: 30 * jawK * t,
+                                       mouthWoo: 13 * jawK * contour, articulationOnly: true)
         }
         let lipWideFrames = try bakeStrip(steps: 8) { t in
-            LivePortraitControl(yawDeg: 1.4 * poseK * t, pitchDeg: -1.2 * t, rollDeg: 1.6 * poseK * t,
-                                eyebrow: 3.2 * t, smile: 0.18 + 0.20 * t,
-                                mouthAaa: 32.0 * jawK * t, mouthEee: 12.0 * t)
+            LivePortraitControl(smile: 0.16, mouthAaa: 37 * jawK * t, mouthEee: 10 * t, articulationOnly: true)
+        }
+
+        // Consonants use the identical stitched rest pose as the vowel strips.
+        let consonantFrames = try LivePortraitConsonant.allCases.map { sound in
+            let c: LivePortraitControl
+            switch sound {
+            case .bilabial:
+                c = LivePortraitControl(smile: 0.16, mouthAaa: -5 * jawK, mouthWoo: 1.4,
+                                        articulationOnly: true)
+            case .labiodental:
+                c = LivePortraitControl(smile: 0.16, mouthAaa: 3 * jawK, mouthEee: 3,
+                                        articulationOnly: true, lowerLipTuck: 1)
+            case .sibilant:
+                c = LivePortraitControl(smile: 0.16, mouthAaa: 7 * jawK, mouthEee: 4.5,
+                                        articulationOnly: true)
+            case .postalveolar:
+                // Ш/Ж/Щ/Ч project the lips without opening as far as У.
+                c = LivePortraitControl(smile: 0.16, mouthAaa: 8 * jawK, mouthWoo: 6.5 * jawK,
+                                        articulationOnly: true)
+            case .dental:
+                // The tongue stops the airflow. Leave the lips loosely parted.
+                c = LivePortraitControl(smile: 0.16, mouthAaa: 5 * jawK, mouthEee: 0.8,
+                                        articulationOnly: true)
+            case .affricate:
+                // Ц starts narrower than С and releases into a spread hiss.
+                c = LivePortraitControl(smile: 0.16, mouthAaa: 2 * jawK, mouthEee: 5.5,
+                                        articulationOnly: true)
+            }
+            return try synth(c).0
         }
 
         // 4. 18 subtle authentic 3x3 x 2-phase blink anchors
@@ -584,7 +638,7 @@ final class LivePortraitBaker {
             + winkFrames + winkRFrames + kissFrames + airKissFrames
             + curiousFrames + dreamyFrames + surpFrames
             + lipOpenFrames + lipRoundFrames + lipWideFrames
-            + blinkFrames
+            + blinkFrames + consonantFrames
 
         let useASTC = device.supportsFamily(.apple2)
         var slicePayloads = [Data](repeating: Data(), count: allUnique.count)
@@ -612,7 +666,7 @@ final class LivePortraitBaker {
                     if i < LivePortraitLayout.gridCount {
                         let r = i / LivePortraitLayout.gridCols, c = i % LivePortraitLayout.gridCols
                         eyesForSlice = poseEyes[r][c]
-                    } else if i >= Int(LivePortraitLayout.blinkBase) {
+                    } else if (Int(LivePortraitLayout.blinkBase)..<LivePortraitLayout.baseSlices).contains(i) {
                         let aIdx = (i - Int(LivePortraitLayout.blinkBase)) % LivePortraitLayout.blinkAnchors.count
                         let (ar, ac) = LivePortraitLayout.blinkAnchors[aIdx]
                         eyesForSlice = poseEyes[ar][ac]
@@ -675,7 +729,7 @@ final class LivePortraitBaker {
             hairMaskBytes: hairMaskBytes,
             rimColor: rimColor
         )
-        guard let loaded = LivePortraitPackIO.loadPack(device: device, queue: commandQueue, url: packURL, id: id, name: name) else {
+        guard let loaded = LivePortraitPackIO.loadPack(device: device, queue: commandQueue, url: packURL, thumbURL: thumbURL, id: id, name: name) else {
             throw NSError(domain: "LivePortrait", code: 3, userInfo: [NSLocalizedDescriptionKey: LT("Ошибка загрузки сохранённого пака")])
         }
         return (loaded, packBytes, rimHex)
@@ -1119,7 +1173,7 @@ final class LivePortraitBaker {
         fsBuf: MTLBuffer, fsStrides: [Int], compBuf: MTLBuffer, compStrides: [Int],
         kpC: [SIMD3<Float>], expS: [SIMD3<Float>], kpS: [SIMD3<Float>],
         basePitch: Float, baseYaw: Float, baseRoll: Float,
-        scale: Float, tVec: SIMD3<Float>, ctrl: LivePortraitControl
+        scale: Float, tVec: SIMD3<Float>, restingJawOffset: Float, ctrl: LivePortraitControl
     ) throws -> MTLTexture {
         var expD = expS
         var dPitch = ctrl.pitchDeg, dYaw = ctrl.yawDeg, dRoll = ctrl.rollDeg
@@ -1129,11 +1183,27 @@ final class LivePortraitBaker {
         expD[13].y += smile * -0.00275; expD[16].y += smile * -0.00275
         expD[3].y += smile * -0.0035; expD[7].y += smile * -0.0035
 
-        expD[19].y += ctrl.mouthAaa * 0.001; expD[19].z += ctrl.mouthAaa * 0.0001
-        expD[17].y += ctrl.mouthAaa * -0.0001; dPitch -= ctrl.mouthAaa * 0.05
-
-        expD[20].z += ctrl.mouthEee * -0.001; expD[20].y += ctrl.mouthEee * -0.001; expD[14].y += ctrl.mouthEee * -0.001
-        expD[14].y += ctrl.mouthWoo * 0.001; expD[3].y += ctrl.mouthWoo * -0.0005; expD[7].y += ctrl.mouthWoo * -0.0005; expD[17].z += ctrl.mouthWoo * -0.0005
+        // Stitching can translate the whole head in response to an open jaw.
+        // During speech, apply the local expression after fitting the resting pose.
+        func articulate(_ points: inout [SIMD3<Float>], factor: Float) {
+            let jaw = ctrl.mouthAaa * factor
+            let wide = ctrl.mouthEee * factor
+            let round = ctrl.mouthWoo * factor
+            points[19] += SIMD3(0, jaw * 0.001, jaw * 0.0001)
+            points[17] += SIMD3(0, -jaw * 0.0001, -round * 0.0005)
+            points[20] += SIMD3(0, -wide * 0.001, -wide * 0.001)
+            // В/Ф bring the lower lip inward towards the upper incisors.
+            let tuck = ctrl.lowerLipTuck * factor
+            points[19].z += 0.006 * tuck
+            points[17].y -= 0.004 * tuck
+            points[14].y += (round - wide) * 0.001
+            points[3].y -= round * 0.0005
+            points[7].y -= round * 0.0005
+        }
+        if !ctrl.articulationOnly {
+            articulate(&expD, factor: 1)
+            dPitch -= ctrl.mouthAaa * 0.05
+        }
 
         expD[11].y += ctrl.wink * 0.001; expD[13].y += ctrl.wink * -0.0003
         expD[17].x += ctrl.wink * 0.0003; expD[17].y += ctrl.wink * 0.0003; expD[3].y += ctrl.wink * -0.0003
@@ -1179,6 +1249,15 @@ final class LivePortraitBaker {
         for i in 0..<21 {
             kpD[i].x += readF16(dArr, i*3) + dtx; kpD[i].y += readF16(dArr, i*3+1) + dty; kpD[i].z += readF16(dArr, i*3+2)
         }
+
+        if ctrl.articulationOnly { articulate(&kpD, factor: scale) }
+
+        // Apply after stitching so a lip seal does not rotate the head.
+        // Ease off the correction as the jaw opens to preserve the vowel range.
+        let opening = min(1, max(0, ctrl.mouthAaa / 36))
+        let closure = restingJawOffset * scale * (1 - 0.75 * opening)
+        kpD[19] -= SIMD3(0, closure, closure * 0.1)
+        kpD[17].y += closure * 0.1
 
         var hgP = LPBuildHGParamsSwift(kpSource: kpS, kpDriving: kpD, compStrides: compStrides, outStrides: hgInArray.strides.map(\.intValue))
         if let cmd = commandQueue.makeCommandBuffer(), let enc = cmd.makeComputeCommandEncoder() {

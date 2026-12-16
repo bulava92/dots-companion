@@ -556,7 +556,6 @@ import IOKit.ps
             self.pomodoroIntegration.sync(pomodoro: self.figure.pomodoro, delegate: self, utilities: self.systemUtilities)
         }
         figure.pomodoro.writeStateFile()
-        figure.micMuted = SystemMicController.isMuted()
         healthMonitor.onAlert = { [weak self] text, style in
             guard let self else { return }
             if !self.figure.active { self.revealPet() }
@@ -627,10 +626,12 @@ import IOKit.ps
         statusMonitor = Task { @MainActor [weak self] in
             while !Task.isCancelled {
                 guard let self else { return }
-                let call = self.isCallActive()
+                let previousMute = self.figure.micMuted
+                let (inUse, muted) = await SystemMicController.readStatus()
+                guard !Task.isCancelled else { return }
+                let call = self.foregroundCall || inUse
                 if self.figure.onCallIndicator != call { self.figure.onCallIndicator = call }
-                let muted = SystemMicController.isMuted()
-                if self.figure.micMuted != muted {
+                if self.figure.micMuted == previousMute, previousMute != muted {
                     self.figure.micMuted = muted
                     self.updateStatusItemAppearance()
                 }
@@ -1448,11 +1449,10 @@ import IOKit.ps
     func isDNDCurrentlyActive()->Bool {
         isDNDActive(until: UserDefaults.standard.double(forKey: dndUntilKey))
     }
-    func isCallActive()->Bool {
-        if let front = NSWorkspace.shared.frontmostApplication?.bundleIdentifier,
-           callBundleIdentifiers.contains(front) { return true }
-        return isMicrophoneInUse()
+    private var foregroundCall: Bool {
+        NSWorkspace.shared.frontmostApplication?.bundleIdentifier.map(callBundleIdentifiers.contains) ?? false
     }
+    func isCallActive()->Bool { foregroundCall || isMicrophoneInUse() }
     func shouldSuppressIncomingCards()->Bool {
         let defaults = UserDefaults.standard
         let quietCalls = defaults.object(forKey: quietCallsKey) == nil ? true : defaults.bool(forKey: quietCallsKey)
@@ -1469,6 +1469,7 @@ import IOKit.ps
                         frontBundle:NSWorkspace.shared.frontmostApplication?.bundleIdentifier)
     }
     @objc func frontApplicationChanged(_ note:Notification) {
+        guard figure.card != nil || bubble?.isVisible == true else { return }
         if shouldSuppressIncomingCards() {figure.card=nil;bubble?.orderOut(nil)}
     }
     @objc func toggleQuietCards() {

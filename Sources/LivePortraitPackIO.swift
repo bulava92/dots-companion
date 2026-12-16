@@ -10,7 +10,7 @@ import simd
 enum LivePortraitPackIO {
     // Header (44 bytes):
     // [0..3]   magic "DP03"
-    // [4..7]   sliceCount (UInt32: 297)
+    // [4..7]   sliceCount (UInt32: 297, 300 or 303 with extended consonants)
     // [8..11]  pixelFormatFlag (0 = RGBA8 512x512, 1 = ASTC 4x4 512x512 opaque top-down)
     // [12..15] frameByteSize (UInt32: 1048576 for RGBA8, 262144 for ASTC 4x4)
     // [16..31] rimColor (4 x Float32)
@@ -325,7 +325,7 @@ enum LivePortraitPackIO {
     static func loadPack(
         device: MTLDevice,
         queue: MTLCommandQueue,
-        url: URL,
+        url: URL, thumbURL: URL,
         id: String,
         name: String
     ) -> LivePortraitPack? {
@@ -348,7 +348,8 @@ enum LivePortraitPackIO {
             let flowCount = Int(data.withUnsafeBytes { $0.loadUnaligned(fromByteOffset: 40, as: UInt32.self) })
             let isASTC = (fmtFlag == 1)
             if isASTC && !device.supportsFamily(.apple2) { return nil }
-            guard sliceCount == LivePortraitLayout.totalSlices,
+            guard [LivePortraitLayout.baseSlices, LivePortraitLayout.legacyConsonantSlices,
+                   LivePortraitLayout.totalSlices].contains(sliceCount),
                   hairDim == 256,
                   fgDim == fgMaskDim,
                   flowCount == LivePortraitLayout.totalFlowSlices else { return nil }
@@ -481,9 +482,23 @@ enum LivePortraitPackIO {
                     }
                 }
             }
+            // The thumbnail is the processed centre pose in the same UV space
+            // as every speech slice. Locate the mouth once on the loading queue.
+            var lipLine = SIMD4<Float>.zero
+            var sealCorrection: Float = 0
+            if let source = CGImageSourceCreateWithURL(thumbURL as CFURL, nil),
+               let image = CGImageSourceCreateImageAtIndex(source, 0, nil) {
+                let articulation = LivePortraitArticulation(source: image)
+                lipLine = articulation.lipLine
+                if sliceCount >= LivePortraitLayout.legacyConsonantSlices {
+                    sealCorrection = articulation.sealCorrection(in: image)
+                }
+            }
             return LivePortraitPack(
                 id: id, name: name, frames: dst, fgMasks: fgTex, flows: flowTex,
-                hairMask: hairTex, poseEyes: eyes, rimColor: rim, isASTC: isASTC
+                hairMask: hairTex, poseEyes: eyes, rimColor: rim, isASTC: isASTC,
+                lipLine: lipLine, mouthGrid: LivePortraitMouthGrid(lipLine, flows: flStBuf.contents(), size: flowDim), sealCorrection: sealCorrection,
+                lipCalibration: LivePortraitLipCalibration(frames: dst, queue: queue, line: lipLine, packURL: url)
             )
         }
     }

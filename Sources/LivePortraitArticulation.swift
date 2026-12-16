@@ -6,6 +6,13 @@ import simd
 /// Motion is relative to the source face. A zero motion delta can still show teeth.
 struct LivePortraitArticulation {
     private let jawCorrection: Float
+
+    /// Motion in the portrait rig is relative to the photograph. Ignore the
+    /// landmark noise floor on closed lips and bound chin travel on open smiles.
+    var restingJawOffset: Float {
+        min(0.027, max(0, jawCorrection - 0.006) * 1.6)
+    }
+
     private(set) var neutralEdges = emptyEdges
     // Centre of the closed lip line and the mouth axis in portrait UVs.
     private(set) var lipLine = SIMD4<Float>.zero
@@ -39,6 +46,45 @@ struct LivePortraitArticulation {
         let uv = SIMD2<Float>(Float(size.width), Float(size.height))
         lipLine = SIMD4(mid.x / uv.x, 1 - mid.y / uv.y, axis.x / uv.x, -axis.y / uv.y)
         jawCorrection = min(0.032, max(0, aperture - 0.012) * 0.25)
+    }
+
+    /// The baked smile can still expose teeth even when Vision places the
+    /// inner contours together. Measure the loss of lip colour along the
+    /// crease relative to the two lips, once on the processed thumbnail.
+    func sealCorrection(in image: CGImage) -> Float {
+        let axis = SIMD2(lipLine.z, lipLine.w)
+        let width = image.width, height = image.height
+        guard width == height, width >= 10, simd_length(axis) * Float(width) >= 10,
+              let ctx = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
+                                  bytesPerRow: width * 4, space: CGColorSpaceCreateDeviceRGB(),
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue),
+              let pixels = ctx.data?.assumingMemoryBound(to: UInt8.self) else { return 0 }
+        ctx.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+        defer { withExtendedLifetime(ctx) {} }
+        let down = SIMD2(-axis.y, axis.x)
+        let centre = SIMD2(lipLine.x, lipLine.y)
+        func chroma(_ point: SIMD2<Float>) -> Float {
+            let p = simd_clamp(point * Float(width) - 0.5, .zero, SIMD2(repeating: Float(width - 1)))
+            let x = min(width - 2, Int(p.x)), y = min(height - 2, Int(p.y))
+            let u = p.x - Float(x), v = p.y - Float(y)
+            func row(_ j: Int) -> Float {
+                let i = (j * width + x) * 4
+                let left = Float(pixels[i]) - Float(pixels[i + 1])
+                let right = Float(pixels[i + 4]) - Float(pixels[i + 5])
+                return left + (right - left) * u
+            }
+            return row(y) * (1 - v) + row(y + 1) * v
+        }
+        var dips = [Float]()
+        for i in -4...4 {
+            let origin = centre + axis * (Float(i) * 0.045)
+            let profile = (0...8).map { chroma(origin + down * (Float($0) * 0.03 - 0.11)) }
+            let lips = (profile[0...2].max()! + profile[6...8].max()!) * 0.5
+            let seam = profile[3...5].min()!
+            dips.append((lips - seam) / max(32, lips))
+        }
+        // Ignore isolated reflections and the natural shadow of a closed mouth.
+        return Self.ramp(dips.sorted()[4], 0.22, 0.34)
     }
 
     mutating func calibrateNeutral(_ image: MLMultiArray, scale: Float) {
@@ -132,7 +178,7 @@ struct LivePortraitArticulation {
             return points
         }
         var points = sample(0)
-        let before = sample(-0.055), after = sample(0.055)
+        let before = sample(-0.065), after = sample(0.055)
         let gap = aperture(of: points, source: source, scale: scale)
         // Stay below the one-pixel detection threshold at a stop.
         let mobility = Self.ramp(gap * 512, 0.8, 3.0)
@@ -140,11 +186,12 @@ struct LivePortraitArticulation {
             // Prepare the lip contour ahead of the jaw. Keep the opening
             // centred on the sound and ease through vowel peaks.
             let jaw = k == 19 || k == 20
-            let lead: Float = jaw ? 0 : 0.14
-            let smooth: Float = jaw ? 0.25 : 0.27
+            // The upper lip starts to shape the consonant before the chin follows.
+            let lead: Float = k == 19 ? 0 : (k == 20 ? 0.075 : 0.18)
+            let smooth: Float = jaw ? 0.25 : 0.29
             var adjustment = (before[k] - points[k]) * (smooth - lead)
                            + (after[k] - points[k]) * (smooth + lead)
-            adjustment.y *= mobility
+            adjustment.y *= jaw ? mobility : 0.35 + 0.65 * mobility
             points[k] += adjustment
         }
         return points
@@ -177,7 +224,8 @@ struct LivePortraitArticulation {
     private func apply(to points: inout [SIMD3<Float>], source: [SIMD3<Float>], scale: Float,
                        audio: [Float], time: Double) {
         let center = Int(time * 16000)
-        let roundness = Self.ramp((points[14].y - source[14].y) / scale, 0.001, 0.005)
+        let shape = (points[14].y - source[14].y) / scale
+        let roundness = Self.ramp(shape, 0.001, 0.005)
         // Symmetric look-ahead keeps the gesture on the audio clock. Average
         // the separate decisions so a loud neighbouring vowel cannot erase a stop.
         var opening: Float = 0, total: Float = 0, central: Float = 0
@@ -202,10 +250,39 @@ struct LivePortraitArticulation {
         }
         let correction = jawCorrection * (1 - 0.52 * opening)
         points[19].y -= correction * scale
+        // Opposite signs at landmark 14 distinguish rounded and spread vowels.
         let round = roundness * contour * scale
-        points[14].y += 0.010 * round
+        let spread = Self.ramp(-shape, 0.0004, 0.0025) * contour * scale
+        points[14].y += 0.011 * round - 0.0025 * spread
         points[17].z -= 0.006 * round
+        points[20].z -= 0.0025 * spread
+        points[20].y -= 0.0015 * spread
         for k in [3, 7] { points[k].y -= 0.004 * round }
+    }
+}
+
+/// Pitch, yaw and roll in degrees. Keep the rest pose local to the utterance,
+/// following slow drift without erasing the shorter gestures within a phrase.
+struct LivePortraitHeadTrack {
+    private var angles = [SIMD3<Float>]()
+    private var rest = SIMD3<Float>.zero
+
+    mutating func append(_ window: [SIMD3<Float>]) {
+        for value in window {
+            if angles.isEmpty { rest = value }
+            let delta = value - rest
+            angles.append(delta)
+            rest += delta * 0.022
+        }
+    }
+
+    func pose(at time: Double) -> SIMD3<Float> {
+        guard !angles.isEmpty else { return .zero }
+        // Lead the damped neck by a little over one motion sample.
+        let position = min(Double(angles.count - 1), max(0, time + 0.060) * 25)
+        let i = Int(position)
+        let a = angles[i], b = angles[min(i + 1, angles.count - 1)]
+        return a + (b - a) * Float(position - Double(i))
     }
 }
 
@@ -213,6 +290,9 @@ struct LivePortraitArticulation {
 struct LivePortraitSpeechTiming {
     let times: [Double]
     private let voiceEnd: Double
+    let firstRenderedIndex: Int
+    private let onsetStart: Double
+    private let onsetEnd: Double
 
     init(audio: [Float], fps: Double) {
         let step = 16000 / fps
@@ -231,6 +311,24 @@ struct LivePortraitSpeechTiming {
         voiceEnd = Double((audio.lastIndex { abs($0) > 0.01 } ?? 0) + 1) / 16000
         Self.alignGestures(&result, audio: audio, step: step)
         times = result
+
+        // Blend from the actual resting lips into the first articulated pose.
+        // Keep both samples for short clips or a sound ending inside the first interval.
+        let first = result.dropFirst().first ?? 0
+        let end = Int(first * 16000)
+        let starts = stride(from: 0, through: end, by: 80).filter {
+            LivePortraitArticulation.openness(audio, at: $0, roundness: 0) > 0.45
+        }
+        let brief = starts.last.map { end - $0 > 320 } ?? false
+        firstRenderedIndex = result.count > 2 && first <= 0.13 && !brief ? 1 : 0
+        let attack = Double(starts.first ?? 0) / 16000
+        onsetStart = max(0, min(first - 0.082, attack - 0.068))
+        onsetEnd = attack < 0.02 ? min(0.072, first) : first
+    }
+
+    func onset(at time: Double, ramp: Double) -> Float {
+        guard firstRenderedIndex > 0 else { return Float(min(1, time / ramp)) }
+        return Float(min(1, max(0, (time - onsetStart) / (onsetEnd - onsetStart))))
     }
 
     // Let the neck settle during trailing silence. The motion model can

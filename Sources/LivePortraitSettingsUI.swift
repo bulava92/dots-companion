@@ -41,6 +41,9 @@ struct LivePortraitSettingsView: View {
             }
 
             galleryCard
+            if let entry = store.activeEntry, let image = heroThumb {
+                LivePortraitFilterCard(image: image, colors: store.colors(for: entry.id), accent: uiAccent)
+            }
             frameAndSizeCard
             behaviorCard
             modelsAndCacheCard
@@ -63,10 +66,8 @@ struct LivePortraitSettingsView: View {
                     )
                     .frame(width: 110, height: 110)
 
-                if let img = heroThumb {
-                    Image(nsImage: img)
-                        .resizable()
-                        .scaledToFill()
+                if let img = heroThumb, let entry = store.activeEntry {
+                    PortraitColorPreview(image: img, colors: store.colors(for: entry.id))
                         .frame(width: 88, height: 88)
                         .clipShape(Circle())
                         .overlay(
@@ -315,9 +316,7 @@ struct LivePortraitSettingsView: View {
         let mb = max(1, Int(round(Double(entry.packSizeBytes) / (1024 * 1024))))
         return HStack(spacing: 11) {
             if let thumb = store.thumbnailImage(for: entry) {
-                Image(nsImage: thumb)
-                    .resizable()
-                    .scaledToFill()
+                PortraitColorPreview(image: thumb, colors: store.colors(for: entry.id))
                     .frame(width: 40, height: 40)
                     .clipShape(Circle())
                     .overlay(
@@ -483,6 +482,15 @@ struct LivePortraitSettingsView: View {
                     subtitle: LT("Рот открывается в такт голосу ElevenLabs, OpenAI, Gemini, DeepSeek и macOS"),
                     isOn: $store.lipSyncEnabled
                 )
+                if store.lipSyncEnabled && store.speechModelsAvailable {
+                    Divider().opacity(0.25)
+                    SwitchRow(
+                        title: L("Экономичная артикуляция", "Low-power lip sync"),
+                        subtitle: L("Готовые позы губ из портрета. Выключи для генерации через Ditto.",
+                                    "Use the portrait’s saved mouth poses. Turn off to render with Ditto."),
+                        isOn: $store.bakedLips
+                    )
+                }
                 Divider().opacity(0.25)
                 SwitchRow(
                     title: LT("Тема окон из палитры портрета"),
@@ -659,5 +667,130 @@ struct LivePortraitSettingsView: View {
                 store.bakeNewPortrait(from: url, activateOnComplete: true)
             }
         }
+    }
+}
+
+private struct PortraitColorPreview: View {
+    let image: NSImage
+    @ObservedObject var colors: LivePortraitColors
+
+    var body: some View {
+        Image(nsImage: colors.preview(.original, on: image)).resizable().scaledToFill()
+            .overlay {
+                if colors.filter != .original {
+                    Image(nsImage: colors.preview(colors.filter, on: image))
+                        .resizable().scaledToFill().opacity(colors.strength)
+                }
+            }
+    }
+}
+
+struct LivePortraitFilterCard: View {
+    let image: NSImage
+    @ObservedObject var colors: LivePortraitColors
+    let accent: Color
+
+    var body: some View {
+        SectionCard(title: L("Цвет портрета", "Portrait color")) {
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: 4), spacing: 10) {
+                ForEach(LivePortraitFilter.allCases, id: \.self) { style in
+                    let selected = colors.filter == style
+                    Button {
+                        colors.filter = style
+                    } label: {
+                        VStack(spacing: 5) {
+                            Color.clear.frame(height: 70)
+                                .overlay {
+                                    if selected {
+                                        PortraitColorPreview(image: image, colors: colors)
+                                    } else {
+                                        Image(nsImage: colors.preview(style, on: image)).resizable().scaledToFill()
+                                    }
+                                }
+                                .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+                                .overlay {
+                                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                        .strokeBorder(selected ? accent : .primary.opacity(0.10), lineWidth: selected ? 2.5 : 1)
+                                }
+                                .overlay(alignment: .bottomTrailing) {
+                                    if selected {
+                                        Image(systemName: "checkmark.circle.fill")
+                                            .symbolRenderingMode(.palette)
+                                            .foregroundStyle(.white, accent)
+                                            .font(.system(size: 15, weight: .bold))
+                                            .shadow(radius: 2).padding(5)
+                                    }
+                                }
+                            Text(style.title)
+                                .font(.system(size: 11, weight: selected ? .semibold : .regular))
+                                .lineLimit(1).minimumScaleFactor(0.8)
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(style.title)
+                    .accessibilityAddTraits(selected ? .isSelected : [])
+                }
+            }
+            HStack(spacing: 10) {
+                Text(L("Интенсивность", "Intensity")).font(.system(size: 12, weight: .medium))
+                Slider(value: colors.filter == .original ? .constant(0) : $colors.strength, in: 0...1)
+                    .tint(accent)
+                    .accessibilityLabel(L("Интенсивность фильтра", "Filter intensity"))
+                Text(colors.filter == .original ? "0%" : "\(Int((colors.strength * 100).rounded()))%")
+                    .font(.system(size: 11).monospacedDigit())
+                    .frame(width: 38, alignment: .trailing)
+            }
+            .disabled(colors.filter == .original)
+            Divider()
+            HStack(spacing: 8) {
+                Text(L("Коррекция", "Adjustments")).font(.system(size: 13, weight: .semibold))
+                Spacer()
+                Button {
+                    colors.adjustments = .automatic(in: image)
+                } label: {
+                    Label(L("Авто", "Auto"), systemImage: "wand.and.stars")
+                }
+                .help(L("Подобрать значения по исходному портрету", "Set adjustments from the original portrait"))
+                Button(L("Сбросить", "Reset")) {
+                    colors.adjustments = LivePortraitAdjustments()
+                }
+                .disabled(colors.adjustments == LivePortraitAdjustments())
+                .help(L("Сбросить коррекцию, сохранив фильтр", "Reset adjustments and keep the filter"))
+            }
+            .controlSize(.small)
+            VStack(spacing: 7) {
+                adjustment(L("Яркость", "Brightness"), "sun.max", $colors.adjustments.brightness)
+                adjustment(L("Контраст", "Contrast"), "circle.lefthalf.filled", $colors.adjustments.contrast)
+                adjustment(L("Насыщенность", "Saturation"), "drop", $colors.adjustments.saturation)
+                adjustment(L("Температура", "Temperature"), "thermometer.medium", $colors.adjustments.temperature)
+            }
+        }
+    }
+
+    private func adjustment(_ title: String, _ icon: String, _ value: Binding<Double>) -> some View {
+        let number = Int(value.wrappedValue.rounded())
+        return HStack(spacing: 8) {
+            Image(systemName: icon).frame(width: 16).foregroundStyle(.secondary)
+            Text(title).frame(width: 94, alignment: .leading)
+            Slider(value: Binding(get: { value.wrappedValue }, set: { value.wrappedValue = $0.rounded() }),
+                   in: -100...100)
+                .tint(accent)
+                .accessibilityLabel(title)
+                .accessibilityValue(String(number))
+            Button {
+                value.wrappedValue = 0
+            } label: {
+                Text(number > 0 ? "+\(number)" : String(number))
+                    .monospacedDigit()
+                    .frame(width: 38, alignment: .trailing)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(number == 0 ? Color.secondary : accent)
+            .help(L("Вернуть к нулю", "Reset to zero"))
+            .accessibilityLabel(L("Сбросить", "Reset") + " " + title)
+        }
+        .font(.system(size: 12, weight: .medium))
     }
 }

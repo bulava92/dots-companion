@@ -100,6 +100,7 @@ final class SmartBehaviorRuntime {
     var createdDockForCall = false
     var hiddenForFullscreenVideo = false
     var fullscreenVideoOwnerPID: pid_t?
+    var fullscreenScan: Task<Void, Never>?
     var fullscreenMonitorTask: Task<Void, Never>?
     var spaceObserver: NSObjectProtocol?
 }
@@ -164,13 +165,10 @@ private func isSystemAudioOutputRunning() -> Bool {
     return false
 }
 
-private func detectFullscreenVideoOwnerPID(on screen: NSScreen, rememberedPID: pid_t?) -> pid_t? {
-    guard let screenNum = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber else {
-        return nil
-    }
-    let displayBounds = CGDisplayBounds(CGDirectDisplayID(screenNum.uint32Value))
+private func detectFullscreenVideoOwnerPID(displayID: CGDirectDisplayID, notchTop: CGFloat,
+                                           rememberedPID: pid_t?) -> pid_t? {
+    let displayBounds = CGDisplayBounds(displayID)
     guard displayBounds.width > 100, displayBounds.height > 100 else { return nil }
-    let notchTop = max(screen.safeAreaInsets.top, screen.auxiliaryTopLeftArea?.height ?? 0)
     guard let infoList = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else {
         return nil
     }
@@ -236,17 +234,38 @@ extension CompanionDelegate {
 
     func updateFullscreenVideoHide() {
         let rt = SmartBehaviorRuntime.shared
-        let enabled = SmartBehaviorPrefs.hideOnFullscreenVideo
-        let shouldHide: Bool
-        if enabled, figure.active, let p = panel, p.isVisible,
-           let targetScreen = p.screen ?? NSScreen.main {
-            let pid = detectFullscreenVideoOwnerPID(on: targetScreen, rememberedPID: rt.fullscreenVideoOwnerPID)
-            rt.fullscreenVideoOwnerPID = pid
-            shouldHide = (pid != nil)
-        } else {
-            rt.fullscreenVideoOwnerPID = nil
-            shouldHide = false
+        rt.fullscreenScan?.cancel()
+        rt.fullscreenScan = nil
+        guard SmartBehaviorPrefs.hideOnFullscreenVideo, figure.active, let panel, panel.isVisible,
+              let screen = panel.screen ?? NSScreen.main,
+              let number = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber else {
+            applyFullscreenVideoOwner(nil)
+            return
         }
+        // WindowServer and Core Audio can both block on IPC. Snapshot AppKit state
+        // here and discard stale results after a Space, display or preference change.
+        let displayID = CGDirectDisplayID(number.uint32Value)
+        let notch = max(screen.safeAreaInsets.top, screen.auxiliaryTopLeftArea?.height ?? 0)
+        let previous = rt.fullscreenVideoOwnerPID
+        rt.fullscreenScan = Task { @MainActor [weak self, weak panel] in
+            let pid = await Task.detached(priority: .utility) {
+                detectFullscreenVideoOwnerPID(displayID: displayID, notchTop: notch, rememberedPID: previous)
+            }.value
+            guard !Task.isCancelled, let self else { return }
+            rt.fullscreenScan = nil
+            guard let panel, self.panel === panel, panel.isVisible, self.figure.active,
+                  SmartBehaviorPrefs.hideOnFullscreenVideo, (panel.screen ?? NSScreen.main) === screen else {
+                self.applyFullscreenVideoOwner(nil)
+                return
+            }
+            self.applyFullscreenVideoOwner(pid)
+        }
+    }
+
+    private func applyFullscreenVideoOwner(_ pid: pid_t?) {
+        let rt = SmartBehaviorRuntime.shared
+        rt.fullscreenVideoOwnerPID = pid
+        let shouldHide = pid != nil
         guard shouldHide != rt.hiddenForFullscreenVideo else { return }
         rt.hiddenForFullscreenVideo = shouldHide
         let targetAlpha: CGFloat = shouldHide ? 0.0 : 1.0

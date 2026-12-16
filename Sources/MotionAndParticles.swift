@@ -443,7 +443,9 @@ struct OverlayView: View {
                 Group {
                     if livePortrait.enabled, let pack = livePortrait.loadedPack {
                         LivePortraitOverlayHost(
+                            renderSize: sz * max(1, hoverScale * popScale * max(bounceX * app.impactScaleX, bounceY * app.impactScaleY)),
                             pack: pack,
+                            colors: livePortrait.colors(for: pack.id),
                             frameStyle: livePortrait.frameStyle,
                             idleEmotionsEnabled: livePortrait.idleEmotionsEnabled,
                             hairPhysicsEnabled: livePortrait.hairPhysicsEnabled,

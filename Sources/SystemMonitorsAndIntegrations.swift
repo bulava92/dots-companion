@@ -15,7 +15,15 @@ final class SystemMicController {
         return saved > 0.01 ? saved : 0.75
     }()
 
-    static func defaultInputDeviceID() -> AudioDeviceID? {
+    // A HAL plug-in may block even for a property read. Keep the periodic
+    // poll off the main actor and leave mute changes serialized on it.
+    static func readStatus() async -> (inUse: Bool, muted: Bool) {
+        await Task.detached(priority: .utility) {
+            (isMicrophoneInUse(), isMuted())
+        }.value
+    }
+
+    nonisolated static func defaultInputDeviceID() -> AudioDeviceID? {
         var devID = AudioDeviceID(0)
         var size = UInt32(MemoryLayout<AudioDeviceID>.size)
         var addr = AudioObjectPropertyAddress(
@@ -28,7 +36,7 @@ final class SystemMicController {
         return devID
     }
 
-    static func isMuted() -> Bool {
+    nonisolated static func isMuted() -> Bool {
         guard let devID = defaultInputDeviceID() else { return false }
         for element: UInt32 in [kAudioObjectPropertyElementMain, 1] {
             var addr = AudioObjectPropertyAddress(
@@ -94,7 +102,7 @@ final class SystemMicController {
         setMuted(!isMuted())
     }
 
-    private static func readInputVolume(devID: AudioDeviceID) -> Float32? {
+    private nonisolated static func readInputVolume(devID: AudioDeviceID) -> Float32? {
         for element: UInt32 in [kAudioObjectPropertyElementMain, 1] {
             var addr = AudioObjectPropertyAddress(
                 mSelector: kAudioDevicePropertyVolumeScalar,

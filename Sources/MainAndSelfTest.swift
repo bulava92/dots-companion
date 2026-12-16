@@ -637,6 +637,115 @@ import IOKit.ps
             precondition(parseSampleRate(fromMimeType: "audio/L16;rate=16000") == 16_000)
             precondition(VoiceTTSProvider.openai.modelPresets.contains("gpt-4o-mini-tts") && VoiceTTSProvider.gemini.modelPresets.contains("gemini-3.8-flash-tts"))
             precondition(VoiceTTSProvider.allCases.contains(.local) && !VoiceTTSProvider.local.requiresAPIKey && !availableLocalVoices().isEmpty)
+            // Verify that a fast pointer reversal is led by the eyes, with a
+            // single lift of the brow and no smile away from the portrait.
+            for rate: Float in [30, 60] {
+                var tracking = LivePortraitTracking()
+                var focus = LivePortraitAttention()
+                let eyes = LivePortraitEyePoseBox()
+                func point(_ x: Float, near: Bool = false, still: Float = 0, active: Bool = true) {
+                    let target = SIMD2<Float>(x, 0)
+                    tracking.track(target, idle: false, preparing: false, dt: 1 / rate)
+                    focus.update(cursor: target, target: target, facing: tracking.facing, distance: near ? 0.6 : 3,
+                                 still: still, jitter: .zero, dt: 1 / rate, active: active)
+                }
+                for _ in 0..<Int(rate) { point(0.68) }
+                precondition(focus.brow == 0)
+                point(-0.68)
+                precondition(focus.lead(for: eyes).x < -0.015 && tracking.facing.x > 0)
+                for _ in 0..<Int(rate * 0.13) { point(-0.68) }
+                precondition(focus.brow > 0.3 && focus.smile == 0)
+                for _ in 0..<Int(rate) { point(0, near: true) }
+                precondition(focus.smile > 0.4 && focus.brow < 0.01)
+                for i in 0..<Int(rate * 3) { point(0, near: true, still: Float(i) / rate) }
+                precondition(focus.smile < 0.01)
+                point(0.92, active: false)
+                point(-0.9)
+                precondition(focus.brow < 0.01)
+            }
+            // Diagonal tracking must preserve horizontal range yet leave
+            // clearance at the corners. A full reversal must settle without
+            // hitting the opposite boundary or moving after the stop.
+            var poses = Array(repeating: Array(repeating: LivePortraitEyePoseBox(), count: 11), count: 7)
+            poses[3][10].leftCenter.x += 0.10
+            poses[3][10].rightCenter.x += 0.10
+            for rate: Float in [30, 60] {
+                var neck = LivePortraitTracking(eyes: poses)
+                let side = neck.headDirection(SIMD2(1, 0))
+                let corner = neck.headDirection(SIMD2(1, -1))
+                for sign: Float in [-1, 1] {
+                    let vertical = neck.headDirection(SIMD2(0, sign))
+                    precondition(vertical == SIMD2(0, sign))
+                    var last: Float = 0
+                    for step in 0...100 {
+                        let t = Float(step) / 100
+                        let pitch = neck.headDirection(SIMD2(0, sign * t)).y * sign
+                        precondition(pitch >= last && pitch <= 1)
+                        last = pitch
+                    }
+                }
+                precondition(side.x == 1 && corner.x == side.x && abs(corner.y + 2.0 / 3.0) < 0.001)
+                precondition(neck.headDirection(SIMD2(0.5, 0)).x < -neck.headDirection(SIMD2(-0.5, 0)).x)
+                precondition(abs(LivePortraitTracking.cursorAxis(-92, span: 92) + 1) < 0.001)
+                precondition(LivePortraitTracking.cursorAxis(0, span: 0) == 0)
+                for _ in 0..<Int(rate) { neck.track(SIMD2(-1, 1), idle: false, preparing: false, dt: 1 / rate) }
+                let distance = simd_distance(neck.facing, corner)
+                var previousSpeed: Float = 0
+                for frame in 1...Int(rate) {
+                    let previous = neck.facing
+                    neck.track(SIMD2(1, -1), idle: false, preparing: false, dt: 1 / rate)
+                    let speed = simd_distance(previous, neck.facing) * rate
+                    let remaining = simd_distance(neck.facing, corner)
+                    precondition(speed < 10.5)
+                    // Cover 90% of a full reversal within 1/3 s, then brake monotonically.
+                    if frame >= Int(rate) / 3 { precondition(remaining < distance * 0.1) }
+                    if simd_distance(previous, corner) < distance * 0.1 {
+                        precondition(speed <= previousSpeed + 0.0001)
+                    }
+                    previousSpeed = speed
+                    precondition(neck.facing.x < corner.x + 0.001 && neck.facing.y > corner.y - 0.001)
+                }
+                precondition(simd_distance(neck.facing, corner) < 0.001 && !neck.moving)
+            }
+            // Small movements on either side sample the same centre pose.
+            let blend = LivePortraitTracking.textureBlend
+            precondition(blend(SIMD2(-0.2, 0.1), SIMD2(0.8, 0.1)) == SIMD2(1, 0))
+            precondition(blend(SIMD2(0.2, -0.1), SIMD2(0.2, 0.9)) == SIMD2(0, 1))
+            precondition(simd_distance(blend(SIMD2(-2.4, 0.2), SIMD2(0.6, 0.2)), SIMD2(0.6, 0.2)) < 1e-5)
+            // The seam on a lower incisor descends as the jaw opens.
+            // A fixed reflection or a featureless lip is insufficient.
+            func movingIncisors(_ motion: Int, seam: Bool) -> LivePortraitTeeth.Reference? {
+                let stride = 128 * 96
+                var samples = Array(repeating: SIMD2<Float>(0.15, 0.45), count: 9 * stride)
+                let heights = (0...8).map { Float($0) * 0.04 }
+                for i in 4...8 {
+                    let peak = 9 + motion * (i - 4)
+                    for y in -2...2 {
+                        for x in -11...11 {
+                            let value: Float = 0.75 - 0.1 * Float(abs(y)) - (seam && x == 0 ? 0.11 : 0)
+                            samples[i * stride + (26 + peak + y) * 128 + 64 + x] = SIMD2(value, 0.15)
+                        }
+                    }
+                }
+                return LivePortraitTeeth.lowerArch(samples, stride: stride, heights: heights)?.1
+            }
+            let incisors = movingIncisors(2, seam: true)
+            precondition(incisors?.slices.x == 0 && incisors?.slices.y != 0)
+            precondition(abs((incisors?.geometry.x ?? 0) - 0.5) < 0.01)
+            precondition(movingIncisors(0, seam: true) == nil && movingIncisors(2, seam: false) == nil)
+            // The same sound and punctuation should lead to different reactions
+            // on the interjection itself, before the next word is audible.
+            let spoken: [Float] = (0..<16000).map { i in
+                (4000..<8000).contains(i) ? 0 : 0.2 * sin(0.1 * Float(i))
+            }
+            func reading(_ line: String) -> [LivePortraitVoicePose] {
+                spoken.withUnsafeBufferPointer { LivePortraitVoicePose.analyze($0, rate: 16000, text: line) }
+            }
+            precondition(reading("Ой, как красиво!")[11].expression.x > 0)
+            precondition(reading("Ой, как страшно!")[11].expression.x < 0)
+            precondition(reading("Не очень красиво.").allSatisfy { $0.expression.x == 0 })
+            precondition(reading("Мне нравится").contains { $0.expression.x > 0 })
+            precondition(reading("Мне не нравится").contains { $0.expression.x < 0 })
             let nowTS = Date().timeIntervalSince1970
             precondition(Command(id: UUID(), kind: .speak, text: "Привет", expiresAt: nowTS + 15, instructions: "тепло").valid)
             precondition(Command(id: UUID(), kind: .timer, text: nil, expiresAt: nowTS + 15, timer: TimerCommand(action: "start", seconds: 300, label: "Чай")).valid)
