@@ -497,31 +497,37 @@ struct LivePortraitSettingsView: View {
 
     private var modelsAndCacheCard: some View {
         let modelMB = max(0, Int(round(Double(store.modelsSizeBytes) / (1024 * 1024))))
+        let speechMB = max(0, Int(round(Double(store.speechModelsSizeBytes) / (1024 * 1024))))
         let cacheMB = max(0, Int(round(Double(store.totalCacheBytes) / (1024 * 1024))))
         return SectionCard(title: LT("Локальные модели и кэш")) {
             VStack(alignment: .leading, spacing: 10) {
-                HStack(spacing: 10) {
-                    Circle()
-                        .fill(store.modelsAvailable ? Color.green : Color.orange)
-                        .frame(width: 8, height: 8)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(store.modelsAvailable
-                             ? L("CoreML LivePortrait готовы · \(modelMB) MB", "CoreML LivePortrait ready · \(modelMB) MB")
-                             : LT("Модели LivePortrait не найдены"))
-                            .font(.system(size: 12, weight: .medium))
-                        Text("~/.cache/dots-liveportrait")
-                            .font(.system(size: 10.5, design: .monospaced))
-                            .foregroundStyle(.secondary)
-                    }
-                    Spacer()
-                    PillButton(
-                        title: LT("Проверить"),
-                        symbol: "arrow.clockwise",
-                        compact: true
-                    ) {
-                        store.refreshModelsStatus()
-                    }
-                }
+                modelPackRow(
+                    pack: .base,
+                    installed: store.modelsAvailable,
+                    installedMB: modelMB,
+                    title: store.modelsAvailable
+                        ? L("LivePortrait CoreML · \(modelMB) MB", "LivePortrait CoreML · \(modelMB) MB")
+                        : L("LivePortrait CoreML · ~\(LivePortraitModelPack.base.approxMB) MB", "LivePortrait CoreML · ~\(LivePortraitModelPack.base.approxMB) MB"),
+                    subtitle: store.modelsAvailable
+                        ? L("Установлены · создание новых портретов из фото", "Installed · baking new portraits from photos")
+                        : L("Нужны для создания новых живых портретов из фото", "Required to bake new live portraits from photos"),
+                    dotColor: store.modelsAvailable ? .green : .orange
+                )
+
+                Divider().opacity(0.25)
+
+                modelPackRow(
+                    pack: .speech,
+                    installed: store.speechModelsAvailable,
+                    installedMB: speechMB,
+                    title: store.speechModelsAvailable
+                        ? L("Ditto Speech CoreML · \(speechMB) MB", "Ditto Speech CoreML · \(speechMB) MB")
+                        : L("Ditto Speech CoreML · ~\(LivePortraitModelPack.speech.approxMB) MB", "Ditto Speech CoreML · ~\(LivePortraitModelPack.speech.approxMB) MB"),
+                    subtitle: store.speechModelsAvailable
+                        ? L("Установлены · живая речь (+0 MB RAM в простое)", "Installed · live speech (+0 MB idle RAM)")
+                        : L("Опционально · нейросетевая артикуляция речи", "Optional · neural speech lip-sync"),
+                    dotColor: store.speechModelsAvailable ? .green : .secondary
+                )
 
                 Divider().opacity(0.25)
 
@@ -534,6 +540,13 @@ struct LivePortraitSettingsView: View {
                             .foregroundStyle(.secondary)
                     }
                     Spacer()
+                    PillButton(
+                        title: LT("Проверить"),
+                        symbol: "arrow.clockwise",
+                        compact: true
+                    ) {
+                        store.refreshModelsStatus()
+                    }
                     if store.entries.count > 1 {
                         PillButton(
                             title: LT("Очистить лишние"),
@@ -546,6 +559,88 @@ struct LivePortraitSettingsView: View {
                     }
                 }
             }
+        }
+    }
+
+    @ViewBuilder
+    private func modelPackRow(
+        pack: LivePortraitModelPack,
+        installed: Bool,
+        installedMB: Int,
+        title: String,
+        subtitle: String,
+        dotColor: Color
+    ) -> some View {
+        let isThisInstalling = store.installingPack == pack
+        let busyOther = (store.installingPack != nil && !isThisInstalling) || store.isBaking
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 10) {
+                Circle()
+                    .fill(isThisInstalling ? Color.orange : dotColor)
+                    .frame(width: 8, height: 8)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title)
+                        .font(.system(size: 12, weight: .medium))
+                    Text(isThisInstalling ? store.modelInstallStatus : subtitle)
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+                if isThisInstalling {
+                    if !store.isExtractingModelPack {
+                        PillButton(
+                            title: L("Отмена", "Cancel"),
+                            symbol: "xmark",
+                            compact: true
+                        ) {
+                            store.cancelModelInstall()
+                        }
+                    } else {
+                        ProgressView().controlSize(.small)
+                    }
+                } else if installed {
+                    PillButton(
+                        title: L("Удалить", "Remove"),
+                        symbol: "trash",
+                        compact: true
+                    ) {
+                        confirmUninstall(pack: pack, sizeMB: installedMB)
+                    }
+                    .disabled(busyOther)
+                } else {
+                    PillButton(
+                        title: L("Установить", "Install"),
+                        symbol: "arrow.down.circle",
+                        active: true,
+                        tint: uiAccent,
+                        compact: true
+                    ) {
+                        store.installModelPack(pack)
+                    }
+                    .disabled(busyOther)
+                }
+            }
+            if isThisInstalling {
+                ProgressView(value: store.modelInstallProgress, total: 1.0)
+                    .tint(uiAccent)
+            }
+        }
+    }
+
+    private func confirmUninstall(pack: LivePortraitModelPack, sizeMB: Int) {
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        let name = pack == .base ? "LivePortrait CoreML" : "Ditto Speech CoreML"
+        alert.messageText = L("Удалить модели \(name)?", "Remove \(name) models?")
+        alert.informativeText = pack == .base
+            ? L("Освободится ~\(sizeMB) MB на диске. Уже готовые портреты продолжат работать, но для создания новых потребуется снова установить модели.",
+                "Frees ~\(sizeMB) MB on disk. Already baked portraits will keep working, but creating new ones will require reinstalling the models.")
+            : L("Освободится ~\(sizeMB) MB на диске. Портрет продолжит работать с базовым Lip-Sync.",
+                "Frees ~\(sizeMB) MB on disk. The portrait will keep working with basic Lip-Sync.")
+        alert.addButton(withTitle: L("Удалить", "Remove"))
+        alert.addButton(withTitle: L("Отмена", "Cancel"))
+        if alert.runModal() == .alertFirstButtonReturn {
+            store.uninstallModelPack(pack)
         }
     }
 

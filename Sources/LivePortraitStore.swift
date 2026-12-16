@@ -92,6 +92,116 @@ struct LivePortraitPack {
     let isASTC: Bool
 }
 
+enum LivePortraitModelPack: String, CaseIterable, Identifiable {
+    case base
+    case speech
+
+    var id: String { rawValue }
+
+    var archiveName: String {
+        switch self {
+        case .base:   return "liveportrait-coreml-v1.tar.gz"
+        case .speech: return "ditto-speech-coreml-v1.tar.gz"
+        }
+    }
+
+    var requiredItems: [String] {
+        switch self {
+        case .base:   return ["F.mlmodelc", "M.mlmodelc", "S.mlmodelc", "Wcore.mlmodelc", "Wtail.mlmodelc", "G.mlmodelc"]
+        case .speech: return ["HuBERT.mlmodelc", "DittoLMDM.mlmodelc", "ditto_cfg.bin"]
+        }
+    }
+
+    var approxMB: Int {
+        switch self {
+        case .base:   return 248
+        case .speech: return 393
+        }
+    }
+
+    var downloadURL: URL {
+        let customBase = UserDefaults.standard.string(forKey: "live-portrait-models-base-url")?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let base = (customBase?.isEmpty == false ? customBase! : "https://github.com/bulava92/dots-companion/releases/download/models-v1")
+            .trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        return URL(string: "\(base)/\(archiveName)")!
+    }
+}
+
+private final class LivePortraitModelDownloader: NSObject, URLSessionDownloadDelegate {
+    private var onProgress: ((Double, Int64, Int64) -> Void)?
+    private var onFinish: ((Result<URL, Error>) -> Void)?
+    private var session: URLSession?
+    private var task: URLSessionDownloadTask?
+    private var destURL: URL?
+
+    func start(
+        url: URL,
+        destURL: URL,
+        onProgress: @escaping (Double, Int64, Int64) -> Void,
+        onFinish: @escaping (Result<URL, Error>) -> Void
+    ) {
+        self.destURL = destURL
+        self.onProgress = onProgress
+        self.onFinish = onFinish
+        let cfg = URLSessionConfiguration.ephemeral
+        cfg.timeoutIntervalForRequest = 60
+        cfg.timeoutIntervalForResource = 1800
+        let s = URLSession(configuration: cfg, delegate: self, delegateQueue: nil)
+        self.session = s
+        var req = URLRequest(url: url)
+        req.setValue("DotsCompanion-ModelDownloader/1.0", forHTTPHeaderField: "User-Agent")
+        let t = s.downloadTask(with: req)
+        self.task = t
+        t.resume()
+    }
+
+    func cancel() {
+        task?.cancel()
+        session?.invalidateAndCancel()
+        session = nil
+        task = nil
+    }
+
+    func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didWriteData bytesWritten: Int64, totalBytesWritten: Int64, totalBytesExpectedToWrite: Int64) {
+        let ratio = totalBytesExpectedToWrite > 0 ? min(1.0, max(0.0, Double(totalBytesWritten) / Double(totalBytesExpectedToWrite))) : 0
+        onProgress?(ratio, totalBytesWritten, totalBytesExpectedToWrite)
+    }
+
+    func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didFinishDownloadingTo location: URL) {
+        defer { self.session?.finishTasksAndInvalidate(); self.session = nil }
+        if let http = downloadTask.response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
+            let msg = http.statusCode == 404
+                ? L("Архив моделей ещё не опубликован в релизе (HTTP 404)", "Model archive is not published in release yet (HTTP 404)")
+                : L("Ошибка загрузки моделей (HTTP \(http.statusCode))", "Model download failed (HTTP \(http.statusCode))")
+            finishOnce(.failure(NSError(domain: "LivePortraitModels", code: http.statusCode, userInfo: [NSLocalizedDescriptionKey: msg])))
+            return
+        }
+        guard let dst = destURL else { return }
+        do {
+            let fm = FileManager.default
+            if fm.fileExists(atPath: dst.path) { try fm.removeItem(at: dst) }
+            try fm.moveItem(at: location, to: dst)
+            finishOnce(.success(dst))
+        } catch {
+            finishOnce(.failure(error))
+        }
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+        guard let error else { return }
+        self.session?.finishTasksAndInvalidate()
+        self.session = nil
+        finishOnce(.failure(error))
+    }
+
+    private func finishOnce(_ result: Result<URL, Error>) {
+        guard let cb = onFinish else { return }
+        onFinish = nil
+        cb(result)
+    }
+}
+
 // MARK: - Live Portrait Store
 
 @MainActor
@@ -175,11 +285,18 @@ final class LivePortraitStore: ObservableObject {
     @Published var lastError: String? = nil
     @Published private(set) var modelsAvailable = false
     @Published private(set) var modelsSizeBytes: Int64 = 0
+    @Published private(set) var speechModelsAvailable = false
+    @Published private(set) var speechModelsSizeBytes: Int64 = 0
+    @Published private(set) var installingPack: LivePortraitModelPack? = nil
+    @Published private(set) var modelInstallProgress: Double = 0
+    @Published private(set) var modelInstallStatus: String = ""
+    @Published private(set) var isExtractingModelPack = false
     @Published private(set) var reactionRequest: (id: UUID, reaction: LivePortraitReaction)? = nil
 
     private let bgQueue = DispatchQueue(label: "guru.shd.dots.liveportrait", qos: .userInitiated)
     private var sharedDevice: MTLDevice?
     private var sharedQueue: MTLCommandQueue?
+    private var activeDownloader: LivePortraitModelDownloader?
 
     var isActiveOnScreen: Bool {
         enabled && loadedPack != nil
@@ -246,16 +363,212 @@ final class LivePortraitStore: ObservableObject {
         modelsAvailable = allExist
         if allExist {
             var total: Int64 = 0
-            if let enumerator = fm.enumerator(at: dir, includingPropertiesForKeys: [.fileSizeKey]) {
-                for case let url as URL in enumerator {
-                    if let sz = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize {
-                        total += Int64(sz)
+            for name in req {
+                let sub = dir.appendingPathComponent(name)
+                if let enumerator = fm.enumerator(at: sub, includingPropertiesForKeys: [.fileSizeKey]) {
+                    for case let url as URL in enumerator {
+                        if let sz = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize {
+                            total += Int64(sz)
+                        }
                     }
                 }
             }
             modelsSizeBytes = total
         } else {
             modelsSizeBytes = 0
+        }
+        speechModelsAvailable = LivePortraitSpeechEngine.shared.isAvailable
+        speechModelsSizeBytes = speechModelsAvailable ? LivePortraitSpeechEngine.shared.speechModelsSizeBytes : 0
+    }
+
+    var canUseDittoSpeech: Bool {
+        guard enabled, lipSyncEnabled, speechModelsAvailable,
+              let entry = activeEntry, loadedPack != nil else { return false }
+        return cachedSourcePath(for: entry) != nil
+    }
+
+    func prepareDittoSpeech(audioData: Data, onReady: @escaping @MainActor (Bool) -> Void) {
+        guard canUseDittoSpeech,
+              let entry = activeEntry,
+              let srcPath = cachedSourcePath(for: entry),
+              let dev = loadedPack?.frames.device else {
+            onReady(false)
+            return
+        }
+        LivePortraitSpeechEngine.shared.prepareSpeech(
+            audioData: audioData,
+            portraitId: entry.id,
+            sourcePhotoPath: srcPath,
+            device: dev,
+            onReady: onReady
+        )
+    }
+
+    func prewarmDittoSpeechIfNeeded() {
+        guard canUseDittoSpeech,
+              let entry = activeEntry,
+              let srcPath = cachedSourcePath(for: entry),
+              let dev = loadedPack?.frames.device else { return }
+        LivePortraitSpeechEngine.shared.prewarmIfNeeded(
+            device: dev,
+            portraitId: entry.id,
+            sourcePhotoPath: srcPath
+        )
+    }
+
+    // MARK: - On-Demand Model Install / Uninstall
+
+    func installModelPack(_ pack: LivePortraitModelPack) {
+        guard installingPack == nil, !isBaking else { return }
+        lastError = nil
+        installingPack = pack
+        modelInstallProgress = 0
+        isExtractingModelPack = false
+        modelInstallStatus = L("Подключение…", "Connecting…")
+
+        let fm = FileManager.default
+        let tmpArchive = fm.temporaryDirectory.appendingPathComponent("dots-\(pack.rawValue)-\(UUID().uuidString).tar.gz")
+        let targetDir = modelDirectory
+        let dl = LivePortraitModelDownloader()
+        activeDownloader = dl
+
+        dl.start(
+            url: pack.downloadURL,
+            destURL: tmpArchive,
+            onProgress: { [weak self] ratio, written, expected in
+                DispatchQueue.main.async {
+                    guard let self, self.installingPack == pack else { return }
+                    self.modelInstallProgress = ratio
+                    let wMB = Int(written / (1024 * 1024))
+                    let eMB = expected > 0 ? Int(expected / (1024 * 1024)) : pack.approxMB
+                    self.modelInstallStatus = L("Скачивание: \(wMB) / \(eMB) MB", "Downloading: \(wMB) / \(eMB) MB")
+                }
+            },
+            onFinish: { [weak self] result in
+                DispatchQueue.main.async {
+                    guard let self, self.installingPack == pack else {
+                        try? FileManager.default.removeItem(at: tmpArchive)
+                        return
+                    }
+                    self.activeDownloader = nil
+                    switch result {
+                    case .failure(let error):
+                        try? FileManager.default.removeItem(at: tmpArchive)
+                        let nsErr = error as NSError
+                        if !(nsErr.domain == NSURLErrorDomain && nsErr.code == NSURLErrorCancelled) {
+                            self.lastError = error.localizedDescription
+                        }
+                        self.installingPack = nil
+                        self.modelInstallProgress = 0
+                        self.modelInstallStatus = ""
+                        self.isExtractingModelPack = false
+                    case .success(let archiveURL):
+                        self.isExtractingModelPack = true
+                        self.modelInstallProgress = 1.0
+                        self.modelInstallStatus = L("Распаковка моделей…", "Extracting models…")
+                        self.extractDownloadedPack(pack, archiveURL: archiveURL, targetDir: targetDir)
+                    }
+                }
+            }
+        )
+    }
+
+    func cancelModelInstall() {
+        activeDownloader?.cancel()
+        activeDownloader = nil
+        installingPack = nil
+        modelInstallProgress = 0
+        modelInstallStatus = ""
+        isExtractingModelPack = false
+    }
+
+    func uninstallModelPack(_ pack: LivePortraitModelPack) {
+        guard installingPack == nil, !isBaking else { return }
+        lastError = nil
+        LivePortraitSpeechEngine.shared.unloadRuntimeNow()
+        let dir = modelDirectory
+        let items = pack.requiredItems
+        bgQueue.async { [weak self] in
+            let fm = FileManager.default
+            for name in items {
+                let url = dir.appendingPathComponent(name)
+                if fm.fileExists(atPath: url.path) {
+                    try? fm.removeItem(at: url)
+                }
+            }
+            DispatchQueue.main.async {
+                self?.refreshModelsStatus()
+            }
+        }
+    }
+
+    private func extractDownloadedPack(_ pack: LivePortraitModelPack, archiveURL: URL, targetDir: URL) {
+        bgQueue.async { [weak self] in
+            let fm = FileManager.default
+            let stageDir = fm.temporaryDirectory.appendingPathComponent("dots-extract-\(UUID().uuidString)", isDirectory: true)
+            defer {
+                try? fm.removeItem(at: archiveURL)
+                try? fm.removeItem(at: stageDir)
+            }
+            do {
+                try fm.createDirectory(at: stageDir, withIntermediateDirectories: true)
+                let proc = Process()
+                proc.executableURL = URL(fileURLWithPath: "/usr/bin/tar")
+                proc.arguments = ["-xzf", archiveURL.path, "-C", stageDir.path]
+                let errPipe = Pipe()
+                proc.standardError = errPipe
+                try proc.run()
+                proc.waitUntilExit()
+                guard proc.terminationStatus == 0 else {
+                    let msg = String(data: errPipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
+                    throw NSError(domain: "LivePortraitModels", code: Int(proc.terminationStatus), userInfo: [
+                        NSLocalizedDescriptionKey: L("Не удалось распаковать архив моделей: \(msg)", "Failed to extract model archive: \(msg)")
+                    ])
+                }
+
+                // Locate required items either at stage root or one directory deep
+                var srcRoot = stageDir
+                if !pack.requiredItems.allSatisfy({ fm.fileExists(atPath: srcRoot.appendingPathComponent($0).path) }),
+                   let subdirs = try? fm.contentsOfDirectory(at: stageDir, includingPropertiesForKeys: [.isDirectoryKey]) {
+                    if let matched = subdirs.first(where: { dir in
+                        pack.requiredItems.allSatisfy { fm.fileExists(atPath: dir.appendingPathComponent($0).path) }
+                    }) {
+                        srcRoot = matched
+                    }
+                }
+                let missing = pack.requiredItems.filter { !fm.fileExists(atPath: srcRoot.appendingPathComponent($0).path) }
+                guard missing.isEmpty else {
+                    throw NSError(domain: "LivePortraitModels", code: 2, userInfo: [
+                        NSLocalizedDescriptionKey: L("В архиве не хватает файлов: \(missing.joined(separator: ", "))", "Archive is missing files: \(missing.joined(separator: ", "))")
+                    ])
+                }
+
+                try fm.createDirectory(at: targetDir, withIntermediateDirectories: true)
+                for name in pack.requiredItems {
+                    let src = srcRoot.appendingPathComponent(name)
+                    let dst = targetDir.appendingPathComponent(name)
+                    if fm.fileExists(atPath: dst.path) { try fm.removeItem(at: dst) }
+                    try fm.moveItem(at: src, to: dst)
+                }
+
+                DispatchQueue.main.async {
+                    guard let self else { return }
+                    self.installingPack = nil
+                    self.modelInstallProgress = 0
+                    self.modelInstallStatus = ""
+                    self.isExtractingModelPack = false
+                    self.refreshModelsStatus()
+                }
+            } catch {
+                DispatchQueue.main.async {
+                    guard let self else { return }
+                    self.installingPack = nil
+                    self.modelInstallProgress = 0
+                    self.modelInstallStatus = ""
+                    self.isExtractingModelPack = false
+                    self.lastError = error.localizedDescription
+                }
+            }
         }
     }
 

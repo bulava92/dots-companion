@@ -317,7 +317,7 @@ final class LivePortraitBaker {
               let rawCG = nsImg.cgImage(forProposedRect: nil, context: nil, hints: nil) else {
             throw NSError(domain: "LivePortrait", code: 2, userInfo: [NSLocalizedDescriptionKey: LT("Не удалось открыть изображение")])
         }
-        let (img256, orig512RGBA) = cropPortrait(cgImage: rawCG)
+        let (img256, orig512RGBA) = Self.cropPortrait(cgImage: rawCG)
 
         var rgba = [UInt8](repeating: 0, count: 256 * 256 * 4)
         let ctx = CGContext(data: &rgba, width: 256, height: 256, bitsPerComponent: 8, bytesPerRow: 256 * 4,
@@ -1258,7 +1258,7 @@ final class LivePortraitBaker {
         return out
     }
 
-    private func cropPortrait(cgImage: CGImage) -> (img256: CGImage, orig512RGBA: [UInt8]) {
+    static func cropPortrait(cgImage: CGImage) -> (img256: CGImage, orig512RGBA: [UInt8]) {
         let w = CGFloat(cgImage.width), h = CGFloat(cgImage.height)
         var cropRect = CGRect(x: 0, y: 0, width: w, height: h)
         let req = VNDetectFaceRectanglesRequest()

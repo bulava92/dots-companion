@@ -448,7 +448,8 @@ final class VoiceTTSManager: NSObject, ObservableObject, AVAudioPlayerDelegate, 
 
     // Real-time audio lip-sync telemetry (read at 120Hz by LivePortraitMTKView without triggering SwiftUI redraws)
     var liveMouthLevel: Float = 0
-    var liveVisemeKind: Int = 0 // 0 = A (open), 1 = O/U (round), 2 = E/I (wide)
+    var liveVisemeKind: Int = 0
+    var currentPlaybackTime: Double { currentPlayer?.currentTime ?? 0 } // 0 = A (open), 1 = O/U (round), 2 = E/I (wide)
 
     private var currentTask: Task<Void, Never>?
     private var currentPlayer: AVAudioPlayer?
@@ -479,6 +480,7 @@ final class VoiceTTSManager: NSObject, ObservableObject, AVAudioPlayerDelegate, 
             localSynthesizer.stopSpeaking(at: .immediate)
         }
         liveMouthLevel = 0
+        LivePortraitSpeechEngine.shared.stopSpeech()
         isLoading = false
         isSpeaking = false
         activeText = nil
@@ -512,6 +514,29 @@ final class VoiceTTSManager: NSObject, ObservableObject, AVAudioPlayerDelegate, 
             stop()
             lastError = nil
             activeText = rawText
+            if LivePortraitStore.shared.canUseDittoSpeech {
+                isLoading = true
+                LivePortraitSpeechEngine.synthesizeLocalSpeechWAV(
+                    text: text,
+                    voiceIdentifier: voice,
+                    rate: Float(VoiceTTSPrefs.localRate)
+                ) { [weak self] data in
+                    guard let self, self.activeText == rawText else { return }
+                    self.isLoading = false
+                    if let data {
+                        self.playAudioData(data, volume: volume)
+                    } else {
+                        let utterance = AVSpeechUtterance(string: text)
+                        utterance.voice = AVSpeechSynthesisVoice(identifier: voice) ?? AVSpeechSynthesisVoice(language: "ru-RU")
+                        utterance.volume = volume
+                        utterance.rate = Float(VoiceTTSPrefs.localRate)
+                        self.isSpeaking = true
+                        self.startLocalSpeechMetering()
+                        self.localSynthesizer.speak(utterance)
+                    }
+                }
+                return
+            }
             let utterance = AVSpeechUtterance(string: text)
             utterance.voice = AVSpeechSynthesisVoice(identifier: voice)
                 ?? AVSpeechSynthesisVoice(language: "ru-RU")
@@ -617,15 +642,28 @@ final class VoiceTTSManager: NSObject, ObservableObject, AVAudioPlayerDelegate, 
             player.prepareToPlay()
             lipTimeline = Self.buildPCMLipTimeline(from: data)
             currentPlayer = player
-            isSpeaking = true
             liveVisemeKind = 0
-            startAudioMetering()
-            if !player.play() {
-                stopMetering()
-                lastError = LT("Не удалось воспроизвести аудио")
-                currentPlayer = nil
-                isSpeaking = false
-                activeText = nil
+            let startPlayback: @MainActor () -> Void = { [weak self] in
+                guard let self, self.currentPlayer === player else { return }
+                self.isLoading = false
+                self.isSpeaking = true
+                self.startAudioMetering()
+                if !player.play() {
+                    self.stopMetering()
+                    LivePortraitSpeechEngine.shared.stopSpeech()
+                    self.lastError = LT("Не удалось воспроизвести аудио")
+                    self.currentPlayer = nil
+                    self.isSpeaking = false
+                    self.activeText = nil
+                }
+            }
+            if LivePortraitStore.shared.canUseDittoSpeech {
+                isLoading = true
+                LivePortraitStore.shared.prepareDittoSpeech(audioData: data) { _ in
+                    startPlayback()
+                }
+            } else {
+                startPlayback()
             }
         } catch {
             lastError = LT("Не удалось декодировать аудио от API")
@@ -813,6 +851,7 @@ final class VoiceTTSManager: NSObject, ObservableObject, AVAudioPlayerDelegate, 
         Task { @MainActor [weak self] in
             guard let self, self.currentPlayer === player else { return }
             self.stopMetering()
+            LivePortraitSpeechEngine.shared.stopSpeech()
             self.currentPlayer = nil
             self.isSpeaking = false
             self.activeText = nil
