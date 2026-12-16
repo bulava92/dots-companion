@@ -854,6 +854,7 @@ final class LivePortraitStore: ObservableObject {
     }
 
     func unloadActivePack() {
+        LivePortraitSpeechEngine.shared.unloadRuntimeNow()
         let old = loadedPack
         loadedPack = nil
         if old != nil {
