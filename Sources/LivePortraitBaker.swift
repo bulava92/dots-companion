@@ -317,7 +317,7 @@ final class LivePortraitBaker {
               let rawCG = nsImg.cgImage(forProposedRect: nil, context: nil, hints: nil) else {
             throw NSError(domain: "LivePortrait", code: 2, userInfo: [NSLocalizedDescriptionKey: LT("Не удалось открыть изображение")])
         }
-        let img256 = cropPortrait256(cgImage: rawCG)
+        let (img256, orig512RGBA) = cropPortrait(cgImage: rawCG)
 
         var rgba = [UInt8](repeating: 0, count: 256 * 256 * 4)
         let ctx = CGContext(data: &rgba, width: 256, height: 256, bitsPerComponent: 8, bytesPerRow: 256 * 4,
@@ -369,14 +369,14 @@ final class LivePortraitBaker {
             return (tex, needEyes ? detectEyes(from: tex) : nil)
         }
 
-        // 1. 21x13 2D gaze & head-turn grid with adaptive absolute clean limits
+        // 1. 11x7 2D gaze & head-turn grid with clean LivePortrait limits (keeps right/left sides equally crisp)
         let isTiltedPose = abs(baseRoll) > 10.0
-        let absYawCap: Float = isTiltedPose ? 22.0 : 25.0
-        let maxDeltaYaw: Float = isTiltedPose ? 15.0 : 20.5
-        let minDeepYaw: Float = isTiltedPose ? 7.5 : 12.5
+        let absYawCap: Float = isTiltedPose ? 21.0 : 23.0
+        let maxDeltaYaw: Float = isTiltedPose ? 14.0 : 17.5
+        let minDeepYaw: Float = isTiltedPose ? 7.5 : 11.5
         let absPitchUpCap: Float = isTiltedPose ? 11.5 : 13.5
-        let absPitchDownCap: Float = isTiltedPose ? 17.0 : 22.5
-        let maxDeltaPitch: Float = isTiltedPose ? 12.0 : 15.8
+        let absPitchDownCap: Float = isTiltedPose ? 17.0 : 22.0
+        let maxDeltaPitch: Float = isTiltedPose ? 12.0 : 15.2
         let minDeepPitch: Float = isTiltedPose ? 5.5 : 10.5
 
         let maxYawLeft   = min(maxDeltaYaw, max(minDeepYaw, absYawCap - baseYaw))
@@ -392,12 +392,12 @@ final class LivePortraitBaker {
             let lostYaw = nx * maxDeltaYaw - safeYaw
             let lostPitch = ny * maxDeltaPitch - safePitch
             let rollK: Float = isTiltedPose ? 0.16 : 0.24
-            let rawPupilX = -(nx * 7.6 + lostYaw * 0.16)
+            let rawPupilX = -(nx * 7.9 + lostYaw * 0.18)
             let rawPupilY = -(ny * 6.0 + lostPitch * 0.14)
             let gazeDirect = max(0.0, 1.0 - hypot(nx, ny))
             return LivePortraitControl(
                 yawDeg: safeYaw, pitchDeg: safePitch, rollDeg: -safeYaw * rollK,
-                pupilX: max(-8.8, min(8.8, rawPupilX)), pupilY: max(-6.4, min(7.2, rawPupilY)),
+                pupilX: max(-9.0, min(9.0, rawPupilX)), pupilY: max(-6.4, min(7.2, rawPupilY)),
                 blink: blinkAmt, eyebrow: -safePitch * 0.34, smile: 0.10 + gazeDirect * 0.06
             )
         }
@@ -546,7 +546,35 @@ final class LivePortraitBaker {
         let bias = (srcMean - genMean * gain) * 0.65
         var refBytes = neuBytes
         Self.applyLUT(&refBytes, gain: gain, bias: bias)
-        let refSharp = Self.measureFaceSharpness(refBytes)
+        let neutralEyes = poseEyes[LivePortraitLayout.centerRow][LivePortraitLayout.centerCol]
+        let (origL, origR) = Self.measureFaceHalvesSharpness(orig512RGBA, eyes: neutralEyes)
+        let (neuL, neuR) = Self.measureFaceHalvesSharpness(refBytes, eyes: neutralEyes)
+        let origMean = max(35.0, 0.5 * (origL + origR))
+        let neuMean = max(20.0, 0.5 * (neuL + neuR))
+        let targetFace = min(origMean * 0.88, max(neuMean * 1.45, origMean * 0.76))
+        let targetL = min(max(origL * 0.90, targetFace * 0.88), targetFace * 1.12)
+        let targetR = min(max(origR * 0.90, targetFace * 0.88), targetFace * 1.12)
+
+        func calibrateSliceDetail(_ bytes: inout [UInt8], eyes: LivePortraitEyePoseBox) {
+            let (curL, curR) = Self.measureFaceHalvesSharpness(bytes, eyes: eyes)
+            let rawBL = curL < targetL * 0.98 ? Float((sqrt(targetL / max(15.0, curL)) - 1.0) * 1.48) : Float(0.0)
+            let rawBR = curR < targetR * 0.98 ? Float((sqrt(targetR / max(15.0, curR)) - 1.0) * 1.48) : Float(0.0)
+            let boostL = min(1.25, max(0.0, rawBL))
+            let boostR = min(1.25, max(0.0, rawBR))
+            if max(boostL, boostR) > 0.04 {
+                let eyeMid = (eyes.leftCenter + eyes.rightCenter) * 0.5
+                let eyeSpan = max(0.08, simd_length(eyes.rightCenter - eyes.leftCenter))
+                Self.restoreLuminanceDetailAdaptive(
+                    &bytes,
+                    boostL: boostL,
+                    boostR: boostR,
+                    splitX: eyeMid.x * 512.0,
+                    blendHalfW: max(32.0, eyeSpan * 512.0 * 0.70)
+                )
+            }
+        }
+
+        calibrateSliceDetail(&refBytes, eyes: neutralEyes)
         // Embed foreground mask on neutral frame ONCE for hairMask (no per-frame matte jitter on ears/hair!)
         Self.embedForegroundAlpha(&refBytes)
         let neutralFg128 = Self.downsampleAlpha128(rgba512: refBytes)
@@ -566,7 +594,7 @@ final class LivePortraitBaker {
         fgMaskPayloads[Int(LivePortraitLayout.neutralSlice)] = Data(neutralFg128)
         let neutralPostBytes = refBytes
 
-        // Process LUT, extreme-pose detail restoration & opaque top-down ASTC 4x4 in parallel (100% temporally smooth!)
+        // Process LUT, uniform left/right detail restoration & opaque top-down ASTC 4x4 in parallel
         let payloadLock = NSLock()
         let sem = DispatchSemaphore(value: 4)
         var doneCount = 0
@@ -580,23 +608,18 @@ final class LivePortraitBaker {
                 } else {
                     allUnique[i].getBytes(&bytes, bytesPerRow: 512 * 4, from: MTLRegionMake2D(0, 0, 512, 512), mipmapLevel: 0)
                     Self.applyLUT(&bytes, gain: gain, bias: bias)
-
-                    var edgeAmt: Float = 0
+                    let eyesForSlice: LivePortraitEyePoseBox
                     if i < LivePortraitLayout.gridCount {
                         let r = i / LivePortraitLayout.gridCols, c = i % LivePortraitLayout.gridCols
-                        let nx = abs(Float(c - LivePortraitLayout.centerCol)) / Float(LivePortraitLayout.centerCol)
-                        let ny = abs(Float(r - LivePortraitLayout.centerRow)) / Float(LivePortraitLayout.centerRow)
-                        edgeAmt = max(nx, ny)
+                        eyesForSlice = poseEyes[r][c]
+                    } else if i >= Int(LivePortraitLayout.blinkBase) {
+                        let aIdx = (i - Int(LivePortraitLayout.blinkBase)) % LivePortraitLayout.blinkAnchors.count
+                        let (ar, ac) = LivePortraitLayout.blinkAnchors[aIdx]
+                        eyesForSlice = poseEyes[ar][ac]
+                    } else {
+                        eyesForSlice = neutralEyes
                     }
-                    let curSharp = Self.measureFaceSharpness(bytes)
-                    let measDeficit = curSharp < refSharp * 0.98
-                        ? min(1.0, max(0.0, Float((refSharp / max(18.0, curSharp) - 1.0) * 1.05)))
-                        : Float(0.0)
-                    let edgeFloor = edgeAmt > 0.42 ? (edgeAmt - 0.42) / 0.58 * 0.78 : Float(0.0)
-                    let boostAmt = min(1.15, max(measDeficit, edgeFloor))
-                    if boostAmt > 0.04 {
-                        Self.restoreLuminanceDetail(&bytes, strengthFine: boostAmt * 1.18, strengthMed: boostAmt * 0.56)
-                    }
+                    calibrateSliceDetail(&bytes, eyes: eyesForSlice)
                 }
                 let encoded: Data
                 if useASTC, let astc = LivePortraitPackIO.encodeASTC4x4(rgbaBytes: bytes) {
@@ -879,20 +902,30 @@ final class LivePortraitBaker {
         }
     }
 
-    private static func measureFaceSharpness(_ b: [UInt8]) -> Double {
-        var sum = 0.0, sum2 = 0.0, n = 0.0
-        for y in stride(from: 132, to: 332, by: 2) {
-            for x in stride(from: 156, to: 356, by: 2) {
+    private static func measureFaceHalvesSharpness(_ b: [UInt8], eyes: LivePortraitEyePoseBox) -> (left: Double, right: Double) {
+        let eyeMid = (eyes.leftCenter + eyes.rightCenter) * 0.5
+        let eyeSpan = max(0.08, simd_length(eyes.rightCenter - eyes.leftCenter))
+        let cx = max(40, min(472, Int(round(eyeMid.x * 512.0))))
+        let cy = max(40, min(472, Int(round(eyeMid.y * 512.0))))
+        let sp = eyeSpan * 512.0
+        let xMin = max(8, cx - Int(sp * 1.15)), xMax = min(504, cx + Int(sp * 1.15))
+        let yMin = max(8, cy - Int(sp * 0.55)), yMax = min(504, cy + Int(sp * 1.35))
+
+        var sL = 0.0, s2L = 0.0, nL = 0.0
+        var sR = 0.0, s2R = 0.0, nR = 0.0
+        for y in stride(from: yMin, to: yMax, by: 2) {
+            for x in stride(from: xMin, to: xMax, by: 2) {
                 func lum(_ ix: Int, _ iy: Int) -> Double {
                     let p = (iy * 512 + ix) * 4
                     return 0.299 * Double(b[p]) + 0.587 * Double(b[p+1]) + 0.114 * Double(b[p+2])
                 }
                 let lap = -4.0 * lum(x, y) + lum(x-1, y) + lum(x+1, y) + lum(x, y-1) + lum(x, y+1)
-                sum += lap; sum2 += lap * lap; n += 1.0
+                if x < cx { sL += lap; s2L += lap * lap; nL += 1.0 }
+                else      { sR += lap; s2R += lap * lap; nR += 1.0 }
             }
         }
-        let mean = sum / max(1.0, n)
-        return sum2 / max(1.0, n) - mean * mean
+        let mL = sL / max(1.0, nL), mR = sR / max(1.0, nR)
+        return (max(1.0, s2L / max(1.0, nL) - mL * mL), max(1.0, s2R / max(1.0, nR) - mR * mR))
     }
 
     private static func gaussBlurLum(_ src: [Float], radius: Int) -> [Float] {
@@ -919,7 +952,13 @@ final class LivePortraitBaker {
         return dst
     }
 
-    private static func restoreLuminanceDetail(_ bytes: inout [UInt8], strengthFine: Float, strengthMed: Float) {
+    private static func restoreLuminanceDetailAdaptive(
+        _ bytes: inout [UInt8],
+        boostL: Float,
+        boostR: Float,
+        splitX: Float,
+        blendHalfW: Float
+    ) {
         let N = 512 * 512
         var lum = [Float](repeating: 0, count: N)
         for i in 0..<N {
@@ -928,12 +967,27 @@ final class LivePortraitBaker {
         }
         let bFine = gaussBlurLum(lum, radius: 2)
         let bMed = gaussBlurLum(lum, radius: 5)
-        for i in 0..<N {
-            let boost = 0.115 * tanh(((lum[i] - bFine[i]) * strengthFine + (bFine[i] - bMed[i]) * strengthMed) / 0.115) * 255.0
-            let p = i * 4
-            bytes[p]   = UInt8(min(255.0, max(0.0, Float(bytes[p])   + boost + 0.5)))
-            bytes[p+1] = UInt8(min(255.0, max(0.0, Float(bytes[p+1]) + boost + 0.5)))
-            bytes[p+2] = UInt8(min(255.0, max(0.0, Float(bytes[p+2]) + boost + 0.5)))
+        var colFine = [Float](repeating: 0, count: 512)
+        var colMed = [Float](repeating: 0, count: 512)
+        let invSpan = 1.0 / max(1.0, 2.0 * blendHalfW)
+        for x in 0..<512 {
+            let u = min(1.0, max(0.0, (Float(x) - (splitX - blendHalfW)) * invSpan))
+            let t = u * u * (3.0 - 2.0 * u)
+            let b = boostL + (boostR - boostL) * t
+            colFine[x] = b * 1.12
+            colMed[x] = b * 0.46
+        }
+        for y in 0..<512 {
+            let row = y * 512
+            for x in 0..<512 {
+                let i = row + x
+                let raw = (lum[i] - bFine[i]) * colFine[x] + (bFine[i] - bMed[i]) * colMed[x]
+                let boost = 0.115 * tanh(raw / 0.115) * 255.0
+                let p = i * 4
+                bytes[p]   = UInt8(min(255.0, max(0.0, Float(bytes[p])   + boost + 0.5)))
+                bytes[p+1] = UInt8(min(255.0, max(0.0, Float(bytes[p+1]) + boost + 0.5)))
+                bytes[p+2] = UInt8(min(255.0, max(0.0, Float(bytes[p+2]) + boost + 0.5)))
+            }
         }
     }
 
@@ -1204,7 +1258,7 @@ final class LivePortraitBaker {
         return out
     }
 
-    private func cropPortrait256(cgImage: CGImage) -> CGImage {
+    private func cropPortrait(cgImage: CGImage) -> (img256: CGImage, orig512RGBA: [UInt8]) {
         let w = CGFloat(cgImage.width), h = CGFloat(cgImage.height)
         var cropRect = CGRect(x: 0, y: 0, width: w, height: h)
         let req = VNDetectFaceRectanglesRequest()
@@ -1244,7 +1298,7 @@ final class LivePortraitBaker {
                             space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
         ctx.interpolationQuality = .high
         ctx.draw(source512, in: CGRect(x: 0, y: 0, width: 256, height: 256))
-        return ctx.makeImage()!
+        return (ctx.makeImage()!, rgba512)
     }
 
     private static func applyStudioPortraitBokeh(rgba512 input: [UInt8]) -> CGImage? {
@@ -1264,8 +1318,29 @@ final class LivePortraitBaker {
                                  provider: bgProv, decode: nil, shouldInterpolate: false, intent: .defaultIntent) else {
             return nil
         }
+        // Clean semi-transparent hair-fringe matte so sharp background lines (window frames/tiles) never leak past hair!
+        var rawMask = [Float](repeating: 0, count: 512 * 512)
+        for i in 0..<(512 * 512) { rawMask[i] = Float(withAlpha[i * 4 + 3]) / 255.0 }
         var maskBytes = [UInt8](repeating: 255, count: 512 * 512)
-        for i in 0..<(512 * 512) { maskBytes[i] = withAlpha[i * 4 + 3] }
+        for y in 0..<512 {
+            let y0 = max(0, y - 1), y1 = min(511, y + 1)
+            for x in 0..<512 {
+                let idx = y * 512 + x
+                var a = rawMask[idx]
+                if a > 0.01 && a < 0.92 {
+                    var minN = a
+                    let x0 = max(0, x - 1), x1 = min(511, x + 1)
+                    for yy in y0...y1 {
+                        let r = yy * 512
+                        for xx in x0...x1 { minN = min(minN, rawMask[r + xx]) }
+                    }
+                    if minN < 0.25 { a = min(a, 0.45 * a + 0.55 * minN) }
+                }
+                let u = min(1.0, max(0.0, (a - 0.24) / (0.86 - 0.24)))
+                let smooth = u * u * (3.0 - 2.0 * u)
+                maskBytes[idx] = UInt8(min(255, max(0, Int(smooth * 255.0 + 0.5))))
+            }
+        }
         guard let mProv = CGDataProvider(data: Data(maskBytes) as CFData),
               let maskCG = CGImage(width: 512, height: 512, bitsPerComponent: 8, bitsPerPixel: 8, bytesPerRow: 512,
                                    space: CGColorSpaceCreateDeviceGray(),

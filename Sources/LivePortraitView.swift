@@ -102,37 +102,64 @@ inline float2 lpFlowUV(texture2d_array<float> flows, sampler samp, float2 uv, ui
     return flows.sample(samp, clamp(uv, 0.004f, 0.996f), sl).rg * (24.0f / 512.0f);
 }
 
-struct LPSampleResult {
-    float4 color;
-    float2 domUV;
-    uint domSlice;
-};
-
-inline LPSampleResult lpSampleCell(
-    texture2d_array<float> frames, texture2d_array<float> flows, sampler samp, float2 uv,
-    uint4 sl, uint4 fH, uint4 fV, float2 f, float is2D
+// Fast 5-tap Catmull-Rom bicubic + zero-extra-tap integrated CAS (crisp on sub-pixel flow warps, C1-smooth!)
+inline float4 lpSampleCrisp(
+    texture2d_array<float> tex, sampler samp, float2 uv, uint sl, float casAmt
 ) {
-    LPSampleResult res;
+    const float2 texSize = float2(512.0f);
+    const float2 invSize = float2(1.0f / 512.0f);
+    float2 pos = clamp(uv, 0.002f, 0.998f) * texSize;
+    float2 center = floor(pos - 0.5f) + 0.5f;
+    float2 f = pos - center;
+    float2 f2 = f * f;
+    float2 f3 = f2 * f;
+
+    float2 w0 = f2 - 0.5f * (f3 + f);
+    float2 w1 = 1.5f * f3 - 2.5f * f2 + 1.0f;
+    float2 w3 = 0.5f * (f3 - f2);
+    float2 w2 = 1.0f - w0 - w1 - w3;
+
+    float2 w12 = w1 + w2;
+    float2 tc0 = (center - 1.0f) * invSize;
+    float2 tc12 = (center + w2 / max(w12, float2(1e-5f))) * invSize;
+    float2 tc3 = (center + 2.0f) * invSize;
+
+    float4 n = tex.sample(samp, float2(tc12.x, tc0.y),  sl);
+    float4 w = tex.sample(samp, float2(tc0.x,  tc12.y), sl);
+    float4 c = tex.sample(samp, float2(tc12.x, tc12.y), sl);
+    float4 e = tex.sample(samp, float2(tc3.x,  tc12.y), sl);
+    float4 s = tex.sample(samp, float2(tc12.x, tc3.y),  sl);
+
+    float wSum = w12.x * w0.y + w0.x * w12.y + w12.x * w12.y + w3.x * w12.y + w12.x * w3.y;
+    float4 bicubic = (n * (w12.x * w0.y) + w * (w0.x * w12.y) + c * (w12.x * w12.y)
+                    + e * (w3.x * w12.y) + s * (w12.x * w3.y)) / max(wSum, 1e-4f);
+    float3 rgb = clamp(bicubic.rgb, 0.0f, 1.0f);
+
+    if (casAmt > 0.01f) {
+        float3 dc = c.rgb;
+        float3 mn = min(dc, min(min(n.rgb, s.rgb), min(e.rgb, w.rgb)));
+        float3 mx = max(dc, max(max(n.rgb, s.rgb), max(e.rgb, w.rgb)));
+        float3 amp = sqrt(clamp(min(mn, 1.0f - mx) / max(mx, float3(1e-4f)), 0.0f, 1.0f));
+        float3 weight = -amp * mix(0.0f, 0.21f, clamp(casAmt, 0.0f, 1.0f));
+        float3 sharpDelta = ((dc + (n.rgb + s.rgb + e.rgb + w.rgb) * weight) / max(float3(0.20f), 1.0f + 4.0f * weight)) - dc;
+        rgb = clamp(rgb + sharpDelta, 0.0f, 1.0f);
+    }
+    return float4(rgb, clamp(bicubic.a, 0.0f, 1.0f));
+}
+
+inline float4 lpSampleCAS(
+    texture2d_array<float> frames, texture2d_array<float> flows, sampler samp, float2 uv,
+    uint4 sl, uint4 fH, uint4 fV, float2 f, float is2D, float amount
+) {
     if (is2D < 0.5f) {
-        res.domUV = uv;
-        if (f.x <= 0.002f) {
-            res.color = frames.sample(samp, uv, sl.x);
-            res.domSlice = sl.x;
-        } else if (f.x >= 0.998f) {
-            res.color = frames.sample(samp, uv, sl.y);
-            res.domSlice = sl.y;
-        } else {
-            res.color = mix(frames.sample(samp, uv, sl.x), frames.sample(samp, uv, sl.y), f.x);
-            res.domSlice = (f.x >= 0.5f) ? sl.y : sl.x;
-        }
-        return res;
+        if (f.x <= 0.002f) return lpSampleCrisp(frames, samp, uv, sl.x, amount);
+        if (f.x >= 0.998f) return lpSampleCrisp(frames, samp, uv, sl.y, amount);
+        return mix(lpSampleCrisp(frames, samp, uv, sl.x, amount),
+                   lpSampleCrisp(frames, samp, uv, sl.y, amount), f.x);
     }
 
     if (f.x <= 0.002f && f.y <= 0.002f) {
-        res.color = frames.sample(samp, uv, sl.x);
-        res.domUV = uv;
-        res.domSlice = sl.x;
-        return res;
+        return lpSampleCrisp(frames, samp, uv, sl.x, amount);
     }
 
     // 1-step midpoint-refined vertical flow to top row (r0) and bottom row (r1)
@@ -150,77 +177,42 @@ inline LPSampleResult lpSampleCell(
     }
 
     // Horizontal bidirectional flow along top row
-    float2 uv00 = clamp(pTop, 0.001f, 0.999f);
-    float2 uv10 = uv00;
     float4 top;
     if (f.x <= 0.002f) {
-        top = frames.sample(samp, uv00, sl.x);
+        top = lpSampleCrisp(frames, samp, pTop, sl.x, amount);
     } else if (f.x >= 0.998f) {
-        top = frames.sample(samp, uv10, sl.y);
+        top = lpSampleCrisp(frames, samp, pTop, sl.y, amount);
     } else {
         float2 hT0 = lpFlowUV(flows, samp, pTop, fH.x);
         float2 hT1 = lpFlowUV(flows, samp, pTop, fH.y);
         float2 hTAB = lpFlowUV(flows, samp, pTop - hT0 * f.x, fH.x);
         float2 hTBA = lpFlowUV(flows, samp, pTop - hT1 * (1.0f - f.x), fH.y);
-        uv00 = clamp(pTop - hTAB * f.x, 0.001f, 0.999f);
-        uv10 = clamp(pTop - hTBA * (1.0f - f.x), 0.001f, 0.999f);
-        top = mix(frames.sample(samp, uv00, sl.x), frames.sample(samp, uv10, sl.y), f.x);
+        float2 uv00 = clamp(pTop - hTAB * f.x, 0.001f, 0.999f);
+        float2 uv10 = clamp(pTop - hTBA * (1.0f - f.x), 0.001f, 0.999f);
+        top = mix(lpSampleCrisp(frames, samp, uv00, sl.x, amount),
+                  lpSampleCrisp(frames, samp, uv10, sl.y, amount), f.x);
     }
 
-    bool hiX = (f.x >= 0.5f);
-    if (f.y <= 0.002f) {
-        res.color = top;
-        res.domUV = hiX ? uv10 : uv00;
-        res.domSlice = hiX ? sl.y : sl.x;
-        return res;
-    }
+    if (f.y <= 0.002f) return top;
 
     // Horizontal bidirectional flow along bottom row
-    float2 uv01 = clamp(pBot, 0.001f, 0.999f);
-    float2 uv11 = uv01;
     float4 bot;
     if (f.x <= 0.002f) {
-        bot = frames.sample(samp, uv01, sl.z);
+        bot = lpSampleCrisp(frames, samp, pBot, sl.z, amount);
     } else if (f.x >= 0.998f) {
-        bot = frames.sample(samp, uv11, sl.w);
+        bot = lpSampleCrisp(frames, samp, pBot, sl.w, amount);
     } else {
         float2 hB0 = lpFlowUV(flows, samp, pBot, fH.z);
         float2 hB1 = lpFlowUV(flows, samp, pBot, fH.w);
         float2 hBAB = lpFlowUV(flows, samp, pBot - hB0 * f.x, fH.z);
         float2 hBBA = lpFlowUV(flows, samp, pBot - hB1 * (1.0f - f.x), fH.w);
-        uv01 = clamp(pBot - hBAB * f.x, 0.001f, 0.999f);
-        uv11 = clamp(pBot - hBBA * (1.0f - f.x), 0.001f, 0.999f);
-        bot = mix(frames.sample(samp, uv01, sl.z), frames.sample(samp, uv11, sl.w), f.x);
+        float2 uv01 = clamp(pBot - hBAB * f.x, 0.001f, 0.999f);
+        float2 uv11 = clamp(pBot - hBBA * (1.0f - f.x), 0.001f, 0.999f);
+        bot = mix(lpSampleCrisp(frames, samp, uv01, sl.z, amount),
+                  lpSampleCrisp(frames, samp, uv11, sl.w, amount), f.x);
     }
 
-    bool hiY = (f.y >= 0.5f);
-    res.color = (f.y >= 0.998f) ? bot : mix(top, bot, f.y);
-    res.domUV = hiY ? (hiX ? uv11 : uv01) : (hiX ? uv10 : uv00);
-    res.domSlice = hiY ? (hiX ? sl.w : sl.z) : (hiX ? sl.y : sl.x);
-    return res;
-}
-
-inline float4 lpSampleCAS(
-    texture2d_array<float> frames, texture2d_array<float> flows, sampler samp, float2 uv,
-    uint4 sl, uint4 fH, uint4 fV, float2 f, float is2D, float amount
-) {
-    LPSampleResult sr = lpSampleCell(frames, flows, samp, uv, sl, fH, fV, f, is2D);
-    float3 c = sr.color.rgb;
-    if (amount <= 0.01f) return sr.color;
-    const float2 px = float2(1.0f / 512.0f);
-    float2 duv = clamp(sr.domUV, 0.002f, 0.998f);
-    float3 dc = frames.sample(samp, duv, sr.domSlice).rgb;
-    float3 n = frames.sample(samp, duv + float2(0, -px.y), sr.domSlice).rgb;
-    float3 s = frames.sample(samp, duv + float2(0,  px.y), sr.domSlice).rgb;
-    float3 e = frames.sample(samp, duv + float2( px.x, 0), sr.domSlice).rgb;
-    float3 w = frames.sample(samp, duv + float2(-px.x, 0), sr.domSlice).rgb;
-
-    float3 mn = min(dc, min(min(n, s), min(e, w)));
-    float3 mx = max(dc, max(max(n, s), max(e, w)));
-    float3 amp = sqrt(clamp(min(mn, 1.0f - mx) / max(mx, float3(1e-4f)), 0.0f, 1.0f));
-    float3 weight = -amp * mix(0.0f, 0.195f, clamp(amount, 0.0f, 1.0f));
-    float3 sharpDelta = ((dc + (n + s + e + w) * weight) / max(float3(0.20f), 1.0f + 4.0f * weight)) - dc;
-    return float4(clamp(c + sharpDelta, 0.0f, 1.0f), sr.color.a);
+    return (f.y >= 0.998f) ? bot : mix(top, bot, f.y);
 }
 
 inline float lpSampleAlpha(
@@ -996,11 +988,10 @@ final class LivePortraitMTKView: MTKView, MTKViewDelegate {
               let cmd = commandQueue.makeCommandBuffer(),
               let enc = cmd.makeRenderCommandEncoder(descriptor: rpd) else { return }
 
-        let normX = abs(gridPos.x - Float(LivePortraitLayout.centerCol)) / Float(LivePortraitLayout.centerCol)
-        let normY = abs(gridPos.y - Float(LivePortraitLayout.centerRow)) / Float(LivePortraitLayout.centerRow)
-        let edgeAmt = min(1.0, max(normX, normY))
-        let midBlend = is2D > 0.5 ? max(4.0 * cellFrac.x * (1.0 - cellFrac.x), 4.0 * cellFrac.y * (1.0 - cellFrac.y)) : 0.0
-        let dynSharpen = min(0.66, 0.30 + edgeAmt * 0.24 + midBlend * 0.14)
+        let midX = 4.0 * cellFrac.x * (1.0 - cellFrac.x)
+        let midY = is2D > 0.5 ? (4.0 * cellFrac.y * (1.0 - cellFrac.y)) : 0.0
+        let mid2D = is2D > 0.5 ? (0.52 * max(midX, midY) + 0.48 * (midX * midY)) : (midX * 0.45)
+        let dynSharpen = min(0.90, 0.16 + mid2D * 0.72)
 
         let heartElapsed = now - heartStartTime
         let heartProg: Float = (heartElapsed >= 0 && heartElapsed < 1.30) ? Float(heartElapsed / 1.30) : 0.0
