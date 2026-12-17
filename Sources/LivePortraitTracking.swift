@@ -13,6 +13,15 @@ struct LivePortraitTracking {
     private let positiveGain: SIMD2<Float>
     private var narrowRightLid = false
     private var compressedLowerLeft = false
+    private var relaxedRoll: Float?
+    // The shoulder girdle follows a sustained change in orientation. The
+    // difference from the head also gives the direction of hair inertia.
+    private(set) var shoulders = SIMD2<Float>.zero
+    private var shoulderVelocity = SIMD2<Float>.zero
+    private var shoulderTarget: SIMD2<Float> {
+        facing * LivePortraitVoicePose.ramp(simd_length(facing), 0.15, 0.83)
+    }
+    var hairLag: SIMD2<Float> { shoulderTarget - shoulders }
     private var turnGoal = SIMD2<Float>.zero
     private var release: Float = 1
     private var glow: Float = 0
@@ -85,7 +94,8 @@ struct LivePortraitTracking {
     var moving: Bool {
         // Include the deceleration after the cursor stops and the return from a
         // long hold. Slow ambient glances can stay at the idle frame rate.
-        simd_length_squared(velocity) > 1.44 || simd_length_squared(turnGoal - facing) > 0.012
+        simd_length_squared(velocity) > 1.44 || simd_length_squared(turnGoal - facing) > 0.012 ||
+            simd_length_squared(shoulderVelocity) > 0.36
     }
 
     mutating func updateSpeech(active: Bool, dt: Float) {
@@ -98,18 +108,33 @@ struct LivePortraitTracking {
     }
 
     mutating func track(_ tilt: SIMD2<Float>, idle: Bool, preparing: Bool, dt: Float) {
+        if preparing {
+            center(omega: 13, dt: dt)
+            return
+        }
         let weight = release * release * (3 - 2 * release)
         // Let the target travel faster on long cursor reversals. Keep a single
         // speed limit along the diagonal and a fixed damping rate through the stop.
-        let followingCursor = !idle && !preparing && release == 1
+        let followingCursor = !idle && release == 1
         let response: Float = followingCursor ? 27 : 23
-        let resistance: Float = followingCursor ? 3.5 : 14
+        let resistance: Float = followingCursor ? 3.6 : 14
         let delta = headDirection(tilt) - turnGoal
         let rate = response / sqrt(1 + simd_length_squared(delta) * resistance)
         turnGoal += delta * (1 - exp(-min(dt, 1.0 / 30) * rate))
         let target = Self.origin * (1 + turnGoal * weight)
-        let omega: Float = preparing ? 13 : (idle ? 9.5 : (followingCursor ? 20 : 18))
+        let omega: Float = idle ? 9.5 : (followingCursor ? 20 : 18)
         step(to: target, omega: omega, dt: dt)
+    }
+
+    // Yaw and pitch in the generated views also roll the eye line. Retain
+    // the original head tilt and let only part of that extra roll through.
+    // The remaining roll trails the turn, then stops without a rebound.
+    mutating func rollCorrection(tilt: Float, neutral: Float, dt: Float) -> Float {
+        let level = 0.09 * tanh((neutral - tilt) * 5.5)
+        let target = tilt + level
+        let lag = ((relaxedRoll ?? target) - target) * exp(-min(dt, 1.0 / 30) * 11)
+        relaxedRoll = target + lag
+        return level + 0.027 * tanh(lag * 18)
     }
 
     mutating func center(omega: Float, dt: Float) {
@@ -126,11 +151,19 @@ struct LivePortraitTracking {
     // Exact critically damped integration preserves velocity across 30/60 Hz
     // switches. Don't spend time from a stalled frame on a newly arrived goal.
     private mutating func step(to target: SIMD2<Float>, omega: Float, dt: Float) {
-        let h = min(dt, release == 0 ? 1.0 / 60 : 1.0 / 30)
-        let delta = position - target
-        let travel = (velocity + delta * omega) * h
-        let decay = exp(-omega * h)
-        position = simd_clamp(target + (delta + travel) * decay, .zero, Self.origin * 2)
-        velocity = (velocity - travel * omega) * decay
+        let h = min(dt, 1.0 / 30)
+        let previous = shoulderTarget
+        Self.damp(&position, &velocity, to: target, omega: omega, dt: h)
+        position = simd_clamp(position, .zero, Self.origin * 2)
+        Self.damp(&shoulders, &shoulderVelocity, to: (previous + shoulderTarget) * 0.5, omega: 12, dt: h)
+    }
+
+    private static func damp(_ value: inout SIMD2<Float>, _ speed: inout SIMD2<Float>,
+                             to target: SIMD2<Float>, omega: Float, dt: Float) {
+        let delta = value - target
+        let travel = (speed + delta * omega) * dt
+        let decay = exp(-omega * dt)
+        value = target + (delta + travel) * decay
+        speed = (speed - travel * omega) * decay
     }
 }

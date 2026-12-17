@@ -383,13 +383,13 @@ final class LivePortraitBaker {
 
         // 1. 11x7 2D gaze & head-turn grid with clean LivePortrait limits (keeps right/left sides equally crisp)
         let isTiltedPose = abs(baseRoll) > 10.0
-        let absYawCap: Float = isTiltedPose ? 25.0 : 28.0
-        let maxDeltaYaw: Float = isTiltedPose ? 18.0 : 22.5
-        let minDeepYaw: Float = isTiltedPose ? 9.5 : 14.5
-        let absPitchUpCap: Float = isTiltedPose ? 11.5 : 13.5
-        let absPitchDownCap: Float = isTiltedPose ? 17.0 : 22.0
-        let maxDeltaPitch: Float = isTiltedPose ? 12.0 : 15.2
-        let minDeepPitch: Float = isTiltedPose ? 5.5 : 10.5
+        let absYawCap: Float = isTiltedPose ? 27.5 : 30.8
+        let maxDeltaYaw: Float = isTiltedPose ? 19.8 : 24.8
+        let minDeepYaw: Float = isTiltedPose ? 10.5 : 16.0
+        let absPitchUpCap: Float = isTiltedPose ? 15.0 : 18.0
+        let absPitchDownCap: Float = isTiltedPose ? 20.0 : 26.0
+        let maxDeltaPitch: Float = isTiltedPose ? 15.0 : 19.0
+        let minDeepPitch: Float = isTiltedPose ? 7.0 : 10.5
 
         let maxYawLeft   = min(maxDeltaYaw, max(minDeepYaw, absYawCap - baseYaw))
         let maxYawRight  = min(maxDeltaYaw, max(minDeepYaw, absYawCap + baseYaw))
@@ -398,8 +398,8 @@ final class LivePortraitBaker {
 
         // Keep the first step and roll unchanged for idle motion, speech
         // and the return to centre. Spend the extra yaw only on wider turns.
-        let extraLeft: Float = isTiltedPose ? 0 : min(4, max(0, 32 - baseYaw - maxYawLeft))
-        let extraRight: Float = isTiltedPose ? 0 : min(4.5, max(0, 32 + baseYaw - maxYawRight))
+        let extraLeft: Float = isTiltedPose ? 0 : min(4.4, max(0, 35.2 - baseYaw - maxYawLeft))
+        let extraRight: Float = isTiltedPose ? 0 : min(5.0, max(0, 35.2 + baseYaw - maxYawRight))
 
         func safeGridControl(r: Int, c: Int, blinkAmt: Float = 0) -> LivePortraitControl {
             let nx = Float(LivePortraitLayout.centerCol - c) / Float(LivePortraitLayout.centerCol)
@@ -419,7 +419,7 @@ final class LivePortraitBaker {
             let rawPupilX = -(nx * 7.9 + lostYaw * 0.18)
             // Downward gaze already lowers the upper lid. Compensate for
             // the extra droop from pitching the head, fading to zero on closure.
-            let downward = min(1, max(0, safePitch / 15.2))
+            let downward = min(1, max(0, safePitch / 19.0))
             let opening = downward * (1 - min(1, blinkAmt / 16.5))
             let rawPupilY = -(ny * 6.0 + lostPitch * 0.14)
             let gazeDirect = max(0.0, 1.0 - hypot(nx, ny))

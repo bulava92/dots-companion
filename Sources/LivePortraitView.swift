@@ -38,7 +38,7 @@ struct LPRenderUniforms {
     float time;
     float hoverScale;
     float2 eyeLead;
-    float2 motionTilt;
+    float4 turn; // Head roll correction, glare suppression, shoulder yaw and pitch.
     float lowerDiagonal, cheekLift;
     float lipPress;
     float2 contourScale;
@@ -54,7 +54,7 @@ struct LPRenderUniforms {
     float4 speechExpression, gesture, neutralMouth;
     float4 rimColor;
     float4 blinkTransform;
-    float4 hairSway;
+    float2 hairSway;
     float4 kissHeart, reactionFrames;
     uint4 flowH;
     uint4 flowV;
@@ -340,11 +340,6 @@ fragment float4 lpFace(
     // A single pass writes every pixel, including the transparent border.
     float2 uvCenter = position.xy / float2(targetSize);
     float2 pRaw = (uvCenter * 2.0f - 1.0f) / max(0.85f, u.hoverScale);
-    float sq = u.motionTilt.y;
-    pRaw *= float2(1.0f - sq, 1.0f + sq);
-    if (abs(u.motionTilt.x) > 0.0005f) {
-        pRaw = lpRot2d(pRaw, u.motionTilt.x);
-    }
     float2 p = pRaw * 1.05f;
     float2 pInner = p;
     if (u.mode < 1.5f) {
@@ -424,6 +419,24 @@ fragment float4 lpFace(
     float2 eyeMid = (u.leftEyeCenter + u.rightEyeCenter) * 0.5f;
     float eyeSpan = max(0.08f, length(u.rightEyeCenter - u.leftEyeCenter));
 
+    if (lpTracking && abs(u.turn.x) > 0.00001f) {
+        float2 d = baseUV - eyeMid;
+        float head = 1.0f - smoothstep(1.28f, 2.55f, length(d) / eyeSpan);
+        baseUV = clamp(eyeMid + lpRot2d(d, -u.turn.x * head), 0.002f, 0.998f);
+    }
+    if (lpTracking && any(abs(u.turn.zw) > 0.0001f)) {
+        // Invert the perspective of a shoulder plane turning around the
+        // base of the neck. The jaw stays in the original head coordinates.
+        float2 pivot = float2(0.50f, 0.82f);
+        float2 body = (baseUV - pivot) / eyeSpan;
+        float neck = smoothstep(1.30f, 2.36f, (baseUV.y - eyeMid.y) / eyeSpan);
+        float weight = neck * (1.0f - smoothstep(1.64f, 2.70f, abs(body.x)));
+        float yaw = u.turn.z * 0.13f;
+        float2 local = body - u.turn.zw * float2(0.097f, 0.040f);
+        float c = cos(yaw);
+        float2 plane = local * float2(1.0f, c) / (c - local.x * sin(yaw) / 11.0f);
+        baseUV = clamp(baseUV + (plane - body) * (weight * eyeSpan), 0.002f, 0.998f);
+    }
     if (!lpPlainTurn) {
         float2 neck = eyeMid + float2(0.0f, 1.42f * eyeSpan);
         float2 local = (baseUV - eyeMid) / eyeSpan;
@@ -499,24 +512,25 @@ fragment float4 lpFace(
         }
         float surprise = u.speechExpression.y + u.gesture.y * sign(face.x);
         if (face.y < 0) offset.y += min(0.0f, u.gesture.w) * 0.037f * lidMask;
-        offset.y += raise * surprise * 0.060f;
-        offset.y += lidMask * (face.y > 0.0f ? 0.019f * smile : 0.012f * surprise)
+        // A fast pass raises the brow as it crosses the centre cell.
+        // Keep that gesture off the pupil while the eyes track the pointer.
+        float browMask = lpTracking ? smoothstep(0.045f, 0.18f, -face.y) : 1.0f;
+        offset.y += raise * surprise * 0.060f * browMask;
+        offset.y += lidMask * (face.y > 0.0f ? 0.019f * smile : 0.012f * surprise * browMask)
                   * smoothstep(0.0f, 0.075f, abs(face.y));
         sampleUV += eyeSpan * lpRot2d(offset, u.eyeTilt);
     }
-    float hw = 0.0f;
-    if (abs(u.hairSway.x) > 0.0005f || abs(u.hairSway.y) > 0.0005f || abs(u.hairSway.z) > 0.01f) {
-        float2 relLive = lpRot2d(baseUV - eyeMid, -u.eyeTilt);
-        float2 liveEll = float2(relLive.x / (eyeSpan * 1.18f), (relLive.y - eyeSpan * 0.36f) / (eyeSpan * 1.52f));
-        float liveFaceGuard = smoothstep(0.95f, 1.32f, length(liveEll));
+    if (any(abs(u.hairSway) > 0.0001f)) {
+        // Roots move with the baked head. Only the loose lengths trail it.
+        float2 ell = (face - float2(0, 0.36f)) / float2(1.18f, 1.52f);
+        float loose = smoothstep(0.95f, 1.32f, length(ell)) * smoothstep(-0.54f, 1.48f, face.y);
         float2 maskUV = clamp(baseUV - (eyeMid - float2(0.50f, 0.38f)) * 0.45f, 0.002f, 0.998f);
-        hw = hairMask.sample(samp, maskUV).r * liveFaceGuard;
+        float hw = hairMask.sample(samp, maskUV).r * loose;
         if (hw > 0.003f) {
-            float sideT = smoothstep(eyeMid.x - eyeSpan * 0.55f, eyeMid.x + eyeSpan * 0.55f, baseUV.x);
-            float2 pivot = mix(eyeMid + float2(-eyeSpan * 0.58f, -eyeSpan * 0.52f),
-                               eyeMid + float2( eyeSpan * 0.58f, -eyeSpan * 0.52f), sideT);
-            float swingAng = u.hairSway.x * (1.0f + (sideT - 0.5f) * 0.22f) * hw;
-            sampleUV = clamp(pivot + lpRot2d(baseUV - pivot, -swingAng) - float2(0.0f, u.hairSway.y * hw), 0.002f, 0.998f);
+            float side = smoothstep(-0.55f, 0.55f, face.x) * 2.0f - 1.0f;
+            float2 pivot = eyeMid + float2(side * 0.58f, -0.52f) * eyeSpan;
+            float2 d = sampleUV - pivot;
+            sampleUV = clamp(pivot + lpRot2d(d, -u.hairSway.x * hw) - float2(0.0f, u.hairSway.y * hw), 0.002f, 0.998f);
         }
     }
 
@@ -706,12 +720,6 @@ fragment float4 lpFace(
         ? lpSampleAlpha(fgMasks, samp, sampleUV, u.slices, u.cellFrac, u.is2D)
         : 1.0f;
 
-    if (hw > 0.05f && (abs(u.hairSway.z) > 0.02f || abs(u.tilt.x) > 0.05f)) {
-        float waveBand = sin(sampleUV.y * 12.0f - u.hairSway.x * 18.0f + (sampleUV.x - 0.5f) * 3.0f);
-        float sheenAmt = clamp((u.hairSway.z * 0.12f + u.tilt.x * 0.05f) * (0.5f + 0.5f * waveBand), -0.04f, 0.06f) * hw;
-        col = clamp(col * (1.0f + sheenAmt), 0.0f, 1.0f);
-    }
-
     float2 lids = max(float2(u.blinkT), u.speechExpression.zw);
     if (max(lids.x, lids.y) > 0.01f) {
         float mL = lpEyeBlendMask(baseUV, u.leftEyeCenter, u.leftEyeRadius, u.eyeTilt);
@@ -776,6 +784,9 @@ fragment float4 lpFace(
         baseRGB = (col * silA) / max(baseA, 1e-4f);
     } else {
         float vig = (1.0f - smoothstep(0.58f, 0.94f, length(p)) * 0.10f) * (1.0f - innerShadow);
+        // Keep the glass reflection on the frame. Across a moving face its
+        // additive light would brighten a different iris with each turn.
+        if (lpTracking) glassSpec *= mix(1.0f, smoothstep(0.65f, 1.62f, length(face)), u.turn.y);
         col = clamp(col * vig + g + float3(1.0f, 0.97f, 0.94f) * (glassSpec + innerBevel * 0.36f), 0.0f, 1.0f);
         float4 framed = lpFrame(col, p, frameMask, borderRing, outerShadow, u);
         baseRGB = framed.rgb;
@@ -826,7 +837,7 @@ private struct LPRenderUniformsSwift {
     var time: Float
     var hoverScale: Float
     var eyeLead: SIMD2<Float>
-    var motionTilt: SIMD2<Float>
+    var turn: SIMD4<Float>
     var lowerDiagonal, cheekLift: Float
     var lipPress: Float
     var contourScale: SIMD2<Float>
@@ -836,7 +847,9 @@ private struct LPRenderUniformsSwift {
     var dentalSlices: SIMD2<UInt32>
     var hasMouthDetail, hasArches: UInt32
     var speechPose, speechExpression, gesture, neutralMouth: SIMD4<Float>
-    var rimColor, blinkTransform, hairSway, kissHeart, reactionFrames: SIMD4<Float>
+    var rimColor, blinkTransform: SIMD4<Float>
+    var hairSway: SIMD2<Float>
+    var kissHeart, reactionFrames: SIMD4<Float>
     var flowH, flowV: SIMD4<UInt32>
     var speechFlow: SIMD2<UInt32>
     var speechTravel, lipSupport: SIMD2<Float>
@@ -882,7 +895,6 @@ final class LivePortraitMTKView: MTKView, MTKViewDelegate {
     private var trackingMotion: LivePortraitTracking
     private var gridPos: SIMD2<Float> { trackingMotion.position }
     private var gridVel: SIMD2<Float> { trackingMotion.velocity }
-    private var prevGridVel = SIMD2<Float>(0, 0)
     private var hairPos = SIMD2<Float>(0, 0)
     private var hairVel = SIMD2<Float>(0, 0)
     private var smoothTilt = SIMD2<Float>(0, 0)
@@ -1298,22 +1310,15 @@ final class LivePortraitMTKView: MTKView, MTKViewDelegate {
         let blinkShiftR = refEye.rightCenter - eyeBox.rightCenter
         let blinkScale = eyeBox.blinkScale(relativeTo: refEye)
 
-        let headAccel = (gridVel - prevGridVel) / max(0.004, dt)
-        prevGridVel = gridVel
         if hairPhysicsEnabled {
-            let normGridX = (gridPos.x - Float(LivePortraitLayout.centerCol)) / Float(LivePortraitLayout.centerCol)
-            let gravFollow = SIMD2<Float>(-normGridX * 0.015, 0.0)
-            let ambientAir = SIMD2<Float>(sin(t * 0.78) * 0.0045 + cos(t * 0.43 + 0.9) * 0.0030, sin(t * 0.56) * 0.0009)
             let extRollRad = externalDragTiltDeg * .pi / 180.0
-            let hairDrive = SIMD2<Float>(
-                -gridVel.x * 0.0030 - max(-150, min(150, headAccel.x)) * 0.00030 - extRollRad * 0.24,
-                -gridVel.y * 0.00064 - max(-150, min(150, headAccel.y)) * 0.000050
-            )
-            // The fringe trails a turn, then settles with the existing hair spring.
+            let inertia = trackingMotion.hairLag
+            let hairDrive = SIMD2<Float>(0.038 * tanh(inertia.x * 1.65) - extRollRad * 0.24,
+                                         -0.007 * tanh(inertia.y * 1.5))
             let lag = headPose - headTarget
             let speechDrag = SIMD2(lag.x + 1.42 * lag.z, lag.y) * SIMD2<Float>(0.34, 0.12)
-            let hairTarget = gravFollow + ambientAir + hairDrive + speechDrag
-            let omegaH: Float = 8.2, zetaH: Float = 0.52
+            let hairTarget = hairDrive + speechDrag
+            let omegaH: Float = 15, zetaH: Float = 0.85
             let hairAccel = (hairTarget - hairPos) * (omegaH * omegaH) - hairVel * (2.0 * zetaH * omegaH)
             hairVel += hairAccel * dt
             hairPos += hairVel * dt
@@ -1440,6 +1445,10 @@ final class LivePortraitMTKView: MTKView, MTKViewDelegate {
 
         // Follow the actual pose so a fast sweep cannot correct a still-centred face.
         let facing = trackingMotion.facing
+        let rollOffset = trackingMotion.rollCorrection(tilt: eyeBox.eyeTilt, neutral: neutralEyes.eyeTilt, dt: dt)
+        let shoulders = trackingMotion.shoulders
+        let glare = LivePortraitVoicePose.ramp(simd_length(facing), 0.12, 0.75)
+        let trackingTurn = SIMD4(rollOffset, glare, shoulders.x, shoulders.y) * (1 - speechWeight) * is2D
         let corner = LivePortraitVoicePose.ramp(abs(facing.x), 0.40, 0.80)
                    * LivePortraitVoicePose.ramp(facing.y, 0.36, 0.83) * is2D
         let silentLead = focus.lead(for: eyeBox, lowerDiagonal: corner, glance: gesture.glance * centerGate)
@@ -1459,7 +1468,7 @@ final class LivePortraitMTKView: MTKView, MTKViewDelegate {
             leftEyeCenter: eyeBox.leftCenter, leftEyeRadius: eyeBox.leftRadius,
             rightEyeCenter: eyeBox.rightCenter, rightEyeRadius: eyeBox.rightRadius,
             time: t, hoverScale: 1.0,
-            eyeLead: eyeLead, motionTilt: .zero,
+            eyeLead: eyeLead, turn: trackingTurn,
             lowerDiagonal: (facing.x < 0 ? -corner : corner) * (1 - speechWeight),
             cheekLift: gesture.cheekLift * centerGate * (1 - speechWeight),
             lipPress: gesture.lipPress * centerGate * (1 - speechWeight),
@@ -1476,7 +1485,7 @@ final class LivePortraitMTKView: MTKView, MTKViewDelegate {
             speechPose: pose, speechExpression: expression,
             gesture: gesture.detail * ((1 - speechWeight) * centerGate), neutralMouth: pack.lipLine,
             rimColor: pack.rimColor, blinkTransform: blinkScale,
-            hairSway: hairPhysicsEnabled ? SIMD4(hairPos.x, hairPos.y, max(-1.5, min(1.5, hairVel.x * 3.0)), t) : .zero,
+            hairSway: hairPos,
             kissHeart: SIMD4(heartProg, heartDriftSign, heartOrigin.x, heartOrigin.y), reactionFrames: reactionFrames,
             flowH: flowH, flowV: flowV,
             speechFlow: speechFlow, speechTravel: speechTravel,
