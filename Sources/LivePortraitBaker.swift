@@ -406,13 +406,15 @@ final class LivePortraitBaker {
             let ny = Float(r - LivePortraitLayout.centerRow) / Float(LivePortraitLayout.centerRow)
             let safeYaw = nx >= 0 ? nx * maxYawLeft : nx * maxYawRight
             let outer = max(0, (abs(nx) - 0.2) / 0.8)
-            let yaw = safeYaw + outer * (nx >= 0 ? extraLeft : -extraRight)
+            // Wide down-turns squash the lower face; ease both angles on the diagonals only.
+            let diagonal = 1 - 0.2 * LivePortraitControl.sstep(0.4, 1, abs(nx)) * LivePortraitControl.sstep(0.4, 1, max(0, ny))
+            let yaw = (safeYaw + outer * (nx >= 0 ? extraLeft : -extraRight)) * diagonal
             // Reserve the extra nod for the lower rows. On a wide turn the
             // far cheek foreshortens earlier, especially beside the nose.
             let room = isTiltedPose ? 0 : min(5.0, max(0, 25 - basePitch - maxPitchDown))
             let nod = room * max(0, ny) * max(0, ny) * (1 - 0.72 * nx * nx)
             let pitch = ny < 0 ? ny * maxPitchUp : ny * maxPitchDown
-            let safePitch = pitch + nod
+            let safePitch = (pitch + nod) * diagonal
             let lostYaw = nx * maxDeltaYaw - safeYaw
             let lostPitch = ny * maxDeltaPitch - pitch
             let rollK: Float = isTiltedPose ? 0.16 : 0.24
@@ -424,7 +426,7 @@ final class LivePortraitBaker {
             let rawPupilY = -(ny * 6.0 + lostPitch * 0.14)
             let gazeDirect = max(0.0, 1.0 - hypot(nx, ny))
             return LivePortraitControl(
-                yawDeg: yaw, pitchDeg: safePitch, rollDeg: -safeYaw * rollK,
+                yawDeg: yaw, pitchDeg: safePitch, rollDeg: -safeYaw * rollK * diagonal,
                 pupilX: max(-9.0, min(9.0, rawPupilX)), pupilY: max(-6.4, min(7.2, rawPupilY)),
                 blink: blinkAmt - 4.5 * opening, eyebrow: -safePitch * 0.34 + 4 * downward,
                 smile: 0.10 + gazeDirect * 0.06
@@ -646,10 +648,10 @@ final class LivePortraitBaker {
 
         func calibrateSliceDetail(_ bytes: inout [UInt8], eyes: LivePortraitEyePoseBox) {
             let (curL, curR) = Self.measureFaceHalvesSharpness(bytes, eyes: eyes)
-            let rawBL = curL < targetL * 0.98 ? Float((sqrt(targetL / max(15.0, curL)) - 1.0) * 1.48) : Float(0.0)
-            let rawBR = curR < targetR * 0.98 ? Float((sqrt(targetR / max(15.0, curR)) - 1.0) * 1.48) : Float(0.0)
-            let boostL = min(1.25, max(0.0, rawBL))
-            let boostR = min(1.25, max(0.0, rawBR))
+            let rawBL = curL < targetL * 0.98 ? Float((sqrt(targetL / max(15.0, curL)) - 1.0) * 0.7) : Float(0.0)
+            let rawBR = curR < targetR * 0.98 ? Float((sqrt(targetR / max(15.0, curR)) - 1.0) * 0.7) : Float(0.0)
+            let boostL = min(0.6, max(0.0, rawBL))
+            let boostR = min(0.6, max(0.0, rawBR))
             if max(boostL, boostR) > 0.04 {
                 let eyeMid = (eyes.leftCenter + eyes.rightCenter) * 0.5
                 let eyeSpan = max(0.08, simd_length(eyes.rightCenter - eyes.leftCenter))
@@ -1437,6 +1439,24 @@ final class LivePortraitBaker {
         // Clean semi-transparent hair-fringe matte so sharp background lines (window frames/tiles) never leak past hair!
         var rawMask = [Float](repeating: 0, count: 512 * 512)
         for i in 0..<(512 * 512) { rawMask[i] = Float(withAlpha[i * 4 + 3]) / 255.0 }
+        // Vision cuts hair strands with a jagged edge. Smooth the matte before thresholding.
+        for _ in 0..<3 {
+            var horizontal = rawMask
+            for y in 0..<512 {
+                for x in 0..<512 {
+                    var sum: Float = 0, n: Float = 0
+                    for xx in max(0, x - 4)...min(511, x + 4) { sum += rawMask[y * 512 + xx]; n += 1 }
+                    horizontal[y * 512 + x] = sum / n
+                }
+            }
+            for y in 0..<512 {
+                for x in 0..<512 {
+                    var sum: Float = 0, n: Float = 0
+                    for yy in max(0, y - 4)...min(511, y + 4) { sum += horizontal[yy * 512 + x]; n += 1 }
+                    rawMask[y * 512 + x] = sum / n
+                }
+            }
+        }
         var maskBytes = [UInt8](repeating: 255, count: 512 * 512)
         for y in 0..<512 {
             let y0 = max(0, y - 1), y1 = min(511, y + 1)
@@ -1452,7 +1472,7 @@ final class LivePortraitBaker {
                     }
                     if minN < 0.25 { a = min(a, 0.45 * a + 0.55 * minN) }
                 }
-                let u = min(1.0, max(0.0, (a - 0.24) / (0.86 - 0.24)))
+                let u = min(1.0, max(0.0, (a - 0.03) / (0.30 - 0.03)))
                 let smooth = u * u * (3.0 - 2.0 * u)
                 maskBytes[idx] = UInt8(min(255, max(0, Int(smooth * 255.0 + 0.5))))
             }
