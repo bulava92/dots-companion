@@ -112,9 +112,9 @@ struct LivePortraitTracking {
         step(to: target, omega: omega, dt: dt)
     }
 
-    mutating func center(speaking: Bool, dt: Float) {
+    mutating func center(omega: Float, dt: Float) {
         turnGoal = .zero
-        step(to: Self.origin, omega: speaking ? 21 : 17, dt: dt)
+        step(to: Self.origin, omega: omega, dt: dt)
         if simd_length_squared(offset) < 1e-8 && simd_length_squared(velocity) < 1e-6 { rest() }
     }
 

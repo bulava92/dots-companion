@@ -39,7 +39,10 @@ enum LivePortraitLayout {
     // Preserve the complete original DP03 layout, including all blink anchors.
     static let baseSlices = gridCount + 220
     static let legacyConsonantSlices = baseSlices + 3
-    static let totalSlices = baseSlices + LivePortraitConsonant.allCases.count
+    static let speechSlices = baseSlices + LivePortraitConsonant.allCases.count
+    static let reactionSteps = 30
+    static let cycles: [LivePortraitReaction] = [.flustered, .skeptical, .stifledLaugh, .sly, .pout]
+    static let totalSlices = speechSlices + cycles.count * reactionSteps
 
     static let blinkAnchors: [(Int, Int)] = [
         (centerRow, centerCol),
@@ -489,7 +492,7 @@ final class LivePortraitBaker {
         let winkRFrames = try bakeCycle(frames: 20) { u in
             let w = bell(u, 0.05, 0.34, 0.64), sm = bell(u, 0.02, 0.45, 0.98), hd = bell(u, 0.00, 0.38, 0.98)
             return LivePortraitControl(yawDeg: 4.2 * poseK * hd, pitchDeg: 0.8 * poseK * hd, rollDeg: -3.0 * poseK * hd,
-                                       pupilX: -1.6 * hd, winkR: 17.5 * w, eyebrow: 1.8 * sm, smile: 0.16 + 0.38 * sm)
+                                       pupilX: -1.6 * hd, winkR: 19.0 * w, eyebrow: 1.8 * sm, smile: 0.16 + 0.38 * sm)
         }
         let kissFrames = try bakeCycle(frames: 24) { u in
             let pucker = bell(u, 0.04, 0.36, 0.64), eyesClose = bell(u, 0.08, 0.35, 0.60)
@@ -498,7 +501,7 @@ final class LivePortraitBaker {
                 yawDeg: (2.8 * lean - 1.0 * afterSmile) * poseK,
                 pitchDeg: (-2.8 * pucker + 0.8 * afterSmile) * poseK,
                 rollDeg: (3.2 * lean) * poseK,
-                blink: 9.2 * eyesClose + 2.0 * afterSmile,
+                blink: 16.5 * eyesClose + 2.0 * afterSmile,
                 eyebrow: 1.6 * (pucker + afterSmile),
                 smile: 0.16 * (1.0 - pucker * 0.85) + 0.38 * afterSmile,
                 mouthEee: 1.4 * afterSmile, mouthWoo: 10.6 * pucker, kissPucker: 0.62 * pucker
@@ -511,7 +514,7 @@ final class LivePortraitBaker {
                 yawDeg: (4.2 * hd - 1.5 * send) * poseK,
                 pitchDeg: (-2.5 * pucker - 1.4 * send + 0.6 * afterSmile) * poseK,
                 rollDeg: (4.0 * hd - 1.2 * afterSmile) * poseK,
-                pupilX: -1.4 * hd, blink: 2.2 * afterSmile, wink: 15.0 * w,
+                pupilX: -1.4 * hd, blink: 2.2 * afterSmile, wink: 17.5 * w,
                 eyebrow: 2.2 * (pucker + afterSmile * 0.8),
                 smile: 0.16 * (1.0 - pucker * 0.75) + 0.44 * afterSmile,
                 mouthEee: 2.2 * afterSmile, mouthWoo: 10.2 * pucker + 1.8 * send, kissPucker: 0.58 * pucker + 0.12 * send
@@ -528,6 +531,64 @@ final class LivePortraitBaker {
         let surpFrames = try bakeStrip(steps: 11) { t in
             LivePortraitControl(pitchDeg: -2.8 * t, blink: -2.8 * t, eyebrow: 8.0 * t, smile: 0.16 - 0.06 * t,
                                 mouthAaa: (isTiltedPose ? 9.5 : 12.5) * t, mouthWoo: 4.0 * t)
+        }
+
+        // Independent envelopes let the gaze lead and the smile linger.
+        // Synthesize the entire face to keep cheeks, lids and jaw registered.
+        let reactionFrames = try LivePortraitLayout.cycles.flatMap { mood in
+            try bakeCycle(frames: LivePortraitLayout.reactionSteps) { u in
+                func pulse(_ start: Float, _ rise: Float, _ hold: Float, _ end: Float) -> Float {
+                    sstep(start, rise, u) * (1 - sstep(hold, end, u))
+                }
+                switch mood {
+                case .flustered:
+                    let look = pulse(0, 0.13, 0.34, 0.64)
+                    let dip = pulse(0.04, 0.32, 0.40, 0.83)
+                    let smile = pulse(0.12, 0.49, 0.57, 1)
+                    return LivePortraitControl(pitchDeg: 3.3 * dip, rollDeg: -1.2 * dip,
+                        pupilX: -2.1 * look, pupilY: -2.4 * look,
+                        blink: 13.9 * bell(u, 0.084, 0.13, 0.205) + 1.3 * smile,
+                        smile: 0.16 + 0.43 * smile, mouthEee: 1.3 * smile)
+                case .skeptical:
+                    // Look aside, then hold one brow up as eye contact returns.
+                    let look = pulse(0, 0.11, 0.25, 0.46)
+                    let brow = pulse(0.06, 0.25, 0.38, 0.82)
+                    let doubt = pulse(0.12, 0.42, 0.54, 1)
+                    let narrow = bell(u, 0.22, 0.49, 0.88)
+                    return LivePortraitControl(pitchDeg: 2.3 * doubt, rollDeg: 2.8 * doubt,
+                        pupilX: 4.1 * look, pupilY: 0.85 * doubt, blink: 3.4 * narrow,
+                        eyebrow: -2.2 * doubt, browAsym: 1.85 * brow,
+                        smile: 0.16 - 0.29 * doubt, mouthAaa: -2.8 * narrow, mouthWoo: 1.5 * doubt)
+                case .stifledLaugh:
+                    // Keep the lips together through the first breath. A shorter
+                    // second exhale parts them just before the smile settles.
+                    let press = pulse(0, 0.13, 0.29, 0.48)
+                    let first = bell(u, 0.09, 0.25, 0.40)
+                    let second = bell(u, 0.36, 0.49, 0.68)
+                    let breath = first + 0.72 * second
+                    let smile = pulse(0.16, 0.47, 0.53, 1)
+                    return LivePortraitControl(pitchDeg: 1.9 * breath - 0.65 * smile,
+                        rollDeg: 0.85 * smile, blink: 1.7 * smile + 3.2 * breath,
+                        smile: 0.16 + 0.46 * smile + 0.19 * breath,
+                        mouthAaa: 5.4 * second - 4.2 * press, mouthEee: 1.9 * smile, mouthWoo: 1.9 * press)
+                case .sly:
+                    // The sideways glance resolves before the half-smile.
+                    let look = pulse(0, 0.12, 0.31, 0.54)
+                    let brow = bell(u, 0.04, 0.25, 0.64)
+                    let smile = pulse(0.16, 0.48, 0.53, 1)
+                    let squint = bell(u, 0.24, 0.48, 0.88)
+                    return LivePortraitControl(pitchDeg: 2.2 * smile, rollDeg: -2.2 * smile,
+                        pupilX: -4.6 * look, pupilY: 1.1 * smile, blink: 3.6 * squint,
+                        winkR: 2.7 * squint, eyebrow: 4.6 * brow, browAsym: -1.42 * brow,
+                        smile: 0.16 + 0.39 * smile, mouthAaa: -2.6 * smile, mouthEee: 0.8 * smile)
+                case .pout:
+                    let brow = pulse(0, 0.23, 0.33, 0.83)
+                    let lips = pulse(0.05, 0.34, 0.52, 1)
+                    return LivePortraitControl(pitchDeg: 1.6 * lips, pupilY: 0.9 * brow, eyebrow: -2.1 * brow,
+                        smile: 0.16 - 0.22 * lips, mouthAaa: -1.8 * lips, mouthWoo: 5.5 * lips, kissPucker: 0.23 * lips)
+                default: preconditionFailure("Missing frontal cycle")
+                }
+            }
         }
 
         // 3. Audio-driven Lip-Sync Viseme Ramps ("A" open, "O/U" round, "E/I" wide) calibrated on real speech
@@ -638,7 +699,7 @@ final class LivePortraitBaker {
             + winkFrames + winkRFrames + kissFrames + airKissFrames
             + curiousFrames + dreamyFrames + surpFrames
             + lipOpenFrames + lipRoundFrames + lipWideFrames
-            + blinkFrames + consonantFrames
+            + blinkFrames + consonantFrames + reactionFrames
 
         let useASTC = device.supportsFamily(.apple2)
         var slicePayloads = [Data](repeating: Data(), count: allUnique.count)

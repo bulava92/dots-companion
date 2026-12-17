@@ -15,7 +15,7 @@ struct LivePortraitLipCalibration {
     private var corners: [SIMD4<Float>]
 
     init(frames: MTLTexture, queue: MTLCommandQueue, line: SIMD4<Float>, packURL: URL? = nil) {
-        consonantCount = frames.arrayLength - LivePortraitLayout.baseSlices
+        consonantCount = min(frames.arrayLength, LivePortraitLayout.speechSlices) - LivePortraitLayout.baseSlices
         var slices = [LivePortraitLayout.neutralSlice]
         var reference: [Float] = [0]
         for (base, steps, span) in [(LivePortraitLayout.lipOpenBase, 10, Float(0.28)),

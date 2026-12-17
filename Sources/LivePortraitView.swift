@@ -11,7 +11,7 @@ using namespace metal;
 // Specialize the same shader for frames without speech or reaction strips.
 constant bool lpTracking [[function_constant(0)]];
 constant bool lpFourPoses [[function_constant(1)]];
-constant bool lpKiss [[function_constant(4)]];
+constant bool lpReaction [[function_constant(4)]];
 constant bool lpSinglePose [[function_constant(3)]];
 constant bool lpPlainTurn [[function_constant(2)]];
 
@@ -39,7 +39,8 @@ struct LPRenderUniforms {
     float hoverScale;
     float2 eyeLead;
     float2 motionTilt;
-    float lowerDiagonal;
+    float lowerDiagonal, cheekLift;
+    float lipPress;
     float2 speechParams; // x = Ditto live speech mixAlpha, y = frame blend (texA -> texB)
     uint4 lipSlices;
     float4 lipBlend;
@@ -53,7 +54,7 @@ struct LPRenderUniforms {
     float4 rimColor;
     float4 blinkTransform;
     float4 hairSway;
-    float4 kissHeart, kissFrames;
+    float4 kissHeart, reactionFrames;
     uint4 flowH;
     uint4 flowV;
     uint2 speechFlow;
@@ -474,7 +475,11 @@ kernel void lpPortrait(
         float lift = exp(-dot(cheek, cheek)) * smoothstep(0.0f, 0.30f, face.y);
         float2 brow = (float2(abs(face.x), face.y) - float2(0.48f, -0.32f)) / float2(0.46f, 0.19f);
         float raise = exp(-dot(brow, brow));
-        float2 offset = float2(-face.x * lift * 0.038f, lift * 0.035f) * u.speechExpression.x;
+        // Keep the cheek on the quiet side relaxed. A pout recruits the
+        // chin and inner brows without dragging both cheeks down.
+        float smileSide = smoothstep(-0.18f, 0.34f, face.x) * u.cheekLift;
+        float tension = u.speechExpression.x + 0.82f * u.gesture.z + 0.61f * smileSide - 0.29f * u.cheekLift;
+        float2 offset = float2(-face.x * lift * 0.038f, lift * 0.035f) * tension;
         // Smile with the lower lids and the cheeks. Keep the eye corners
         // still, and release the lids for an upward inflection.
         float2 lid = (abs(face) - float2(0.49f, 0.098f)) / float2(0.19f, 0.105f);
@@ -484,6 +489,10 @@ kernel void lpPortrait(
         // A worried look raises the inner brow without widening the eyes.
         float inner = 1.0f - smoothstep(0.20f, 0.61f, abs(face.x));
         offset.y += raise * concern * (inner * 0.095f - 0.026f);
+        offset.x += sign(face.x) * raise * inner * 0.032f * u.gesture.z;
+        if (face.y > 0.0f) {
+            offset.y += 0.027f * smileSide * lidMask * smoothstep(0.0f, 0.08f, face.y);
+        }
         float surprise = u.speechExpression.y + u.gesture.y * sign(face.x);
         if (face.y < 0) offset.y += min(0.0f, u.gesture.w) * 0.037f * lidMask;
         offset.y += raise * surprise * 0.060f;
@@ -508,7 +517,7 @@ kernel void lpPortrait(
     }
 
     float2 lower = float2(0), corner = float2(0);
-    if (!lpPlainTurn && (any(u.lipSupport != 0.0f) || u.lipTravel.z > 0.0f || u.contacts.x > 0.0f || abs(u.speechExpression.x) > 0.001f)) {
+    if (!lpPlainTurn && (any(u.lipSupport != 0.0f) || u.lipTravel.z > 0.0f || u.contacts.x > 0.0f || abs(u.speechExpression.x) > 0.001f || u.lipPress > 0.001f)) {
         float2 axis = u.lipLine.zw;
         float2 down = float2(-axis.y, axis.x);
         float2 delta = sampleUV - u.lipLine.xy;
@@ -525,9 +534,27 @@ kernel void lpPortrait(
         corner = p.x < 0 ? float2(side, 0) : float2(0, side);
         float tension = cheek * u.lipSupport.y;
         // Ease the lip corners outwards without moving the incisors or seal.
-        float smileCorner = side * smoothstep(0.20f, 0.38f, x)
-                          * (u.speechExpression.x + sign(p.x) * u.gesture.x);
+        float smileCorner = mix(side * smoothstep(0.20f, 0.38f, x), cheek * smoothstep(0.05f, 0.40f, x), u.cheekLift)
+                          * (u.speechExpression.x + u.gesture.z + sign(p.x) * u.gesture.x);
         sampleUV += (down * 0.047f - axis * (0.024f * sign(p.x))) * smileCorner;
+        if (u.lipPress > 0.001f) {
+            // Compress both lips towards their common seam without shifting the nose.
+            float seal = (1.0f - smoothstep(0.24f, 0.61f, x))
+                       * (1.0f - smoothstep(0.10f, 0.32f, abs(y)));
+            sampleUV += (down * (0.38f * y) - axis * (0.042f * p.x)) * (seal * u.lipPress);
+        }
+        if (u.gesture.z > 0.001f) {
+            // Gather the corners and roll the lower lip out around the closed seam.
+            float seal = (1.0f - smoothstep(0.48f, 0.86f, x))
+                       * (1.0f - smoothstep(0.11f, 0.35f, abs(y)));
+            float middle = 1.0f - smoothstep(0.06f, 0.56f, x);
+            float roll = smoothstep(-0.015f, 0.20f, y);
+            float curve = 0.006f - 0.054f * smoothstep(0.0f, 0.58f, x);
+            float chin = (1.0f - smoothstep(0.20f, 0.64f, x))
+                       * smoothstep(0.18f, 0.39f, y) * (1.0f - smoothstep(0.39f, 0.75f, y));
+            sampleUV += down * (0.016f * chin * u.gesture.z);
+            sampleUV += (axis * (p.x * 0.19f) + down * (curve - 0.050f * roll * middle)) * seal * u.gesture.z;
+        }
         sampleUV -= axis * (sign(p.x) * tension) + down * (jaw * u.lipSupport.x - tension * 0.44f);
         float edge = u.lipTravel.z * max(0.0f, 1.0f - 3.5f * x * x);
         lower = down * (smoothstep(0.0f, 0.066f + edge, y)
@@ -541,8 +568,8 @@ kernel void lpPortrait(
     float2 vowelUV = sampleUV + lower * u.lipRegistration.w;
     float2 plainUV = vowelUV + lpCorner(u.vowelCorners[0], corner);
     if (lpTracking) {
-        // A fully baked kiss already supplies the entire face.
-        if (!lpKiss || u.kissFrames.w < 1.0f)
+        // A baked reaction already supplies the entire face.
+        if (!lpReaction || u.reactionFrames.w < 1.0f)
             col = lpSampleCAS(frames, flows, samp, sampleUV, u.slices, u.flowH, u.flowV,
                               u.cellFrac, 1, u, float2(0), float2(0)).rgb;
         // Transfer just the opening from this portrait's vowel frames.
@@ -706,8 +733,8 @@ kernel void lpPortrait(
         }
     }
 
-    if (lpKiss && u.kissFrames.w > 0.0f) {
-        float4 k = u.kissFrames;
+    if (lpReaction && u.reactionFrames.w > 0.0f) {
+        float4 k = u.reactionFrames;
         bool top = u.slices.x == \(LivePortraitLayout.neutralSlice)u || u.slices.y == \(LivePortraitLayout.neutralSlice)u;
         bool left = u.slices.x == \(LivePortraitLayout.neutralSlice)u || u.slices.z == \(LivePortraitLayout.neutralSlice)u;
         float2 f = u.cellFrac;
@@ -797,14 +824,15 @@ private struct LPRenderUniformsSwift {
     var hoverScale: Float
     var eyeLead: SIMD2<Float>
     var motionTilt: SIMD2<Float>
-    var lowerDiagonal: Float
+    var lowerDiagonal, cheekLift: Float
+    var lipPress: Float
     var speechParams: SIMD2<Float> = .zero
     var lipSlices: SIMD4<UInt32>
     var lipBlend, contacts, extraContacts, lipLine, teeth, dental, openings: SIMD4<Float>
     var dentalSlices: SIMD2<UInt32>
     var hasMouthDetail, hasArches: UInt32
     var speechPose, speechExpression, gesture, neutralMouth: SIMD4<Float>
-    var rimColor, blinkTransform, hairSway, kissHeart, kissFrames: SIMD4<Float>
+    var rimColor, blinkTransform, hairSway, kissHeart, reactionFrames: SIMD4<Float>
     var flowH, flowV: SIMD4<UInt32>
     var speechFlow: SIMD2<UInt32>
     var speechTravel, lipSupport: SIMD2<Float>
@@ -829,7 +857,7 @@ final class LivePortraitMTKView: MTKView, MTKViewDelegate {
 
     private let commandQueue: MTLCommandQueue
     private let pipeline, trackingPipeline, fourPosePipeline: MTLComputePipelineState
-    private let kissPipeline, singlePosePipeline: MTLComputePipelineState
+    private let reactionPipeline, singlePosePipeline: MTLComputePipelineState
     private let plainTurnPipeline, plainFourPipeline: MTLComputePipelineState
     private let zeroFlowTex: MTLTexture
 
@@ -876,6 +904,10 @@ final class LivePortraitMTKView: MTKView, MTKViewDelegate {
     private var autoIdleMood: Int = 0
     private var autoIdleUntil: CFTimeInterval = 0
     private var autoIdlePeakFrac: Float = 1.0
+    private enum Preview {
+        case inactive, centering(LivePortraitReaction), playing
+    }
+    private var preview = Preview.inactive
     private var burstMood: Int = 0
     private var burstUntil: CFTimeInterval = 0
     private var heartStartTime: CFTimeInterval = -10
@@ -904,9 +936,9 @@ final class LivePortraitMTKView: MTKView, MTKViewDelegate {
         let dev = pack.frames.device
         guard let queue = dev.makeCommandQueue(),
               let lib = try? dev.makeLibrary(source: livePortraitRenderMetalSource, options: nil) else { return nil }
-        func makePipeline(tracking: Bool, fourPoses: Bool = false, plain: Bool = false, single: Bool = false, kiss: Bool = false) throws -> MTLComputePipelineState {
+        func makePipeline(tracking: Bool, fourPoses: Bool = false, plain: Bool = false, single: Bool = false, reaction: Bool = false) throws -> MTLComputePipelineState {
             let constants = MTLFunctionConstantValues()
-            for (index, flag) in [tracking, fourPoses, plain, single, kiss].enumerated() {
+            for (index, flag) in [tracking, fourPoses, plain, single, reaction].enumerated() {
                 var enabled = flag
                 constants.setConstantValue(&enabled, type: .bool, index: index)
             }
@@ -914,7 +946,7 @@ final class LivePortraitMTKView: MTKView, MTKViewDelegate {
             return try dev.makeComputePipelineState(function: function)
         }
         guard let pso = try? makePipeline(tracking: false),
-              let kiss = try? makePipeline(tracking: true, kiss: true),
+              let reaction = try? makePipeline(tracking: true, reaction: true),
               let single = try? makePipeline(tracking: true, single: true),
               let grid = try? makePipeline(tracking: true),
               let turn = try? makePipeline(tracking: true, plain: true),
@@ -927,7 +959,7 @@ final class LivePortraitMTKView: MTKView, MTKViewDelegate {
         zTex.replace(region: MTLRegionMake2D(0, 0, 1, 1), mipmapLevel: 0, withBytes: &zeroPx, bytesPerRow: 4)
 
         self.commandQueue = queue
-        self.kissPipeline = kiss
+        self.reactionPipeline = reaction
         self.pipeline = pso
         self.trackingPipeline = grid
         self.fourPosePipeline = four
@@ -967,11 +999,21 @@ final class LivePortraitMTKView: MTKView, MTKViewDelegate {
     // Pass all mouse/drag/drop/right-click events directly to Dots Companion's DragHost!
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
+    // Only an explicit button press may bring the head back to centre.
+    func previewReaction(_ reaction: LivePortraitReaction) {
+        guard reaction != .none else { return }
+        autoIdleMood = 0
+        burstUntil = 0
+        preview = .centering(reaction)
+    }
+
     func trigger(_ reaction: LivePortraitReaction) {
-        // A side glance must not queue an expression for the next frontal pose.
-        guard reaction != .none, simd_length(trackingMotion.offset) < 0.55,
-              simd_length(gridVel) < 3 else { return }
-        let now = CACurrentMediaTime()
+        guard case .inactive = preview, reaction != .none,
+              simd_length(trackingMotion.offset) < 0.55, simd_length(gridVel) < 3 else { return }
+        startReaction(reaction, now: CACurrentMediaTime(), manual: false)
+    }
+
+    private func startReaction(_ reaction: LivePortraitReaction, now: Double, manual: Bool) {
         autoIdleMood = 0
         burstStarted = now
         burstMood = reaction.rawValue
@@ -980,9 +1022,10 @@ final class LivePortraitMTKView: MTKView, MTKViewDelegate {
         switch reaction {
         case .kiss:      burstUntil = now + 2.4
         case .airKiss:   burstUntil = now + 2.8
-        case .wink, .winkRight: burstUntil = now + 2.0
+        case .wink, .winkRight: burstUntil = now + (manual ? 1.1 : 2.0)
+        case .stifledLaugh, .flustered: burstUntil = now + (manual ? 1.65 : 2.2)
         case .surprised: burstUntil = now + 1.15
-        default:         burstUntil = now + 2.2
+        default:         burstUntil = now + (manual ? 1.4 : 2.2)
         }
         clickPulse = 0.7
     }
@@ -1035,11 +1078,28 @@ final class LivePortraitMTKView: MTKView, MTKViewDelegate {
         let liveMouthRaw: Float = realSpeaking ? mouth.open : 0
         let liveShape: Float = realSpeaking ? mouth.shape : lipShape
         let headSpeed = simd_length(gridVel)
+        if realSpeaking || preCenterForSpeech {
+            if case .playing = preview { burstUntil = 0 }
+            preview = .inactive
+        }
+        switch preview {
+        case .centering(let reaction) where simd_length(trackingMotion.offset) < 0.18 && headSpeed < 4 && gesture.frames.w == 0:
+            preview = .playing
+            startReaction(reaction, now: now, manual: true)
+        case .playing where now >= burstUntil:
+            preview = .inactive
+        default: break
+        }
+        let previewing: Bool
+        if case .inactive = preview { previewing = false } else { previewing = true }
+        let winking = now < burstUntil && (burstMood == LivePortraitReaction.wink.rawValue ||
+                                            burstMood == LivePortraitReaction.winkRight.rawValue)
         let blinkT = blink.update(now: now, position: gridPos, speed: headSpeed,
-                                  speaking: realSpeaking || preCenterForSpeech, cue: realSpeaking && mouth.blinkCue > 0.5)
+                                  speaking: realSpeaking || preCenterForSpeech, cue: realSpeaking && mouth.blinkCue > 0.5,
+                                  ownsLids: winking || gesture.frames.w > 0)
         let blinkActive = blink.isActive(at: now)
         trackingMotion.updateSpeech(active: realSpeaking || preCenterForSpeech, dt: dt)
-        let fast = realSpeaking || preCenterForSpeech || trackingMotion.returning || autoIdleMood != 0 || now < burstUntil ||
+        let fast = previewing || realSpeaking || preCenterForSpeech || trackingMotion.returning || autoIdleMood != 0 || now < burstUntil ||
             blinkActive || mouseIdleSec < 0.07 || trackingMotion.moving || abs(externalDragTiltDeg) > 0.5
         func minJerk(_ u: Float) -> Float {
             let x = min(1.0, max(0.0, u))
@@ -1072,15 +1132,15 @@ final class LivePortraitMTKView: MTKView, MTKViewDelegate {
             (sin(t * 0.28) * 0.045 + cos(t * 0.17 + 1.1) * 0.030) * idleAmt,
             (sin(t * 0.36 + 0.7) * 0.032 - breathCentered * 0.022) * idleAmt
         )
-        let goalTilt = cursorTilt * attention + glanceCurrent * idleAmt + idleSway
+        let goalTilt: SIMD2<Float> = previewing ? .zero : cursorTilt * attention + glanceCurrent * idleAmt + idleSway
         smoothTilt = simd_mix(smoothTilt, goalTilt, SIMD2<Float>(repeating: 1.0 - exp(-dt * (isIdleNow ? 11.0 : 28.0))))
-        glassTilt = simd_mix(glassTilt, cursorTilt, SIMD2<Float>(repeating: 1.0 - exp(-dt * 7.0)))
+        glassTilt = simd_mix(glassTilt, previewing ? .zero : cursorTilt, SIMD2<Float>(repeating: 1.0 - exp(-dt * 7.0)))
         smoothHover += ((externalHovered ? 1.0 : 0.0) - smoothHover) * (1.0 - exp(-dt * 10.0))
         clickPulse = max(0, clickPulse - dt * 2.4)
 
         let facingForward = simd_length(trackingMotion.offset) < 0.73 && simd_length(gridVel) < 4
         if !facingForward { burstUntil = 0 }
-        if !facingForward || !isIdleNow || !idleEmotionsEnabled || realSpeaking || preCenterForSpeech {
+        if previewing || !facingForward || !isIdleNow || !idleEmotionsEnabled || realSpeaking || preCenterForSpeech {
             autoIdleMood = 0
             nextIdleActionTime = now + Double.random(in: 3.6...6.0)
         } else if now >= burstUntil {
@@ -1089,7 +1149,10 @@ final class LivePortraitMTKView: MTKView, MTKViewDelegate {
                 nextIdleActionTime = now + Double.random(in: 4.5...9.0)
             } else if autoIdleMood == 0 && now >= nextIdleActionTime {
                 if idleBag.isEmpty {
-                    idleBag = [1, 1, 5, 5, 6, 2, 11, 9, 10, 7, 8].shuffled()
+                    idleBag = [1, 1, 5, 5, 6, 2, 11, 9, 10, 7, 8,
+                               LivePortraitReaction.sly.rawValue, LivePortraitReaction.pout.rawValue,
+                               LivePortraitReaction.flustered.rawValue, LivePortraitReaction.skeptical.rawValue,
+                               LivePortraitReaction.stifledLaugh.rawValue].shuffled()
                 }
                 let pick = idleBag.removeFirst()
                 idleStarted = now
@@ -1119,7 +1182,8 @@ final class LivePortraitMTKView: MTKView, MTKViewDelegate {
         let start = manual ? burstStarted : idleStarted
         let gestureTime = Float(now - start)
         gesture.update(realSpeaking ? .none : mood, elapsed: gestureTime,
-                       duration: Float((manual ? burstUntil : autoIdleUntil) - start), peak: autoIdlePeakFrac, dt: dt)
+                       duration: Float((manual ? burstUntil : autoIdleUntil) - start), peak: autoIdlePeakFrac, dt: dt, preview: previewing,
+                       extended: pack.frames.arrayLength == LivePortraitLayout.totalSlices)
         var slices = SIMD4<UInt32>(repeating: LivePortraitLayout.neutralSlice)
         var flowH = SIMD4<UInt32>(repeating: 0)
         var flowV = SIMD4<UInt32>(repeating: UInt32(LivePortraitLayout.vFlowBase))
@@ -1165,16 +1229,19 @@ final class LivePortraitMTKView: MTKView, MTKViewDelegate {
         }
 
         let cellsPerTurn = SIMD2<Float>(13, 11)
-        // Only audio playback needs the frontal speech source. Reactions
-        // leave the tracking spring, eye targets and texture grid running.
+        // Button previews use the normal portrait grid even while centering.
         if realSpeaking, case .yawTracking = playback { playback = .centeringForSpeech }
         switch playback {
         case .yawTracking:
-            trackingMotion.track(goalTilt, idle: isIdleNow, preparing: preCenterForSpeech, dt: dt)
+            if previewing {
+                trackingMotion.center(omega: 25, dt: dt)
+            } else {
+                trackingMotion.track(goalTilt, idle: isIdleNow, preparing: preCenterForSpeech, dt: dt)
+            }
             sampleGridAt(gridPos)
         case .centeringForSpeech:
             if realSpeaking {
-                trackingMotion.center(speaking: true, dt: dt)
+                trackingMotion.center(omega: 21, dt: dt)
                 let radius: Float = 0.09
                 if simd_length(trackingMotion.offset) <= radius {
                     smoothLipOpen = 0
@@ -1183,7 +1250,7 @@ final class LivePortraitMTKView: MTKView, MTKViewDelegate {
                 }
             } else { playback = .yawTracking }
             sampleGridAt(gridPos)
-        case .lipSync: trackingMotion.center(speaking: true, dt: dt)
+        case .lipSync: trackingMotion.center(omega: 21, dt: dt)
         }
         if case .lipSync = playback {
             slices = SIMD4<UInt32>(repeating: LivePortraitLayout.neutralSlice)
@@ -1212,7 +1279,7 @@ final class LivePortraitMTKView: MTKView, MTKViewDelegate {
         // Register each eyelid to the current pose. Distance from the baked
         // anchor must never reduce closure or leave a translucent pupil.
         // Fade out inside the centre cell, including when a fast turn
-        // interrupts a wink. Never drive the tracking spring from a reaction.
+        // interrupts a wink.
         let centerGate = 1 - LivePortraitVoicePose.ramp(simd_length(trackingMotion.offset), 0.18, 0.73)
         let gesturing = max(gesture.face.z, gesture.face.w) * centerGate > 0.001
         let anchor = gesturing ? LivePortraitBlink.nearest(to: gridPos) : blink.anchor
@@ -1338,11 +1405,12 @@ final class LivePortraitMTKView: MTKView, MTKViewDelegate {
         }
         let smileRate: Float = affect.x > speechAffect.x ? 12 : 7
         speechAffect += (affect - speechAffect) * SIMD2(1 - exp(-dt * smileRate), 1 - exp(-dt * 17))
-        let look = trackingMotion.headDirection(goalTilt + (glanceTo - glanceCurrent) * idleAmt)
+        let look: SIMD2<Float> = previewing ? .zero : trackingMotion.headDirection(goalTilt + (glanceTo - glanceCurrent) * idleAmt)
         focus.update(cursor: cursorTilt, target: look, facing: trackingMotion.facing, distance: distance,
                      still: Float(mouseIdleSec), jitter: gazeJitter, dt: dt,
                      active: is2D > 0.5 && !preCenterForSpeech && !trackingMotion.returning)
-        let resting = SIMD4<Float>(focus.smile, focus.brow, 0, 0) + gesture.face
+        let attentionWeight: Float = previewing ? 0 : 1 - gesture.detail.z
+        let resting = SIMD4<Float>(focus.smile, focus.brow, 0, 0) * attentionWeight + gesture.face
         let voiced = SIMD4<Float>(speechAffect.x, speechAffect.y, wink.x, wink.y)
         var expression = (voiced * speechWeight + resting * (1 - speechWeight)) * centerGate
         expression.x = min(1, expression.x)
@@ -1362,10 +1430,11 @@ final class LivePortraitMTKView: MTKView, MTKViewDelegate {
         let facing = trackingMotion.facing
         let corner = LivePortraitVoicePose.ramp(abs(facing.x), 0.40, 0.80)
                    * LivePortraitVoicePose.ramp(facing.y, 0.36, 0.83) * is2D
-        let eyeLead = focus.lead(for: eyeBox, lowerDiagonal: corner) * (1 - speechWeight) + gaze * speechWeight
+        let silentLead = focus.lead(for: eyeBox, lowerDiagonal: corner, glance: gesture.glance * centerGate)
+        let eyeLead = silentLead * (1 - speechWeight) + gaze * speechWeight
 
-        var kissFrames = gesture.kiss
-        kissFrames.w *= 1 - LivePortraitVoicePose.ramp(simd_length(trackingMotion.offset), 0.55, 0.73)
+        var reactionFrames = gesture.frames
+        reactionFrames.w *= 1 - LivePortraitVoicePose.ramp(simd_length(trackingMotion.offset), 0.55, 0.73)
         var u = LPRenderUniformsSwift(
             tilt: glassTilt, cellFrac: cellFrac, slices: slices,
             textureBlend: LivePortraitTracking.textureBlend(offset: trackingMotion.offset, fraction: cellFrac),
@@ -1380,6 +1449,8 @@ final class LivePortraitMTKView: MTKView, MTKViewDelegate {
             time: t, hoverScale: 1.0,
             eyeLead: eyeLead, motionTilt: .zero,
             lowerDiagonal: (facing.x < 0 ? -corner : corner) * (1 - speechWeight),
+            cheekLift: gesture.cheekLift * centerGate * (1 - speechWeight),
+            lipPress: gesture.lipPress * centerGate * (1 - speechWeight),
             speechParams: speechParams, lipSlices: lips.slices, lipBlend: lips.blend,
             contacts: lips.contacts, extraContacts: lips.extra,
             lipLine: line,
@@ -1392,7 +1463,7 @@ final class LivePortraitMTKView: MTKView, MTKViewDelegate {
             gesture: gesture.detail * ((1 - speechWeight) * centerGate), neutralMouth: pack.lipLine,
             rimColor: pack.rimColor, blinkTransform: blinkScale,
             hairSway: hairPhysicsEnabled ? SIMD4(hairPos.x, hairPos.y, max(-1.5, min(1.5, hairVel.x * 3.0)), t) : .zero,
-            kissHeart: SIMD4(heartProg, heartDriftSign, heartOrigin.x, heartOrigin.y), kissFrames: kissFrames,
+            kissHeart: SIMD4(heartProg, heartDriftSign, heartOrigin.x, heartOrigin.y), reactionFrames: reactionFrames,
             flowH: flowH, flowV: flowV,
             speechFlow: speechFlow, speechTravel: speechTravel,
             lipSupport: lips.support, lipTravel: lips.travel, lipRegistration: lips.registration,
@@ -1412,12 +1483,12 @@ final class LivePortraitMTKView: MTKView, MTKViewDelegate {
             }
             let full = tracking && interior(u.textureBlend) && interior(u.cellFrac)
             let plain = tracking && u.speechPose == .zero && u.speechTravel == .zero &&
-                u.speechExpression == .zero && u.gesture == .zero
+                u.speechExpression == .zero && u.gesture == .zero && u.lipPress == 0
             func atCorner(_ f: Float, _ w: Float) -> Bool {
                 (f <= 0.002 && w <= 0.002) || (1 - f <= 0.002 && w >= 0.998)
             }
-            if tracking && u.kissFrames.w > 0 {
-                enc.setComputePipelineState(kissPipeline)
+            if tracking && u.reactionFrames.w > 0 {
+                enc.setComputePipelineState(reactionPipeline)
             } else if tracking && atCorner(u.cellFrac.x, u.textureBlend.x) && atCorner(u.cellFrac.y, u.textureBlend.y) {
                 enc.setComputePipelineState(singlePosePipeline)
             } else if plain {
@@ -1479,6 +1550,7 @@ struct LivePortraitOverlayHost: NSViewRepresentable {
     func makeNSView(context: Context) -> NSView {
         if let v = LivePortraitMTKView(frame: .zero, pack: pack) {
             context.coordinator.lastPackId = pack.id
+            context.coordinator.lastReactionId = reactionRequest?.id
             applyState(to: v, coordinator: context.coordinator)
             return v
         }
@@ -1507,7 +1579,7 @@ struct LivePortraitOverlayHost: NSViewRepresentable {
 
         if let req = reactionRequest, req.id != coordinator.lastReactionId {
             coordinator.lastReactionId = req.id
-            v.trigger(req.reaction)
+            v.previewReaction(req.reaction)
         }
         if !companionEventToken.isEmpty && companionEventToken != coordinator.lastEventToken {
             coordinator.lastEventToken = companionEventToken

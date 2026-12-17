@@ -663,6 +663,93 @@ import IOKit.ps
                 point(-0.9)
                 precondition(focus.brow < 0.01)
             }
+            for rate: Float in [30, 60, 120] {
+                let curve = (0...Int(rate)).map { LivePortraitBlink.closure(at: Float($0) / rate / 0.142) }
+                precondition(curve.first == 0 && curve.last == 0 && curve.max()! > 0.8)
+                precondition(curve.filter { $0 > 0.95 }.count <= Int(rate * 0.035))
+            }
+            var timer = LivePortraitBlink()
+            let clock = CACurrentMediaTime() + 10
+            for delay in [0.0, 0.05, 0.12, 0.28] {
+                let amount = timer.update(now: clock + delay, position: .zero, speed: 0,
+                                          speaking: false, cue: false, ownsLids: delay < 0.1)
+                precondition(amount == 0)
+            }
+            for (index, point) in LivePortraitLayout.blinkAnchors.enumerated() {
+                let position = SIMD2(Float(point.1), Float(point.0))
+                let diagonalUp = point.0 == 0 && point.1 != LivePortraitLayout.centerCol
+                precondition(LivePortraitBlink.nearest(to: position) == (diagonalUp ? 0 : index))
+            }
+            for rate: Float in [30, 60] {
+                var preview = LivePortraitExpression()
+                for i in 0...Int(rate * 0.30) {
+                    preview.update(.pout, elapsed: Float(i) / rate, duration: 1.4, peak: 1, dt: 1 / rate, preview: true)
+                }
+                precondition(preview.detail.z > 0.95)
+            }
+            for rate: Float in [30, 60] {
+                for mood in [LivePortraitReaction.flustered, .skeptical, .stifledLaugh] {
+                    var gesture = LivePortraitExpression()
+                    var pressed: Float = 0, closed: Float = 0
+                    for i in 0...Int(rate * 0.82) {
+                        gesture.update(mood, elapsed: Float(i) / rate, duration: 1.65, peak: 1, dt: 1 / rate, preview: true)
+                        pressed = max(pressed, gesture.lipPress)
+                        closed = max(closed, gesture.face.z)
+                        precondition(gesture.face.z == gesture.face.w && gesture.frames.w == 0)
+                    }
+                    switch mood {
+                    case .flustered: precondition(closed > 0.8 && gesture.face.x > 0.7)
+                    case .skeptical: precondition(pressed > 0.6 && gesture.detail.y > 0 && gesture.face.x < 0)
+                    default: precondition(pressed > 0.8 && gesture.lipPress < 0.1 && gesture.face.x > 0.8)
+                    }
+                    for _ in 0..<Int(rate / 2) {
+                        gesture.update(.none, elapsed: 0, duration: 0, peak: 0, dt: 1 / rate)
+                    }
+                    precondition(gesture.face == .zero && gesture.detail == .zero && gesture.glance == .zero && gesture.lipPress == 0)
+                }
+            }
+            // Both front-only expressions must release cleanly on interruption.
+            for mood in [LivePortraitReaction.sly, .pout] {
+                var gesture = LivePortraitExpression()
+                for i in 0...48 {
+                    gesture.update(mood, elapsed: Float(i) / 60, duration: 2.2, peak: 1, dt: 1 / 60)
+                }
+                precondition(gesture.frames.w == 0 && gesture.face.z == 0 && gesture.face.w == 0)
+                if mood == .sly {
+                    precondition(gesture.detail.x > gesture.face.x && gesture.detail.y < 0 && gesture.detail.w < 0)
+                } else {
+                    precondition(gesture.face.x < 0 && gesture.detail.z > 0.9)
+                }
+                for _ in 0..<30 {
+                    gesture.update(.none, elapsed: 0, duration: 0, peak: 0, dt: 1 / 60)
+                }
+                precondition(gesture.face == .zero && gesture.detail == .zero)
+            }
+            for rate: Float in [30, 60] {
+                for mood in LivePortraitReaction.allCases where mood != .none {
+                    var expression = LivePortraitExpression()
+                    var active = false
+                    for i in 0...Int(rate * 2) {
+                        expression.update(mood, elapsed: Float(i) / rate, duration: 2, peak: 1,
+                                          dt: 1 / rate, preview: true, extended: true)
+                        let frame = expression.frames
+                        active = active || frame.w == 1
+                        precondition(frame.x >= 0 && frame.y >= 0 && max(frame.x, frame.y) < Float(LivePortraitLayout.totalSlices))
+                        precondition(expression.face == .zero && expression.detail == .zero)
+                    }
+                    precondition(active && expression.frames.w == 0)
+                    expression.update(.none, elapsed: 0, duration: 0, peak: 0, dt: 1 / rate, extended: true)
+                    precondition(expression.frames.w == 0)
+                    for i in 0...Int(rate * 0.4) {
+                        expression.update(mood, elapsed: Float(i) / rate, duration: 2, peak: 1,
+                                          dt: 1 / rate, extended: true)
+                    }
+                    for _ in 0..<Int(rate * 0.2) {
+                        expression.update(.none, elapsed: 0, duration: 0, peak: 0, dt: 1 / rate, extended: true)
+                    }
+                    precondition(expression.frames.w == 0)
+                }
+            }
             // Diagonal tracking must preserve horizontal range yet leave
             // clearance at the corners. A full reversal must settle without
             // hitting the opposite boundary or moving after the stop.

@@ -25,7 +25,17 @@ struct LivePortraitSettingsView: View {
         (.kiss, "mouth"),
         (.airKiss, "heart.fill"),
         (.wink, "eye"),
-        (.talk, "waveform")
+        (.talk, "waveform"),
+        (.sly, "theatermasks"),
+        (.pout, "cloud.rain"),
+        (.flustered, "heart"),
+        (.skeptical, "eyebrow"),
+        (.stifledLaugh, "face.smiling.inverse"),
+        (.surprised, "exclamationmark"),
+        (.shySmile, "sun.haze"),
+        (.curious, "questionmark"),
+        (.dreamy, "moon.stars"),
+        (.winkRight, "eye.fill")
     ]
 
     var body: some View {
@@ -254,7 +264,7 @@ struct LivePortraitSettingsView: View {
             subtitle: LT("Мгновенная реакция прямо на экране")
         ) {
             LazyVGrid(
-                columns: [GridItem(.adaptive(minimum: 108), spacing: 7)],
+                columns: [GridItem(.adaptive(minimum: 144), spacing: 7)],
                 spacing: 7
             ) {
                 ForEach(Self.testReactions, id: \.0.rawValue) { reaction, symbol in
@@ -268,6 +278,7 @@ struct LivePortraitSettingsView: View {
                     ) {
                         store.triggerReaction(reaction)
                     }
+                    .minimumScaleFactor(0.8)
                 }
             }
         }

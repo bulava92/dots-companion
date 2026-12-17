@@ -10,7 +10,7 @@ import simd
 enum LivePortraitPackIO {
     // Header (44 bytes):
     // [0..3]   magic "DP03"
-    // [4..7]   sliceCount (UInt32: 297, 300 or 303 with extended consonants)
+    // [4..7]   sliceCount (UInt32: 297, 300 or 303 with consonants, 453 with reactions)
     // [8..11]  pixelFormatFlag (0 = RGBA8 512x512, 1 = ASTC 4x4 512x512 opaque top-down)
     // [12..15] frameByteSize (UInt32: 1048576 for RGBA8, 262144 for ASTC 4x4)
     // [16..31] rimColor (4 x Float32)
@@ -349,7 +349,7 @@ enum LivePortraitPackIO {
             let isASTC = (fmtFlag == 1)
             if isASTC && !device.supportsFamily(.apple2) { return nil }
             guard [LivePortraitLayout.baseSlices, LivePortraitLayout.legacyConsonantSlices,
-                   LivePortraitLayout.totalSlices].contains(sliceCount),
+                   LivePortraitLayout.speechSlices, LivePortraitLayout.totalSlices].contains(sliceCount),
                   hairDim == 256,
                   fgDim == fgMaskDim,
                   flowCount == LivePortraitLayout.totalFlowSlices else { return nil }

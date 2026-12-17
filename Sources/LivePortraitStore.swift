@@ -39,6 +39,11 @@ enum LivePortraitReaction: Int, CaseIterable, Identifiable {
     case curious = 9
     case dreamy = 10
     case winkRight = 11
+    case sly = 12
+    case pout = 13
+    case flustered = 14
+    case skeptical = 15
+    case stifledLaugh = 16
 
     var id: Int { rawValue }
 
@@ -54,6 +59,11 @@ enum LivePortraitReaction: Int, CaseIterable, Identifiable {
         case .airKiss: return LT("Воздушный поцелуй")
         case .curious: return LT("Любопытная")
         case .dreamy: return LT("Мечтательная")
+        case .sly: return LT("Хитренькая")
+        case .pout: return LT("Надула губки")
+        case .flustered: return LT("Смутилась")
+        case .skeptical: return LT("Недоверчивая")
+        case .stifledLaugh: return LT("Сдерживает смех")
         case .surprised: return LT("Ого!")
         case .talk: return LT("Говорит")
         }
