@@ -61,9 +61,9 @@ struct LivePortraitAttention {
         gazeVelocity = (gazeVelocity - travel * omega) * decay
     }
 
-    func lead(for eyes: LivePortraitEyePoseBox) -> SIMD2<Float> {
+    func lead(for eyes: LivePortraitEyePoseBox, lowerDiagonal: Float = 0) -> SIMD2<Float> {
         let span = max(0.08, simd_distance(eyes.leftCenter, eyes.rightCenter))
-        let limit = simd_min(eyes.leftRadius, eyes.rightRadius) / span * SIMD2<Float>(0.20, 0.20)
-        return simd_clamp(gaze, -limit, limit)
+        let limit = simd_min(eyes.leftRadius, eyes.rightRadius) / span * SIMD2<Float>(0.20, 0.20 + 0.075 * lowerDiagonal)
+        return simd_clamp(gaze + SIMD2(0, 0.009 * lowerDiagonal), -limit, limit)
     }
 }

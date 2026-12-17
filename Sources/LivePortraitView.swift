@@ -8,7 +8,7 @@ private let livePortraitRenderMetalSource = """
 #include <metal_stdlib>
 using namespace metal;
 
-// Specialize the same kernel for frames without speech or reaction strips.
+// Specialize the same shader for frames without speech or reaction strips.
 constant bool lpTracking [[function_constant(0)]];
 constant bool lpFourPoses [[function_constant(1)]];
 constant bool lpKiss [[function_constant(4)]];
@@ -39,6 +39,7 @@ struct LPRenderUniforms {
     float hoverScale;
     float2 eyeLead;
     float2 motionTilt;
+    float lowerDiagonal;
     float2 speechParams; // x = Ditto live speech mixAlpha, y = frame blend (texA -> texB)
     uint4 lipSlices;
     float4 lipBlend;
@@ -438,6 +439,18 @@ kernel void lpPortrait(
     }
     float2 face = lpRot2d(baseUV - eyeMid, -u.eyeTilt) / eyeSpan;
     float2 sampleUV = baseUV;
+    // Use the eye line as the local axis. Restore the compressed far cheek
+    // below the lid and shorten the chin below the lip, in the same sample.
+    if (u.lowerDiagonal != 0.0f && face.y > 0.14f) {
+        float side = sign(u.lowerDiagonal);
+        float2 cheek = (float2(side * face.x, face.y) - float2(0.69f, 0.49f)) / float2(0.46f, 0.35f);
+        float2 chin = (face - float2(0.09f * side, 1.31f)) / float2(0.72f, 0.40f);
+        float fullness = max(0.0f, 1.0f - dot(cheek, cheek));
+        float lift = max(0.0f, 1.0f - dot(chin, chin));
+        float2 offset = float2((side > 0 ? -0.042f : 0.018f) * fullness * fullness,
+                               (side > 0 ? 0.018f : 0.036f) * lift * lift);
+        sampleUV += lpRot2d(offset, u.eyeTilt) * (eyeSpan * abs(u.lowerDiagonal));
+    }
     // Orient the gaze in screen space. Keep the lid margins fixed and
     // suppress the shift while the blink texture covers the iris.
     if (any(abs(u.eyeLead) > 0.0001f) && abs(face.y) < 0.32f && abs(face.x) < 0.90f) {
@@ -446,6 +459,15 @@ kernel void lpPortrait(
         float r = length(lpRot2d(delta, -u.eyeTilt) / max(radius, float2(0.01f)));
         float eye = 1.0f - smoothstep(mix(0.18f, 0.37f, u.is2D), 0.95f, r);
         sampleUV -= eyeSpan * u.eyeLead * eye * (1.0f - u.blinkT);
+        // Only the deepest down-right turn crowds the near iris against
+        // the inner corner. Ease it out and give the upper lid a little room.
+        if (u.lowerDiagonal > 0.75f && face.x < 0.0f) {
+            float amount = smoothstep(0.75f, 1.0f, u.lowerDiagonal) * (1.0f - u.blinkT);
+            float2 local = lpRot2d(delta, -u.eyeTilt) / max(radius, float2(0.01f));
+            float iris = 1.0f - smoothstep(0.41f, 1.0f, length((local - float2(0.24f, 0.0f)) * float2(1.32f, 1.0f)));
+            float lid = 1.0f - smoothstep(0.0f, 1.0f, length((local + float2(0.0f, 0.43f)) * float2(1.06f, 1.65f)));
+            sampleUV += lpRot2d(radius * float2(0.090f * iris, 0.095f * lid), u.eyeTilt) * amount;
+        }
     }
     if (!lpPlainTurn && any(abs(u.speechExpression.xy) > 0.001f)) {
         float2 cheek = (abs(face) - float2(0.40f, 0.73f)) / float2(0.33f, 0.40f);
@@ -775,6 +797,7 @@ private struct LPRenderUniformsSwift {
     var hoverScale: Float
     var eyeLead: SIMD2<Float>
     var motionTilt: SIMD2<Float>
+    var lowerDiagonal: Float
     var speechParams: SIMD2<Float> = .zero
     var lipSlices: SIMD4<UInt32>
     var lipBlend, contacts, extraContacts, lipLine, teeth, dental, openings: SIMD4<Float>
@@ -883,16 +906,10 @@ final class LivePortraitMTKView: MTKView, MTKViewDelegate {
               let lib = try? dev.makeLibrary(source: livePortraitRenderMetalSource, options: nil) else { return nil }
         func makePipeline(tracking: Bool, fourPoses: Bool = false, plain: Bool = false, single: Bool = false, kiss: Bool = false) throws -> MTLComputePipelineState {
             let constants = MTLFunctionConstantValues()
-            var flag = tracking
-            constants.setConstantValue(&flag, type: .bool, index: 0)
-            var full = fourPoses
-            constants.setConstantValue(&full, type: .bool, index: 1)
-            var turn = plain
-            constants.setConstantValue(&turn, type: .bool, index: 2)
-            var one = single
-            constants.setConstantValue(&one, type: .bool, index: 3)
-            var kissing = kiss
-            constants.setConstantValue(&kissing, type: .bool, index: 4)
+            for (index, flag) in [tracking, fourPoses, plain, single, kiss].enumerated() {
+                var enabled = flag
+                constants.setConstantValue(&enabled, type: .bool, index: index)
+            }
             let function = try lib.makeFunction(name: "lpPortrait", constantValues: constants)
             return try dev.makeComputePipelineState(function: function)
         }
@@ -1332,14 +1349,20 @@ final class LivePortraitMTKView: MTKView, MTKViewDelegate {
         expression.y = min(1.28, expression.y)
         let animatingFace = simd_distance(expression, lastExpression) > 0.05 * dt
         lastExpression = expression
-        let shortHold = (mouseIdleSec < 2.0 || headSpeed > 0.25) && drawableSize.width <= 192 &&
+        // At 120 Hz a missed refresh during a 30 fps hold costs 41.7 ms.
+        // Use three refreshes per pose until the cursor and spring settle.
+        let shortHold = (mouseIdleSec < 2.0 || headSpeed > 0.25) &&
             window?.screen?.maximumFramesPerSecond == 120
         let targetFPS = (fast || animatingFace) ? 60 : (shortHold ? 40 : 30)
         if preferredFramesPerSecond != targetFPS {
             preferredFramesPerSecond = targetFPS
         }
 
-        let eyeLead = focus.lead(for: eyeBox) * (1 - speechWeight) + gaze * speechWeight
+        // Follow the actual pose so a fast sweep cannot correct a still-centred face.
+        let facing = trackingMotion.facing
+        let corner = LivePortraitVoicePose.ramp(abs(facing.x), 0.40, 0.80)
+                   * LivePortraitVoicePose.ramp(facing.y, 0.36, 0.83) * is2D
+        let eyeLead = focus.lead(for: eyeBox, lowerDiagonal: corner) * (1 - speechWeight) + gaze * speechWeight
 
         var kissFrames = gesture.kiss
         kissFrames.w *= 1 - LivePortraitVoicePose.ramp(simd_length(trackingMotion.offset), 0.55, 0.73)
@@ -1356,6 +1379,7 @@ final class LivePortraitMTKView: MTKView, MTKViewDelegate {
             rightEyeCenter: eyeBox.rightCenter, rightEyeRadius: eyeBox.rightRadius,
             time: t, hoverScale: 1.0,
             eyeLead: eyeLead, motionTilt: .zero,
+            lowerDiagonal: (facing.x < 0 ? -corner : corner) * (1 - speechWeight),
             speechParams: speechParams, lipSlices: lips.slices, lipBlend: lips.blend,
             contacts: lips.contacts, extraContacts: lips.extra,
             lipLine: line,
@@ -1422,7 +1446,8 @@ final class LivePortraitMTKView: MTKView, MTKViewDelegate {
             let target = drawable.texture
             enc.setTexture(target, index: 9)
             let compact = target.width <= 192 && target.width.isMultiple(of: 32)
-            let group = MTLSize(width: compact ? 32 : 16, height: compact ? 4 : 8, depth: 1)
+            // Square tiles keep neighbouring flow and bicubic samples local.
+            let group = MTLSize(width: compact ? 32 : 8, height: compact ? 4 : 8, depth: 1)
             enc.dispatchThreads(MTLSize(width: target.width, height: target.height, depth: 1),
                                 threadsPerThreadgroup: group)
             enc.endEncoding()

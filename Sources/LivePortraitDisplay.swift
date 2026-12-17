@@ -104,7 +104,7 @@ final class LivePortraitDisplay: NSObject {
         // submission into the compositor's busy interval. Keep the lead fixed.
         // Full-size frames need more time than compact ones for the same
         // presentation slot. Keep both clear of the earlier compositor work.
-        let lead: CFTimeInterval = compact ? 0.000950 : 0.001450
+        let lead: CFTimeInterval = compact ? 0.000950 : 0.001250
         let wait = min(0.0027, max(0, remaining - lead))
         let deadline = alignToRefresh && !recovering ? now + wait : 0
         let acquire = DispatchWorkItem { [weak self, weak view, weak window, surface = Surface(layer: layer)] in
