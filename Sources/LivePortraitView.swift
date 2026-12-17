@@ -1432,7 +1432,8 @@ final class LivePortraitMTKView: MTKView, MTKViewDelegate {
         if fast || animatingFace { lastFastFrame = now }
         let shortHold = (mouseIdleSec < 2.5 || headSpeed > 0.25) &&
             window?.screen?.maximumFramesPerSecond == 120
-        let targetFPS = (fast || animatingFace || (shortHold && now - lastFastFrame < 0.10)) ? 60 : (shortHold ? 40 : 30)
+        let displayCatchingUp = shortHold && display.catchingUp
+        let targetFPS = (fast || animatingFace || displayCatchingUp || (shortHold && now - lastFastFrame < 0.10)) ? 60 : (shortHold ? 40 : 30)
         if preferredFramesPerSecond != targetFPS {
             preferredFramesPerSecond = targetFPS
         }

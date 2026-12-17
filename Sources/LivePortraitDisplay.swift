@@ -17,6 +17,9 @@ final class LivePortraitDisplay: NSObject {
     private var surfaceGeneration: UInt64 = 0
     private var lastPresentation: CFTimeInterval = 0
     private var missedPresentation = false
+    private var catchUpUntil: CFTimeInterval = 0
+
+    var catchingUp: Bool { CACurrentMediaTime() < catchUpUntil }
     private var pending = false
     private var latest: ((CAMetalDrawable) -> MTLCommandBuffer?)?
 
@@ -48,6 +51,7 @@ final class LivePortraitDisplay: NSObject {
         center.removeObserver(self, name: NSWindow.didChangeOcclusionStateNotification, object: nil)
         surfaceGeneration &+= 1
         lastPresentation = 0
+        catchUpUntil = 0
         latest = nil
         missedPresentation = false
         observedView = view
@@ -64,6 +68,7 @@ final class LivePortraitDisplay: NSObject {
         // Discard the old pose and immediately sample the current one on reveal.
         surfaceGeneration &+= 1
         lastPresentation = 0
+        catchUpUntil = 0
         latest = nil
         missedPresentation = false
         if window.occlusionState.contains(.visible), !view.isPaused {
@@ -100,7 +105,7 @@ final class LivePortraitDisplay: NSObject {
         // previous timestamp for a full pose interval plus one refresh.
         // Its phase is still valid. Don't submit the next pose early.
         let poseInterval = 1.0 / Double(max(1, view.preferredFramesPerSecond))
-        let recovering = missedPresentation || lastPresentation == 0 || age > poseInterval + period
+        let recovering = missedPresentation || catchingUp || lastPresentation == 0 || age > poseInterval + period
         // Prepare immediately, so a slow nextDrawable or main-queue hop
         // consumes the wait budget instead of shifting submission later.
         let remaining = period - age.truncatingRemainder(dividingBy: period)
@@ -128,6 +133,7 @@ final class LivePortraitDisplay: NSObject {
                     // use timestamps for the window generation we drew.
                     let drawnGeneration = self.surfaceGeneration
                     let previousPresentation = self.lastPresentation
+                    let encodedAt = CACurrentMediaTime()
                     drawable.addPresentedHandler { [weak self, weak view, weak window] surface in
                         let time = surface.presentedTime
                         DispatchQueue.main.async {
@@ -141,6 +147,11 @@ final class LivePortraitDisplay: NSObject {
                                 return
                             }
                             guard time > self.lastPresentation else { return }
+                            // Several queued refreshes means the next pose needs
+                            // to reach the compositor as soon as it is ready.
+                            if time - encodedAt > 4 * period {
+                                self.catchUpUntil = max(self.catchUpUntil, time + 0.25)
+                            }
                             self.missedPresentation = false
                             self.lastPresentation = time
                         }
