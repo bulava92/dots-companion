@@ -424,7 +424,13 @@ struct AppearanceTabView: View {
                                             studioSession = PetStudioSession(pet: pet)
                                         }
                                         DotsIconButton(symbol: "trash", tint: .red, size: 22, iconSize: 10.5, helpText: LT("Удалить")) {
-                                            customStore.delete(id: pet.id)
+                                            if confirmDestructive(
+                                                title: L("Удалить «\(pet.name)»?", "Delete “\(pet.name)”?"),
+                                                message: LT("Персонаж будет удалён безвозвратно."),
+                                                confirmTitle: LT("Удалить")
+                                            ) {
+                                                customStore.delete(id: pet.id)
+                                            }
                                         }
                                     }
                                 }

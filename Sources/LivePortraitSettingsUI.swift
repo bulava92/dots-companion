@@ -383,7 +383,13 @@ struct LivePortraitSettingsView: View {
             }
 
             Button {
-                store.deletePortrait(id: entry.id)
+                if confirmDestructive(
+                    title: L("Удалить портрет «\(entry.name)»?", "Delete portrait “\(entry.name)”?"),
+                    message: LT("Запечённый пак будет удалён с диска. Чтобы вернуть портрет, его придётся создать заново из фото."),
+                    confirmTitle: LT("Удалить")
+                ) {
+                    store.deletePortrait(id: entry.id)
+                }
             } label: {
                 Image(systemName: "trash")
                     .font(.system(size: 11.5, weight: .medium))
@@ -572,7 +578,13 @@ struct LivePortraitSettingsView: View {
                             symbol: "trash",
                             compact: true
                         ) {
-                            store.clearUnusedCache()
+                            if confirmDestructive(
+                                title: LT("Удалить неактивные портреты?"),
+                                message: LT("Останется только выбранный портрет. Остальные паки будут удалены с диска."),
+                                confirmTitle: LT("Удалить")
+                            ) {
+                                store.clearUnusedCache()
+                            }
                         }
                         .disabled(store.isBaking)
                     }
@@ -672,6 +684,8 @@ struct LivePortraitSettingsView: View {
         panel.allowsMultipleSelection = false
         panel.canChooseDirectories = false
         panel.canChooseFiles = true
+        // The companion windows sit above floating panels; keep the picker in front of them.
+        panel.level = .modalPanel
         panel.begin { response in
             guard response == .OK, let url = panel.url else { return }
             DispatchQueue.main.async {
