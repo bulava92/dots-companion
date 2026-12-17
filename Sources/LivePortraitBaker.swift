@@ -70,6 +70,8 @@ struct LivePortraitControl {
     var kissPucker: Float = 0
     var articulationOnly = false
     var lowerLipTuck: Float = 0
+    var lidBias = SIMD2<Float>.zero
+    var irisBias = SIMD2<Float>.zero
 }
 
 // MARK: - Compute Kernels for LivePortrait Warping
@@ -369,15 +371,14 @@ final class LivePortraitBaker {
         // Measure once in the model crop. The grid, blinks and speech strips
         // must agree on the same relaxed mouth when the audio starts or stops.
         let restingJawOffset = LivePortraitArticulation(source: img256).restingJawOffset
-        func synth(_ c: LivePortraitControl, needEyes: Bool = false) throws -> (MTLTexture, LivePortraitEyePoseBox?) {
-            let tex = try renderSingle(
+        func synth(_ c: LivePortraitControl) throws -> MTLTexture {
+            try renderSingle(
                 fsBuf: fsBuf, fsStrides: fsArr.strides.map(\.intValue),
                 compBuf: compBuf, compStrides: compArr.strides.map(\.intValue),
                 kpC: kpC, expS: expS, kpS: kpS,
                 basePitch: basePitch, baseYaw: baseYaw, baseRoll: baseRoll,
                 scale: scale, tVec: tVec, restingJawOffset: restingJawOffset, ctrl: c
             )
-            return (tex, needEyes ? detectEyes(from: tex) : nil)
         }
 
         // 1. 11x7 2D gaze & head-turn grid with clean LivePortrait limits (keeps right/left sides equally crisp)
@@ -433,53 +434,75 @@ final class LivePortraitBaker {
         onProgress(0.08, LT("Генерация 2D-ракурсов..."))
         var poseGrid = [[MTLTexture]]()
         var poseEyes = [[LivePortraitEyePoseBox]]()
+        var measurements = [[LivePortraitFaceFit?]]()
         for r in 0..<LivePortraitLayout.gridRows {
             var rowT = [MTLTexture]()
             var rowE = [LivePortraitEyePoseBox]()
+            var samples = [LivePortraitFaceFit?]()
             for c in 0..<LivePortraitLayout.gridCols {
-                let (tex, eyes) = try synth(safeGridControl(r: r, c: c), needEyes: true)
+                let tex = try synth(safeGridControl(r: r, c: c))
+                let (eyes, fit) = detectEyes(from: tex)
+                samples.append(fit)
                 rowT.append(tex)
-                rowE.append(eyes ?? LivePortraitEyePoseBox())
+                rowE.append(eyes)
             }
             poseGrid.append(rowT)
             poseEyes.append(rowE)
+            measurements.append(samples)
             let frac = Double(r + 1) / Double(LivePortraitLayout.gridRows)
             onProgress(0.08 + frac * 0.24, LT("Генерация 2D-ракурсов..."))
+        }
+        let fit = LivePortraitPoseFit(measurements)
+        for r in poseGrid.indices {
+            for c in poseGrid[r].indices where measurements[r][c] != nil {
+                let adjusted = fit.apply(safeGridControl(r: r, c: c), row: r, col: c)
+                guard simd_length(adjusted.lidBias) > 0.15 || simd_length(adjusted.irisBias) > 0.12 else { continue }
+                let texture = try synth(adjusted)
+                let (box, measured) = detectEyes(from: texture)
+                if measured != nil {
+                    poseGrid[r][c] = texture
+                    poseEyes[r][c] = box
+                }
+            }
         }
         let neutralTex = poseGrid[LivePortraitLayout.centerRow][LivePortraitLayout.centerCol]
 
         // 2. Natural Idle Emotions & One-Way Choreography
         onProgress(0.54, LT("Улыбки, поцелуи и эмоции..."))
         let poseK: Float = isTiltedPose ? 0.65 : 1.0
-        func sstep(_ a: Float, _ b: Float, _ x: Float) -> Float {
-            let t = min(1, max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t)
-        }
-        func bell(_ u: Float, _ a: Float, _ peak: Float, _ b: Float) -> Float {
-            if u <= a || u >= b { return 0 }
-            return u < peak ? sstep(a, peak, u) : (1.0 - sstep(peak, b, u))
-        }
+        let sstep = LivePortraitControl.sstep
+        let bell = LivePortraitControl.bell
         func bakeStrip(steps: Int, _ make: (Float) -> LivePortraitControl) throws -> [MTLTexture] {
             var arr = [MTLTexture]()
-            for i in 1...steps { arr.append(try synth(make(sstep(0, 1, Float(i) / Float(steps)))).0) }
+            for i in 1...steps { arr.append(try synth(make(sstep(0, 1, Float(i) / Float(steps))))) }
             return arr
         }
         func bakeCycle(frames count: Int, _ make: (Float) -> LivePortraitControl) throws -> [MTLTexture] {
             var arr = [MTLTexture]()
-            for i in 1...count { arr.append(try synth(make(Float(i) / Float(count + 1))).0) }
+            for i in 1...count {
+                let control = make(Float(i) / Float(count + 1))
+                arr.append(try synth(fit.front?.expression(control) ?? control))
+            }
             return arr
         }
 
-        let smileFrames = try bakeStrip(steps: 15) { t in
+        func expressionStrip(steps: Int, _ make: (Float) -> LivePortraitControl) throws -> [MTLTexture] {
+            try bakeStrip(steps: steps) { t in
+                let control = make(t)
+                return fit.front?.expression(control) ?? control
+            }
+        }
+        let smileFrames = try expressionStrip(steps: 15) { t in
             LivePortraitControl(yawDeg: 2.4 * poseK * t, pitchDeg: -1.2 * t, rollDeg: -1.6 * poseK * t,
                                 pupilX: -0.9 * t, blink: 2.6 * t, eyebrow: 1.8 * t,
                                 smile: 0.16 + 0.58 * t, mouthEee: 2.8 * t)
         }
-        let coyFrames = try bakeStrip(steps: 15) { t in
+        let coyFrames = try expressionStrip(steps: 15) { t in
             LivePortraitControl(yawDeg: 5.5 * poseK * t, pitchDeg: 1.2 * t, rollDeg: 4.0 * poseK * t,
                                 pupilX: -2.2 * t, pupilY: -0.7 * t, blink: 1.6 * t, eyebrow: 1.2 * t,
                                 smile: 0.16 + 0.42 * t, mouthEee: 1.9 * t)
         }
-        let shyFrames = try bakeStrip(steps: 15) { t in
+        let shyFrames = try expressionStrip(steps: 15) { t in
             LivePortraitControl(yawDeg: -5.0 * poseK * t, pitchDeg: 4.2 * poseK * t, rollDeg: -3.0 * poseK * t,
                                 pupilX: 2.0 * t, pupilY: -2.0 * t, blink: 1.6 * t,
                                 smile: 0.16 + 0.36 * t, mouthEee: 1.4 * t)
@@ -520,15 +543,15 @@ final class LivePortraitBaker {
                 mouthEee: 2.2 * afterSmile, mouthWoo: 10.2 * pucker + 1.8 * send, kissPucker: 0.58 * pucker + 0.12 * send
             )
         }
-        let curiousFrames = try bakeStrip(steps: 14) { t in
+        let curiousFrames = try expressionStrip(steps: 14) { t in
             LivePortraitControl(yawDeg: 4.5 * poseK * t, pitchDeg: -1.0 * t, rollDeg: -3.8 * poseK * t,
                                 pupilX: -1.8 * t, browAsym: 0.72 * t, smile: 0.16 + 0.14 * t)
         }
-        let dreamyFrames = try bakeStrip(steps: 14) { t in
+        let dreamyFrames = try expressionStrip(steps: 14) { t in
             LivePortraitControl(yawDeg: -4.2 * poseK * t, pitchDeg: -5.4 * poseK * t, rollDeg: 3.2 * poseK * t,
                                 pupilX: 1.4 * t, pupilY: 2.4 * t, blink: 3.4 * t, eyebrow: 1.8 * t, smile: 0.16 + 0.14 * t)
         }
-        let surpFrames = try bakeStrip(steps: 11) { t in
+        let surpFrames = try expressionStrip(steps: 11) { t in
             LivePortraitControl(pitchDeg: -2.8 * t, blink: -2.8 * t, eyebrow: 8.0 * t, smile: 0.16 - 0.06 * t,
                                 mouthAaa: (isTiltedPose ? 9.5 : 12.5) * t, mouthWoo: 4.0 * t)
         }
@@ -537,59 +560,10 @@ final class LivePortraitBaker {
         // Synthesize the entire face to keep cheeks, lids and jaw registered.
         let reactionFrames = try LivePortraitLayout.cycles.flatMap { mood in
             try bakeCycle(frames: LivePortraitLayout.reactionSteps) { u in
-                func pulse(_ start: Float, _ rise: Float, _ hold: Float, _ end: Float) -> Float {
-                    sstep(start, rise, u) * (1 - sstep(hold, end, u))
-                }
-                switch mood {
-                case .flustered:
-                    let look = pulse(0, 0.13, 0.34, 0.64)
-                    let dip = pulse(0.04, 0.32, 0.40, 0.83)
-                    let smile = pulse(0.12, 0.49, 0.57, 1)
-                    return LivePortraitControl(pitchDeg: 3.3 * dip, rollDeg: -1.2 * dip,
-                        pupilX: -2.1 * look, pupilY: -2.4 * look,
-                        blink: 13.9 * bell(u, 0.084, 0.13, 0.205) + 1.3 * smile,
-                        smile: 0.16 + 0.43 * smile, mouthEee: 1.3 * smile)
-                case .skeptical:
-                    // Look aside, then hold one brow up as eye contact returns.
-                    let look = pulse(0, 0.11, 0.25, 0.46)
-                    let brow = pulse(0.06, 0.25, 0.38, 0.82)
-                    let doubt = pulse(0.12, 0.42, 0.54, 1)
-                    let narrow = bell(u, 0.22, 0.49, 0.88)
-                    return LivePortraitControl(pitchDeg: 2.3 * doubt, rollDeg: 2.8 * doubt,
-                        pupilX: 4.1 * look, pupilY: 0.85 * doubt, blink: 3.4 * narrow,
-                        eyebrow: -2.2 * doubt, browAsym: 1.85 * brow,
-                        smile: 0.16 - 0.29 * doubt, mouthAaa: -2.8 * narrow, mouthWoo: 1.5 * doubt)
-                case .stifledLaugh:
-                    // Keep the lips together through the first breath. A shorter
-                    // second exhale parts them just before the smile settles.
-                    let press = pulse(0, 0.13, 0.29, 0.48)
-                    let first = bell(u, 0.09, 0.25, 0.40)
-                    let second = bell(u, 0.36, 0.49, 0.68)
-                    let breath = first + 0.72 * second
-                    let smile = pulse(0.16, 0.47, 0.53, 1)
-                    return LivePortraitControl(pitchDeg: 1.9 * breath - 0.65 * smile,
-                        rollDeg: 0.85 * smile, blink: 1.7 * smile + 3.2 * breath,
-                        smile: 0.16 + 0.46 * smile + 0.19 * breath,
-                        mouthAaa: 5.4 * second - 4.2 * press, mouthEee: 1.9 * smile, mouthWoo: 1.9 * press)
-                case .sly:
-                    // The sideways glance resolves before the half-smile.
-                    let look = pulse(0, 0.12, 0.31, 0.54)
-                    let brow = bell(u, 0.04, 0.25, 0.64)
-                    let smile = pulse(0.16, 0.48, 0.53, 1)
-                    let squint = bell(u, 0.24, 0.48, 0.88)
-                    return LivePortraitControl(pitchDeg: 2.2 * smile, rollDeg: -2.2 * smile,
-                        pupilX: -4.6 * look, pupilY: 1.1 * smile, blink: 3.6 * squint,
-                        winkR: 2.7 * squint, eyebrow: 4.6 * brow, browAsym: -1.42 * brow,
-                        smile: 0.16 + 0.39 * smile, mouthAaa: -2.6 * smile, mouthEee: 0.8 * smile)
-                case .pout:
-                    let brow = pulse(0, 0.23, 0.33, 0.83)
-                    let lips = pulse(0.05, 0.34, 0.52, 1)
-                    return LivePortraitControl(pitchDeg: 1.6 * lips, pupilY: 0.9 * brow, eyebrow: -2.1 * brow,
-                        smile: 0.16 - 0.22 * lips, mouthAaa: -1.8 * lips, mouthWoo: 5.5 * lips, kissPucker: 0.23 * lips)
-                default: preconditionFailure("Missing frontal cycle")
-                }
+                LivePortraitControl.reaction(mood, at: u)
             }
         }
+
 
         // 3. Audio-driven Lip-Sync Viseme Ramps ("A" open, "O/U" round, "E/I" wide) calibrated on real speech
         onProgress(0.74, LT("Виземы речи и моргания..."))
@@ -636,14 +610,14 @@ final class LivePortraitBaker {
                 c = LivePortraitControl(smile: 0.16, mouthAaa: 2 * jawK, mouthEee: 5.5,
                                         articulationOnly: true)
             }
-            return try synth(c).0
+            return try synth(c)
         }
 
         // 4. 18 subtle authentic 3x3 x 2-phase blink anchors
         var blinkFrames = [MTLTexture]()
         for blinkAmt in [Float(9.0), Float(16.5)] {
             for (r, c) in LivePortraitLayout.blinkAnchors {
-                blinkFrames.append(try synth(safeGridControl(r: r, c: c, blinkAmt: blinkAmt)).0)
+                blinkFrames.append(try synth(fit.apply(safeGridControl(r: r, c: c, blinkAmt: blinkAmt), row: r, col: c, blink: blinkAmt)))
             }
         }
 
@@ -1289,9 +1263,11 @@ final class LivePortraitBaker {
         else { expD[11].x += ctrl.pupilX * 0.001; expD[15].x += ctrl.pupilX * 0.0007 }
         expD[11].y += ctrl.pupilY * -0.001; expD[15].y += ctrl.pupilY * -0.001
 
-        let eyes = -ctrl.blink
-        expD[11].y += eyes * -0.001; expD[13].y += (eyes - ctrl.pupilY * 0.16) * 0.0003
-        expD[15].y += eyes * -0.001; expD[16].y += (eyes - ctrl.pupilY * 0.16) * 0.0003
+        expD[11].x += ctrl.irisBias.x * 0.00085
+        expD[15].x += ctrl.irisBias.y * 0.00085
+        let eyes = -ctrl.blink - ctrl.lidBias
+        expD[11].y += eyes.x * -0.001; expD[13].y += (eyes.x - ctrl.pupilY * 0.16) * 0.0003
+        expD[15].y += eyes.y * -0.001; expD[16].y += (eyes.y - ctrl.pupilY * 0.16) * 0.0003
 
         if ctrl.eyebrow > 0 { expD[1].y += ctrl.eyebrow * 0.001; expD[2].y += ctrl.eyebrow * -0.001 }
         else { expD[1].x += ctrl.eyebrow * -0.001; expD[2].x += ctrl.eyebrow * 0.001; expD[1].y += ctrl.eyebrow * 0.0003; expD[2].y += ctrl.eyebrow * -0.0003 }
@@ -1364,7 +1340,7 @@ final class LivePortraitBaker {
         return outTex
     }
 
-    private func detectEyes(from tex: MTLTexture) -> LivePortraitEyePoseBox {
+    private func detectEyes(from tex: MTLTexture) -> (LivePortraitEyePoseBox, LivePortraitFaceFit?) {
         var out = LivePortraitEyePoseBox()
         var bytes = [UInt8](repeating: 0, count: 512 * 512 * 4)
         tex.getBytes(&bytes, bytesPerRow: 512 * 4, from: MTLRegionMake2D(0, 0, 512, 512), mipmapLevel: 0)
@@ -1372,10 +1348,10 @@ final class LivePortraitBaker {
               let cg = CGImage(width: 512, height: 512, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: 512 * 4,
                                space: CGColorSpaceCreateDeviceRGB(),
                                bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipLast.rawValue),
-                               provider: prov, decode: nil, shouldInterpolate: false, intent: .defaultIntent) else { return out }
+                               provider: prov, decode: nil, shouldInterpolate: false, intent: .defaultIntent) else { return (out, nil) }
         let handler = VNImageRequestHandler(cgImage: cg, options: [:])
         let req = VNDetectFaceLandmarksRequest()
-        guard (try? handler.perform([req])) != nil, let face = req.results?.first, let lm = face.landmarks else { return out }
+        guard (try? handler.perform([req])) != nil, let face = req.results?.first, let lm = face.landmarks else { return (out, nil) }
         let box = face.boundingBox
         func toUV(_ pt: CGPoint) -> SIMD2<Float> {
             SIMD2(Float(box.origin.x + pt.x * box.size.width), Float(1.0 - (box.origin.y + pt.y * box.size.height)))
@@ -1395,7 +1371,7 @@ final class LivePortraitBaker {
             out.rightCenter = c; out.rightRadius = SIMD2(rx, ry)
         }
         out.eyeTilt = atan2(out.rightCenter.y - out.leftCenter.y, out.rightCenter.x - out.leftCenter.x)
-        return out
+        return (out, LivePortraitFaceFit(face))
     }
 
     static func cropPortrait(cgImage: CGImage) -> (img256: CGImage, orig512RGBA: [UInt8]) {

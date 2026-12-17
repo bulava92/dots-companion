@@ -41,6 +41,7 @@ struct LPRenderUniforms {
     float2 motionTilt;
     float lowerDiagonal, cheekLift;
     float lipPress;
+    float2 contourScale;
     float2 speechParams; // x = Ditto live speech mixAlpha, y = frame blend (texA -> texB)
     uint4 lipSlices;
     float4 lipBlend;
@@ -312,9 +313,14 @@ inline float4 lpFrame(float3 col, float2 p, float frameMask, float borderRing,
     return float4(comp / max(baseA, 1e-4f), baseA);
 }
 
-kernel void lpPortrait(
-    uint2 pixel [[thread_position_in_grid]],
-    texture2d<float, access::write> output [[texture(9)]],
+// One full-screen triangle covers the drawable, including transparent pixels.
+vertex float4 lpScreen(uint id [[vertex_id]]) {
+    return float4(id == 1 ? 3.0f : -1.0f, id == 2 ? 3.0f : -1.0f, 0.0f, 1.0f);
+}
+
+fragment float4 lpFace(
+    float4 position [[position]],
+    constant uint2 &targetSize [[buffer(4)]],
     texture2d_array<float> frames [[texture(0)]],
     texture2d<float> hairMask [[texture(1)]],
     texture2d_array<float> fgMasks [[texture(2)]],
@@ -332,7 +338,7 @@ kernel void lpPortrait(
     constexpr sampler samp(mag_filter::linear, min_filter::linear, address::clamp_to_edge);
 
     // A single pass writes every pixel, including the transparent border.
-    float2 uvCenter = (float2(pixel) + 0.5f) / float2(output.get_width(), output.get_height());
+    float2 uvCenter = position.xy / float2(targetSize);
     float2 pRaw = (uvCenter * 2.0f - 1.0f) / max(0.85f, u.hoverScale);
     float sq = u.motionTilt.y;
     pRaw *= float2(1.0f - sq, 1.0f + sq);
@@ -402,16 +408,14 @@ kernel void lpPortrait(
     // one BGRA8 step. A kiss can extend beyond the frame and needs compositing.
     bool kiss = u.kissHeart.x > 0.002f && u.kissHeart.x < 0.998f;
     if (frameMask == 0.0f && borderRing < 0.0001f && !kiss) {
-        output.write(float4(0.0f, 0.0f, 0.0f, outerShadow), pixel);
-        return;
+        return float4(0.0f, 0.0f, 0.0f, outerShadow);
     }
 
     // Outside the portrait, the rim multiplies the face by exactly zero.
     // Draw its full highlight and shadow without fetching any pose textures.
     if (frameMask == 0.0f && !kiss) {
         float4 rim = lpFrame(float3(0), p, frameMask, borderRing, outerShadow, u);
-        output.write(float4(rim.rgb * rim.a, rim.a), pixel);
-        return;
+        return float4(rim.rgb * rim.a, rim.a);
     }
 
     float torsoW = smoothstep(0.73f, 0.96f, uv.y);
@@ -450,7 +454,7 @@ kernel void lpPortrait(
         float lift = max(0.0f, 1.0f - dot(chin, chin));
         float2 offset = float2((side > 0 ? -0.042f : 0.018f) * fullness * fullness,
                                (side > 0 ? 0.018f : 0.036f) * lift * lift);
-        sampleUV += lpRot2d(offset, u.eyeTilt) * (eyeSpan * abs(u.lowerDiagonal));
+        sampleUV += lpRot2d(offset * u.contourScale, u.eyeTilt) * (eyeSpan * abs(u.lowerDiagonal));
     }
     // Orient the gaze in screen space. Keep the lid margins fixed and
     // suppress the shift while the blink texture covers the iris.
@@ -800,11 +804,10 @@ kernel void lpPortrait(
             float3 addPremul = heartCol * fill + glowCol * glow * (1.0f - fill);
             float finalA = addA + baseA * (1.0f - addA);
             float3 finalPremul = addPremul + (baseRGB * baseA) * (1.0f - addA);
-            output.write(float4(finalPremul, finalA), pixel);
-            return;
+            return float4(finalPremul, finalA);
         }
     }
-    output.write(float4(baseRGB * baseA, baseA), pixel);
+    return float4(baseRGB * baseA, baseA);
 }
 """
 
@@ -826,6 +829,7 @@ private struct LPRenderUniformsSwift {
     var motionTilt: SIMD2<Float>
     var lowerDiagonal, cheekLift: Float
     var lipPress: Float
+    var contourScale: SIMD2<Float>
     var speechParams: SIMD2<Float> = .zero
     var lipSlices: SIMD4<UInt32>
     var lipBlend, contacts, extraContacts, lipLine, teeth, dental, openings: SIMD4<Float>
@@ -854,11 +858,12 @@ final class LivePortraitMTKView: MTKView, MTKViewDelegate {
 
     private var gesture = LivePortraitExpression()
     private var idleStarted = 0.0
+    private var lastFastFrame: CFTimeInterval = 0
 
     private let commandQueue: MTLCommandQueue
-    private let pipeline, trackingPipeline, fourPosePipeline: MTLComputePipelineState
-    private let reactionPipeline, singlePosePipeline: MTLComputePipelineState
-    private let plainTurnPipeline, plainFourPipeline: MTLComputePipelineState
+    private let pipeline, trackingPipeline, fourPosePipeline: MTLRenderPipelineState
+    private let reactionPipeline, singlePosePipeline: MTLRenderPipelineState
+    private let plainTurnPipeline, plainFourPipeline: MTLRenderPipelineState
     private let zeroFlowTex: MTLTexture
 
     var pack: LivePortraitPack {
@@ -936,14 +941,17 @@ final class LivePortraitMTKView: MTKView, MTKViewDelegate {
         let dev = pack.frames.device
         guard let queue = dev.makeCommandQueue(),
               let lib = try? dev.makeLibrary(source: livePortraitRenderMetalSource, options: nil) else { return nil }
-        func makePipeline(tracking: Bool, fourPoses: Bool = false, plain: Bool = false, single: Bool = false, reaction: Bool = false) throws -> MTLComputePipelineState {
+        func makePipeline(tracking: Bool, fourPoses: Bool = false, plain: Bool = false, single: Bool = false, reaction: Bool = false) throws -> MTLRenderPipelineState {
             let constants = MTLFunctionConstantValues()
             for (index, flag) in [tracking, fourPoses, plain, single, reaction].enumerated() {
                 var enabled = flag
                 constants.setConstantValue(&enabled, type: .bool, index: index)
             }
-            let function = try lib.makeFunction(name: "lpPortrait", constantValues: constants)
-            return try dev.makeComputePipelineState(function: function)
+            let descriptor = MTLRenderPipelineDescriptor()
+            descriptor.vertexFunction = lib.makeFunction(name: "lpScreen")
+            descriptor.fragmentFunction = try lib.makeFunction(name: "lpFace", constantValues: constants)
+            descriptor.colorAttachments[0].pixelFormat = .bgra8Unorm
+            return try dev.makeRenderPipelineState(descriptor: descriptor)
         }
         guard let pso = try? makePipeline(tracking: false),
               let reaction = try? makePipeline(tracking: true, reaction: true),
@@ -970,7 +978,7 @@ final class LivePortraitMTKView: MTKView, MTKViewDelegate {
         self.pack = pack
         trackingMotion = LivePortraitTracking(eyes: pack.poseEyes)
         super.init(frame: frame, device: dev)
-        self.framebufferOnly = false
+        self.framebufferOnly = true
         self.autoResizeDrawable = false
         self.delegate = self
         self.colorPixelFormat = .bgra8Unorm
@@ -1419,9 +1427,12 @@ final class LivePortraitMTKView: MTKView, MTKViewDelegate {
         lastExpression = expression
         // At 120 Hz a missed refresh during a 30 fps hold costs 41.7 ms.
         // Use three refreshes per pose until the cursor and spring settle.
-        let shortHold = (mouseIdleSec < 2.0 || headSpeed > 0.25) &&
+        // Avoid a short 30 Hz dip just as tracking resumes. Give the spring
+        // a few frames at full cadence after it crosses the motion threshold.
+        if fast || animatingFace { lastFastFrame = now }
+        let shortHold = (mouseIdleSec < 2.5 || headSpeed > 0.25) &&
             window?.screen?.maximumFramesPerSecond == 120
-        let targetFPS = (fast || animatingFace) ? 60 : (shortHold ? 40 : 30)
+        let targetFPS = (fast || animatingFace || (shortHold && now - lastFastFrame < 0.10)) ? 60 : (shortHold ? 40 : 30)
         if preferredFramesPerSecond != targetFPS {
             preferredFramesPerSecond = targetFPS
         }
@@ -1451,6 +1462,8 @@ final class LivePortraitMTKView: MTKView, MTKViewDelegate {
             lowerDiagonal: (facing.x < 0 ? -corner : corner) * (1 - speechWeight),
             cheekLift: gesture.cheekLift * centerGate * (1 - speechWeight),
             lipPress: gesture.lipPress * centerGate * (1 - speechWeight),
+            contourScale: corner > 0 ? LivePortraitFaceFit.contourScale(rest: neutralEyes, pose: eyeBox,
+                neutralMouth: pack.lipLine, mouth: line) : .zero,
             speechParams: speechParams, lipSlices: lips.slices, lipBlend: lips.blend,
             contacts: lips.contacts, extraContacts: lips.extra,
             lipLine: line,
@@ -1475,8 +1488,8 @@ final class LivePortraitMTKView: MTKView, MTKViewDelegate {
         // A Spaces transition can hold every drawable. Advance the springs,
         // eyelids and speech on every tick and submit only the newest pose.
         display.request(for: self) { [weak self, pack] drawable in
-            guard let self, let cmd = self.commandQueue.makeCommandBuffer(),
-                  let enc = cmd.makeComputeCommandEncoder() else { return nil }
+            guard let self, let cmd = self.commandQueue.makeCommandBuffer() else { return nil }
+            let target = drawable.texture
             let tracking = u.is2D > 0.5 && dittoFrame == nil
             func interior(_ v: SIMD2<Float>) -> Bool {
                 min(v.x, v.y) > 0.002 && max(v.x, v.y) < 0.998
@@ -1487,40 +1500,41 @@ final class LivePortraitMTKView: MTKView, MTKViewDelegate {
             func atCorner(_ f: Float, _ w: Float) -> Bool {
                 (f <= 0.002 && w <= 0.002) || (1 - f <= 0.002 && w >= 0.998)
             }
+            let pass = MTLRenderPassDescriptor()
+            pass.colorAttachments[0].texture = target
+            pass.colorAttachments[0].loadAction = .dontCare
+            pass.colorAttachments[0].storeAction = .store
+            guard let enc = cmd.makeRenderCommandEncoder(descriptor: pass) else { return nil }
+            var size = SIMD2(UInt32(target.width), UInt32(target.height))
+            enc.setFragmentBytes(&size, length: MemoryLayout<SIMD2<UInt32>>.stride, index: 4)
             if tracking && u.reactionFrames.w > 0 {
-                enc.setComputePipelineState(reactionPipeline)
+                enc.setRenderPipelineState(reactionPipeline)
             } else if tracking && atCorner(u.cellFrac.x, u.textureBlend.x) && atCorner(u.cellFrac.y, u.textureBlend.y) {
-                enc.setComputePipelineState(singlePosePipeline)
+                enc.setRenderPipelineState(singlePosePipeline)
             } else if plain {
-                enc.setComputePipelineState(full ? plainFourPipeline : plainTurnPipeline)
+                enc.setRenderPipelineState(full ? plainFourPipeline : plainTurnPipeline)
             } else {
-                enc.setComputePipelineState(full ? fourPosePipeline : (tracking ? trackingPipeline : pipeline))
+                enc.setRenderPipelineState(full ? fourPosePipeline : (tracking ? trackingPipeline : pipeline))
             }
-            enc.setTexture(pack.frames, index: 0)
-            enc.setTexture(pack.hairMask, index: 1)
-            enc.setTexture(pack.fgMasks, index: 2)
-            enc.setTexture(pack.flows, index: 3)
-            enc.setBytes(&u, length: MemoryLayout<LPRenderUniformsSwift>.stride, index: 0)
+            enc.setFragmentTexture(pack.frames, index: 0)
+            enc.setFragmentTexture(pack.hairMask, index: 1)
+            enc.setFragmentTexture(pack.fgMasks, index: 2)
+            enc.setFragmentTexture(pack.flows, index: 3)
+            enc.setFragmentBytes(&u, length: MemoryLayout<LPRenderUniformsSwift>.stride, index: 0)
             if !tracking {
-                enc.setTexture(pack.lipCalibration.arches ?? pack.frames, index: 8)
-                enc.setTexture(pack.lipCalibration.mouthDetail ?? pack.hairMask, index: 7)
-                enc.setTexture(dittoFrame?.texA ?? pack.hairMask, index: 4)
-                enc.setTexture(dittoFrame?.texB ?? pack.hairMask, index: 5)
-                enc.setTexture(dittoFrame?.flowAB ?? zeroFlowTex, index: 6)
+                enc.setFragmentTexture(pack.lipCalibration.arches ?? pack.frames, index: 8)
+                enc.setFragmentTexture(pack.lipCalibration.mouthDetail ?? pack.hairMask, index: 7)
+                enc.setFragmentTexture(dittoFrame?.texA ?? pack.hairMask, index: 4)
+                enc.setFragmentTexture(dittoFrame?.texB ?? pack.hairMask, index: 5)
+                enc.setFragmentTexture(dittoFrame?.flowAB ?? zeroFlowTex, index: 6)
                 let neutralEdges = dittoFrame?.neutralEdges ?? LivePortraitArticulation.emptyEdges
-                neutralEdges.withUnsafeBytes { enc.setBytes($0.baseAddress!, length: $0.count, index: 3) }
+                neutralEdges.withUnsafeBytes { enc.setFragmentBytes($0.baseAddress!, length: $0.count, index: 3) }
                 let edgesA = dittoFrame?.edgesA ?? LivePortraitArticulation.emptyEdges
                 let edgesB = dittoFrame?.edgesB ?? LivePortraitArticulation.emptyEdges
-                edgesA.withUnsafeBytes { enc.setBytes($0.baseAddress!, length: $0.count, index: 1) }
-                edgesB.withUnsafeBytes { enc.setBytes($0.baseAddress!, length: $0.count, index: 2) }
+                edgesA.withUnsafeBytes { enc.setFragmentBytes($0.baseAddress!, length: $0.count, index: 1) }
+                edgesB.withUnsafeBytes { enc.setFragmentBytes($0.baseAddress!, length: $0.count, index: 2) }
             }
-            let target = drawable.texture
-            enc.setTexture(target, index: 9)
-            let compact = target.width <= 192 && target.width.isMultiple(of: 32)
-            // Square tiles keep neighbouring flow and bicubic samples local.
-            let group = MTLSize(width: compact ? 32 : 8, height: compact ? 4 : 8, depth: 1)
-            enc.dispatchThreads(MTLSize(width: target.width, height: target.height, depth: 1),
-                                threadsPerThreadgroup: group)
+            enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
             enc.endEncoding()
             cmd.present(drawable)
             return cmd

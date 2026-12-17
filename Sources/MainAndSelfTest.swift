@@ -675,6 +675,28 @@ import IOKit.ps
                                           speaking: false, cue: false, ownsLids: delay < 0.1)
                 precondition(amount == 0)
             }
+            do {
+                let face = LivePortraitFaceFit(aperture: SIMD2(0.35, 0.29), iris: .zero, mouthWidth: 0.9, jawDepth: 1.6)
+                let narrow = LivePortraitFaceFit(aperture: SIMD2(0.18, 0.23), iris: SIMD2(0.16, 0.1), mouthWidth: 0.8, jawDepth: 1.5)
+                var grid = Array(repeating: Array<LivePortraitFaceFit?>(repeating: narrow, count: LivePortraitLayout.gridCols),
+                                 count: LivePortraitLayout.gridRows)
+                let row = LivePortraitLayout.centerRow, col = LivePortraitLayout.centerCol
+                grid[row][col] = nil
+                let rest = LivePortraitControl(smile: 0.16)
+                precondition(LivePortraitPoseFit(grid).apply(rest, row: 0, col: 0).lidBias == .zero)
+                grid[row][col] = face
+                let fit = LivePortraitPoseFit(grid)
+                let center = fit.apply(rest, row: row, col: col)
+                precondition(center.lidBias == .zero && center.irisBias == .zero && face.expression(rest).smile == rest.smile)
+                let edge = fit.apply(rest, row: row * 2, col: col * 2)
+                precondition(edge.lidBias.x >= -3.6 && edge.lidBias.x < edge.lidBias.y && edge.irisBias.x < 0)
+                let closed = fit.apply(LivePortraitControl(blink: 16.5), row: row * 2, col: col * 2, blink: 16.5)
+                precondition(closed.irisBias == .zero && closed.lidBias == (face.lidScale - 1) * 16.5)
+                let eyes = LivePortraitEyePoseBox()
+                let cap = LivePortraitFaceFit.contourScale(rest: eyes, pose: eyes,
+                    neutralMouth: SIMD4(0.5, 0.58, 0.13, 0), mouth: SIMD4(0.5, 0.54, 0.15, 0))
+                precondition(cap == .zero)
+            }
             for (index, point) in LivePortraitLayout.blinkAnchors.enumerated() {
                 let position = SIMD2(Float(point.1), Float(point.0))
                 let diagonalUp = point.0 == 0 && point.1 != LivePortraitLayout.centerCol
