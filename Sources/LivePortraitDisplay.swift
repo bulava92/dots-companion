@@ -18,6 +18,7 @@ final class LivePortraitDisplay: NSObject {
     private var lastPresentation: CFTimeInterval = 0
     private var missedPresentation = false
     private var catchUpUntil: CFTimeInterval = 0
+    private var presentationsInFlight = 0
 
     var catchingUp: Bool { CACurrentMediaTime() < catchUpUntil }
     private var pending = false
@@ -52,6 +53,7 @@ final class LivePortraitDisplay: NSObject {
         surfaceGeneration &+= 1
         lastPresentation = 0
         catchUpUntil = 0
+        presentationsInFlight = 0
         latest = nil
         missedPresentation = false
         observedView = view
@@ -69,6 +71,7 @@ final class LivePortraitDisplay: NSObject {
         surfaceGeneration &+= 1
         lastPresentation = 0
         catchUpUntil = 0
+        presentationsInFlight = 0
         latest = nil
         missedPresentation = false
         if window.occlusionState.contains(.visible), !view.isPaused {
@@ -95,7 +98,6 @@ final class LivePortraitDisplay: NSObject {
         let generation = surfaceGeneration
         let count = compact ? 2 : 3
         if layer.maximumDrawableCount != count { layer.maximumDrawableCount = count }
-        pending = true
         let now = CACurrentMediaTime()
         let age = now - lastPresentation
         let period = 1.0 / 120
@@ -106,13 +108,20 @@ final class LivePortraitDisplay: NSObject {
         // Its phase is still valid. Don't submit the next pose early.
         let poseInterval = 1.0 / Double(max(1, view.preferredFramesPerSecond))
         let recovering = missedPresentation || catchingUp || lastPresentation == 0 || age > poseInterval + period
+        // Leave a drawable free during recovery and keep advancing the pose.
+        // A presentation callback can submit the latest pose as soon as there
+        // is room, without waiting for the next view tick.
+        guard !alignToRefresh || compact || !recovering || presentationsInFlight < 2 else { return }
+        pending = true
         // Prepare immediately, so a slow nextDrawable or main-queue hop
         // consumes the wait budget instead of shifting submission later.
         let remaining = period - age.truncatingRemainder(dividingBy: period)
         // At 40 fps a late presentation by two refreshes turns a 25 ms
         // interval into 41.7 ms. Submit those larger frames as soon as
         // encoding finishes. Keep normal pacing during full-rate motion.
-        let lead: CFTimeInterval = compact ? 0.000950 : 0.002
+        // Full-size draws showed fewer GPU stalls when submitted slightly
+        // closer to refresh, with the same presentation cadence.
+        let lead: CFTimeInterval = compact ? 0.000950 : 0.00175
         let wait = min(0.0027, max(0, remaining - lead))
         let pace = compact || view.preferredFramesPerSecond >= 60
         let deadline = alignToRefresh && pace && !recovering ? now + wait : 0
@@ -128,18 +137,26 @@ final class LivePortraitDisplay: NSObject {
                       drawable.texture.width == Int(view.drawableSize.width),
                       drawable.texture.height == Int(view.drawableSize.height) else { return }
 
-                if alignToRefresh, frame != nil {
+                let encodedAt = CACurrentMediaTime()
+                guard let command = frame?(drawable) else { return }
+                if alignToRefresh {
                     // A drawable or its feedback can outlive a Space. Only
                     // use timestamps for the window generation we drew.
                     let drawnGeneration = self.surfaceGeneration
                     let previousPresentation = self.lastPresentation
-                    let encodedAt = CACurrentMediaTime()
+                    self.presentationsInFlight += 1
                     drawable.addPresentedHandler { [weak self, weak view, weak window] surface in
                         let time = surface.presentedTime
                         DispatchQueue.main.async {
                             guard let self, self.surfaceGeneration == drawnGeneration,
                                   let window, view?.window === window,
                                   window.occlusionState.contains(.visible) else { return }
+                            self.presentationsInFlight -= 1
+                            defer {
+                                if let view, !self.pending, let frame = self.latest {
+                                    self.request(for: view, draw: frame)
+                                }
+                            }
                             // A discarded drawable has no presentation time. Do not
                             // base the next request on a frame the user never saw.
                             if time == 0 {
@@ -157,9 +174,7 @@ final class LivePortraitDisplay: NSObject {
                         }
                     }
                 }
-                if let command = frame?(drawable) {
-                    self.submit(command, at: generation == self.surfaceGeneration ? deadline : 0)
-                }
+                self.submit(command, at: generation == self.surfaceGeneration ? deadline : 0)
             }
         }
         if compact && !alignToRefresh {
