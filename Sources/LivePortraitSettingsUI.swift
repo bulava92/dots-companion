@@ -804,6 +804,7 @@ struct LivePortraitFilterCard: View {
                 adjustment(L("Яркость", "Brightness"), "sun.max", $colors.adjustments.brightness)
                 adjustment(L("Контраст", "Contrast"), "circle.lefthalf.filled", $colors.adjustments.contrast)
                 adjustment(L("Насыщенность", "Saturation"), "drop", $colors.adjustments.saturation)
+                adjustment(L("Красочность", "Vibrance"), "sparkles", $colors.adjustments.vibrance)
                 adjustment(L("Температура", "Temperature"), "thermometer.medium", $colors.adjustments.temperature)
             }
         }

@@ -516,6 +516,9 @@ import IOKit.ps
         p.contentView=host
         panel=p; p.delegate=self
         place()
+        LivePortraitStore.shared.onPortraitSizeChanged = { [weak self] oldSize, newSize in
+            self?.anchorPortraitSizeChange(from: oldSize, to: newSize)
+        }
         figure.active = !UserDefaults.standard.bool(forKey:"figure-hidden")
         if figure.active {p.orderFrontRegardless()}
         figure.setVisible={ [weak self] in self?.setVisibility($0) }
@@ -683,7 +686,11 @@ import IOKit.ps
     }
     func avatarFrame()->CGRect? {
         guard let p=panel else {return nil}
-        let v=regions["face"] ?? CGRect(x:p.frame.width-83-figure.size,y:p.frame.height-35-figure.size,width:figure.size,height:figure.size)
+        let lp = LivePortraitStore.shared.isActiveOnScreen
+        let sz = lp ? LivePortraitStore.shared.portraitSize : figure.size
+        let trailing: CGFloat = lp ? 20 : 83
+        let bottom: CGFloat = lp ? 16 : 35
+        let v=regions["face"] ?? CGRect(x:p.frame.width-trailing-sz,y:p.frame.height-bottom-sz,width:sz,height:sz)
         return CGRect(x:p.frame.minX+v.minX,y:p.frame.maxY-v.maxY,width:v.width,height:v.height)
     }
     func activeScreen(_ frame:CGRect)->NSScreen? {

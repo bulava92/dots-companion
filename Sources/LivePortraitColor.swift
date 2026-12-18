@@ -18,41 +18,105 @@ enum LivePortraitFilter: String, CaseIterable {
         }
     }
 
-    // Work in the same display RGB space as the baked frame textures.
-    // Each preset maps black and white independently, keeping skin tones
-    // separate from the tint in the shadows. The last component stores mix.
+    // Pack 3-way split-tone + filmic S-curve + skin-safe vibrance into the
+    // existing 4x4 uniform slot (zero ABI change):
+    //   col0 = (shadowTint.rgb, contrast)
+    //   col1 = (midTint.rgb,    satMul)
+    //   col2 = (highTint.rgb,   vibrance)
+    //   col3 = (lift, gain, monoWeight, amount)
     func matrix(strength: Double) -> simd_float4x4 {
-        var m = matrix_identity_float4x4
         let amount = Float(min(1, max(0, strength)))
-        m.columns.3.w = 0
-        guard amount > 0 else { return m }
-        let black, white: SIMD3<Float>
-        let saturation: Float
+        var m = simd_float4x4(
+            SIMD4<Float>(0, 0, 0, 0),
+            SIMD4<Float>(0, 0, 0, 1),
+            SIMD4<Float>(0, 0, 0, 0),
+            SIMD4<Float>(0, 1, 0, 0)
+        )
+        guard amount > 0, self != .original else { return m }
         switch self {
-        case .original: return m
+        case .original:
+            return m
         case .vivid:
-            black = [-0.045, -0.04, -0.035]; white = [1.075, 1.065, 1.055]; saturation = 1.26
+            m[0] = SIMD4(-0.010,  0.002,  0.015,  0.24)
+            m[1] = SIMD4( 0.008,  0.002, -0.004,  1.06)
+            m[2] = SIMD4( 0.016,  0.008, -0.008,  0.34)
+            m[3] = SIMD4( 0.000,  1.030,  0.000,  amount)
         case .warm:
-            black = [0.045, 0.006, -0.025]; white = [1.10, 1.025, 0.89]; saturation = 1.03
+            m[0] = SIMD4( 0.018,  0.004, -0.016,  0.14)
+            m[1] = SIMD4( 0.032,  0.008, -0.028,  1.03)
+            m[2] = SIMD4( 0.055,  0.022, -0.042,  0.10)
+            m[3] = SIMD4( 0.012,  1.020,  0.000,  amount)
         case .cool:
-            black = [-0.04, 0.012, 0.06]; white = [0.91, 1.015, 1.11]; saturation = 0.96
+            m[0] = SIMD4(-0.028,  0.004,  0.042,  0.16)
+            m[1] = SIMD4(-0.014,  0.004,  0.020,  0.94)
+            m[2] = SIMD4(-0.010,  0.008,  0.028,  0.08)
+            m[3] = SIMD4( 0.008,  1.020,  0.000,  amount)
         case .soft:
-            black = [0.105, 0.089, 0.116]; white = [1.035, 0.99, 0.995]; saturation = 0.83
+            m[0] = SIMD4( 0.016,  0.012,  0.022, -0.18)
+            m[1] = SIMD4( 0.014,  0.008,  0.002,  0.90)
+            m[2] = SIMD4( 0.024,  0.014, -0.008,  0.00)
+            m[3] = SIMD4( 0.042,  0.990,  0.000,  amount)
         case .dramatic:
-            black = [-0.135, -0.105, -0.068]; white = [1.15, 1.105, 1.04]; saturation = 0.67
+            m[0] = SIMD4(-0.032,  0.006,  0.026,  0.42)
+            m[1] = SIMD4( 0.014,  0.002, -0.012,  0.84)
+            m[2] = SIMD4( 0.038,  0.018, -0.024,  0.12)
+            m[3] = SIMD4(-0.010,  1.040,  0.000,  amount)
         case .mono:
-            black = SIMD3(repeating: 0.035); white = SIMD3(repeating: 1.035); saturation = 0
+            m[0] = SIMD4( 0.004,  0.003,  0.000,  0.22)
+            m[1] = SIMD4( 0.005,  0.003, -0.002,  0.00)
+            m[2] = SIMD4( 0.008,  0.005, -0.002,  0.00)
+            m[3] = SIMD4( 0.022,  1.020,  1.000,  amount)
         case .noir:
-            black = SIMD3(repeating: -0.24); white = SIMD3(repeating: 1.17); saturation = 0
+            m[0] = SIMD4(-0.006, -0.004,  0.002,  0.58)
+            m[1] = SIMD4( 0.000,  0.000,  0.000,  0.00)
+            m[2] = SIMD4( 0.010,  0.008,  0.002,  0.00)
+            m[3] = SIMD4(-0.015,  1.060,  1.000,  amount)
         }
-        let luma = SIMD3<Float>(0.299, 0.587, 0.114)
-        let tone = white - black - saturation
-        for i in 0..<3 {
-            m[i] = SIMD4(tone * luma[i], 0)
-            m[i][i] += saturation
-        }
-        m[3] = SIMD4(black, amount)
         return m
+    }
+
+    private static func smoothstep(_ e0: Float, _ e1: Float, _ x: Float) -> Float {
+        let t = min(1, max(0, (x - e0) / (e1 - e0)))
+        return t * t * (3 - 2 * t)
+    }
+
+    // Exact CPU twin of lpApplyGrade in LivePortraitView.swift for settings previews.
+    static func applyGrade(_ col: SIMD3<Float>, _ g: simd_float4x4) -> SIMD3<Float> {
+        let amount = g[3].w
+        guard amount > 0 else { return col }
+        let shadowTint = SIMD3(g[0].x, g[0].y, g[0].z), contrast = g[0].w
+        let midTint    = SIMD3(g[1].x, g[1].y, g[1].z), satMul   = g[1].w
+        let highTint   = SIMD3(g[2].x, g[2].y, g[2].z), vibrance = g[2].w
+        let lift = g[3].x, gain = g[3].y, mono = g[3].z
+
+        var c = col
+        if mono > 0 {
+            let pm = simd_dot(c, SIMD3<Float>(0.42, 0.46, 0.12))
+            c = c * (1 - mono) + SIMD3(repeating: pm) * mono
+        }
+        let l = simd_dot(c, SIMD3<Float>(0.299, 0.587, 0.114))
+        let sl = l * l * (3 - 2 * l)
+        let tl = min(1, max(0, (l + (sl - l) * contrast) * gain + lift * (1 - l) * (1 - l)))
+        let scale = l > 1e-4 ? (tl / l) : 1.0
+        c = simd_clamp(c * scale * 0.80 + (c + SIMD3(repeating: tl - l)) * 0.20, .zero, SIMD3(repeating: 1))
+
+        let l2 = simd_dot(c, SIMD3<Float>(0.299, 0.587, 0.114))
+        let wS0 = 1 - smoothstep(0.0, 0.55, l2); let wS = wS0 * wS0
+        let wH0 = smoothstep(0.42, 1.0, l2); let wH = wH0 * wH0
+        let wM = max(0, 1 - wS - wH)
+        let env = smoothstep(0.0, 0.08, l2) * (1 - smoothstep(0.92, 1.0, l2))
+        c = simd_clamp(c + (shadowTint * wS + midTint * wM + highTint * wH) * (0.25 + 0.75 * env), .zero, SIMD3(repeating: 1))
+
+        if mono < 0.99 {
+            let l3 = simd_dot(c, SIMD3<Float>(0.299, 0.587, 0.114))
+            let mx = max(c.x, max(c.y, c.z))
+            let mn = min(c.x, min(c.y, c.z))
+            let curSat = mx > 1e-4 ? (mx - mn) / mx : 0
+            let skin = smoothstep(0.0, 0.14, c.x - c.y) * smoothstep(0.0, 0.10, c.y - c.z)
+            let effSat = satMul + vibrance * (1 - curSat * 0.60) * (1 - skin * 0.55)
+            c = simd_clamp(SIMD3(repeating: l3) + (c - SIMD3(repeating: l3)) * effSat, .zero, SIMD3(repeating: 1))
+        }
+        return col * (1 - amount) + c * amount
     }
 }
 
@@ -60,7 +124,25 @@ struct LivePortraitAdjustments: Equatable, Codable {
     var brightness = 0.0
     var contrast = 0.0
     var saturation = 0.0
+    var vibrance = 0.0
     var temperature = 0.0
+
+    init(brightness: Double = 0, contrast: Double = 0, saturation: Double = 0, vibrance: Double = 0, temperature: Double = 0) {
+        self.brightness = brightness
+        self.contrast = contrast
+        self.saturation = saturation
+        self.vibrance = vibrance
+        self.temperature = temperature
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        brightness = try c.decodeIfPresent(Double.self, forKey: .brightness) ?? 0
+        contrast = try c.decodeIfPresent(Double.self, forKey: .contrast) ?? 0
+        saturation = try c.decodeIfPresent(Double.self, forKey: .saturation) ?? 0
+        vibrance = try c.decodeIfPresent(Double.self, forKey: .vibrance) ?? 0
+        temperature = try c.decodeIfPresent(Double.self, forKey: .temperature) ?? 0
+    }
 
     // Scale once per edit. Temperature and brightness act most strongly
     // on midtones, with a smooth falloff towards black and white.
@@ -70,13 +152,38 @@ struct LivePortraitAdjustments: Equatable, Codable {
         return normalized * SIMD4(0.96, 0.75, 1, 0.55)
     }
 
+    var extraParameters: SIMD4<Float> {
+        let v = Float(min(1, max(-1, vibrance / 100))) * 0.90
+        return SIMD4(v, 0, 0, 0)
+    }
+
     // Same operations as the Metal fragment, on the small settings preview.
-    static func apply(_ rgb: SIMD3<Float>, _ parameters: SIMD4<Float>) -> SIMD3<Float> {
-        let shift = parameters.x + SIMD3<Float>(1, 0, -1) * parameters.w
-        let lifted = rgb + rgb * (1 - rgb) * shift
-        let tone = (lifted - 0.5) * (1 + parameters.y) + 0.5
-        let gray = simd_dot(tone, SIMD3(0.299, 0.587, 0.114))
-        return simd_clamp(tone + (tone - gray) * parameters.z, .zero, SIMD3(repeating: 1))
+    static func apply(_ rgb: SIMD3<Float>, _ parameters: SIMD4<Float>, extra: SIMD4<Float> = .zero) -> SIMD3<Float> {
+        let shift = parameters.x + SIMD3<Float>(1.0, 0.18, -0.95) * parameters.w
+        var c = simd_clamp(rgb + rgb * (1 - rgb) * shift, .zero, SIMD3(repeating: 1))
+        let l = simd_dot(c, SIMD3<Float>(0.299, 0.587, 0.114))
+        let sl = l * l * (3 - 2 * l)
+        let tl = min(1, max(0, l + (sl - l) * parameters.y))
+        let ratio = l > 1e-4 ? (tl / l) : 1.0
+        c = simd_clamp(c * ratio * 0.85 + (c + SIMD3(repeating: tl - l)) * 0.15, .zero, SIMD3(repeating: 1))
+        if parameters.z != 0 {
+            let g = simd_dot(c, SIMD3<Float>(0.299, 0.587, 0.114))
+            c = simd_clamp(c + (c - SIMD3(repeating: g)) * parameters.z, .zero, SIMD3(repeating: 1))
+        }
+        if extra.x != 0 {
+            let g = simd_dot(c, SIMD3<Float>(0.299, 0.587, 0.114))
+            let mx = max(c.x, max(c.y, c.z))
+            let mn = min(c.x, min(c.y, c.z))
+            let sat = mx > 1e-4 ? (mx - mn) / mx : 0
+            let s1 = min(1, max(0, (c.x - c.y) / 0.14))
+            let s2 = min(1, max(0, (c.y - c.z) / 0.10))
+            let skin = (s1 * s1 * (3 - 2 * s1)) * (s2 * s2 * (3 - 2 * s2))
+            let vib = extra.x > 0
+                ? extra.x * (1 - sat * 0.55) * (1 - skin * 0.50)
+                : extra.x * (0.45 + sat * 0.55)
+            c = simd_clamp(c + (c - SIMD3(repeating: g)) * vib, .zero, SIMD3(repeating: 1))
+        }
+        return c
     }
 
     // Estimate once from the neutral thumbnail. Use the central face area
@@ -191,17 +298,16 @@ final class LivePortraitColors: ObservableObject {
               let pixels = context.data?.assumingMemoryBound(to: SIMD4<UInt8>.self) else { return image }
         let matrix = style.matrix(strength: 1)
         let parameters = adjustments.parameters
+        let extra = adjustments.extraParameters
         for i in 0..<(context.width * context.height) {
             let input = SIMD4<Float>(pixels[i])
-            let color: SIMD4<Float>
-            if style == .original {
-                guard input.w > 0 else { continue }
-                let rgb = SIMD3(input.x, input.y, input.z) / input.w
-                color = SIMD4(LivePortraitAdjustments.apply(rgb, parameters) * input.w, input.w)
-            } else {
-                color = matrix * input
-            }
-            pixels[i] = SIMD4<UInt8>(simd_clamp(color.rounded(.toNearestOrAwayFromZero), .zero, SIMD4(repeating: color.w)))
+            guard input.w > 0 else { continue }
+            let rgb = SIMD3(input.x, input.y, input.z) / input.w
+            let graded = style == .original
+                ? LivePortraitAdjustments.apply(rgb, parameters, extra: extra)
+                : LivePortraitFilter.applyGrade(rgb, matrix)
+            let color = SIMD4(graded * input.w, input.w)
+            pixels[i] = SIMD4<UInt8>(simd_clamp(color.rounded(.toNearestOrAwayFromZero), .zero, SIMD4(repeating: input.w)))
         }
         guard let output = context.makeImage() else { return image }
         let result = NSImage(cgImage: output, size: image.size)

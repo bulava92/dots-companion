@@ -1380,6 +1380,41 @@ extension CompanionDelegate {
         alignBubble()
     }
 
+    func anchorPortraitSizeChange(from oldSize: Double, to newSize: Double) {
+        guard LivePortraitStore.shared.isActiveOnScreen, oldSize != newSize else { return }
+        undock(restore: true)
+        guard let p = panel else { return }
+        let trailing: CGFloat = 20
+        let bottom: CGFloat = 16
+        let oldFace = CGRect(
+            x: p.frame.minX + p.frame.width - trailing - oldSize,
+            y: p.frame.minY + bottom,
+            width: oldSize,
+            height: oldSize
+        )
+        let delta = newSize - oldSize
+        var origin = NSPoint(x: p.frame.origin.x + delta / 2, y: p.frame.origin.y - delta / 2)
+        if let screen = activeScreen(oldFace) {
+            let b = screen.visibleFrame
+            let faceMinX = origin.x + p.frame.width - trailing - newSize
+            let faceMinY = origin.y + bottom
+            let clampedX = min(max(faceMinX, b.minX), max(b.minX, b.maxX - newSize))
+            let clampedY = min(max(faceMinY, b.minY), max(b.minY, b.maxY - newSize))
+            origin.x += clampedX - faceMinX
+            origin.y += clampedY - faceMinY
+        }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        placing = true
+        p.setFrameOrigin(origin)
+        p.contentView?.layoutSubtreeIfNeeded()
+        placing = false
+        CATransaction.commit()
+        UserDefaults.standard.set(NSStringFromPoint(origin), forKey: "figure-origin-v3")
+        alignBubble()
+        alignPomodoroHUD(animated: false)
+    }
+
     func applyCardChime(_ choice: CardChime) {
         UserDefaults.standard.set(choice.rawValue, forKey: CardChime.key)
         playCardChime(choice)

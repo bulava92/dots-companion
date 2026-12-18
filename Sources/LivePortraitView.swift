@@ -65,6 +65,7 @@ struct LPRenderUniforms {
     float3x4 contactCorners, extraCorners;
     float4x4 colorGrade;
     float4 adjustments;
+    float4 adjustmentsExtra;
 };
 
 float lpSdRBox(float2 p, float2 b, float r) {
@@ -764,16 +765,65 @@ fragment float4 lpFace(
         col = mix(col, mix(a, b, k.z), k.w);
     }
     // Grade the finished face before adding the frame, shadows and reactions.
-    if (any(u.adjustments != 0.0f)) {
+    if (any(u.adjustments != 0.0f) || any(u.adjustmentsExtra != 0.0f)) {
         float4 a = u.adjustments;
-        float3 shift = a.x + float3(1.0f, 0.0f, -1.0f) * a.w;
-        float3 lifted = col + col * (1.0f - col) * shift;
-        float3 tone = (lifted - 0.5f) * (1.0f + a.y) + 0.5f;
-        float gray = dot(tone, float3(0.299f, 0.587f, 0.114f));
-        col = saturate(tone + (tone - gray) * a.z);
+        float3 shift = a.x + float3(1.0f, 0.18f, -0.95f) * a.w;
+        float3 c = saturate(col + col * (1.0f - col) * shift);
+        float l = dot(c, float3(0.299f, 0.587f, 0.114f));
+        float sl = l * l * (3.0f - 2.0f * l);
+        float tl = clamp(mix(l, sl, a.y), 0.0f, 1.0f);
+        float ratio = (l > 1e-4f) ? (tl / l) : 1.0f;
+        c = saturate(c * ratio * 0.85f + (c + (tl - l)) * 0.15f);
+        if (a.z != 0.0f) {
+            float gray = dot(c, float3(0.299f, 0.587f, 0.114f));
+            c = saturate(c + (c - gray) * a.z);
+        }
+        float v = u.adjustmentsExtra.x;
+        if (v != 0.0f) {
+            float gray = dot(c, float3(0.299f, 0.587f, 0.114f));
+            float mx = max(c.r, max(c.g, c.b));
+            float mn = min(c.r, min(c.g, c.b));
+            float sat = (mx > 1e-4f) ? (mx - mn) / mx : 0.0f;
+            float skin = smoothstep(0.0f, 0.14f, c.r - c.g) * smoothstep(0.0f, 0.10f, c.g - c.b);
+            float vib = (v > 0.0f) ? (v * (1.0f - sat * 0.55f) * (1.0f - skin * 0.50f))
+                                   : (v * (0.45f + sat * 0.55f));
+            c = saturate(c + (c - gray) * vib);
+        }
+        col = c;
     }
-    if (u.colorGrade[3].w > 0.0f)
-        col = mix(col, saturate((u.colorGrade * float4(col, 1.0f)).rgb), u.colorGrade[3].w);
+    if (u.colorGrade[3].w > 0.0f) {
+        float amount = u.colorGrade[3].w;
+        float3 shadowTint = u.colorGrade[0].xyz; float contrast = u.colorGrade[0].w;
+        float3 midTint    = u.colorGrade[1].xyz; float satMul   = u.colorGrade[1].w;
+        float3 highTint   = u.colorGrade[2].xyz; float vibrance = u.colorGrade[2].w;
+        float lift = u.colorGrade[3].x, gain = u.colorGrade[3].y, mono = u.colorGrade[3].z;
+        float3 c = col;
+        if (mono > 0.0f) {
+            float pm = dot(c, float3(0.42f, 0.46f, 0.12f));
+            c = mix(c, float3(pm), mono);
+        }
+        float l = dot(c, float3(0.299f, 0.587f, 0.114f));
+        float sl = l * l * (3.0f - 2.0f * l);
+        float tl = clamp(mix(l, sl, contrast) * gain + lift * (1.0f - l) * (1.0f - l), 0.0f, 1.0f);
+        float scale = (l > 1e-4f) ? (tl / l) : 1.0f;
+        c = saturate(c * scale * 0.80f + (c + (tl - l)) * 0.20f);
+        float l2 = dot(c, float3(0.299f, 0.587f, 0.114f));
+        float wS = 1.0f - smoothstep(0.0f, 0.55f, l2); wS *= wS;
+        float wH = smoothstep(0.42f, 1.0f, l2); wH *= wH;
+        float wM = max(0.0f, 1.0f - wS - wH);
+        float env = smoothstep(0.0f, 0.08f, l2) * (1.0f - smoothstep(0.92f, 1.0f, l2));
+        c = saturate(c + (shadowTint * wS + midTint * wM + highTint * wH) * (0.25f + 0.75f * env));
+        if (mono < 0.99f) {
+            float l3 = dot(c, float3(0.299f, 0.587f, 0.114f));
+            float mx = max(c.r, max(c.g, c.b));
+            float mn = min(c.r, min(c.g, c.b));
+            float curSat = (mx > 1e-4f) ? (mx - mn) / mx : 0.0f;
+            float skin = smoothstep(0.0f, 0.14f, c.r - c.g) * smoothstep(0.0f, 0.10f, c.g - c.b);
+            float effSat = satMul + vibrance * (1.0f - curSat * 0.60f) * (1.0f - skin * 0.55f);
+            c = saturate(float3(l3) + (c - l3) * effSat);
+        }
+        col = mix(col, c, amount);
+    }
     float g = lpFilmGrain(baseUV, u.time) * 0.0045f;
     float3 baseRGB;
     float baseA;
@@ -865,6 +915,7 @@ private struct LPRenderUniformsSwift {
     var contactCorners, extraCorners: simd_float3x4
     var colorGrade: simd_float4x4
     var adjustments: SIMD4<Float>
+    var adjustmentsExtra: SIMD4<Float>
 }
 
 // MARK: - Live portrait view
@@ -891,6 +942,7 @@ final class LivePortraitMTKView: MTKView, MTKViewDelegate {
     }
     var colorGrade = LivePortraitFilter.original.matrix(strength: 0)
     var adjustments = SIMD4<Float>.zero
+    var adjustmentsExtra = SIMD4<Float>.zero
     var frameStyle: LivePortraitFrameStyle = .circle
     var idleEmotionsEnabled: Bool = true
     var hairPhysicsEnabled: Bool = true
@@ -1529,7 +1581,7 @@ final class LivePortraitMTKView: MTKView, MTKViewDelegate {
             lipSupport: lips.support, lipTravel: lips.travel, lipRegistration: lips.registration,
             extraRegistration: lips.extraRegistration,
             vowelCorners: lips.vowelCorners, contactCorners: lips.contactCorners, extraCorners: lips.extraCorners,
-            colorGrade: colorGrade, adjustments: adjustments
+            colorGrade: colorGrade, adjustments: adjustments, adjustmentsExtra: adjustmentsExtra
         )
 
         // A Spaces transition can hold every drawable. Advance the springs,
@@ -1631,6 +1683,7 @@ struct LivePortraitOverlayHost: NSViewRepresentable {
         v.display.renderSize = renderSize
         v.colorGrade = colors.filter.matrix(strength: colors.strength)
         v.adjustments = colors.adjustments.parameters
+        v.adjustmentsExtra = colors.adjustments.extraParameters
         v.frameStyle = frameStyle
         v.idleEmotionsEnabled = idleEmotionsEnabled
         v.hairPhysicsEnabled = hairPhysicsEnabled

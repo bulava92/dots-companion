@@ -346,8 +346,15 @@ final class LivePortraitStore: ObservableObject {
         didSet { UserDefaults.standard.set(frameStyle.rawValue, forKey: Keys.frameStyle) }
     }
 
+    var onPortraitSizeChanged: ((Double, Double) -> Void)?
+
     @Published var portraitSize: Double {
-        didSet { UserDefaults.standard.set(portraitSize, forKey: Keys.size) }
+        didSet {
+            UserDefaults.standard.set(portraitSize, forKey: Keys.size)
+            if abs(oldValue - portraitSize) > 0.01 {
+                onPortraitSizeChanged?(oldValue, portraitSize)
+            }
+        }
     }
 
     @Published var idleEmotionsEnabled: Bool {
