@@ -1064,24 +1064,26 @@ extension Bot3DScene {
             lastVisorKey = (qMood, pose.eyeColor, pose.visorLabel, customVisorSig)
         }
 
+        let targetIntensity: Double
         if pose.nightDim {
-            visorEyeMaterial.multiply.contents = NSColor(red: 0.92, green: 0.50, blue: 0.24, alpha: 1.0)
-            visorEyeMaterial.emission.intensity = 0.12
+            targetIntensity = 0.12
         } else if eyeHDR {
-            visorEyeMaterial.multiply.contents = NSColor.white
             let eyeInt = customSpec?.visor.effectiveHDRIntensity ?? 1.2
-            if edrEnabled {
-                visorEyeMaterial.emission.intensity = globalHDR
-                    ? CGFloat(0.95 + (eyeInt - 0.5) * 1.20)
-                    : CGFloat(0.65 + (eyeInt - 0.5) * 1.50)
-            } else {
-                visorEyeMaterial.emission.intensity = 1.35
-            }
+            targetIntensity = edrEnabled
+                ? (globalHDR ? (0.95 + (eyeInt - 0.5) * 1.20) : (0.65 + (eyeInt - 0.5) * 1.50))
+                : 1.35
         } else {
-            visorEyeMaterial.multiply.contents = NSColor.white
             // When EDR is active only for custom HDR parts (global HDR off, eye HDR off), keep eyes strictly SDR
-            visorEyeMaterial.emission.intensity = (edrEnabled && !globalHDR) ? 0.0 : 1.2
+            targetIntensity = (edrEnabled && !globalHDR) ? 0.0 : 1.2
         }
-        visorEyeMaterial.transparency = 1.0
+        let hdrKey = (pose.nightDim, eyeHDR, (targetIntensity * 100).rounded())
+        if lastVisorHDRKey == nil || lastVisorHDRKey! != hdrKey {
+            lastVisorHDRKey = hdrKey
+            visorEyeMaterial.multiply.contents = pose.nightDim
+                ? NSColor(red: 0.92, green: 0.50, blue: 0.24, alpha: 1.0)
+                : NSColor.white
+            visorEyeMaterial.emission.intensity = CGFloat(targetIntensity)
+            visorEyeMaterial.transparency = 1.0
+        }
     }
 }

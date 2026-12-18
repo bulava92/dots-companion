@@ -7,6 +7,122 @@ import simd
 
 // MARK: - Pack Binary Storage (.dotsportrait v3: 11x7 Opaque ASTC 4x4 + 128x128 rg8Snorm Bidirectional Optical Flow + fgMasks + hairMask)
 
+final class LivePortraitReactionStream: @unchecked Sendable {
+    let texture: MTLTexture
+    private let device: MTLDevice
+    private let queue: MTLCommandQueue
+    private let fileURL: URL
+    private let framesOffset: Int
+    private let frameBytes: Int
+    private let bytesPerRow: Int
+    private let ioQueue = DispatchQueue(label: "guru.shd.dots.liveportrait.reaction-stream", qos: .userInitiated)
+
+    // Accessed only on main thread (from LivePortraitMTKView.draw / previewReaction)
+    private var loadedCycle: Int? = nil
+    private var loadingCycle: Int? = nil
+    private var generation: UInt64 = 0
+
+    init?(
+        device: MTLDevice,
+        queue: MTLCommandQueue,
+        fileURL: URL,
+        framesOffset: Int,
+        frameBytes: Int,
+        isASTC: Bool
+    ) {
+        let desc = MTLTextureDescriptor()
+        desc.textureType = .type2DArray
+        desc.pixelFormat = isASTC ? .astc_4x4_ldr : .rgba8Unorm
+        desc.width = 512
+        desc.height = 512
+        desc.arrayLength = LivePortraitLayout.reactionSteps
+        desc.usage = [.shaderRead]
+        desc.storageMode = .private
+        guard let tex = device.makeTexture(descriptor: desc) else { return nil }
+        self.texture = tex
+        self.device = device
+        self.queue = queue
+        self.fileURL = fileURL
+        self.framesOffset = framesOffset
+        self.frameBytes = frameBytes
+        self.bytesPerRow = isASTC ? (128 * 16) : (512 * 4)
+    }
+
+    @MainActor
+    func ensureLoaded(_ cycleIndex: Int, allowUpload: Bool) -> Bool {
+        guard cycleIndex >= 0, cycleIndex < LivePortraitLayout.cycles.count else { return false }
+        if loadedCycle == cycleIndex { return true }
+        guard allowUpload else { return false }
+        if loadingCycle == cycleIndex { return false }
+
+        loadingCycle = cycleIndex
+        generation &+= 1
+        let gen = generation
+        let steps = LivePortraitLayout.reactionSteps
+        let totalBytes = steps * frameBytes
+        let byteOffset = off_t(framesOffset + (LivePortraitLayout.speechSlices + cycleIndex * steps) * frameBytes)
+        let url = fileURL
+        let device = self.device
+        let queue = self.queue
+        let dst = self.texture
+        let frameBytes = self.frameBytes
+        let bytesPerRow = self.bytesPerRow
+
+        ioQueue.async { [weak self] in
+            let fd = open(url.path, O_RDONLY)
+            guard fd >= 0 else {
+                DispatchQueue.main.async {
+                    guard let self, self.generation == gen else { return }
+                    self.loadingCycle = nil
+                }
+                return
+            }
+            defer { close(fd) }
+            guard let stBuf = device.makeBuffer(length: totalBytes, options: .storageModeShared) else {
+                DispatchQueue.main.async {
+                    guard let self, self.generation == gen else { return }
+                    self.loadingCycle = nil
+                }
+                return
+            }
+            let ptr = stBuf.contents()
+            var copied = 0
+            while copied < totalBytes {
+                let n = pread(fd, ptr.advanced(by: copied), totalBytes - copied, byteOffset + off_t(copied))
+                if n <= 0 { break }
+                copied += n
+            }
+            guard copied == totalBytes,
+                  let cmd = queue.makeCommandBuffer(),
+                  let blit = cmd.makeBlitCommandEncoder() else {
+                DispatchQueue.main.async {
+                    guard let self, self.generation == gen else { return }
+                    self.loadingCycle = nil
+                }
+                return
+            }
+            for j in 0..<steps {
+                blit.copy(
+                    from: stBuf, sourceOffset: j * frameBytes,
+                    sourceBytesPerRow: bytesPerRow, sourceBytesPerImage: frameBytes,
+                    sourceSize: MTLSize(width: 512, height: 512, depth: 1),
+                    to: dst, destinationSlice: j, destinationLevel: 0,
+                    destinationOrigin: MTLOrigin(x: 0, y: 0, z: 0)
+                )
+            }
+            blit.endEncoding()
+            cmd.commit()
+            cmd.waitUntilCompleted()
+            DispatchQueue.main.async {
+                guard let self, self.generation == gen else { return }
+                self.loadedCycle = cycleIndex
+                self.loadingCycle = nil
+            }
+        }
+        return false
+    }
+}
+
 enum LivePortraitPackIO {
     // Header (44 bytes):
     // [0..3]   magic "DP03"
@@ -388,22 +504,28 @@ enum LivePortraitPackIO {
                                 withBytes: raw.baseAddress!.advanced(by: headerSize + eyesBytes), bytesPerRow: 256)
             }
 
-            // Upload 128x128 R8 fgMasks array (~4.8 MB GPU-private)
+            // Upload only base slices (11x7 grid + visemes + blinks = 127 slices).
+            // The 31 baked emotions (1612 slices = ~450 MB) stream on demand into a
+            // single reusable 52-slice GPU texture via LivePortraitReactionStream.
+            let baseSliceCount = LivePortraitLayout.speechSlices
+            let baseFgTotalBytes = baseSliceCount * fgMaskSliceBytes
+
+            // Upload 128x128 R8 fgMasks array (~2 MB GPU-private)
             let fgDesc = MTLTextureDescriptor()
             fgDesc.textureType = .type2DArray
             fgDesc.pixelFormat = .r8Unorm
             fgDesc.width = fgDim
             fgDesc.height = fgDim
-            fgDesc.arrayLength = sliceCount
+            fgDesc.arrayLength = baseSliceCount
             fgDesc.usage = [.shaderRead]
             fgDesc.storageMode = .private
             guard let fgTex = device.makeTexture(descriptor: fgDesc),
-                  let fgStBuf = device.makeBuffer(length: fgTotalBytes, options: .storageModeShared) else { return nil }
+                  let fgStBuf = device.makeBuffer(length: baseFgTotalBytes, options: .storageModeShared) else { return nil }
             _ = data.withUnsafeBytes { raw in
-                memcpy(fgStBuf.contents(), raw.baseAddress!.advanced(by: fgOffset), fgTotalBytes)
+                memcpy(fgStBuf.contents(), raw.baseAddress!.advanced(by: fgOffset), baseFgTotalBytes)
             }
             if let cmd = queue.makeCommandBuffer(), let blit = cmd.makeBlitCommandEncoder() {
-                for sl in 0..<sliceCount {
+                for sl in 0..<baseSliceCount {
                     blit.copy(
                         from: fgStBuf, sourceOffset: sl * fgMaskSliceBytes,
                         sourceBytesPerRow: fgDim, sourceBytesPerImage: fgMaskSliceBytes,
@@ -446,13 +568,13 @@ enum LivePortraitPackIO {
                 cmd.waitUntilCompleted()
             }
 
-            // Blit all RGB slices into a single GPU-private 2D array (ASTC 4x4 = ~77 MB)
+            // Blit base RGB slices into a single GPU-private 2D array (127 ASTC 4x4 slices = ~33 MB)
             let arrDesc = MTLTextureDescriptor()
             arrDesc.textureType = .type2DArray
             arrDesc.pixelFormat = isASTC ? .astc_4x4_ldr : .rgba8Unorm
             arrDesc.width = 512
             arrDesc.height = 512
-            arrDesc.arrayLength = sliceCount
+            arrDesc.arrayLength = baseSliceCount
             arrDesc.usage = [.shaderRead]
             arrDesc.storageMode = .private
             guard let dst = device.makeTexture(descriptor: arrDesc) else { return nil }
@@ -462,8 +584,8 @@ enum LivePortraitPackIO {
             guard let stBuf = device.makeBuffer(length: batchSize * frameBytes, options: .storageModeShared) else { return nil }
             data.withUnsafeBytes { raw in
                 let base = raw.baseAddress!.advanced(by: framesOffset)
-                for start in stride(from: 0, to: sliceCount, by: batchSize) {
-                    let cnt = min(batchSize, sliceCount - start)
+                for start in stride(from: 0, to: baseSliceCount, by: batchSize) {
+                    let cnt = min(batchSize, baseSliceCount - start)
                     memcpy(stBuf.contents(), base.advanced(by: start * frameBytes), cnt * frameBytes)
                     if let cmd = queue.makeCommandBuffer(), let blit = cmd.makeBlitCommandEncoder() {
                         for j in 0..<cnt {
@@ -481,6 +603,10 @@ enum LivePortraitPackIO {
                     }
                 }
             }
+            guard let reactionStream = LivePortraitReactionStream(
+                device: device, queue: queue, fileURL: url,
+                framesOffset: framesOffset, frameBytes: frameBytes, isASTC: isASTC
+            ) else { return nil }
             // The thumbnail is the processed centre pose in the same UV space
             // as every speech slice. Locate the mouth once on the loading queue.
             var lipLine = SIMD4<Float>.zero
@@ -495,7 +621,7 @@ enum LivePortraitPackIO {
             }
             return LivePortraitPack(
                 id: id, name: name, frames: dst, fgMasks: fgTex, flows: flowTex,
-                hairMask: hairTex, poseEyes: eyes, rimColor: rim, isASTC: isASTC,
+                hairMask: hairTex, reactionStream: reactionStream, poseEyes: eyes, rimColor: rim, isASTC: isASTC,
                 lipLine: lipLine, mouthGrid: LivePortraitMouthGrid(lipLine, flows: flStBuf.contents(), size: flowDim), sealCorrection: sealCorrection,
                 lipCalibration: LivePortraitLipCalibration(frames: dst, queue: queue, line: lipLine, packURL: url)
             )

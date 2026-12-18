@@ -279,13 +279,13 @@ final class HDRMetalBotView: NSView {
             return false
         }
         let effectiveCustom = customPet ?? CustomPetStore.currentOverride
-        let customSig = effectiveCustom?.signature ?? ""
+        let customSig = customPet == nil ? CustomPetStore.currentSignature : (customPet?.signature ?? "")
         let screen = window?.screen ?? NSScreen.main
         let currentEDR = edrEnabled ? Double(screen?.maximumExtendedDynamicRangeColorComponentValue ?? 1.0) : 1.0
         let maxEDR = edrEnabled ? min(3.5, max(1.0, currentEDR)) : 1.0
         let edrKey = edrEnabled ? Int((maxEDR * 20).rounded()) : 0
         let clampedIntensity = edrEnabled ? (intensity < 0.05 ? 0.0 : min(2.0, max(0.5, intensity))) : 0.0
-        let hasAnimated = effectiveCustom?.hasAnimatedParts == true
+        let hasAnimated = customPet == nil ? CustomPetStore.currentHasAnimatedParts : (effectiveCustom?.hasAnimatedParts == true)
 
         if !forceRender && !hasAnimated,
            hasRenderedFrame,
@@ -905,7 +905,7 @@ private struct LiveGazeHost: NSViewRepresentable {
                 .receive(on: DispatchQueue.main)
                 .sink { [weak self] _ in
                     guard let self else { return }
-                    self.lastCustomSig = CustomPetStore.currentOverride?.signature ?? ""
+                    self.lastCustomSig = CustomPetStore.currentSignature
                     self.draw(head: self.config.gaze.look, eye: self.config.gaze.eyeLook, force: true)
                 }
         }
@@ -921,16 +921,17 @@ private struct LiveGazeHost: NSViewRepresentable {
         }
 
         private func syncPartAnimTimer() {
-            let needsAnim = CustomPetStore.currentOverride?.hasAnimatedParts == true
+            let needsAnim = CustomPetStore.currentHasAnimatedParts
             if needsAnim && partAnimTimer == nil {
-                let t = Timer(timeInterval: 1.0 / 30.0, repeats: true) { [weak self] _ in
+                let t = Timer(timeInterval: 1.0 / 20.0, repeats: true) { [weak self] _ in
                     MainActor.assumeIsolated {
                         guard let self else { return }
                         if DotsScrollCoordinator.scrolling { return }
+                        if let win = self.targetView?.window, !win.occlusionState.contains(.visible) { return }
                         self.draw(head: self.config.gaze.look, eye: self.config.gaze.eyeLook, force: true)
                     }
                 }
-                t.tolerance = 0.008
+                t.tolerance = 0.012
                 RunLoop.main.add(t, forMode: .default)
                 partAnimTimer = t
             } else if !needsAnim && partAnimTimer != nil {
@@ -950,7 +951,7 @@ private struct LiveGazeHost: NSViewRepresentable {
 
         func update(_ newConfig: LiveGazeHost) {
             let gazeChanged = config.gaze !== newConfig.gaze
-            let currentCustomSig = CustomPetStore.currentOverride?.signature ?? ""
+            let currentCustomSig = CustomPetStore.currentSignature
             let customChanged = currentCustomSig != lastCustomSig
             let visualChanged =
                 customChanged ||
@@ -1018,7 +1019,7 @@ private struct LiveGazeHost: NSViewRepresentable {
                     hdrView = hv
                 }
                 if let hv = hdrView {
-                    hv.frame = host.bounds
+                    if hv.frame != host.bounds { hv.frame = host.bounds }
                     let rendered = hv.render(pose: pose, intensity: effectiveIntensity, edrEnabled: useHDR, forceRender: force)
                     if rendered {
                         lastRenderedPose = pose
@@ -1026,11 +1027,13 @@ private struct LiveGazeHost: NSViewRepresentable {
                         lastRenderedHDR = useHDR
                         lastRenderedHDRIntensity = useHDR ? effectiveIntensity : -1
                         lastRenderedCustomSig = lastCustomSig
-                        CATransaction.begin()
-                        CATransaction.setDisableActions(true)
-                        hv.isHidden = false
-                        layer.contents = nil
-                        CATransaction.commit()
+                        if hv.isHidden || layer.contents != nil {
+                            CATransaction.begin()
+                            CATransaction.setDisableActions(true)
+                            hv.isHidden = false
+                            layer.contents = nil
+                            CATransaction.commit()
+                        }
                         return
                     }
                 }

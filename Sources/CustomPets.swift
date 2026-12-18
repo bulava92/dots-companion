@@ -738,7 +738,14 @@ extension Color {
 final class CustomPetStore: ObservableObject {
     static let shared = CustomPetStore()
     static let activeIdKey = "custom-pet-active-id"
-    nonisolated(unsafe) static var currentOverride: CustomPetSpec? = nil
+    nonisolated(unsafe) static var currentOverride: CustomPetSpec? = nil {
+        didSet {
+            currentSignature = currentOverride?.signature ?? ""
+            currentHasAnimatedParts = currentOverride?.hasAnimatedParts == true
+        }
+    }
+    nonisolated(unsafe) static private(set) var currentSignature: String = ""
+    nonisolated(unsafe) static private(set) var currentHasAnimatedParts: Bool = false
 
     @Published var pets: [CustomPetSpec] = []
     @Published var activePetId: String? = nil

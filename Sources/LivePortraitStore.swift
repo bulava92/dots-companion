@@ -165,10 +165,11 @@ struct LivePortraitEyePoseBox {
 struct LivePortraitPack {
     let id: String
     let name: String
-    let frames: MTLTexture         // GPU-private texture2d_array (512x512, opaque ASTC 4x4 or RGBA8)
-    let fgMasks: MTLTexture        // GPU-private texture2d_array (128x128, r8Unorm silhouette alpha)
+    let frames: MTLTexture         // GPU-private texture2d_array (512x512, speechSlices only: 11x7 grid + visemes + blinks)
+    let fgMasks: MTLTexture        // GPU-private texture2d_array (128x128, r8Unorm silhouette alpha for base slices)
     let flows: MTLTexture          // GPU-private texture2d_array (128x128 x 272 slices, rg8Snorm bidirectional flows)
     let hairMask: MTLTexture       // 256x256 r8Unorm hair-strand mask
+    let reactionStream: LivePortraitReactionStream // Reusable 52-slice GPU slot streamed on demand from .lp3
     let poseEyes: [[LivePortraitEyePoseBox]]
     let rimColor: SIMD4<Float>
     let isASTC: Bool

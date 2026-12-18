@@ -340,6 +340,7 @@ fragment float4 lpFace(
     texture2d<float> speechFlow [[texture(6)]],
     texture2d<float> mouthDetail [[texture(7)]],
     texture2d_array<float> arches [[texture(8)]],
+    texture2d_array<float> reactionFrames [[texture(9)]],
     constant float2 *neutralEdges [[buffer(3)]],
     constant float2 *edgesA [[buffer(1)]],
     constant float2 *edgesB [[buffer(2)]],
@@ -770,8 +771,13 @@ fragment float4 lpFace(
             q = lpWarp(flows, samp, v, u.flowH[(top ? 0 : 2) + (left ? 0 : 1)], left ? f.x : 1-f.x);
         }
         float rxSharp = lpFaceSharpen(q, u);
-        float3 a = lpSampleCrisp(frames, samp, q, uint(k.x), rxSharp).rgb;
-        float3 b = lpSampleCrisp(frames, samp, q, uint(k.y), rxSharp).rgb;
+        uint sA = uint(k.x), sB = uint(k.y);
+        float3 a = (sA >= \(LivePortraitLayout.speechSlices)u)
+            ? lpSampleCrisp(reactionFrames, samp, q, sA - \(LivePortraitLayout.speechSlices)u, rxSharp).rgb
+            : lpSampleCrisp(frames, samp, q, sA, rxSharp).rgb;
+        float3 b = (sB >= \(LivePortraitLayout.speechSlices)u)
+            ? lpSampleCrisp(reactionFrames, samp, q, sB - \(LivePortraitLayout.speechSlices)u, rxSharp).rgb
+            : lpSampleCrisp(frames, samp, q, sB, rxSharp).rgb;
         col = mix(col, mix(a, b, k.z), k.w);
     }
     // Grade the finished face before adding the frame, shadows and reactions.
@@ -1097,6 +1103,9 @@ final class LivePortraitMTKView: MTKView, MTKViewDelegate {
     // Only an explicit button press may bring the head back to centre.
     func previewReaction(_ reaction: LivePortraitReaction) {
         guard reaction != .none else { return }
+        if let idx = LivePortraitLayout.cycles.firstIndex(of: reaction) {
+            _ = pack.reactionStream.ensureLoaded(idx, allowUpload: gesture.frames.w == 0)
+        }
         autoIdleMood = 0
         burstUntil = 0
         preview = .centering(reaction)
@@ -1202,9 +1211,14 @@ final class LivePortraitMTKView: MTKView, MTKViewDelegate {
             preview = .inactive
         }
         switch preview {
-        case .centering(let reaction) where simd_length(trackingMotion.offset) < 0.18 && headSpeed < 4 && gesture.frames.w == 0:
-            preview = .playing
-            startReaction(reaction, now: now, manual: true)
+        case .centering(let reaction):
+            if gesture.frames.w == 0, let idx = LivePortraitLayout.cycles.firstIndex(of: reaction) {
+                _ = pack.reactionStream.ensureLoaded(idx, allowUpload: true)
+            }
+            if simd_length(trackingMotion.offset) < 0.18 && headSpeed < 4 && gesture.frames.w == 0 {
+                preview = .playing
+                startReaction(reaction, now: now, manual: true)
+            }
         case .playing where now >= burstUntil:
             preview = .inactive
         default: break
@@ -1335,9 +1349,27 @@ final class LivePortraitMTKView: MTKView, MTKViewDelegate {
         // During live speech (or while pre-centering for speech), keep one unified speaking face
         // so any running idle emotion smoothly unwinds before lips open; full 31-emotion baked
         // cycles play on idle, clicks, flings, and manual previews.
-        let mood: LivePortraitReaction = (realSpeaking || preCenterForSpeech)
+        let rawMood: LivePortraitReaction = (realSpeaking || preCenterForSpeech)
             ? .none
             : (LivePortraitReaction(rawValue: manual ? burstMood : autoIdleMood) ?? .none)
+        var mood = rawMood
+        if let cycleIndex = LivePortraitLayout.cycles.firstIndex(of: rawMood) {
+            let ready = pack.reactionStream.ensureLoaded(cycleIndex, allowUpload: gesture.frames.w == 0)
+            if !ready {
+                mood = .none
+                if gesture.frames.w == 0 {
+                    if manual {
+                        let dur = burstUntil - burstStarted
+                        burstStarted = now
+                        burstUntil = now + dur
+                    } else {
+                        let dur = autoIdleUntil - idleStarted
+                        idleStarted = now
+                        autoIdleUntil = now + dur
+                    }
+                }
+            }
+        }
         let start = manual ? burstStarted : idleStarted
         let until = manual ? burstUntil : autoIdleUntil
         let gestureTime = Float(now - start)
@@ -1670,22 +1702,25 @@ final class LivePortraitMTKView: MTKView, MTKViewDelegate {
         let microSmile = (0.045 + 0.045 * sin(t * 0.43 + 0.5) + 0.025 * sin(t * 0.19)) * microAmt
         let microBrow = (0.075 * sin(t * 0.58 + 1.4) + 0.045 * sin(t * 0.27)) * microAmt
         let microLid = (0.025 + 0.025 * sin(t * 0.37 + 2.1)) * microAmt
-        let resting = SIMD4<Float>(focus.smile + microSmile, focus.brow + microBrow, microLid, microLid) * attentionWeight + gesture.face
+        let micro = SIMD4<Float>(microSmile, microBrow, microLid, microLid) * attentionWeight
+        let activeResting = SIMD4<Float>(focus.smile, focus.brow, 0, 0) * attentionWeight + gesture.face
+        let resting = activeResting + micro
         let voiced = SIMD4<Float>(speechAffect.x, speechAffect.y, 0, 0)
+        let activeExpression = (voiced * speechWeight + activeResting * (1 - speechWeight)) * centerGate
         var expression = (voiced * speechWeight + resting * (1 - speechWeight)) * centerGate
         expression.x = max(-1, min(1, expression.x))
         expression.y = max(-1, min(1.28, expression.y))
-        let animatingFace = simd_distance(expression, lastExpression) > 0.05 * dt
-        lastExpression = expression
+        let animatingFace = simd_distance(activeExpression, lastExpression) > 0.05 * dt
+        lastExpression = activeExpression
         // At 120 Hz a missed refresh during a 30 fps hold costs 41.7 ms.
         // Use three refreshes per pose until the cursor and spring settle.
-        // Avoid a short 30 Hz dip just as tracking resumes. Give the spring
+        // Avoid a short dip just as tracking resumes. Give the spring
         // a few frames at full cadence after it crosses the motion threshold.
         if fast || animatingFace { lastFastFrame = now }
         let shortHold = (mouseIdleSec < 2.5 || headSpeed > 0.25) &&
             window?.screen?.maximumFramesPerSecond == 120
         let displayCatchingUp = shortHold && display.catchingUp
-        let targetFPS = (fast || animatingFace || displayCatchingUp || (shortHold && now - lastFastFrame < 0.10)) ? 60 : (shortHold ? 40 : 30)
+        let targetFPS = (fast || animatingFace || displayCatchingUp || (shortHold && now - lastFastFrame < 0.10)) ? 60 : (shortHold ? 40 : 20)
         if preferredFramesPerSecond != targetFPS {
             preferredFramesPerSecond = targetFPS
         }
@@ -1779,6 +1814,7 @@ final class LivePortraitMTKView: MTKView, MTKViewDelegate {
             enc.setFragmentTexture(pack.hairMask, index: 1)
             enc.setFragmentTexture(pack.fgMasks, index: 2)
             enc.setFragmentTexture(pack.flows, index: 3)
+            enc.setFragmentTexture(pack.reactionStream.texture, index: 9)
             enc.setFragmentBytes(&u, length: MemoryLayout<LPRenderUniformsSwift>.stride, index: 0)
             if !tracking {
                 enc.setFragmentTexture(pack.lipCalibration.arches ?? pack.frames, index: 8)

@@ -732,6 +732,12 @@ final class Bot3DScene {
         )
     }
     var lastVisorKey: (VisorMood, BotEyeColor, String?, String)?
+    var lastVisorHDRKey: (Bool, Bool, Double)?
+    private var lastAmberKey: (Bool, Int, Bool)?
+    private static let amberAlertDiffuse = NSColor(red: 1.0, green: 0.24, blue: 0.20, alpha: 1)
+    private static let amberAlertEmission = NSColor(red: 1.0, green: 0.18, blue: 0.15, alpha: 1)
+    private static let amberNormalDiffuse = NSColor(red: 1.0, green: 0.74, blue: 0.22, alpha: 1)
+    private static let amberNormalEmission = NSColor(red: 1.0, green: 0.64, blue: 0.14, alpha: 1)
     var visorCache: [String: CGImage] = [:]
     var visorCacheOrder: [String] = []
     let maxVisorCacheEntries = 10
@@ -1188,8 +1194,8 @@ final class Bot3DScene {
 
     private var customPartAnimState = Bot3DCustomPartsV2.CustomPartAnimState()
 
-    private func applyCustomPet(_ spec: CustomPetSpec?) {
-        let sig = spec?.signature ?? ""
+    private func applyCustomPet(_ spec: CustomPetSpec?, cachedSignature: String? = nil) {
+        let sig = cachedSignature ?? (spec?.signature ?? "")
         guard sig != lastCustomSig else { return }
         lastCustomSig = sig
         guard let spec else {
@@ -1241,13 +1247,14 @@ final class Bot3DScene {
         SCNTransaction.begin()
         SCNTransaction.disableActions = true
         let customSpec = customPet ?? CustomPetStore.currentOverride
+        let cachedSig: String? = customPet == nil ? CustomPetStore.currentSignature : nil
         if let customSpec {
-            applyCustomPet(customSpec)
+            applyCustomPet(customSpec, cachedSignature: cachedSig)
             if !customPartAnimState.isEmpty {
                 Bot3DCustomPartsV2.updateAnimations(customPartAnimState, at: CACurrentMediaTime())
             }
         } else {
-            if !lastCustomSig.isEmpty { applyCustomPet(nil) }
+            if !lastCustomSig.isEmpty { applyCustomPet(nil, cachedSignature: "") }
             if currentSkin != pose.skin { applySkin(pose.skin) }
         }
         rigNode.eulerAngles = SCNVector3(
@@ -1355,14 +1362,18 @@ final class Bot3DScene {
         leftArmNode.position = SCNVector3(-armBaseX - clAL * 0.04, armBaseY + clAL * 0.06, aFwdL * 0.07)
         rightArmNode.position = SCNVector3(armBaseX + clAR * 0.04, armBaseY + clAR * 0.06, aFwdR * 0.07)
         applyVisorTextureAndHDR(pose: pose, customSpec: customSpec, edrEnabled: edrEnabled, globalHDR: globalHDR)
-        if pose.ringAlert {
-            amberMaterial.diffuse.contents = NSColor(red: 1.0, green: 0.24, blue: 0.20, alpha: 1)
-            amberMaterial.emission.contents = NSColor(red: 1.0, green: 0.18, blue: 0.15, alpha: 1)
-            amberMaterial.emission.intensity = pose.nightDim ? 1.4 : 2.6
-        } else {
-            amberMaterial.diffuse.contents = NSColor(red: 1.0, green: 0.74, blue: 0.22, alpha: 1)
-            amberMaterial.emission.contents = NSColor(red: 1.0, green: 0.64, blue: 0.14, alpha: 1)
-            amberMaterial.emission.intensity = (1.4 + pose.workingGlow * 2.4) * (pose.nightDim ? 0.45 : 1.0)
+        let amberKey = (pose.ringAlert, Int((pose.workingGlow * 50).rounded()), pose.nightDim)
+        if lastAmberKey == nil || lastAmberKey! != amberKey {
+            lastAmberKey = amberKey
+            if pose.ringAlert {
+                amberMaterial.diffuse.contents = Self.amberAlertDiffuse
+                amberMaterial.emission.contents = Self.amberAlertEmission
+                amberMaterial.emission.intensity = pose.nightDim ? 1.4 : 2.6
+            } else {
+                amberMaterial.diffuse.contents = Self.amberNormalDiffuse
+                amberMaterial.emission.contents = Self.amberNormalEmission
+                amberMaterial.emission.intensity = (1.4 + pose.workingGlow * 2.4) * (pose.nightDim ? 0.45 : 1.0)
+            }
         }
 
         // Update 3D props

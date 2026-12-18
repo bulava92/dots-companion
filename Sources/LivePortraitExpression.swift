@@ -61,7 +61,8 @@ struct LivePortraitExpression {
         }
         let i = UInt32(phase)
         func slice(_ k: UInt32) -> Float {
-            Float(k == 0 || k > UInt32(last) ? Layout.neutralSlice : base + k - 1)
+            if k == 0 || k > UInt32(last) { return Float(Layout.neutralSlice) }
+            return Float(isCycle ? UInt32(Layout.speechSlices) + k - 1 : base + k - 1)
         }
         let edge = isCycle ? min(phase, last + 1 - phase) : phase
         frames = SIMD4(slice(i), slice(i + 1), phase - Float(i), ramp(isCycle ? edge / 3.0 : edge))
