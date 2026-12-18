@@ -20,6 +20,11 @@ final class PetFlingPhysics: NSObject {
         let bounds: CGRect
     }
 
+    private enum FlingMode {
+        case gentle
+        case hard
+    }
+
     private var samples: [Sample] = []
     private var displayLink: CADisplayLink?
     private weak var delegate: CompanionDelegate?
@@ -39,7 +44,19 @@ final class PetFlingPhysics: NSObject {
     private var startedAt: CFTimeInterval = 0
     private var lastImpactAt: CFTimeInterval = 0
     private var didHardBounce = false
+    private var bounceCount = 0
+    private var flingMode: FlingMode = .gentle
     private var dragTiltDeg: Double = 0
+    private var lastCuteReaction: LivePortraitReaction?
+    private var lastAngryReaction: LivePortraitReaction?
+
+    private static let cuteReactions: [LivePortraitReaction] = [
+        .smile, .coySmile, .shySmile, .wink, .winkRight,
+        .kiss, .airKiss, .plead, .dreamy, .curious, .laugh, .stifledLaugh
+    ]
+    private static let angryReactions: [LivePortraitReaction] = [
+        .angry, .stern, .annoyed, .pout, .eyeRoll, .skeptical, .shakeHead
+    ]
 
     var isFlinging: Bool { displayLink != nil }
 
@@ -111,15 +128,20 @@ final class PetFlingPhysics: NSObject {
     }
 
     private static func resolveFaceLocal(delegate d: CompanionDelegate, panel p: NSPanel) -> CGRect {
-        d.regions["face"] ?? CGRect(
-            x: p.frame.width - 83 - d.figure.size,
-            y: p.frame.height - 35 - d.figure.size,
-            width: d.figure.size,
-            height: d.figure.size
+        if let face = d.regions["face"] { return face }
+        let lp = LivePortraitStore.shared.isActiveOnScreen
+        let sz = lp ? LivePortraitStore.shared.portraitSize : d.figure.size
+        let trailing: CGFloat = lp ? 20 : 83
+        let bottom: CGFloat = lp ? 16 : 35
+        return CGRect(
+            x: p.frame.width - trailing - sz,
+            y: p.frame.height - bottom - sz,
+            width: sz,
+            height: sz
         )
     }
 
-    private func computeReleaseVelocity(now: TimeInterval) -> CGPoint? {
+    private func computeReleaseVelocity(now: TimeInterval) -> (velocity: CGPoint, mode: FlingMode)? {
         guard let newest = samples.last else { return nil }
         // If the user paused briefly before releasing, treat it as a calm drop.
         if now - newest.time > 0.085 { return nil }
@@ -130,20 +152,34 @@ final class PetFlingPhysics: NSObject {
         let rawVx = (newest.point.x - oldest.point.x) / dt
         let rawVy = (newest.point.y - oldest.point.y) / dt
         let speed = hypot(rawVx, rawVy)
-        guard speed >= 820 else { return nil }
-        let maxSpeed: CGFloat = 3800
-        if speed > maxSpeed {
-            let scale = maxSpeed / speed
-            return CGPoint(x: rawVx * scale, y: rawVy * scale)
+        guard speed >= 260 else { return nil }
+        let mode: FlingMode = speed >= 1350 ? .hard : .gentle
+        if mode == .gentle {
+            // Smooth glide toward the screen edge in the thrown direction.
+            let glideSpeed = max(1250, min(1650, speed * 1.25))
+            let scale = glideSpeed / speed
+            return (CGPoint(x: rawVx * scale, y: rawVy * scale), .gentle)
+        } else {
+            let boosted = min(5600, speed * 1.28)
+            let scale = boosted / speed
+            return (CGPoint(x: rawVx * scale, y: rawVy * scale), .hard)
         }
-        return CGPoint(x: rawVx, y: rawVy)
+    }
+
+    private func pickReaction(angry: Bool) -> LivePortraitReaction {
+        let pool = angry ? Self.angryReactions : Self.cuteReactions
+        let prev = angry ? lastAngryReaction : lastCuteReaction
+        let candidates = pool.filter { $0 != prev }
+        let chosen = (candidates.isEmpty ? pool : candidates).randomElement() ?? (angry ? .angry : .smile)
+        if angry { lastAngryReaction = chosen } else { lastCuteReaction = chosen }
+        return chosen
     }
 
     @discardableResult
     func tryStartFling(delegate: CompanionDelegate) -> Bool {
         guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,
               let panel = delegate.panel,
-              let vel = computeReleaseVelocity(now: ProcessInfo.processInfo.systemUptime) else {
+              let launch = computeReleaseVelocity(now: ProcessInfo.processInfo.systemUptime) else {
             resetSamples()
             return false
         }
@@ -151,8 +187,10 @@ final class PetFlingPhysics: NSObject {
         cancel()
 
         self.delegate = delegate
-        self.vx = vel.x
-        self.vy = vel.y
+        self.vx = launch.velocity.x
+        self.vy = launch.velocity.y
+        self.flingMode = launch.mode
+        self.bounceCount = 0
         self.tiltDeg = dragTiltDeg
         self.dragTiltDeg = 0
         self.squashX = 1.0
@@ -199,8 +237,9 @@ final class PetFlingPhysics: NSObject {
         let dtd = Double(dt)
         lastTickTime = now
 
-        // Exponential air drag (frame-rate independent)
-        let drag = exp(-2.25 * dt)
+        // Exponential air drag (frame-rate independent): gentle glides cleanly to the edge, hard preserves lively inertia.
+        let dragRate: CGFloat = (flingMode == .hard) ? 1.05 : 0.45
+        let drag = exp(-dragRate * dt)
         vx *= drag
         vy *= drag
         posX += vx * dt
@@ -214,58 +253,77 @@ final class PetFlingPhysics: NSObject {
             height: faceLocal.height
         )
 
+        var settledAtEdge = false
         if let bounds = activeBounds(for: face) {
             var hitH = false
             var hitV = false
             var impactSpeed: CGFloat = 0
+            let restitution: CGFloat = (flingMode == .hard) ? 0.82 : 0.0
+            let tangentKeep: CGFloat = (flingMode == .hard) ? 0.94 : 0.0
 
             if face.minX < bounds.minX && vx < 0 {
                 posX += bounds.minX - face.minX
                 impactSpeed = max(impactSpeed, abs(vx))
-                vx = -vx * 0.58
-                vy *= 0.88
+                vx = -vx * restitution
+                vy *= tangentKeep
                 hitH = true
             } else if face.maxX > bounds.maxX && vx > 0 {
                 posX -= face.maxX - bounds.maxX
                 impactSpeed = max(impactSpeed, abs(vx))
-                vx = -vx * 0.58
-                vy *= 0.88
+                vx = -vx * restitution
+                vy *= tangentKeep
                 hitH = true
             }
 
             if face.minY < bounds.minY && vy < 0 {
                 posY += bounds.minY - face.minY
                 impactSpeed = max(impactSpeed, abs(vy))
-                vy = -vy * 0.58
-                vx *= 0.88
+                vy = -vy * restitution
+                vx *= tangentKeep
                 hitV = true
             } else if face.maxY > bounds.maxY && vy > 0 {
                 posY -= face.maxY - bounds.maxY
                 impactSpeed = max(impactSpeed, abs(vy))
-                vy = -vy * 0.58
-                vx *= 0.88
+                vy = -vy * restitution
+                vx *= tangentKeep
                 hitV = true
             }
 
-            if (hitH || hitV) && now - lastImpactAt > 0.095 {
+            if (hitH || hitV) && now - lastImpactAt > 0.085 {
                 lastImpactAt = now
-                let intensity = Double(min(1.0, max(0.25, impactSpeed / 1800.0)))
-                if hitH && !hitV {
-                    squashX = 1.0 - 0.24 * intensity
-                    squashY = 1.0 + 0.18 * intensity
+                if flingMode == .gentle {
+                    settledAtEdge = true
+                    let intensity = Double(min(0.45, max(0.18, impactSpeed / 2200.0)))
+                    if hitH && !hitV {
+                        squashX = 1.0 - 0.14 * intensity
+                        squashY = 1.0 + 0.10 * intensity
+                    } else {
+                        squashX = 1.0 + 0.10 * intensity
+                        squashY = 1.0 - 0.14 * intensity
+                    }
+                    squashVx = 0
+                    squashVy = 0
+                    NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .default)
                 } else {
-                    squashX = 1.0 + 0.20 * intensity
-                    squashY = 1.0 - 0.24 * intensity
-                }
-                squashVx = 0
-                squashVy = 0
-                NSHapticFeedbackManager.defaultPerformer.perform(.generic, performanceTime: .default)
-                if !d.isDNDCurrentlyActive() && !(UserDefaults.standard.bool(forKey: quietCallsKey) && d.isCallActive()) {
-                    d.playCardChime(.pop, volume: Float(min(0.42, 0.16 + intensity * 0.26)))
-                }
-                if !didHardBounce && intensity >= 0.42 {
-                    didHardBounce = true
-                    _ = d.figure.playOriginal(hitH ? .tilt : .hop)
+                    bounceCount += 1
+                    let intensity = Double(min(1.0, max(0.28, impactSpeed / 1700.0)))
+                    if hitH && !hitV {
+                        squashX = 1.0 - 0.28 * intensity
+                        squashY = 1.0 + 0.22 * intensity
+                    } else {
+                        squashX = 1.0 + 0.22 * intensity
+                        squashY = 1.0 - 0.28 * intensity
+                    }
+                    squashVx = 0
+                    squashVy = 0
+                    NSHapticFeedbackManager.defaultPerformer.perform(.generic, performanceTime: .default)
+                    if !d.isDNDCurrentlyActive() && !(UserDefaults.standard.bool(forKey: quietCallsKey) && d.isCallActive()) {
+                        d.playCardChime(.pop, volume: Float(min(0.45, 0.18 + intensity * 0.27)))
+                    }
+                    if !didHardBounce && intensity >= 0.35 {
+                        didHardBounce = true
+                        _ = d.figure.playOriginal(hitH ? .tilt : .hop)
+                    }
                 }
             }
         }
@@ -295,11 +353,17 @@ final class PetFlingPhysics: NSObject {
 
         let speed = hypot(vx, vy)
         let squashSettled = abs(squashX - 1.0) < 0.008 && abs(squashY - 1.0) < 0.008 && abs(squashVx) < 0.05 && abs(squashVy) < 0.05
-        if (speed < 55 && squashSettled) || (now - startedAt) > 2.8 {
+        let maxDuration: CFTimeInterval = (flingMode == .hard) ? 4.6 : 2.6
+        let stopSpeed: CGFloat = (flingMode == .hard) ? 75 : 55
+        if ((speed < stopSpeed || settledAtEdge) && squashSettled) || (now - startedAt) > maxDuration {
             let finalOrigin = NSPoint(x: posX, y: posY)
+            let wasHard = (flingMode == .hard) || didHardBounce || bounceCount > 0
             cancel()
-            if !didHardBounce {
+            if !wasHard {
                 d.figure.triggerLandingBounce()
+            }
+            if LivePortraitStore.shared.isActiveOnScreen {
+                LivePortraitStore.shared.triggerReaction(pickReaction(angry: wasHard))
             }
             UserDefaults.standard.set(NSStringFromPoint(finalOrigin), forKey: "figure-origin-v3")
             d.alignPomodoroHUD(animated: false)

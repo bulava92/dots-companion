@@ -179,17 +179,27 @@ extension LivePortraitVoicePose {
         let chosen = clauses.reversed().first { $0.tone != .plain } ?? last
         switch chosen.tone {
         case .laugh:      return chosen.strength > 1 ? .laugh : .stifledLaugh
-        case .tease:      return chosen.stop == "?" ? .skeptical : (chosen.strength > 1 ? .eyeRoll : .sly)
+        case .tease:      return chosen.stop == "?" ? .skeptical : (chosen.strength > 1 ? .eyeRoll : .smirk)
         case .stern:      return chosen.stop == "!" || chosen.strength > 1 ? .angry : .stern
         case .curious:    return chosen.stop == "?" ? .curious : .thinking
-        case .surprise:   return .surprised
+        case .surprise:   return chosen.strength > 1 ? .awe : .surprised
         case .greeting:   return .smile
         case .invitation: return .wink
         case .gratitude:  return .airKiss
-        case .praise:     return chosen.strength > 1 ? .flustered : .smile
-        case .concern:    return .pout
+        case .praise:     return chosen.strength > 1 ? .flustered : .coySmile
+        case .concern:    return chosen.strength > 1 ? .sad : .pout
         case .comfort:    return .dreamy
         case .plain:
+            let lower = text.lowercased()
+            if lower.contains("нет,") || lower.contains("не надо") || lower.contains("нельзя") || lower.contains("nope") || lower.contains("never") {
+                return .shakeHead
+            }
+            if lower.contains("да,") || lower.contains("конечно") || lower.contains("соглас") || lower.contains("готово") || lower.contains("sure") || lower.contains("yes,") {
+                return .nod
+            }
+            if lower.contains("жаль") || lower.contains("прости") || lower.contains("устал") || lower.contains("sorry") || lower.contains("sigh") {
+                return .sigh
+            }
             if chosen.stop == "?" { return .curious }
             if chosen.stop == "!" { return .smile }
             return .none

@@ -152,20 +152,20 @@ extension LivePortraitControl {
         switch mood {
         case .smile:
             let wave = bell(u, 0.16, 0.44, 0.76)
-            let t = pulse(0.00, 0.20, 0.68, 0.98) + 0.16 * wave
-            return LivePortraitControl(yawDeg: (2.0 * t + 0.8 * wave) * poseK, pitchDeg: -1.4 * t - 0.6 * wave,
-                rollDeg: (-1.5 * t - 0.6 * wave) * poseK, pupilX: -0.6 * t,
-                blink: 0.8 * t + 0.3 * wave, eyebrow: 2.2 * t + 0.6 * wave,
-                smile: 0.16 + 0.62 * t + 0.10 * wave, mouthEee: 3.4 * t)
+            let t = pulse(0.00, 0.20, 0.68, 0.98) + 0.14 * wave
+            return LivePortraitControl(yawDeg: (1.5 * t + 0.5 * wave) * poseK, pitchDeg: -1.2 * t - 0.4 * wave,
+                rollDeg: (-2.2 * t - 0.6 * wave) * poseK,
+                blink: 0, eyebrow: 2.0 * t + 0.4 * wave,
+                smile: 0.16 + 0.52 * t + 0.08 * wave, mouthAaa: 2.2 * t, mouthEee: 1.5 * t)
         case .coySmile:
             let gaze = pulse(0.00, 0.18, 0.72, 0.96)
             let wave = bell(u, 0.18, 0.46, 0.78)
-            let t = pulse(0.04, 0.24, 0.68, 0.98) + 0.14 * wave
-            return LivePortraitControl(yawDeg: (4.6 * t + 1.0 * wave) * poseK, pitchDeg: 1.4 * t + 0.6 * wave,
-                rollDeg: (4.8 * t + 0.8 * wave) * poseK,
-                pupilX: -2.2 * gaze - 0.4 * wave, pupilY: 0.9 * gaze, blink: 0.7 * t + 0.2 * wave,
-                eyebrow: 1.8 * t, browAsym: 0.35 * t,
-                smile: 0.16 + 0.48 * t, mouthEee: 1.8 * t)
+            let t = pulse(0.04, 0.24, 0.68, 0.98) + 0.12 * wave
+            return LivePortraitControl(yawDeg: (6.2 * t + 1.0 * wave) * poseK, pitchDeg: (4.0 * t + 0.6 * wave) * poseK,
+                rollDeg: (6.5 * t + 0.8 * wave) * poseK,
+                pupilX: -2.0 * gaze - 0.3 * wave, pupilY: 1.6 * gaze, blink: -0.6 * t,
+                eyebrow: 2.6 * t, browAsym: 0.8 * t,
+                smile: 0.16 + 0.36 * t, mouthAaa: -1.2 * t, lowerLipTuck: 0.22 * t)
         case .shySmile:
             let gaze = pulse(0.00, 0.18, 0.72, 0.96)
             let wave = bell(u, 0.20, 0.48, 0.80)
@@ -340,8 +340,8 @@ extension LivePortraitControl {
             let wave = bell(u, 0.18, 0.46, 0.78)
             let t = pulse(0.06, 0.24, 0.66, 0.96) + 0.14 * wave
             return LivePortraitControl(yawDeg: -4.2 * poseK * t, pitchDeg: 1.6 * t, rollDeg: 4.6 * poseK * t,
-                pupilX: 3.8 * look, pupilY: -0.5 * look, blink: 0, winkR: 0.8 * t,
-                eyebrow: 2.2 * t, browAsym: 1.0 * t, smile: 0.16 + 0.52 * t, mouthEee: 3.6 * t)
+                pupilX: 3.4 * look, pupilY: -0.4 * look, blink: 0, winkR: 0.8 * t,
+                eyebrow: 2.2 * t, browAsym: 1.3 * t, smile: 0.16 + 0.42 * t, mouthAaa: -1.8 * t, lowerLipTuck: 0.18 * t)
         case .annoyed:
             let knit = pulse(0.02, 0.18, 0.70, 0.94)
             let close = bell(u, 0.14, 0.40, 0.74)
