@@ -506,7 +506,7 @@ final class LivePortraitStore: ObservableObject {
         return cachedSourcePath(for: entry) != nil
     }
 
-    func prepareDittoSpeech(audioData: Data, onReady: @escaping @MainActor (Bool) -> Void) {
+    func prepareDittoSpeech(samples16k: [Float], onReady: @escaping @MainActor (Bool) -> Void) {
         guard canUseDittoSpeech,
               let entry = activeEntry,
               let srcPath = cachedSourcePath(for: entry),
@@ -515,7 +515,7 @@ final class LivePortraitStore: ObservableObject {
             return
         }
         LivePortraitSpeechEngine.shared.prepareSpeech(
-            audioData: audioData,
+            samples16k: samples16k,
             portraitId: entry.id,
             sourcePhotoPath: srcPath,
             device: dev,

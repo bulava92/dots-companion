@@ -715,7 +715,7 @@ final class LivePortraitSpeechEngine: @unchecked Sendable {
 
     /// Prepares HuBERT + Ditto LMDM motion + first preroll frames, calls `onReady(true)` right when audio should start!
     @MainActor func prepareSpeech(
-        audioData: Data,
+        samples16k: [Float],
         portraitId: String,
         sourcePhotoPath: String,
         device: MTLDevice,
@@ -746,7 +746,7 @@ final class LivePortraitSpeechEngine: @unchecked Sendable {
 
         workQueue.async { [weak self] in
             guard let self else { return }
-            guard let samples16k = Self.decodeAudioTo16kMono(audioData), samples16k.count >= 1600 else {
+            guard samples16k.count >= 1600 else {
                 Task { @MainActor in onReady(false) }
                 return
             }
@@ -1422,29 +1422,6 @@ final class LivePortraitSpeechEngine: @unchecked Sendable {
     }
 
     // MARK: - Math & Audio Helpers
-
-    private static func decodeAudioTo16kMono(_ data: Data) -> [Float]? {
-        let tmpURL = FileManager.default.temporaryDirectory.appendingPathComponent("dots-ditto-\(UUID().uuidString).audio")
-        defer { try? FileManager.default.removeItem(at: tmpURL) }
-        guard (try? data.write(to: tmpURL, options: .atomic)) != nil,
-              let file = try? AVAudioFile(forReading: tmpURL),
-              file.length > 0,
-              let dstFmt = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 16000, channels: 1, interleaved: false),
-              let conv = AVAudioConverter(from: file.processingFormat, to: dstFmt) else { return nil }
-        guard let srcFrames = AVAudioFrameCount(exactly: file.length) else { return nil }
-        let dstCap = AVAudioFrameCount(ceil(Double(srcFrames) * (16000.0 / file.processingFormat.sampleRate))) + 256
-        guard let inBuf = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: srcFrames),
-              let outBuf = AVAudioPCMBuffer(pcmFormat: dstFmt, frameCapacity: dstCap),
-              (try? file.read(into: inBuf)) != nil else { return nil }
-        var err: NSError?
-        var done = false
-        conv.convert(to: outBuf, error: &err) { _, st in
-            if done { st.pointee = .endOfStream; return nil }
-            done = true; st.pointee = .haveData; return inBuf
-        }
-        guard let ch = outBuf.floatChannelData?[0], outBuf.frameLength > 0 else { return nil }
-        return Array(UnsafeBufferPointer(start: ch, count: Int(outBuf.frameLength)))
-    }
 
     private static func calibrateDetailStrength(orig512: [UInt8], genArr: MLMultiArray, gain: SIMD3<Float>, bias: SIMD3<Float>) -> Float {
         let p = genArr.dataPointer.assumingMemoryBound(to: Float16.self)

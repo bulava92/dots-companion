@@ -62,6 +62,401 @@ struct LivePortraitVoicePose {
         return t * t * (3 - 2 * t)
     }
 
+    private struct VisemePart {
+        let text: Substring
+        let chars: [Character]
+        /// Maps each original letter boundary `0...origCount` to `0...chars.count`.
+        /// Empty when the clause has no Latin letters (identity mapping).
+        let origToViseme: [Int]
+    }
+
+    private struct AlignedSegment {
+        let partIndex: Int
+        let visemeOffset: Int
+        let text: Substring
+        let chars: [Character]
+        let span: Range<Int>
+    }
+
+    /// Expand times (`15:30`), decimals (`3.5`), percentages (`25%`) and integers
+    /// into spoken words before clause splitting so digits neither vanish from the
+    /// character budget nor split clauses at `:` / `.` / `,`.
+    private static func expandNumbers(_ text: String) -> String {
+        guard text.contains(where: { $0.isASCII && $0.isNumber }) else { return text }
+        var cyr = 0, lat = 0
+        for s in text.unicodeScalars {
+            if (0x0400...0x052F).contains(s.value) { cyr += 1 }
+            else if (0x0041...0x005A).contains(s.value) || (0x0061...0x007A).contains(s.value) { lat += 1 }
+        }
+        let isRussian = cyr >= lat
+        let formatter = NumberFormatter()
+        formatter.numberStyle = .spellOut
+        formatter.locale = Locale(identifier: isRussian ? "ru_RU" : "en_US")
+        let zeroWord = formatter.string(from: 0) ?? (isRussian ? "ноль" : "zero")
+        let percentWord = isRussian ? "процентов" : "percent"
+
+        func spell(_ digits: String) -> String {
+            if digits.count <= 12, let value = Int64(digits),
+               let words = formatter.string(from: NSNumber(value: value)) {
+                return words
+            }
+            return digits.compactMap { ch -> String? in
+                guard let d = ch.wholeNumberValue else { return nil }
+                return formatter.string(from: NSNumber(value: d))
+            }.joined(separator: " ")
+        }
+
+        let chars = Array(text)
+        var out = ""
+        out.reserveCapacity(text.count + 32)
+        var i = 0
+        func appendSpoken(_ phrase: String, nextIndex: Int) {
+            if out.last?.isLetter == true { out.append(" ") }
+            out.append(phrase)
+            if nextIndex < chars.count && chars[nextIndex].isLetter { out.append(" ") }
+        }
+
+        while i < chars.count {
+            guard chars[i].isASCII && chars[i].isNumber else {
+                out.append(chars[i])
+                i += 1
+                continue
+            }
+            var j = i
+            while j < chars.count && chars[j].isASCII && chars[j].isNumber { j += 1 }
+            let num = String(chars[i..<j])
+
+            if num.count <= 2, i == 0 || chars[i - 1] != ":",
+               j + 2 < chars.count, chars[j] == ":",
+               chars[j + 1].isASCII && chars[j + 1].isNumber,
+               chars[j + 2].isASCII && chars[j + 2].isNumber,
+               j + 3 == chars.count || !(chars[j + 3].isASCII && chars[j + 3].isNumber) {
+                let minStr = String(chars[(j + 1)...(j + 2)])
+                let spoken: String
+                if minStr == "00" {
+                    spoken = isRussian ? "\(spell(num)) \(zeroWord) \(zeroWord)" : "\(spell(num)) hundred"
+                } else if minStr.first == "0" {
+                    spoken = "\(spell(num)) \(isRussian ? zeroWord : "oh") \(spell(String(minStr.last!)))"
+                } else {
+                    spoken = "\(spell(num)) \(spell(minStr))"
+                }
+                appendSpoken(spoken, nextIndex: j + 3)
+                i = j + 3
+                continue
+            }
+
+            if j + 1 < chars.count, chars[j] == "." || chars[j] == ",",
+               chars[j + 1].isASCII && chars[j + 1].isNumber {
+                var k = j + 1
+                while k < chars.count && chars[k].isASCII && chars[k].isNumber { k += 1 }
+                let frac = String(chars[(j + 1)..<k])
+                var spoken = "\(spell(num)) \(isRussian ? "и" : "point") \(spell(frac))"
+                if k < chars.count && chars[k] == "%" {
+                    spoken += " \(percentWord)"
+                    k += 1
+                }
+                appendSpoken(spoken, nextIndex: k)
+                i = k
+                continue
+            }
+
+            if j < chars.count && chars[j] == "%" {
+                appendSpoken("\(spell(num)) \(percentWord)", nextIndex: j + 1)
+                i = j + 1
+                continue
+            }
+
+            appendSpoken(spell(num), nextIndex: j)
+            i = j
+        }
+        return out
+    }
+
+    /// Map Latin letters and common English digraphs onto the Cyrillic articulatory
+    /// alphabet used by the lip-shape rules, keeping pure-Cyrillic clauses allocation-free.
+    private static func transcribeVisemes(_ part: Substring) -> VisemePart {
+        let hasLatin = part.unicodeScalars.contains { $0.value >= 0x61 && $0.value <= 0x7A }
+        guard hasLatin else {
+            return VisemePart(text: part, chars: Array(part.filter(\.isLetter)), origToViseme: [])
+        }
+        let enVowels: Set<Character> = ["a", "e", "i", "o", "u", "y"]
+        var mappedWords: [String] = []
+        var allChars: [Character] = []
+        var map: [Int] = []
+
+        for word in part.split(whereSeparator: { !$0.isLetter }) {
+            let w = Array(word)
+            let wordHasLatin = word.unicodeScalars.contains { $0.value >= 0x61 && $0.value <= 0x7A }
+            if !wordHasLatin {
+                for ch in w {
+                    map.append(allChars.count)
+                    allChars.append(ch)
+                }
+                mappedWords.append(String(word))
+                continue
+            }
+            let vowelCount = w.filter { enVowels.contains($0) }.count
+            var vWord: [Character] = []
+            vWord.reserveCapacity(w.count)
+            var k = 0
+            while k < w.count {
+                let c = w[k]
+                let next: Character? = k + 1 < w.count ? w[k + 1] : nil
+                let next2: Character? = k + 2 < w.count ? w[k + 2] : nil
+                let base = allChars.count + vWord.count
+
+                if c == "t" && next == "c" && next2 == "h" {
+                    map.append(contentsOf: [base, base, base])
+                    vWord.append("ч")
+                    k += 3
+                    continue
+                }
+                if let next {
+                    let digraph: [Character]?
+                    switch (c, next) {
+                    case ("s", "h"): digraph = ["ш"]
+                    case ("c", "h"): digraph = ["ч"]
+                    case ("z", "h"): digraph = ["ж"]
+                    case ("p", "h"): digraph = ["ф"]
+                    case ("t", "h"): digraph = ["д"]
+                    case ("w", "h"): digraph = ["у"]
+                    case ("c", "k"): digraph = ["к"]
+                    case ("n", "g"): digraph = ["н"]
+                    case ("t", "s"): digraph = ["ц"]
+                    case ("o", "o"): digraph = ["у"]
+                    case ("e", "e"), ("e", "a"): digraph = ["и"]
+                    case ("o", "u"), ("o", "w"), ("o", "a"), ("a", "w"), ("a", "u"), ("o", "i"), ("o", "y"):
+                        digraph = ["о"]
+                    case ("a", "i"), ("a", "y"): digraph = ["е"]
+                    case ("q", "u"): digraph = ["к", "у"]
+                    default: digraph = nil
+                    }
+                    if let digraph {
+                        map.append(base)
+                        map.append(digraph.count > 1 ? base + 1 : base)
+                        vWord.append(contentsOf: digraph)
+                        k += 2
+                        continue
+                    }
+                }
+                // Silent trailing "e" (e.g. "make", "phone"), but keep it in "the"/"she".
+                if c == "e", next == nil, w.count > 2, vowelCount > 1, !enVowels.contains(w[k - 1]) {
+                    map.append(base)
+                    k += 1
+                    continue
+                }
+                map.append(base)
+                switch c {
+                case "a": vWord.append("а")
+                case "e": vWord.append("е")
+                case "i": vWord.append("и")
+                case "o": vWord.append("о")
+                case "u": vWord.append("у")
+                case "y": vWord.append(k == 0 && next.map { enVowels.contains($0) } == true ? "й" : "и")
+                case "m": vWord.append("м")
+                case "p": vWord.append("п")
+                case "b": vWord.append("б")
+                case "v": vWord.append("в")
+                case "f": vWord.append("ф")
+                case "w": vWord.append("у")
+                case "s": vWord.append("с")
+                case "z": vWord.append("з")
+                case "c": vWord.append(next == "e" || next == "i" || next == "y" ? "с" : "к")
+                case "j": vWord.append("ж")
+                case "g": vWord.append(next == "e" || next == "i" || next == "y" ? "ж" : "к")
+                case "t": vWord.append("т")
+                case "d": vWord.append("д")
+                case "n": vWord.append("н")
+                case "l": vWord.append("л")
+                case "r": vWord.append("р")
+                case "x": vWord.append(contentsOf: ["к", "с"])
+                case "k", "q", "h": vWord.append("к")
+                default: vWord.append(c)
+                }
+                k += 1
+            }
+            if vWord.isEmpty { vWord.append("е") }
+            allChars.append(contentsOf: vWord)
+            mappedWords.append(String(vWord))
+        }
+        map.append(allChars.count)
+        let joined = mappedWords.joined(separator: " ")
+        return VisemePart(text: joined[...], chars: allChars, origToViseme: map)
+    }
+
+    /// Monotonic segment DP matching text clauses to voiced spans with 1:N and N:1
+    /// merges, so an extra breath pause or a skipped comma never discards consonants.
+    private static func alignParts(_ visemes: [VisemePart], parts: [Substring], spans: [Range<Int>],
+                                   level: [Float]) -> (segments: [AlignedSegment], partSpans: [Range<Int>]) {
+        let m = visemes.count, k = spans.count
+        guard m > 0, k > 0 else { return ([], []) }
+
+        var cPref = [Int](repeating: 0, count: m + 1)
+        for i in 0..<m { cPref[i + 1] = cPref[i] + max(1, visemes[i].chars.count) }
+        var fPref = [Int](repeating: 0, count: k + 1)
+        for j in 0..<k { fPref[j + 1] = fPref[j] + spans[j].count }
+        let framesPerChar = Float(max(1, fPref[k])) / Float(max(1, cPref[m]))
+        let stops: [Character?] = parts.map { $0.endIndex < $0.base.endIndex ? $0.base[$0.endIndex] : nil }
+
+        let cols = k + 1
+        var dp = [Float](repeating: .infinity, count: (m + 1) * cols)
+        var prevI = [Int](repeating: -1, count: (m + 1) * cols)
+        var prevJ = [Int](repeating: -1, count: (m + 1) * cols)
+        dp[0] = 0
+
+        let maxPartMerge = max(10, m - k + 2)
+        let maxSpanMerge = max(10, k - m + 2)
+        func durationCost(_ chars: Int, _ frames: Int) -> Float {
+            let ratio = Float(frames) / max(1, Float(chars) * framesPerChar)
+            let d = abs(log(max(0.15, min(6.0, ratio))))
+            return d * d * 2.5 + d * 0.35
+        }
+
+        for i in 0..<m {
+            for j in 0..<k {
+                let base = dp[i * cols + j]
+                guard base.isFinite else { continue }
+                let sLimit = min(maxSpanMerge, k - j)
+                var gapPen: Float = 0
+                for s in 1...sLimit {
+                    if s > 1 {
+                        let gap = spans[j + s - 1].lowerBound - spans[j + s - 2].upperBound
+                        gapPen += 0.16 + 0.016 * Float(gap)
+                    }
+                    let cand = base + durationCost(cPref[i + 1] - cPref[i], fPref[j + s] - fPref[j]) + gapPen
+                    let idx = (i + 1) * cols + (j + s)
+                    if cand < dp[idx] {
+                        dp[idx] = cand
+                        prevI[idx] = i
+                        prevJ[idx] = j
+                    }
+                }
+                let pLimit = min(maxPartMerge, m - i)
+                if pLimit >= 2 {
+                    var stopPen: Float = 0
+                    for p in 2...pLimit {
+                        let major = stops[i + p - 2].map { ".!?…\n".contains($0) } ?? false
+                        stopPen += major ? 0.55 : 0.22
+                        let cand = base + durationCost(cPref[i + p] - cPref[i], fPref[j + 1] - fPref[j]) + stopPen
+                        let idx = (i + p) * cols + (j + 1)
+                        if cand < dp[idx] {
+                            dp[idx] = cand
+                            prevI[idx] = i
+                            prevJ[idx] = j
+                        }
+                    }
+                }
+            }
+        }
+
+        var blocks: [(Range<Int>, Range<Int>)] = []
+        var ci = m, cj = k
+        while ci > 0 && cj > 0 {
+            let idx = ci * cols + cj
+            let pi = prevI[idx], pj = prevJ[idx]
+            guard pi >= 0, pj >= 0 else { break }
+            blocks.append((pi..<ci, pj..<cj))
+            ci = pi
+            cj = pj
+        }
+        blocks.reverse()
+
+        var segments: [AlignedSegment] = []
+        var partSpans = [Range<Int>](repeating: 0..<0, count: m)
+        for (pRange, sRange) in blocks {
+            if pRange.count == 1 && sRange.count == 1 {
+                let p = pRange.lowerBound, s = sRange.lowerBound
+                partSpans[p] = spans[s]
+                segments.append(AlignedSegment(partIndex: p, visemeOffset: 0,
+                                               text: visemes[p].text, chars: visemes[p].chars, span: spans[s]))
+            } else if pRange.count == 1 {
+                let p = pRange.lowerBound
+                let vp = visemes[p]
+                let slice = Array(spans[sRange])
+                partSpans[p] = slice.first!.lowerBound..<slice.last!.upperBound
+                let totalDur = max(1, slice.reduce(0) { $0 + $1.count })
+                let words = vp.text.split(whereSeparator: { !$0.isLetter })
+                if words.count >= slice.count {
+                    var wordCursor = 0, charCursor = 0, durSoFar = 0
+                    for (si, sp) in slice.enumerated() {
+                        durSoFar += sp.count
+                        let remaining = slice.count - si - 1
+                        let targetChars = si == slice.count - 1
+                            ? vp.chars.count
+                            : Int((Float(durSoFar) / Float(totalDur) * Float(vp.chars.count)).rounded())
+                        let startWord = wordCursor
+                        let startChar = charCursor
+                        var acc = charCursor + words[wordCursor].count
+                        wordCursor += 1
+                        while wordCursor < words.count - remaining &&
+                              abs(acc + words[wordCursor].count - targetChars) <= abs(acc - targetChars) {
+                            acc += words[wordCursor].count
+                            wordCursor += 1
+                        }
+                        charCursor = acc
+                        let subText = words[startWord].startIndex..<words[wordCursor - 1].endIndex
+                        segments.append(AlignedSegment(
+                            partIndex: p,
+                            visemeOffset: startChar,
+                            text: vp.text[subText],
+                            chars: Array(vp.chars[startChar..<charCursor]),
+                            span: sp
+                        ))
+                    }
+                } else if vp.chars.count >= slice.count {
+                    var charCursor = 0, durSoFar = 0
+                    for (si, sp) in slice.enumerated() {
+                        durSoFar += sp.count
+                        let remaining = slice.count - si - 1
+                        let endChar = si == slice.count - 1
+                            ? vp.chars.count
+                            : min(vp.chars.count - remaining,
+                                  max(charCursor + 1, Int((Float(durSoFar) / Float(totalDur) * Float(vp.chars.count)).rounded())))
+                        let sub = Array(vp.chars[charCursor..<endChar])
+                        segments.append(AlignedSegment(
+                            partIndex: p,
+                            visemeOffset: charCursor,
+                            text: String(sub)[...],
+                            chars: sub,
+                            span: sp
+                        ))
+                        charCursor = endChar
+                    }
+                } else if let longest = slice.max(by: { $0.count < $1.count }) {
+                    segments.append(AlignedSegment(partIndex: p, visemeOffset: 0,
+                                                   text: vp.text, chars: vp.chars, span: longest))
+                }
+            } else {
+                let sp = spans[sRange.lowerBound]
+                let totalW = max(1, pRange.reduce(0) { $0 + max(1, visemes[$1].chars.count) })
+                var frameCursor = sp.lowerBound, wSoFar = 0
+                for (pi, p) in pRange.enumerated() {
+                    wSoFar += max(1, visemes[p].chars.count)
+                    let remaining = pRange.count - pi - 1
+                    let endFrame: Int
+                    if pi == pRange.count - 1 {
+                        endFrame = sp.upperBound
+                    } else {
+                        let expected = sp.lowerBound + Int((Float(wSoFar) / Float(totalW) * Float(sp.count)).rounded())
+                        let lo = max(frameCursor + 1, expected - 4)
+                        let hi = min(sp.upperBound - remaining, expected + 4)
+                        if lo <= hi {
+                            endFrame = (lo...hi).min(by: { level[$0] < level[$1] }) ?? expected
+                        } else {
+                            endFrame = min(sp.upperBound, max(frameCursor + 1, expected))
+                        }
+                    }
+                    let subSpan = frameCursor..<max(frameCursor, endFrame)
+                    partSpans[p] = subSpan
+                    segments.append(AlignedSegment(partIndex: p, visemeOffset: 0,
+                                                   text: visemes[p].text, chars: visemes[p].chars, span: subSpan))
+                    frameCursor = min(sp.upperBound, max(frameCursor, endFrame))
+                }
+            }
+        }
+        return (segments, partSpans)
+    }
+
     /// Locate short pauses inside a continuous phrase, then align the noisy
     /// consonants within each word. Interpolate only between acoustic anchors.
     private static func letterClock(_ part: Substring, span: Range<Int>, chars: [Character],
@@ -160,9 +555,11 @@ struct LivePortraitVoicePose {
             poses[i].open = voice * jaw * (1 - hiss) + 0.26 * hiss * ramp(loud, 0.035, 0.14)
             poses[i].shape = wide - (1 - wide) * (1 - ramp(bright, 0.155, 0.278))
         }
-        // Align spelling only where pauses and punctuation agree. Timing
-        // still comes from the recording, including internal stops.
-        let parts = text.lowercased().split { ",.!?;:…\n".contains($0) }.filter { $0.contains(where: \.isLetter) }
+        // Expand digits into words before splitting so times/decimals do not break clauses,
+        // then align clauses to voiced spans via segment DP instead of all-or-nothing equality.
+        let expanded = expandNumbers(text.lowercased())
+        let parts = expanded.split { ",.!?;:…\n".contains($0) }.filter { $0.contains(where: \.isLetter) }
+        let visemes = parts.map(transcribeVisemes)
         var spans: [Range<Int>] = []
         for i in 0..<n where level[i] > peak * 0.065 {
             if let last = spans.last, i - last.upperBound < 7 {
@@ -185,15 +582,23 @@ struct LivePortraitVoicePose {
         }
         var fricatives = [LivePortraitConsonant](repeating: .sibilant, count: n)
         var clocks = [[Float]](repeating: [], count: parts.count)
-        if parts.count == spans.count {
-            for (index, span) in spans.enumerated() {
-                let part = parts[index]
-                let chars = Array(part.filter(\.isLetter))
-                let vowels = "аеёиоуыэюя"
-                guard chars.contains(where: { vowels.contains($0) }) else { continue }
-                let step = Float(span.count) / Float(chars.count)
-                let times = letterClock(part, span: span, chars: chars, level: level, peak: peak, brightness: brightness)
-                clocks[index] = times
+        let vowels = "аеёиоуыэюя"
+        let (segments, partSpans) = alignParts(visemes, parts: parts, spans: spans, level: level)
+        var visemeClocks = visemes.map { [Float](repeating: -1, count: $0.chars.count + 1) }
+        let partHasVowel = visemes.map { $0.chars.contains { vowels.contains($0) } }
+        for seg in segments {
+            let part = seg.text
+            let span = seg.span
+            let chars = seg.chars
+            guard !chars.isEmpty, !span.isEmpty, partHasVowel[seg.partIndex] else { continue }
+            let step = Float(span.count) / Float(chars.count)
+            let times = letterClock(part, span: span, chars: chars, level: level, peak: peak, brightness: brightness)
+            for tIdx in 0...chars.count {
+                let dst = seg.visemeOffset + tIdx
+                if dst < visemeClocks[seg.partIndex].count {
+                    visemeClocks[seg.partIndex][dst] = times[tIdx]
+                }
+            }
                 var k = 0
                 for i in span {
                     while k + 1 < chars.count && Float(i) >= times[k + 1] { k += 1 }
@@ -353,6 +758,14 @@ struct LivePortraitVoicePose {
                         poses[j].open *= 1 - seal[j]
                     }
                 }
+        }
+        for i in visemes.indices where partHasVowel[i] {
+            let vc = visemeClocks[i]
+            guard !vc.isEmpty, vc.allSatisfy({ $0 >= 0 }) else { continue }
+            if visemes[i].origToViseme.isEmpty {
+                clocks[i] = vc
+            } else {
+                clocks[i] = visemes[i].origToViseme.map { vc[min($0, vc.count - 1)] }
             }
         }
 
@@ -503,7 +916,7 @@ struct LivePortraitVoicePose {
             track[i].support = SIMD2(chin, corners)
         }
         animateHead(&track, spans: spans, level: level, peak: peak, pcm: pcm, rate: rate)
-        animateExpression(&track, spans: spans, parts: parts, clocks: clocks, level: level, peak: peak)
+        animateExpression(&track, spans: spans, parts: parts, partSpans: partSpans, clocks: clocks, level: level, peak: peak)
         return track
     }
 

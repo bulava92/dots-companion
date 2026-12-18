@@ -76,7 +76,7 @@ private struct Phrase {
 
 extension LivePortraitVoicePose {
     static func animateExpression(_ track: inout [Self], spans: [Range<Int>], parts: [Substring],
-                                  clocks: [[Float]], level: [Float], peak: Float) {
+                                  partSpans: [Range<Int>], clocks: [[Float]], level: [Float], peak: Float) {
         guard !spans.isEmpty else { return }
         let phrases = parts.map(Phrase.init)
         let aligned = phrases.count == spans.count
@@ -106,21 +106,26 @@ extension LivePortraitVoicePose {
 
         // When the voice merges clauses or inserts extra pauses, apportion
         // only voiced frames. Never place a stressed word in a silent gap.
-        let voiced = aligned ? [] : spans.flatMap { Array($0) }
+        let hasPartSpans = partSpans.count == phrases.count && partSpans.allSatisfy { !$0.isEmpty }
+        let voiced = hasPartSpans ? [] : spans.flatMap { Array($0) }
         let total = phrases.reduce(0) { $0 + $1.count }
         var letter = 0
         var lastSide: Float = -1
         for (i, phrase) in phrases.enumerated() {
             defer { letter += phrase.count }
             let clock = clocks[i]
+            let validSpan = hasPartSpans && !partSpans[i].isEmpty ? partSpans[i] : nil
             func frame(_ k: Int) -> Int {
-                if !aligned { return voiced[min(voiced.count - 1, (letter + k) * voiced.count / total)] }
-                if !clock.isEmpty { return Int(clock[k]) }
-                return spans[i].lowerBound + k * spans[i].count / phrase.count
+                if let validSpan {
+                    if clock.count > k { return Int(clock[k]) }
+                    return validSpan.lowerBound + k * validSpan.count / phrase.count
+                }
+                return voiced[min(voiced.count - 1, (letter + k) * voiced.count / total)]
             }
-            let start = frame(0), end = aligned ? spans[i].upperBound : frame(phrase.count - 1) + 1
-            let lo = min(end - 1, frame(phrase.focus.lowerBound))
-            let limit = aligned ? frame(phrase.focus.upperBound) : frame(phrase.focus.upperBound - 1) + 1
+            let end = validSpan?.upperBound ?? (frame(phrase.count - 1) + 1)
+            let start = max(0, min(end - 1, frame(0)))
+            let lo = max(0, min(end - 1, frame(phrase.focus.lowerBound)))
+            let limit = validSpan != nil ? frame(phrase.focus.upperBound) : frame(phrase.focus.upperBound - 1) + 1
             let hi = max(lo + 1, min(end, limit))
             func prominence(_ j: Int) -> Float { level[j] * (0.35 + track[j].open) }
             guard let beat = (lo..<hi).max(by: { prominence($0) < prominence($1) }) else { continue }

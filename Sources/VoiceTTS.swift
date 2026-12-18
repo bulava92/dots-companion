@@ -751,12 +751,17 @@ final class VoiceTTSManager: NSObject, ObservableObject, AVAudioPlayerDelegate, 
         isLoading = true
         currentTask = Task { [weak self] in
             guard let self, !Task.isCancelled else { return }
-            // Both tracks must be ready, but neither preparation should block drawing.
-            async let portrait: Void = self.preparePortrait(data)
             do {
-                let (player, timeline) = try await Self.prepareAudio(data, text: text, volume: volume)
+                // Decode once in memory so Ditto and the lip timeline share the same 16 kHz PCM
+                // without writing temporary files or blocking drawing.
+                let (player, samples16k) = try await Self.preparePlayerAndPCM(data, volume: volume)
+                guard !Task.isCancelled else { return }
+                async let portrait: Void = self.preparePortrait(samples16k)
+                let timeline = await Self.buildLipTimeline(samples16k: samples16k, text: text)
                 await portrait
                 guard !Task.isCancelled else { return }
+                player.isMeteringEnabled = timeline.isEmpty
+                player.prepareToPlay()
                 player.delegate = self
                 let started = await Self.startAudio(player)
                 guard !Task.isCancelled else { started?.stop(); return }
@@ -784,8 +789,8 @@ final class VoiceTTSManager: NSObject, ObservableObject, AVAudioPlayerDelegate, 
         }
     }
 
-    private func preparePortrait(_ data: Data) async {
-        guard !Task.isCancelled, LivePortraitStore.shared.canUseDittoSpeech else { return }
+    private func preparePortrait(_ samples16k: [Float]) async {
+        guard !Task.isCancelled, samples16k.count >= 1600, LivePortraitStore.shared.canUseDittoSpeech else { return }
         await withCheckedContinuation { (ready: CheckedContinuation<Void, Never>) in
             var resumed = false
             func resumeOnce() {
@@ -799,7 +804,7 @@ final class VoiceTTSManager: NSObject, ObservableObject, AVAudioPlayerDelegate, 
                 LivePortraitSpeechEngine.shared.stopSpeech(fadeOut: false)
                 resumeOnce()
             }
-            LivePortraitStore.shared.prepareDittoSpeech(audioData: data) { _ in
+            LivePortraitStore.shared.prepareDittoSpeech(samples16k: samples16k) { _ in
                 timeout.cancel()
                 resumeOnce()
             }
@@ -813,51 +818,28 @@ final class VoiceTTSManager: NSObject, ObservableObject, AVAudioPlayerDelegate, 
         return player
     }
 
-    nonisolated private static func prepareAudio(_ data: Data, text: String, volume: Float) async throws
-        -> sending (AVAudioPlayer, [LivePortraitVoicePose]) {
+    nonisolated private static func preparePlayerAndPCM(_ data: Data, volume: Float) async throws
+        -> sending (AVAudioPlayer, [Float]) {
+        let (_, avHint) = LivePortraitAudioDecoder.fileTypeHint(for: data)
         let player: AVAudioPlayer
-        if let direct = try? AVAudioPlayer(data: data) {
+        if let avHint, let hinted = try? AVAudioPlayer(data: data, fileTypeHint: avHint) {
+            player = hinted
+        } else if let direct = try? AVAudioPlayer(data: data) {
             player = direct
         } else {
             player = try AVAudioPlayer(data: data, fileTypeHint: AVFileType.mp3.rawValue)
         }
         player.volume = volume
-        let timeline = buildPCMLipTimeline(from: data, text: text)
+        let samples16k = LivePortraitAudioDecoder.decodeMono16k(data) ?? []
         try Task.checkCancellation()
-        player.isMeteringEnabled = timeline.isEmpty
-        player.prepareToPlay()
-        return (player, timeline)
+        return (player, samples16k)
     }
 
-    nonisolated private static func buildPCMLipTimeline(from data: Data, text: String) -> [LivePortraitVoicePose] {
-        // Decode full TTS audio buffer into mono PCM (~5 ms) and build a 60Hz syllable-articulated lip timeline
-        // synced directly to AVAudioPlayer.currentTime (avoids AVAudioPlayer.peakPower's 800ms hold bug!).
-        let tmpURL = FileManager.default.temporaryDirectory.appendingPathComponent("dots-tts-\(UUID().uuidString).audio")
-        defer { try? FileManager.default.removeItem(at: tmpURL) }
-        guard (try? data.write(to: tmpURL, options: .atomic)) != nil,
-              let file = try? AVAudioFile(forReading: tmpURL),
-              file.length > 0,
-              let monoFmt = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: file.processingFormat.sampleRate, channels: 1, interleaved: false),
-              let conv = AVAudioConverter(from: file.processingFormat, to: monoFmt) else {
-            return []
+    nonisolated private static func buildLipTimeline(samples16k: [Float], text: String) async -> [LivePortraitVoicePose] {
+        guard !samples16k.isEmpty else { return [] }
+        return samples16k.withUnsafeBufferPointer {
+            LivePortraitVoicePose.analyze($0, rate: LivePortraitAudioDecoder.sampleRate, text: text)
         }
-        guard let totalFrames = AVAudioFrameCount(exactly: file.length) else { return [] }
-        guard let inBuf = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: totalFrames),
-              let outBuf = AVAudioPCMBuffer(pcmFormat: monoFmt, frameCapacity: totalFrames),
-              (try? file.read(into: inBuf)) != nil else {
-            return []
-        }
-        var err: NSError?
-        var consumed = false
-        conv.convert(to: outBuf, error: &err) { _, outStatus in
-            if consumed { outStatus.pointee = .endOfStream; return nil }
-            consumed = true
-            outStatus.pointee = .haveData
-            return inBuf
-        }
-        guard let ch = outBuf.floatChannelData?[0], outBuf.frameLength > 0 else { return [] }
-        return LivePortraitVoicePose.analyze(UnsafeBufferPointer(start: ch, count: Int(outBuf.frameLength)),
-                                             rate: monoFmt.sampleRate, text: text)
     }
 
     func mouthPose(at time: Double) -> LivePortraitVoicePose {
