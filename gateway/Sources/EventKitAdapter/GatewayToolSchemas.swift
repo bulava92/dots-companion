@@ -220,6 +220,14 @@ enum GatewayToolSchemas {
         ]
     }
 
+    static let portraitEmotions = [
+        "smile", "coySmile", "shySmile", "wink", "winkRight", "kiss", "airKiss",
+        "curious", "dreamy", "surprised", "flustered", "skeptical", "stifledLaugh",
+        "sly", "pout", "eyeRoll", "thinking", "laugh", "sleepy", "stern", "angry",
+        "smirk", "annoyed", "plead", "awe", "bored",
+        "nod", "shakeHead", "sigh", "sad", "sneeze"
+    ]
+
     static func companionTools() -> [[String: Any]] {
         let motions = ["inspect", "typing", "painting", "thinking", "wave", "nod", "hop", "bow", "double_blink", "tilt", "eye_smile", "pirouette", "backflip", "skillet", "comet", "doze", "heart", "music", "coffee"]
         let styles = ["note", "praise", "reminder", "important", "result"]
@@ -242,6 +250,10 @@ enum GatewayToolSchemas {
             tool("companion_show", "Show the desktop companion window if hidden.", properties: ["requestID": uuidProp], required: [], readOnly: false),
             tool("companion_hide", "Hide the desktop companion window.", properties: ["requestID": uuidProp], required: [], readOnly: false),
             tool("companion_animate", "Play a named 3D animation on the companion.", properties: ["requestID": uuidProp, "effect": ["type": "string", "enum": motions]], required: ["effect"], readOnly: false),
+            tool("companion_emotion", "Trigger one facial expression on the active Live Portrait, without showing a card or switching portraits.", properties: [
+                "requestID": uuidProp,
+                "emotion": ["type": "string", "enum": portraitEmotions]
+            ], required: ["emotion"], readOnly: false),
             tool("companion_speak", "Speak a short phrase aloud via the companion's configured TTS voice.", properties: ["requestID": uuidProp, "text": ["type": "string", "minLength": 1, "maxLength": 400], "instructions": ["type": "string", "minLength": 1, "maxLength": 240]], required: ["text"], readOnly: false),
             tool("companion_pomodoro", "Control the companion's Pomodoro timer.", properties: [
                 "requestID": uuidProp,

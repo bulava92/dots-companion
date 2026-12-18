@@ -20,7 +20,7 @@ ChatGPT / MCP Client
             ├─ MusicNative            (Apple Music in already-open Music.app)
             ├─ NativeFiles            (read-only approved folder aliases, no iCloud fetch)
             ├─ AudioOutput + log(1)   (CoreAudio class & bounded event counts)
-            └─ ~/.config/dots-companion/companion-inbox.json (18 Dots Companion tools)
+            └─ ~/.config/dots-companion/companion-inbox.json (19 Dots Companion tools)
 ```
 
 ## Runtime Directory & Credentials
@@ -42,7 +42,7 @@ All runtime state lives privately in `~/.config/dots-companion/gateway/` (`0700`
 | `native-receipts/`, `native-music-receipts/` | Idempotency & mutation receipt journals (`UUIDv4`) |
 | `openai-tunnel/profile.yaml` | Optional private OpenAI `tunnel-client` profile |
 
-## MCP Tool Catalog (46 Tools)
+## MCP Tool Catalog (47 Tools)
 
 - **Reminders (basic, 3):** `reminders_health`, `reminders_list`, `reminders_read`.
 - **Reminders (rich, 10):** `reminders_lists`, `reminders_list_page`, `reminders_get_details`, `reminders_search`, `reminders_create`, `reminders_update`, `reminders_complete`, `reminders_resume`, `reminders_move`, `reminders_tree` (subtasks via `parentID`, flags, tags, URL & file attachment metadata via `reminderkit-tree` reconciled against EventKit).
@@ -50,7 +50,7 @@ All runtime state lives privately in `~/.config/dots-companion/gateway/` (`0700`
 - **Apple Music (4):** `music_status`, `music_play`, `music_pause`, `music_next` (only in already-open `Music.app`, never launches Music or changes volume).
 - **Local Files (read-only, 5):** `file_metadata`, `file_find`, `file_search`, `file_search_all`, `file_read_text` (local UTF-8 text up to 48 KiB, blocks secrets/packages/dotfiles, sets `IOPOL_MATERIALIZE_DATALESS_FILES_OFF` so cloud-only iCloud files are never downloaded).
 - **Mac Diagnostics (2):** `diagnostics_audio_output` (transport class only, no device name), `diagnostics_recent_events` (aggregated event counters over `5m`/`15m`, zero raw log lines).
-- **Dots Companion (18):** `companion_show_card`, `companion_wink`, `companion_confetti`, `companion_show`, `companion_hide`, `companion_animate`, `companion_speak`, `companion_pomodoro`, `companion_timer`, `companion_dnd`, `companion_magsafe`, `companion_select_pet`, `companion_shelf`, `companion_petlink`, `companion_clean_mode`, `companion_status`, `companion_list_pets`, `companion_save_pet`.
+- **Dots Companion (19):** `companion_show_card`, `companion_wink`, `companion_confetti`, `companion_show`, `companion_hide`, `companion_animate`, `companion_emotion` (Live Portrait only, e.g. `kiss` / `airKiss`), `companion_speak`, `companion_pomodoro`, `companion_timer`, `companion_dnd`, `companion_magsafe`, `companion_select_pet`, `companion_shelf`, `companion_petlink`, `companion_clean_mode`, `companion_status`, `companion_list_pets`, `companion_save_pet`.
 
 ## Install, Manage & Uninstall
 

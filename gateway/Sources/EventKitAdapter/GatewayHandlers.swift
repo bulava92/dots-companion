@@ -521,6 +521,12 @@ final class CompanionEngine {
             guard let effect = args["effect"] as? String else { return nil }
             return ["id": id, "kind": effect]
 
+        case "companion_emotion":
+            guard Set(args.keys).isSubset(of: ["requestID", "emotion"]),
+                  let emotion = args["emotion"] as? String,
+                  GatewayToolSchemas.portraitEmotions.contains(emotion) else { return nil }
+            return ["id": id, "kind": "portrait", "portrait": ["action": "emotion", "emotion": emotion]]
+
         case "companion_speak":
             guard let text = args["text"] as? String, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, text.count <= 400 else { return nil }
             var out: [String: Any] = ["id": id, "kind": "speak", "text": text]
