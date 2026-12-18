@@ -1296,7 +1296,24 @@ final class AppLocalization: ObservableObject {
         "Модели LivePortrait не найдены": "LivePortrait models not found",
         "Проверить": "Refresh",
         "Сжатие ASTC 4×4 экономит до 4× памяти GPU и диска; при переключении на 3D Пикси VRAM освобождается": "ASTC 4×4 compression saves 4× GPU & disk memory; VRAM is freed when switching back to 3D Pixie",
-        "Очистить лишние": "Clear Unused"
+        "Очистить лишние": "Clear Unused",
+
+        // Full Computer Access
+        "Доступ к компьютеру": "Computer Access",
+        "Ограниченный (Шлюз + MCP)": "Restricted (Gateway + MCP)",
+        "Полный (подтверждать опасное)": "Full (Confirm Sensitive)",
+        "Без ограничений (всё сразу)": "Unrestricted (Run Everything)",
+        "Ограниченный": "Restricted",
+        "Огр.": "Safe",
+        "Полный": "Full",
+        "Без ограничений": "Unrestricted",
+        "Всё": "All",
+        "Только встроенные команды Пикси, Шлюз Mac (одобренные папки) и подключённые MCP-серверы": "Only built-in Pixie tools, Mac Gateway (approved folders), and connected MCP servers",
+        "Shell, любые файлы, AppleScript, запуск приложений и экран. Опасные команды (удаление, sudo, системные пути) спрашивают разрешение": "Shell, any files, AppleScript, app launch, and screen info. Sensitive actions (delete, sudo, system paths) ask for approval",
+        "Полный доступ к Mac без подтверждений — любые команды, файлы и скрипты выполняются сразу": "Full access to your Mac without confirmations — any command, file edit, or script runs immediately",
+        "Пикси может выполнять любые команды и править файлы без вопросов. Будь внимателен с недоверенными файлами.": "Pixie can run any command and edit any file without asking. Be careful with untrusted files.",
+        "Опасные команды (rm, sudo, системные пути, ключи) запрашивают подтверждение перед запуском.": "Sensitive actions (rm, sudo, system paths, credentials) will ask for confirmation before running.",
+        "Доступ к диску…": "Disk Access…"
     ]
 }
 
