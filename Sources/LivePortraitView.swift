@@ -40,7 +40,7 @@ struct LPRenderUniforms {
     float2 eyeLead;
     float4 turn; // Head roll correction, glare suppression, shoulder yaw and pitch.
     float lowerDiagonal, cheekLift;
-    float lipPress;
+    float lipPress, upperLift;
     float2 contourScale;
     float2 speechParams; // x = Ditto live speech mixAlpha, y = frame blend (texA -> texB)
     uint4 lipSlices;
@@ -469,6 +469,13 @@ fragment float4 lpFace(
                                (side > 0 ? 0.018f : 0.036f) * lift * lift);
         sampleUV += lpRot2d(offset * u.contourScale, u.eyeTilt) * (eyeSpan * abs(u.lowerDiagonal));
     }
+    // Looking up reveals extra chin below the lower lip; apply a wide, flat
+    // vertical lift locked to head pitch (no shoulder lag, no center dent).
+    if (u.upperLift > 0.001f && face.y > 1.30f) {
+        float wx = 1.0f - smoothstep(0.65f, 1.65f, abs(face.x));
+        float wy = smoothstep(1.30f, 1.82f, face.y) * (1.0f - smoothstep(1.95f, 2.75f, face.y));
+        sampleUV += lpRot2d(float2(0.0f, 0.052f * wx * wy), u.eyeTilt) * (eyeSpan * u.upperLift);
+    }
     // Orient the gaze in screen space. Keep the lid margins fixed and
     // suppress the shift while the blink texture covers the iris.
     if (any(abs(u.eyeLead) > 0.0001f) && abs(face.y) < 0.32f && abs(face.x) < 0.90f) {
@@ -839,7 +846,7 @@ private struct LPRenderUniformsSwift {
     var eyeLead: SIMD2<Float>
     var turn: SIMD4<Float>
     var lowerDiagonal, cheekLift: Float
-    var lipPress: Float
+    var lipPress, upperLift: Float
     var contourScale: SIMD2<Float>
     var speechParams: SIMD2<Float> = .zero
     var lipSlices: SIMD4<UInt32>
@@ -1495,6 +1502,7 @@ final class LivePortraitMTKView: MTKView, MTKViewDelegate {
             lowerDiagonal: (facing.x < 0 ? -corner : corner) * (1 - speechWeight),
             cheekLift: gesture.cheekLift * centerGate * (1 - speechWeight),
             lipPress: gesture.lipPress * centerGate * (1 - speechWeight),
+            upperLift: LivePortraitVoicePose.ramp(-facing.y, 0.25, 0.95) * is2D * (1 - speechWeight),
             contourScale: corner > 0 ? LivePortraitFaceFit.contourScale(rest: neutralEyes, pose: eyeBox,
                 neutralMouth: pack.lipLine, mouth: line) : .zero,
             speechParams: speechParams, lipSlices: lips.slices, lipBlend: lips.blend,
