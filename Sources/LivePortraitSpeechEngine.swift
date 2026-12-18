@@ -3,6 +3,7 @@ import AVFoundation
 import CoreImage
 import CoreML
 import Metal
+import QuartzCore
 import Vision
 import simd
 
@@ -508,6 +509,10 @@ final class LivePortraitSpeechEngine: @unchecked Sendable {
     private var freeTextures: [MTLTexture] = []
     private var flowCache: [Int: MTLTexture] = [:]
     private var freeFlowTextures: [MTLTexture] = []
+    private var lastDeliveredFrame: LivePortraitSpeechFrame?
+    private var releaseFrame: LivePortraitSpeechFrame?
+    private var releaseStartedAt: CFTimeInterval = 0
+    private static let releaseDurationSec: Double = 0.13
 
     var modelDirectory: URL { LivePortraitStore.defaultModelDirectory }
 
@@ -546,13 +551,58 @@ final class LivePortraitSpeechEngine: @unchecked Sendable {
         callback?(success)
     }
 
-    @MainActor func stopSpeech() {
+    private func isRetainedByRelease(_ tex: MTLTexture) -> Bool {
+        guard let r = releaseFrame else { return false }
+        return r.texA === tex || r.texB === tex || r.flowAB === tex
+    }
+
+    private func recycleReleaseFrameLocked() {
+        guard let r = releaseFrame else { return }
+        releaseFrame = nil
+        freeTextures.append(r.texA)
+        if r.texB !== r.texA { freeTextures.append(r.texB) }
+        if let flow = r.flowAB { freeFlowTextures.append(flow) }
+    }
+
+    private func nextReleaseFrameLocked() -> LivePortraitSpeechFrame? {
+        guard let r = releaseFrame else { return nil }
+        let k = Float(1.0 - (CACurrentMediaTime() - releaseStartedAt) / Self.releaseDurationSec)
+        guard k > 0.001 else {
+            recycleReleaseFrameLocked()
+            return nil
+        }
+        let s = k * k * (3.0 - 2.0 * k)
+        return LivePortraitSpeechFrame(
+            texA: r.texA, texB: r.texB,
+            headAngles: r.headAngles, gestureWeight: r.gestureWeight,
+            lipLine: r.lipLine, neutralEdges: r.neutralEdges,
+            edgesA: r.edgesA, edgesB: r.edgesB,
+            flowAB: r.flowAB, blend: r.blend,
+            mixAlpha: r.mixAlpha * s,
+            talkGlow: r.talkGlow * s
+        )
+    }
+
+    @MainActor func stopSpeech(fadeOut: Bool = true) {
         stateLock.lock()
         sessionToken &+= 1
+        let wasActive = isActive
         isActive = false
-        for sample in frameCache.values { freeTextures.append(sample.texture) }
+        if fadeOut, wasActive, let last = lastDeliveredFrame, last.mixAlpha > 0.01 {
+            recycleReleaseFrameLocked()
+            releaseFrame = last
+            releaseStartedAt = CACurrentMediaTime()
+        } else {
+            recycleReleaseFrameLocked()
+        }
+        lastDeliveredFrame = nil
+        for sample in frameCache.values where !isRetainedByRelease(sample.texture) {
+            freeTextures.append(sample.texture)
+        }
         frameCache.removeAll(keepingCapacity: false)
-        for ft in flowCache.values { freeFlowTextures.append(ft) }
+        for ft in flowCache.values where !isRetainedByRelease(ft) {
+            freeFlowTextures.append(ft)
+        }
         flowCache.removeAll(keepingCapacity: false)
         timing = nil
         headTrack = LivePortraitHeadTrack()
@@ -564,7 +614,7 @@ final class LivePortraitSpeechEngine: @unchecked Sendable {
     }
 
     @MainActor func unloadRuntimeNow() {
-        stopSpeech()
+        stopSpeech(fadeOut: false)
         cancelIdleUnload()
         workQueue.async { [weak self] in
             guard let self else { return }
@@ -588,7 +638,9 @@ final class LivePortraitSpeechEngine: @unchecked Sendable {
     func currentSpeechFrame(at playbackTime: Double, isSpeaking: Bool) -> LivePortraitSpeechFrame? {
         stateLock.lock()
         defer { stateLock.unlock() }
-        guard isActive, isSpeaking, let timing, playbackTime < totalDurationSec else { return nil }
+        guard isActive, isSpeaking, let timing, playbackTime < totalDurationSec else {
+            return nextReleaseFrameLocked()
+        }
         let t = max(0.0, playbackTime)
         let idxA = timing.index(at: t)
         let idxB = min(timing.times.count - 1, idxA + 1)
@@ -606,7 +658,7 @@ final class LivePortraitSpeechEngine: @unchecked Sendable {
             return bestKey.flatMap { frameCache[$0] }
         }
         let neutralStart = idxA < timing.firstRenderedIndex
-        guard let a = lookup(neutralStart ? idxB : idxA) else { return nil }
+        guard let a = lookup(neutralStart ? idxB : idxA) else { return nextReleaseFrameLocked() }
         let b = lookup(idxB) ?? a
         let texA = a.texture, texB = b.texture
 
@@ -622,7 +674,7 @@ final class LivePortraitSpeechEngine: @unchecked Sendable {
         let blend = timing.progress(at: t, index: idxA,
             before: jawGaps[max(0, idxA - 1)], from: jawGaps[idxA], to: jawGaps[idxB],
             after: jawGaps[min(jawGaps.count - 1, idxB + 1)])
-        return LivePortraitSpeechFrame(
+        let frame = LivePortraitSpeechFrame(
             texA: texA, texB: texB,
             headAngles: headTrack.pose(at: t),
             gestureWeight: timing.gestureWeight(at: t),
@@ -633,6 +685,9 @@ final class LivePortraitSpeechEngine: @unchecked Sendable {
             mixAlpha: min(sIn, sOut),
             talkGlow: min(1.0, 0.45 + 0.50 * sIn * sOut)
         )
+        lastDeliveredFrame = frame
+        if releaseFrame != nil { recycleReleaseFrameLocked() }
+        return frame
     }
 
     func prewarmIfNeeded(device: MTLDevice, portraitId: String, sourcePhotoPath: String) {
@@ -671,9 +726,13 @@ final class LivePortraitSpeechEngine: @unchecked Sendable {
         sessionToken &+= 1
         let myToken = sessionToken
         isActive = false
-        for sample in frameCache.values { freeTextures.append(sample.texture) }
+        for sample in frameCache.values where !isRetainedByRelease(sample.texture) {
+            freeTextures.append(sample.texture)
+        }
         frameCache.removeAll(keepingCapacity: false)
-        for ft in flowCache.values { freeFlowTextures.append(ft) }
+        for ft in flowCache.values where !isRetainedByRelease(ft) {
+            freeFlowTextures.append(ft)
+        }
         flowCache.removeAll(keepingCapacity: false)
         lastSampledKeyframe = 0
         stateLock.unlock()
@@ -682,7 +741,7 @@ final class LivePortraitSpeechEngine: @unchecked Sendable {
         pendingStart = callback
         let onReady: @MainActor (Bool) -> Void = { [weak self] success in
             guard let self, self.isTokenCurrent(myToken) else { return }
-            if success { self.finishStart(true) } else { self.stopSpeech() }
+            if success { self.finishStart(true) } else { self.stopSpeech(fadeOut: false) }
         }
 
         workQueue.async { [weak self] in
@@ -847,7 +906,12 @@ final class LivePortraitSpeechEngine: @unchecked Sendable {
                                 Task { @MainActor in onReady(true) }
                             }
                         } else {
-                            Task { @MainActor in onReady(false) }
+                            self.stateLock.lock()
+                            let started = audioStarted
+                            self.stateLock.unlock()
+                            if !started {
+                                Task { @MainActor in onReady(false) }
+                            }
                         }
                     }
                 }
@@ -918,7 +982,7 @@ final class LivePortraitSpeechEngine: @unchecked Sendable {
         let (cropped, orig512RGBA) = LivePortraitBaker.cropPortrait(cgImage: rawCG)
         var rgba256 = [UInt8](repeating: 255, count: 256 * 256 * 4)
         let ctx = CGContext(data: &rgba256, width: 256, height: 256, bitsPerComponent: 8, bytesPerRow: 256 * 4,
-                            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
+                            space: livePortraitSRGB, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
         ctx.interpolationQuality = .high
         ctx.draw(cropped, in: CGRect(x: 0, y: 0, width: 256, height: 256))
 

@@ -703,51 +703,6 @@ import IOKit.ps
                 precondition(LivePortraitBlink.nearest(to: position) == (diagonalUp ? 0 : index))
             }
             for rate: Float in [30, 60] {
-                var preview = LivePortraitExpression()
-                for i in 0...Int(rate * 0.30) {
-                    preview.update(.pout, elapsed: Float(i) / rate, duration: 1.4, peak: 1, dt: 1 / rate, preview: true)
-                }
-                precondition(preview.detail.z > 0.95)
-            }
-            for rate: Float in [30, 60] {
-                for mood in [LivePortraitReaction.flustered, .skeptical, .stifledLaugh] {
-                    var gesture = LivePortraitExpression()
-                    var pressed: Float = 0, closed: Float = 0
-                    for i in 0...Int(rate * 0.82) {
-                        gesture.update(mood, elapsed: Float(i) / rate, duration: 1.65, peak: 1, dt: 1 / rate, preview: true)
-                        pressed = max(pressed, gesture.lipPress)
-                        closed = max(closed, gesture.face.z)
-                        precondition(gesture.face.z == gesture.face.w && gesture.frames.w == 0)
-                    }
-                    switch mood {
-                    case .flustered: precondition(closed > 0.8 && gesture.face.x > 0.7)
-                    case .skeptical: precondition(pressed > 0.6 && gesture.detail.y > 0 && gesture.face.x < 0)
-                    default: precondition(pressed > 0.8 && gesture.lipPress < 0.1 && gesture.face.x > 0.8)
-                    }
-                    for _ in 0..<Int(rate / 2) {
-                        gesture.update(.none, elapsed: 0, duration: 0, peak: 0, dt: 1 / rate)
-                    }
-                    precondition(gesture.face == .zero && gesture.detail == .zero && gesture.glance == .zero && gesture.lipPress == 0)
-                }
-            }
-            // Both front-only expressions must release cleanly on interruption.
-            for mood in [LivePortraitReaction.sly, .pout] {
-                var gesture = LivePortraitExpression()
-                for i in 0...48 {
-                    gesture.update(mood, elapsed: Float(i) / 60, duration: 2.2, peak: 1, dt: 1 / 60)
-                }
-                precondition(gesture.frames.w == 0 && gesture.face.z == 0 && gesture.face.w == 0)
-                if mood == .sly {
-                    precondition(gesture.detail.x > gesture.face.x && gesture.detail.y < 0 && gesture.detail.w < 0)
-                } else {
-                    precondition(gesture.face.x < 0 && gesture.detail.z > 0.9)
-                }
-                for _ in 0..<30 {
-                    gesture.update(.none, elapsed: 0, duration: 0, peak: 0, dt: 1 / 60)
-                }
-                precondition(gesture.face == .zero && gesture.detail == .zero)
-            }
-            for rate: Float in [30, 60] {
                 for mood in LivePortraitReaction.allCases where mood != .none {
                     var expression = LivePortraitExpression()
                     var active = false

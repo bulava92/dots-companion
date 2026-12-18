@@ -45,9 +45,10 @@ struct LivePortraitExpression {
             target = 4.1 * bell(0, 0.16, 0.31) + 5.8 * bell(0.23, 0.43, 0.69)
             target += 3.7 * bell(0.72, 0.86, 1.01) + 4.9 * bell(0.94, 1.10, 1.36)
         }
-        // Return through adjacent samples on interruption. Never dissolve
-        // across different face positions or read past a one-way strip.
-        if nextBase != base && frames.w > 0 {
+        // Return through adjacent samples on interruption or when the same
+        // cycle is restarted mid-way. Never dissolve across face positions.
+        let rewindingSame = nextBase == base && isCycle && frames.w > 0 && target < phase - 1
+        if (nextBase != base && frames.w > 0) || rewindingSame {
             if isCycle && phase > (last + 1) / 2 {
                 phase = min(last + 1, phase + dt * 82)
             } else {

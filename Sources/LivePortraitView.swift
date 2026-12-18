@@ -89,11 +89,11 @@ float lpSdHeart(float2 p) {
     return sqrt(min(dot(d1, d1), dot(d2, d2))) * sign(p.x - p.y);
 }
 
-inline float lpFilmGrain(float2 uv, float t) {
-    float f = floor(t * 24.0f);
-    float2 p = floor(uv * 380.0f) + float2(f * 17.3f, f * 31.7f);
-    float h = fract(sin(dot(p, float2(12.9898f, 78.233f))) * 43758.5453f);
-    return (h - 0.5f) * 2.0f;
+inline float lpDither(float2 pixelPos) {
+    float2 p = floor(pixelPos);
+    float r1 = fract(sin(dot(p, float2(12.9898f, 78.233f))) * 43758.5453f);
+    float r2 = fract(sin(dot(p + float2(37.2f, 17.1f), float2(39.346f, 11.135f))) * 43758.5453f);
+    return (r1 - r2) / 255.0f;
 }
 
 inline float lpEyeBlendMask(float2 uv, float2 center, float2 rad, float tilt) {
@@ -820,9 +820,16 @@ fragment float4 lpFace(
         }
         float l = dot(c, float3(0.299f, 0.587f, 0.114f));
         float sl = l * l * (3.0f - 2.0f * l);
-        float tl = clamp(mix(l, sl, contrast) * gain + lift * (1.0f - l) * (1.0f - l), 0.0f, 1.0f);
-        float scale = (l > 1e-4f) ? (tl / l) : 1.0f;
-        c = saturate(c * scale * 0.80f + (c + (tl - l)) * 0.20f);
+        float rawTc = max(0.0f, mix(l, sl, contrast) * gain);
+        float tc = (rawTc < 0.80f) ? rawTc : (0.80f + 0.20f * tanh((rawTc - 0.80f) / 0.20f));
+        float scale = (l > 1e-3f) ? min(tc / l, 2.0f) : 1.0f;
+        float addLift = lift * (1.0f - l) * (1.0f - l);
+        c = max(float3(0.0f), c * scale * 0.80f + (c + (tc - l)) * 0.20f + addLift);
+        float hiMax = max(c.r, max(c.g, c.b));
+        if (hiMax > 1.0f) {
+            float hiL = min(0.999f, dot(c, float3(0.299f, 0.587f, 0.114f)));
+            c = hiL + (c - hiL) * (1.0f - hiL) / max(1e-4f, hiMax - hiL);
+        }
         float l2 = dot(c, float3(0.299f, 0.587f, 0.114f));
         float wS = 1.0f - smoothstep(0.0f, 0.55f, l2); wS *= wS;
         float wH = smoothstep(0.42f, 1.0f, l2); wH *= wH;
@@ -840,7 +847,7 @@ fragment float4 lpFace(
         }
         col = mix(col, c, amount);
     }
-    float g = lpFilmGrain(baseUV, u.time) * 0.0045f;
+    float g = lpDither(position.xy);
     float3 baseRGB;
     float baseA;
 
@@ -954,7 +961,16 @@ final class LivePortraitMTKView: MTKView, MTKViewDelegate {
     private let zeroFlowTex: MTLTexture
 
     var pack: LivePortraitPack {
-        didSet { trackingMotion = LivePortraitTracking(eyes: pack.poseEyes) }
+        didSet {
+            trackingMotion = LivePortraitTracking(eyes: pack.poseEyes)
+            gesture = LivePortraitExpression()
+            burstMood = 0
+            burstUntil = 0
+            autoIdleMood = 0
+            autoIdleUntil = 0
+            reactionWaitStarted = 0
+            preview = .inactive
+        }
     }
     var colorGrade = LivePortraitFilter.original.matrix(strength: 0)
     var adjustments = SIMD4<Float>.zero
@@ -975,6 +991,7 @@ final class LivePortraitMTKView: MTKView, MTKViewDelegate {
     private var smoothTilt = SIMD2<Float>(0, 0)
     private var glassTilt = SIMD2<Float>(0, 0)
     private var smoothHover: Float = 0
+    private var smoothMicroAmt: Float = 0
     private var clickPulse: Float = 0
     private var smoothLipOpen: Float = 0
     private var lipShape: Float = 0
@@ -1002,6 +1019,7 @@ final class LivePortraitMTKView: MTKView, MTKViewDelegate {
     private var preview = Preview.inactive
     private var burstMood: Int = 0
     private var burstUntil: CFTimeInterval = 0
+    private var reactionWaitStarted: CFTimeInterval = 0
     private var heartStartTime: CFTimeInterval = -10
     private var heartOrigin = SIMD2<Float>(0, 0.22)
     private var heartDriftSign: Float = 1.0
@@ -1075,6 +1093,7 @@ final class LivePortraitMTKView: MTKView, MTKViewDelegate {
         self.autoResizeDrawable = false
         self.delegate = self
         self.colorPixelFormat = .bgra8Unorm
+        self.colorspace = CGColorSpace(name: CGColorSpace.sRGB)
         self.clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 0)
         self.preferredFramesPerSecond = 30
         self.isPaused = false
@@ -1103,6 +1122,11 @@ final class LivePortraitMTKView: MTKView, MTKViewDelegate {
     // Only an explicit button press may bring the head back to centre.
     func previewReaction(_ reaction: LivePortraitReaction) {
         guard reaction != .none else { return }
+        if lipSyncEnabled && VoiceTTSManager.shared.isSpeaking {
+            preview = .inactive
+            startReaction(reaction, now: CACurrentMediaTime(), manual: true)
+            return
+        }
         if let idx = LivePortraitLayout.cycles.firstIndex(of: reaction) {
             _ = pack.reactionStream.ensureLoaded(idx, allowUpload: gesture.frames.w == 0)
         }
@@ -1149,6 +1173,7 @@ final class LivePortraitMTKView: MTKView, MTKViewDelegate {
 
     private func startReaction(_ reaction: LivePortraitReaction, now: Double, manual: Bool) {
         autoIdleMood = 0
+        reactionWaitStarted = 0
         burstStarted = now
         burstMood = reaction.rawValue
         autoIdlePeakFrac = 1.0
@@ -1196,9 +1221,10 @@ final class LivePortraitMTKView: MTKView, MTKViewDelegate {
         }
         wasTTSLoading = tts.isLoading
         let preCenterForSpeech = lipSyncEnabled && tts.isLoading && !tts.isSpeaking && LivePortraitStore.shared.usesPortraitAudio
-        let playbackTime = tts.currentPlaybackTime
+        let presentLead = 1.0 / Double(max(1, preferredFramesPerSecond))
+        let playbackTime = tts.playbackTime(presentLead: presentLead)
         let mouth = tts.mouthPose(at: playbackTime)
-        let dittoFrame = (lipSyncEnabled && tts.isSpeaking && !LivePortraitStore.shared.bakedLips)
+        let dittoFrame = (lipSyncEnabled && !LivePortraitStore.shared.bakedLips)
             ? LivePortraitSpeechEngine.shared.currentSpeechFrame(at: playbackTime, isSpeaking: tts.isSpeaking)
             : nil
         let realSpeaking = lipSyncEnabled && tts.isSpeaking
@@ -1213,7 +1239,10 @@ final class LivePortraitMTKView: MTKView, MTKViewDelegate {
         switch preview {
         case .centering(let reaction):
             if gesture.frames.w == 0, let idx = LivePortraitLayout.cycles.firstIndex(of: reaction) {
-                _ = pack.reactionStream.ensureLoaded(idx, allowUpload: true)
+                if case .failed = pack.reactionStream.ensureLoaded(idx, allowUpload: true) {
+                    preview = .inactive
+                    break
+                }
             }
             if simd_length(trackingMotion.offset) < 0.18 && headSpeed < 4 && gesture.frames.w == 0 {
                 preview = .playing
@@ -1354,21 +1383,44 @@ final class LivePortraitMTKView: MTKView, MTKViewDelegate {
             : (LivePortraitReaction(rawValue: manual ? burstMood : autoIdleMood) ?? .none)
         var mood = rawMood
         if let cycleIndex = LivePortraitLayout.cycles.firstIndex(of: rawMood) {
-            let ready = pack.reactionStream.ensureLoaded(cycleIndex, allowUpload: gesture.frames.w == 0)
-            if !ready {
-                mood = .none
-                if gesture.frames.w == 0 {
-                    if manual {
-                        let dur = burstUntil - burstStarted
-                        burstStarted = now
-                        burstUntil = now + dur
-                    } else {
-                        let dur = autoIdleUntil - idleStarted
-                        idleStarted = now
-                        autoIdleUntil = now + dur
-                    }
+            func abortReaction() {
+                reactionWaitStarted = 0
+                if manual {
+                    burstMood = 0
+                    burstUntil = 0
+                    preview = .inactive
+                } else {
+                    autoIdleMood = 0
+                    autoIdleUntil = 0
                 }
             }
+            switch pack.reactionStream.ensureLoaded(cycleIndex, allowUpload: gesture.frames.w == 0) {
+            case .ready:
+                reactionWaitStarted = 0
+            case .loading:
+                mood = .none
+                if gesture.frames.w == 0 {
+                    if reactionWaitStarted == 0 { reactionWaitStarted = now }
+                    if now - reactionWaitStarted < 0.6 {
+                        if manual {
+                            let dur = burstUntil - burstStarted
+                            burstStarted = now
+                            burstUntil = now + dur
+                        } else {
+                            let dur = autoIdleUntil - idleStarted
+                            idleStarted = now
+                            autoIdleUntil = now + dur
+                        }
+                    } else {
+                        abortReaction()
+                    }
+                }
+            case .failed:
+                mood = .none
+                abortReaction()
+            }
+        } else {
+            reactionWaitStarted = 0
         }
         let start = manual ? burstStarted : idleStarted
         let until = manual ? burstUntil : autoIdleUntil
@@ -1698,7 +1750,9 @@ final class LivePortraitMTKView: MTKView, MTKViewDelegate {
                      still: Float(mouseIdleSec), jitter: gazeJitter, dt: dt,
                      active: is2D > 0.5 && !preCenterForSpeech && !trackingMotion.returning)
         let attentionWeight: Float = previewing ? 0 : 1 - gesture.detail.z
-        let microAmt: Float = (previewing || mood != .none) ? 0 : attentionWeight * (1 - min(1, speechWeight))
+        let targetMicroAmt: Float = (previewing || mood != .none) ? 0 : attentionWeight * (1 - min(1, speechWeight)) * (1 - gesture.frames.w)
+        smoothMicroAmt += (targetMicroAmt - smoothMicroAmt) * (1 - exp(-dt * 8))
+        let microAmt = smoothMicroAmt
         let microSmile = (0.045 + 0.045 * sin(t * 0.43 + 0.5) + 0.025 * sin(t * 0.19)) * microAmt
         let microBrow = (0.075 * sin(t * 0.58 + 1.4) + 0.045 * sin(t * 0.27)) * microAmt
         let microLid = (0.025 + 0.025 * sin(t * 0.37 + 2.1)) * microAmt

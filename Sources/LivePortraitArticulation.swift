@@ -56,7 +56,7 @@ struct LivePortraitArticulation {
         let width = image.width, height = image.height
         guard width == height, width >= 10, simd_length(axis) * Float(width) >= 10,
               let ctx = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
-                                  bytesPerRow: width * 4, space: CGColorSpaceCreateDeviceRGB(),
+                                  bytesPerRow: width * 4, space: livePortraitSRGB,
                                   bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue),
               let pixels = ctx.data?.assumingMemoryBound(to: UInt8.self) else { return 0 }
         ctx.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))

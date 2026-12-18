@@ -220,7 +220,8 @@ extension LivePortraitVoicePose {
 
     /// Infer an in-speech facial mood from the spoken line's tone and punctuation.
     static func speechReaction(for text: String) -> LivePortraitReaction {
-        let clauses = text.split { ",.!?;:\n".contains($0) }.map(Phrase.init).filter { $0.count > 0 }
+        let lower = text.lowercased()
+        let clauses = lower.split { ",.!?;:\n".contains($0) }.map(Phrase.init).filter { $0.count > 0 }
         guard let last = clauses.last else { return .none }
         let chosen = clauses.reversed().first { $0.tone != .plain } ?? last
         switch chosen.tone {
@@ -236,7 +237,6 @@ extension LivePortraitVoicePose {
         case .concern:    return chosen.strength > 1 ? .sad : .pout
         case .comfort:    return .dreamy
         case .plain:
-            let lower = text.lowercased()
             if lower.contains("нет,") || lower.contains("не надо") || lower.contains("нельзя") || lower.contains("nope") || lower.contains("never") {
                 return .shakeHead
             }

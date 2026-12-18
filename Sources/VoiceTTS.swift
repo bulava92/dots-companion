@@ -1,5 +1,6 @@
 import AppKit
 import AVFoundation
+import CoreAudio
 import QuartzCore
 import SwiftUI
 
@@ -449,10 +450,16 @@ final class VoiceTTSManager: NSObject, ObservableObject, AVAudioPlayerDelegate, 
     // Real-time audio lip-sync telemetry (read at 120Hz by LivePortraitMTKView without triggering SwiftUI redraws)
     var liveMouthLevel: Float = 0
     var liveVisemeKind: Int = 0
-    var currentPlaybackTime: Double { currentPlayer?.currentTime ?? 0 } // 0 = A (open), 1 = O/U (round), 2 = E/I (wide)
+    func playbackTime(presentLead: Double = 0) -> Double {
+        guard let current = currentPlayer?.currentTime else { return 0 }
+        return max(0, current - outputLatencySec + presentLead)
+    }
 
     private var currentTask: Task<Void, Never>?
     private var currentPlayer: AVAudioPlayer?
+    private var fadingPlayer: AVAudioPlayer?
+    private var fadeStopTask: Task<Void, Never>?
+    private var outputLatencySec: Double = 0
     private var meterTimer: Timer?
     private var localMouthDecayAt: TimeInterval = 0
     private var lipTimeline: [LivePortraitVoicePose] = []
@@ -469,6 +476,97 @@ final class VoiceTTSManager: NSObject, ObservableObject, AVAudioPlayerDelegate, 
     private override init() {
         super.init()
         localSynthesizer.delegate = self
+        refreshOutputLatency()
+        var addr = AudioObjectPropertyAddress(
+            mSelector: kAudioHardwarePropertyDefaultOutputDevice,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        AudioObjectAddPropertyListenerBlock(AudioObjectID(kAudioObjectSystemObject), &addr, DispatchQueue.main) { [weak self] _, _ in
+            Task { @MainActor in self?.refreshOutputLatency() }
+        }
+    }
+
+    private func refreshOutputLatency() {
+        outputLatencySec = Self.queryDefaultOutputLatency()
+    }
+
+    private static func queryDefaultOutputLatency() -> Double {
+        var deviceID = AudioDeviceID(kAudioObjectUnknown)
+        var size = UInt32(MemoryLayout<AudioDeviceID>.size)
+        var addr = AudioObjectPropertyAddress(
+            mSelector: kAudioHardwarePropertyDefaultOutputDevice,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        guard AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &addr, 0, nil, &size, &deviceID) == noErr,
+              deviceID != kAudioObjectUnknown else { return 0 }
+
+        func readUInt32(_ object: AudioObjectID, _ selector: AudioObjectPropertySelector, _ scope: AudioObjectPropertyScope) -> UInt32 {
+            var value: UInt32 = 0
+            var s = UInt32(MemoryLayout<UInt32>.size)
+            var a = AudioObjectPropertyAddress(mSelector: selector, mScope: scope, mElement: kAudioObjectPropertyElementMain)
+            guard AudioObjectHasProperty(object, &a),
+                  AudioObjectGetPropertyData(object, &a, 0, nil, &s, &value) == noErr else { return 0 }
+            return value
+        }
+
+        var sampleRate: Float64 = 0
+        var srSize = UInt32(MemoryLayout<Float64>.size)
+        var srAddr = AudioObjectPropertyAddress(
+            mSelector: kAudioDevicePropertyNominalSampleRate,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        guard AudioObjectGetPropertyData(deviceID, &srAddr, 0, nil, &srSize, &sampleRate) == noErr,
+              sampleRate > 0 else { return 0 }
+
+        let outScope = kAudioDevicePropertyScopeOutput
+        let deviceLatency = readUInt32(deviceID, kAudioDevicePropertyLatency, outScope)
+        let safetyOffset = readUInt32(deviceID, kAudioDevicePropertySafetyOffset, outScope)
+        let bufferFrames = readUInt32(deviceID, kAudioDevicePropertyBufferFrameSize, outScope)
+
+        var streamLatency: UInt32 = 0
+        var streamsAddr = AudioObjectPropertyAddress(
+            mSelector: kAudioDevicePropertyStreams,
+            mScope: outScope,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        var streamsSize: UInt32 = 0
+        if AudioObjectGetPropertyDataSize(deviceID, &streamsAddr, 0, nil, &streamsSize) == noErr, streamsSize > 0 {
+            let count = Int(streamsSize) / MemoryLayout<AudioStreamID>.size
+            var streams = [AudioStreamID](repeating: 0, count: count)
+            if AudioObjectGetPropertyData(deviceID, &streamsAddr, 0, nil, &streamsSize, &streams) == noErr,
+               let first = streams.first {
+                streamLatency = readUInt32(first, kAudioStreamPropertyLatency, kAudioObjectPropertyScopeGlobal)
+            }
+        }
+
+        let totalFrames = Double(deviceLatency) + Double(safetyOffset) + Double(streamLatency) + Double(bufferFrames)
+        return min(1.0, max(0, totalFrames / sampleRate))
+    }
+
+    private func fadeOutPlayer(_ player: AVAudioPlayer) {
+        fadeStopTask?.cancel()
+        fadeStopTask = nil
+        fadingPlayer?.stop()
+        guard player.isPlaying, player.volume > 0.001 else {
+            fadingPlayer = nil
+            player.stop()
+            return
+        }
+        let fadeSec: TimeInterval = 0.06
+        fadingPlayer = player
+        player.setVolume(0, fadeDuration: fadeSec)
+        fadeStopTask = Task { @MainActor [weak self, weak player] in
+            try? await Task.sleep(nanoseconds: 75_000_000)
+            guard !Task.isCancelled else { return }
+            player?.stop()
+            if self?.fadingPlayer === player {
+                self?.fadingPlayer = nil
+                self?.fadeStopTask = nil
+            }
+        }
     }
 
     func prewarmPortraitVoice() { portraitVoice.prewarm() }
@@ -479,8 +577,8 @@ final class VoiceTTSManager: NSObject, ObservableObject, AVAudioPlayerDelegate, 
         stopMetering()
         if let player = currentPlayer {
             player.delegate = nil
-            player.stop()
             currentPlayer = nil
+            fadeOutPlayer(player)
         }
         portraitVoice.stop()
         if localSynthesizer.isSpeaking {
@@ -511,7 +609,7 @@ final class VoiceTTSManager: NSObject, ObservableObject, AVAudioPlayerDelegate, 
             }
         }
 
-        let text = cleaned.count > maxInputChars ? String(cleaned.prefix(maxInputChars)) : cleaned
+        let text = Self.truncateForSpeech(cleaned, limit: maxInputChars)
         let provider = VoiceTTSPrefs.provider
         let model = VoiceTTSPrefs.activeModel(for: provider)
         let voice = VoiceTTSPrefs.activeVoice(for: provider)
@@ -535,7 +633,7 @@ final class VoiceTTSManager: NSObject, ObservableObject, AVAudioPlayerDelegate, 
                 portraitVoice.render(utterance()) { [weak self] audio in
                     guard let self else { return }
                     if let audio {
-                        self.playAudioData(audio, volume: volume)
+                        self.playAudioData(audio, text: text, volume: volume)
                     } else {
                         self.isLoading = false
                         self.speakDirectly(utterance(), volume: volume)
@@ -548,6 +646,7 @@ final class VoiceTTSManager: NSObject, ObservableObject, AVAudioPlayerDelegate, 
         }
 
         guard let apiKey = provider.resolveAPIKey() else {
+            stop()
             lastError = L("Не найден API-ключ в \(provider.configPath)", "API key not found in \(provider.configPath)")
             return
         }
@@ -558,7 +657,7 @@ final class VoiceTTSManager: NSObject, ObservableObject, AVAudioPlayerDelegate, 
         let cacheKey = "\(provider.rawValue)|\(model)|\(voice)|\(instructions)|\(text)"
 
         if let cached = cache[cacheKey] {
-            playAudioData(cached, volume: volume)
+            playAudioData(cached, text: text, volume: volume)
             return
         }
 
@@ -602,7 +701,7 @@ final class VoiceTTSManager: NSObject, ObservableObject, AVAudioPlayerDelegate, 
                 }
                 guard !Task.isCancelled else { return }
                 self.storeCache(key: cacheKey, data: audioData)
-                self.playAudioData(audioData, volume: volume)
+                self.playAudioData(audioData, text: text, volume: volume)
             } catch is CancellationError {
                 guard !Task.isCancelled else { return }
                 self.isLoading = false
@@ -634,8 +733,21 @@ final class VoiceTTSManager: NSObject, ObservableObject, AVAudioPlayerDelegate, 
         localSynthesizer.speak(utterance)
     }
 
-    private func playAudioData(_ data: Data, volume: Float) {
-        let text = activeText ?? ""
+    private static func truncateForSpeech(_ text: String, limit: Int) -> String {
+        guard text.count > limit else { return text }
+        let window = text.prefix(limit)
+        if let end = window.lastIndex(where: { ".!?…".contains($0) }),
+           window.distance(from: window.startIndex, to: end) > limit / 3 {
+            return String(window[...end]).trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        if let space = window.lastIndex(of: " "),
+           window.distance(from: window.startIndex, to: space) > limit / 2 {
+            return String(window[..<space])
+        }
+        return String(window)
+    }
+
+    private func playAudioData(_ data: Data, text: String, volume: Float) {
         isLoading = true
         currentTask = Task { [weak self] in
             guard let self, !Task.isCancelled else { return }
@@ -674,8 +786,23 @@ final class VoiceTTSManager: NSObject, ObservableObject, AVAudioPlayerDelegate, 
 
     private func preparePortrait(_ data: Data) async {
         guard !Task.isCancelled, LivePortraitStore.shared.canUseDittoSpeech else { return }
-        await withCheckedContinuation { ready in
-            LivePortraitStore.shared.prepareDittoSpeech(audioData: data) { _ in ready.resume() }
+        await withCheckedContinuation { (ready: CheckedContinuation<Void, Never>) in
+            var resumed = false
+            func resumeOnce() {
+                guard !resumed else { return }
+                resumed = true
+                ready.resume()
+            }
+            let timeout = Task { @MainActor in
+                try? await Task.sleep(nanoseconds: 750_000_000)
+                guard !Task.isCancelled, !resumed else { return }
+                LivePortraitSpeechEngine.shared.stopSpeech(fadeOut: false)
+                resumeOnce()
+            }
+            LivePortraitStore.shared.prepareDittoSpeech(audioData: data) { _ in
+                timeout.cancel()
+                resumeOnce()
+            }
         }
     }
 
@@ -882,7 +1009,7 @@ final class VoiceTTSManager: NSObject, ObservableObject, AVAudioPlayerDelegate, 
         text: String
     ) async throws -> Data {
         let encodedModel = model.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? model
-        guard let url = URL(string: "https://generativelanguage.googleapis.com/v1beta/models/\(encodedModel):generateContent?key=\(apiKey)") else {
+        guard let url = URL(string: "https://generativelanguage.googleapis.com/v1beta/models/\(encodedModel):generateContent") else {
             throw NSError(domain: "VoiceTTS", code: -1, userInfo: [NSLocalizedDescriptionKey: LT("Некорректный URL Gemini")])
         }
         let prompt = instructions.isEmpty ? text : "Speak with this style (\(instructions)):\n\(text)"
@@ -904,6 +1031,7 @@ final class VoiceTTSManager: NSObject, ObservableObject, AVAudioPlayerDelegate, 
         var req = URLRequest(url: url)
         req.httpMethod = "POST"
         req.timeoutInterval = 30
+        req.setValue(apiKey, forHTTPHeaderField: "x-goog-api-key")
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.httpBody = try JSONSerialization.data(withJSONObject: body)
 

@@ -335,7 +335,7 @@ final class LivePortraitStore: ObservableObject {
         didSet {
             guard oldValue != activePortraitId else { return }
             invalidatePackRequest()
-            LivePortraitSpeechEngine.shared.stopSpeech()
+            LivePortraitSpeechEngine.shared.stopSpeech(fadeOut: false)
             UserDefaults.standard.set(activePortraitId, forKey: Keys.activeId)
             if enabled {
                 ensureActivePackLoaded()

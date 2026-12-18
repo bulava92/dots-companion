@@ -326,7 +326,7 @@ final class LivePortraitBaker {
 
         var rgba = [UInt8](repeating: 0, count: 256 * 256 * 4)
         let ctx = CGContext(data: &rgba, width: 256, height: 256, bitsPerComponent: 8, bytesPerRow: 256 * 4,
-                            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
+                            space: livePortraitSRGB, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
         ctx.draw(img256, in: CGRect(x: 0, y: 0, width: 256, height: 256))
 
         let imgArr = try MLMultiArray(shape: [1, 3, 256, 256], dataType: .float16)
@@ -701,11 +701,11 @@ final class LivePortraitBaker {
     private static func saveThumbnail(rgba512: [UInt8], to url: URL) {
         guard let prov = CGDataProvider(data: Data(rgba512) as CFData),
               let cg = CGImage(width: 512, height: 512, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: 512 * 4,
-                               space: CGColorSpaceCreateDeviceRGB(),
+                               space: livePortraitSRGB,
                                bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipLast.rawValue),
                                provider: prov, decode: nil, shouldInterpolate: true, intent: .defaultIntent),
               let ctx = CGContext(data: nil, width: 160, height: 160, bitsPerComponent: 8, bytesPerRow: 160 * 4,
-                                  space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return }
+                                  space: livePortraitSRGB, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return }
         ctx.interpolationQuality = .high
         ctx.draw(cg, in: CGRect(x: 0, y: 0, width: 160, height: 160))
         if let small = ctx.makeImage(),
@@ -742,7 +742,7 @@ final class LivePortraitBaker {
 
         if let prov = CGDataProvider(data: Data(b) as CFData),
            let cg = CGImage(width: 512, height: 512, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: 512 * 4,
-                            space: CGColorSpaceCreateDeviceRGB(),
+                            space: livePortraitSRGB,
                             bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipLast.rawValue),
                             provider: prov, decode: nil, shouldInterpolate: false, intent: .defaultIntent) {
             let req = VNDetectFaceLandmarksRequest()
@@ -1109,7 +1109,7 @@ final class LivePortraitBaker {
     private static func embedForegroundAlpha(_ bytes: inout [UInt8]) {
         guard let prov = CGDataProvider(data: Data(bytes) as CFData),
               let cg = CGImage(width: 512, height: 512, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: 512 * 4,
-                               space: CGColorSpaceCreateDeviceRGB(),
+                               space: livePortraitSRGB,
                                bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipLast.rawValue),
                                provider: prov, decode: nil, shouldInterpolate: false, intent: .defaultIntent) else { return }
         let req = VNGenerateForegroundInstanceMaskRequest()
@@ -1283,7 +1283,7 @@ final class LivePortraitBaker {
         tex.getBytes(&bytes, bytesPerRow: 512 * 4, from: MTLRegionMake2D(0, 0, 512, 512), mipmapLevel: 0)
         guard let prov = CGDataProvider(data: Data(bytes) as CFData),
               let cg = CGImage(width: 512, height: 512, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: 512 * 4,
-                               space: CGColorSpaceCreateDeviceRGB(),
+                               space: livePortraitSRGB,
                                bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipLast.rawValue),
                                provider: prov, decode: nil, shouldInterpolate: false, intent: .defaultIntent) else { return (out, nil) }
         let handler = VNImageRequestHandler(cgImage: cg, options: [:])
@@ -1336,7 +1336,7 @@ final class LivePortraitBaker {
         // removes harsh background lines (tiles, shelves, door frames) cleanly with zero per-frame matte jitter!
         var rgba512 = [UInt8](repeating: 255, count: 512 * 512 * 4)
         if let ctx512 = CGContext(data: &rgba512, width: 512, height: 512, bitsPerComponent: 8, bytesPerRow: 512 * 4,
-                                  space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) {
+                                  space: livePortraitSRGB, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) {
             ctx512.interpolationQuality = .high
             ctx512.draw(cropped, in: CGRect(x: 0, y: 0, width: 512, height: 512))
         }
@@ -1348,7 +1348,7 @@ final class LivePortraitBaker {
         }
 
         let ctx = CGContext(data: nil, width: 256, height: 256, bitsPerComponent: 8, bytesPerRow: 256 * 4,
-                            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
+                            space: livePortraitSRGB, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
         ctx.interpolationQuality = .high
         ctx.draw(source512, in: CGRect(x: 0, y: 0, width: 256, height: 256))
         return (ctx.makeImage()!, rgba512)
@@ -1361,12 +1361,12 @@ final class LivePortraitBaker {
         let cleanBg = buildCleanBackgroundPlate(neutralRGBA: withAlpha)
         guard let srcProv = CGDataProvider(data: Data(input) as CFData),
               let srcCG = CGImage(width: 512, height: 512, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: 512 * 4,
-                                  space: CGColorSpaceCreateDeviceRGB(),
+                                  space: livePortraitSRGB,
                                   bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipLast.rawValue),
                                   provider: srcProv, decode: nil, shouldInterpolate: false, intent: .defaultIntent),
               let bgProv = CGDataProvider(data: Data(cleanBg) as CFData),
               let bgCG = CGImage(width: 512, height: 512, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: 512 * 4,
-                                 space: CGColorSpaceCreateDeviceRGB(),
+                                 space: livePortraitSRGB,
                                  bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipLast.rawValue),
                                  provider: bgProv, decode: nil, shouldInterpolate: false, intent: .defaultIntent) else {
             return nil

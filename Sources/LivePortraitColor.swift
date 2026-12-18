@@ -2,6 +2,8 @@ import AppKit
 import Combine
 import simd
 
+let livePortraitSRGB = CGColorSpace(name: CGColorSpace.sRGB)!
+
 enum LivePortraitFilter: String, CaseIterable {
     case original, vivid, warm, cool, soft, dramatic, mono, noir
 
@@ -96,9 +98,16 @@ enum LivePortraitFilter: String, CaseIterable {
         }
         let l = simd_dot(c, SIMD3<Float>(0.299, 0.587, 0.114))
         let sl = l * l * (3 - 2 * l)
-        let tl = min(1, max(0, (l + (sl - l) * contrast) * gain + lift * (1 - l) * (1 - l)))
-        let scale = l > 1e-4 ? (tl / l) : 1.0
-        c = simd_clamp(c * scale * 0.80 + (c + SIMD3(repeating: tl - l)) * 0.20, .zero, SIMD3(repeating: 1))
+        let rawTc = max(0, (l + (sl - l) * contrast) * gain)
+        let tc = rawTc < 0.80 ? rawTc : (0.80 + 0.20 * tanhf((rawTc - 0.80) / 0.20))
+        let scale = l > 1e-3 ? min(tc / l, 2.0) : 1.0
+        let addLift = lift * (1 - l) * (1 - l)
+        c = simd_max(.zero, c * scale * 0.80 + (c + SIMD3(repeating: tc - l)) * 0.20 + SIMD3(repeating: addLift))
+        let hiMax = max(c.x, max(c.y, c.z))
+        if hiMax > 1 {
+            let hiL = min(0.999, simd_dot(c, SIMD3<Float>(0.299, 0.587, 0.114)))
+            c = SIMD3(repeating: hiL) + (c - SIMD3(repeating: hiL)) * (1 - hiL) / max(1e-4, hiMax - hiL)
+        }
 
         let l2 = simd_dot(c, SIMD3<Float>(0.299, 0.587, 0.114))
         let wS0 = 1 - smoothstep(0.0, 0.55, l2); let wS = wS0 * wS0
@@ -239,7 +248,7 @@ struct LivePortraitAdjustments: Equatable, Codable {
 private func thumbnailContext(_ image: NSImage) -> CGContext? {
     guard let cg = image.cgImage(forProposedRect: nil, context: nil, hints: nil),
           let context = CGContext(data: nil, width: cg.width, height: cg.height, bitsPerComponent: 8,
-                                  bytesPerRow: cg.width * 4, space: CGColorSpaceCreateDeviceRGB(),
+                                  bytesPerRow: cg.width * 4, space: livePortraitSRGB,
                                   bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
     context.draw(cg, in: CGRect(x: 0, y: 0, width: cg.width, height: cg.height))
     return context

@@ -17,10 +17,14 @@ final class LivePortraitReactionStream: @unchecked Sendable {
     private let bytesPerRow: Int
     private let ioQueue = DispatchQueue(label: "guru.shd.dots.liveportrait.reaction-stream", qos: .userInitiated)
 
+    enum LoadState { case ready, loading, failed }
+
     // Accessed only on main thread (from LivePortraitMTKView.draw / previewReaction)
     private var loadedCycle: Int? = nil
     private var loadingCycle: Int? = nil
     private var generation: UInt64 = 0
+    private var failedAttempts: [Int: Int] = [:]
+    private static let maxAttempts = 2
 
     init?(
         device: MTLDevice,
@@ -49,12 +53,14 @@ final class LivePortraitReactionStream: @unchecked Sendable {
     }
 
     @MainActor
-    func ensureLoaded(_ cycleIndex: Int, allowUpload: Bool) -> Bool {
-        guard cycleIndex >= 0, cycleIndex < LivePortraitLayout.cycles.count else { return false }
-        if loadedCycle == cycleIndex { return true }
-        guard allowUpload else { return false }
-        if loadingCycle == cycleIndex { return false }
+    func ensureLoaded(_ cycleIndex: Int, allowUpload: Bool) -> LoadState {
+        guard cycleIndex >= 0, cycleIndex < LivePortraitLayout.cycles.count else { return .failed }
+        if loadedCycle == cycleIndex { return .ready }
+        if (failedAttempts[cycleIndex] ?? 0) >= Self.maxAttempts { return .failed }
+        guard allowUpload else { return .loading }
+        if loadingCycle == cycleIndex { return .loading }
 
+        loadedCycle = nil
         loadingCycle = cycleIndex
         generation &+= 1
         let gen = generation
@@ -69,22 +75,17 @@ final class LivePortraitReactionStream: @unchecked Sendable {
         let bytesPerRow = self.bytesPerRow
 
         ioQueue.async { [weak self] in
+            func fail() {
+                DispatchQueue.main.async {
+                    guard let self, self.generation == gen else { return }
+                    self.loadingCycle = nil
+                    self.failedAttempts[cycleIndex, default: 0] += 1
+                }
+            }
             let fd = open(url.path, O_RDONLY)
-            guard fd >= 0 else {
-                DispatchQueue.main.async {
-                    guard let self, self.generation == gen else { return }
-                    self.loadingCycle = nil
-                }
-                return
-            }
+            guard fd >= 0 else { fail(); return }
             defer { close(fd) }
-            guard let stBuf = device.makeBuffer(length: totalBytes, options: .storageModeShared) else {
-                DispatchQueue.main.async {
-                    guard let self, self.generation == gen else { return }
-                    self.loadingCycle = nil
-                }
-                return
-            }
+            guard let stBuf = device.makeBuffer(length: totalBytes, options: .storageModeShared) else { fail(); return }
             let ptr = stBuf.contents()
             var copied = 0
             while copied < totalBytes {
@@ -94,13 +95,7 @@ final class LivePortraitReactionStream: @unchecked Sendable {
             }
             guard copied == totalBytes,
                   let cmd = queue.makeCommandBuffer(),
-                  let blit = cmd.makeBlitCommandEncoder() else {
-                DispatchQueue.main.async {
-                    guard let self, self.generation == gen else { return }
-                    self.loadingCycle = nil
-                }
-                return
-            }
+                  let blit = cmd.makeBlitCommandEncoder() else { fail(); return }
             for j in 0..<steps {
                 blit.copy(
                     from: stBuf, sourceOffset: j * frameBytes,
@@ -117,9 +112,10 @@ final class LivePortraitReactionStream: @unchecked Sendable {
                 guard let self, self.generation == gen else { return }
                 self.loadedCycle = cycleIndex
                 self.loadingCycle = nil
+                self.failedAttempts.removeValue(forKey: cycleIndex)
             }
         }
-        return false
+        return .loading
     }
 }
 
@@ -183,7 +179,7 @@ enum LivePortraitPackIO {
         guard let prov = CGDataProvider(data: Data(flipped) as CFData),
               let cg = CGImage(
                   width: 512, height: 512, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: rowBytes,
-                  space: CGColorSpaceCreateDeviceRGB(),
+                  space: livePortraitSRGB,
                   bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipLast.rawValue),
                   provider: prov, decode: nil, shouldInterpolate: false, intent: .defaultIntent
               ) else { return nil }
@@ -231,7 +227,7 @@ enum LivePortraitPackIO {
         }
 
         // Pre-wrap CGImages for all 77 grid frames once
-        let cs = CGColorSpaceCreateDeviceRGB()
+        let cs = livePortraitSRGB
         let bmp = CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipLast.rawValue)
         let cgImages: [CGImage] = gridRGBA.map { bytes in
             let prov = CGDataProvider(data: Data(bytes) as CFData)!

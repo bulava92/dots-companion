@@ -26,6 +26,7 @@ final class AIVoiceInputController: ObservableObject {
     private var activeProvider: AISTTProvider = .appleSpeech
     private var completionHandler: ((String) -> Void)?
     private var silenceTimer: Timer?
+    private var finishTask: Task<Void, Never>?
     private var lastSpeechAt: TimeInterval = 0
     private var autoSubmitOnSilence: Bool = false
 
@@ -46,6 +47,8 @@ final class AIVoiceInputController: ObservableObject {
             stopAndFinish()
             return
         }
+        guard state != .transcribing else { return }
+        VoiceTTSManager.shared.stop()
         transcript = ""
         audioLevel = 0
         completionHandler = onTranscriptFinal
@@ -79,18 +82,16 @@ final class AIVoiceInputController: ObservableObject {
         guard state == .listening else { return }
 
         if activeProvider == .appleSpeech {
-            let captured = transcript.trimmingCharacters(in: .whitespacesAndNewlines)
             teardownAudioEngine()
             recognitionRequest?.endAudio()
-            recognitionTask?.cancel()
-            recognitionTask = nil
             recognitionRequest = nil
-            state = .idle
             audioLevel = 0
-            if !captured.isEmpty {
-                let cb = completionHandler
-                completionHandler = nil
-                cb?(captured)
+            state = .transcribing
+            finishTask?.cancel()
+            finishTask = Task { @MainActor [weak self] in
+                try? await Task.sleep(nanoseconds: 1_000_000_000)
+                guard let self, !Task.isCancelled, self.state == .transcribing else { return }
+                self.finalizeAppleSpeech()
             }
         } else {
             teardownAudioEngine()
@@ -123,10 +124,31 @@ final class AIVoiceInputController: ObservableObject {
         }
     }
 
+    private func finalizeAppleSpeech() {
+        finishTask?.cancel()
+        finishTask = nil
+        silenceTimer?.invalidate()
+        silenceTimer = nil
+        teardownAudioEngine()
+        let captured = transcript.trimmingCharacters(in: .whitespacesAndNewlines)
+        recognitionTask?.cancel()
+        recognitionTask = nil
+        recognitionRequest = nil
+        state = .idle
+        audioLevel = 0
+        let cb = completionHandler
+        completionHandler = nil
+        if !captured.isEmpty {
+            cb?(captured)
+        }
+    }
+
     func cancel() {
-        guard state != .idle || audioEngine != nil || recognitionTask != nil || recognitionRequest != nil || cloudTempURL != nil || silenceTimer != nil else {
+        guard state != .idle || audioEngine != nil || recognitionTask != nil || recognitionRequest != nil || cloudTempURL != nil || silenceTimer != nil || finishTask != nil else {
             return
         }
+        finishTask?.cancel()
+        finishTask = nil
         silenceTimer?.invalidate()
         silenceTimer = nil
         teardownAudioEngine()
@@ -233,16 +255,20 @@ final class AIVoiceInputController: ObservableObject {
                 if let result {
                     self.transcript = result.bestTranscription.formattedString
                     self.lastSpeechAt = Date().timeIntervalSince1970
-                    if result.isFinal && self.state == .listening {
-                        self.stopAndFinish()
+                    if result.isFinal && (self.state == .listening || self.state == .transcribing) {
+                        self.finalizeAppleSpeech()
                     }
-                } else if let error, self.state == .listening {
-                    let text = self.transcript.trimmingCharacters(in: .whitespacesAndNewlines)
-                    if !text.isEmpty {
-                        self.stopAndFinish()
-                    } else {
-                        self.cancel()
-                        self.state = .error(error.localizedDescription)
+                } else if let error {
+                    if self.state == .listening {
+                        let text = self.transcript.trimmingCharacters(in: .whitespacesAndNewlines)
+                        if !text.isEmpty {
+                            self.finalizeAppleSpeech()
+                        } else {
+                            self.cancel()
+                            self.state = .error(error.localizedDescription)
+                        }
+                    } else if self.state == .transcribing {
+                        self.finalizeAppleSpeech()
                     }
                 }
             }

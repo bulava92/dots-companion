@@ -44,7 +44,7 @@ enum LivePortraitMouthDetail {
               let thumb = CGImageSourceCreateThumbnailAtIndex(source, 0, options),
               let image = CGImageSourceCreateImageAtIndex(source, 0, nil),
               let ctx = CGContext(data: nil, width: width, height: 320, bitsPerComponent: 8, bytesPerRow: width * 4,
-                                  space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)
+                                  space: livePortraitSRGB, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)
               else { return nil }
         let line = LivePortraitArticulation(source: thumb).lipLine
         let w = CGFloat(image.width), h = CGFloat(image.height)
