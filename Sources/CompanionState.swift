@@ -31,7 +31,7 @@ enum CompanionBranding {
     }
 }
 
-enum Effect: String, Codable, CaseIterable { case card, wink, confetti, show, hide, inspect, typing, painting, thinking, wave, nod, hop, bow, doubleBlink = "double_blink", tilt, eyeSmile = "eye_smile", pirouette, backflip, skillet, comet, doze, heart, music, coffee, working, idle, pomodoro, speak, timer, dnd, magsafe, petSelect = "pet_select", shelfAdd = "shelf_add", petlink, cleanMode = "clean_mode" }
+enum Effect: String, Codable, CaseIterable { case card, wink, confetti, show, hide, inspect, typing, painting, thinking, wave, nod, hop, bow, doubleBlink = "double_blink", tilt, eyeSmile = "eye_smile", pirouette, backflip, skillet, comet, doze, heart, music, coffee, working, idle, pomodoro, speak, timer, dnd, magsafe, petSelect = "pet_select", shelfAdd = "shelf_add", petlink, cleanMode = "clean_mode", portrait }
 
 struct PetSelectCommand: Codable, Equatable {
     let id: String?
@@ -88,6 +88,30 @@ struct CleanModeCommand: Codable, Equatable {
     let seconds: Int?
     var valid: Bool {
         if let s = seconds { return (10...120).contains(s) }
+        return true
+    }
+}
+
+struct PortraitCommand: Codable, Equatable {
+    let action: String
+    let id: String?
+    let name: String?
+    let photoPath: String?
+    let emotion: String?
+
+    var valid: Bool {
+        guard ["create", "select", "emotion", "enable", "disable"].contains(action) else { return false }
+        if action == "create" {
+            guard let p = photoPath?.trimmingCharacters(in: .whitespacesAndNewlines), !p.isEmpty, p.count <= 512 else { return false }
+        }
+        if action == "select" {
+            let hasId = !(id?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+            let hasName = !(name?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+            guard hasId || hasName else { return false }
+        }
+        if action == "emotion" {
+            guard let e = emotion, LivePortraitReaction.named(e) != nil else { return false }
+        }
         return true
     }
 }
@@ -171,13 +195,14 @@ struct Command: Codable {
     let shelf: ShelfAddCommand?
     let petlink: PetLinkCommand?
     let cleanMode: CleanModeCommand?
-    init(id:UUID,kind:Effect,text:String?,expiresAt:TimeInterval,style:CardStyle?=nil,filename:String?=nil,pomodoro:PomodoroCommand?=nil,instructions:String?=nil,timer:TimerCommand?=nil,dnd:DNDCommand?=nil,magsafe:MagSafeCommand?=nil,speak:Bool?=nil,pet:PetSelectCommand?=nil,shelf:ShelfAddCommand?=nil,petlink:PetLinkCommand?=nil,cleanMode:CleanModeCommand?=nil) {
-        self.id=id;self.kind=kind;self.text=text;self.expiresAt=expiresAt;self.style=style;self.filename=filename;self.pomodoro=pomodoro;self.instructions=instructions;self.timer=timer;self.dnd=dnd;self.magsafe=magsafe;self.speak=speak;self.pet=pet;self.shelf=shelf;self.petlink=petlink;self.cleanMode=cleanMode
+    let portrait: PortraitCommand?
+    init(id:UUID,kind:Effect,text:String?,expiresAt:TimeInterval,style:CardStyle?=nil,filename:String?=nil,pomodoro:PomodoroCommand?=nil,instructions:String?=nil,timer:TimerCommand?=nil,dnd:DNDCommand?=nil,magsafe:MagSafeCommand?=nil,speak:Bool?=nil,pet:PetSelectCommand?=nil,shelf:ShelfAddCommand?=nil,petlink:PetLinkCommand?=nil,cleanMode:CleanModeCommand?=nil,portrait:PortraitCommand?=nil) {
+        self.id=id;self.kind=kind;self.text=text;self.expiresAt=expiresAt;self.style=style;self.filename=filename;self.pomodoro=pomodoro;self.instructions=instructions;self.timer=timer;self.dnd=dnd;self.magsafe=magsafe;self.speak=speak;self.pet=pet;self.shelf=shelf;self.petlink=petlink;self.cleanMode=cleanMode;self.portrait=portrait
     }
     var valid: Bool {
         let ttl = expiresAt - Date().timeIntervalSince1970
         guard ttl > 0, ttl <= 120 else { return false }
-        let noModern = pet == nil && shelf == nil && petlink == nil && cleanMode == nil
+        let noModern = pet == nil && shelf == nil && petlink == nil && cleanMode == nil && portrait == nil
         let noExt = instructions == nil && timer == nil && dnd == nil && magsafe == nil && noModern
         if kind == .card {
             return (text?.isEmpty == false) && (text?.count ?? 0) <= 240 &&
@@ -215,7 +240,10 @@ struct Command: Codable {
             return (petlink?.valid == true) && text == nil && style == nil && filename == nil && pomodoro == nil && instructions == nil && timer == nil && dnd == nil && magsafe == nil && pet == nil && shelf == nil && cleanMode == nil && speak == nil
         }
         if kind == .cleanMode {
-            return (cleanMode?.valid ?? true) && text == nil && style == nil && filename == nil && pomodoro == nil && instructions == nil && timer == nil && dnd == nil && magsafe == nil && pet == nil && shelf == nil && petlink == nil && speak == nil
+            return (cleanMode?.valid ?? true) && text == nil && style == nil && filename == nil && pomodoro == nil && instructions == nil && timer == nil && dnd == nil && magsafe == nil && pet == nil && shelf == nil && petlink == nil && portrait == nil && speak == nil
+        }
+        if kind == .portrait {
+            return (portrait?.valid == true) && text == nil && style == nil && filename == nil && pomodoro == nil && instructions == nil && timer == nil && dnd == nil && magsafe == nil && pet == nil && shelf == nil && petlink == nil && cleanMode == nil && speak == nil
         }
         return text == nil && style == nil && filename == nil && pomodoro == nil && noExt && speak == nil
     }
@@ -564,7 +592,7 @@ struct QueuedCard {
             if let cfg = command.pomodoro { pomodoro.apply(cfg) }
             return
         }
-        if command.kind == .speak || command.kind == .timer || command.kind == .dnd || command.kind == .magsafe || command.kind == .petSelect || command.kind == .shelfAdd || command.kind == .petlink || command.kind == .cleanMode {
+        if command.kind == .speak || command.kind == .timer || command.kind == .dnd || command.kind == .magsafe || command.kind == .petSelect || command.kind == .shelfAdd || command.kind == .petlink || command.kind == .cleanMode || command.kind == .portrait {
             onExtendedCommand?(command)
             return
         }
@@ -611,7 +639,7 @@ struct QueuedCard {
         case .confetti:
             burst = true
             if !originalMotionBusy { _ = playOriginal(.hop) }
-        case .show, .hide, .inspect, .typing, .painting, .thinking, .wave, .nod, .hop, .bow, .doubleBlink, .tilt, .eyeSmile, .pirouette, .backflip, .skillet, .comet, .doze, .heart, .music, .coffee, .working, .idle, .pomodoro, .speak, .timer, .dnd, .magsafe, .petSelect, .shelfAdd, .petlink, .cleanMode: break
+        case .show, .hide, .inspect, .typing, .painting, .thinking, .wave, .nod, .hop, .bow, .doubleBlink, .tilt, .eyeSmile, .pirouette, .backflip, .skillet, .comet, .doze, .heart, .music, .coffee, .working, .idle, .pomodoro, .speak, .timer, .dnd, .magsafe, .petSelect, .shelfAdd, .petlink, .cleanMode, .portrait: break
         }
         Task { @MainActor in
             let millis: UInt64 = command.kind == .wink ? 550 : 1750
@@ -621,7 +649,7 @@ struct QueuedCard {
             case .wink: break
             case .card: break
             case .confetti: burst = false
-            case .show, .hide, .inspect, .typing, .painting, .thinking, .wave, .nod, .hop, .bow, .doubleBlink, .tilt, .eyeSmile, .pirouette, .backflip, .skillet, .comet, .doze, .heart, .music, .coffee, .working, .idle, .pomodoro, .speak, .timer, .dnd, .magsafe, .petSelect, .shelfAdd, .petlink, .cleanMode: break
+            case .show, .hide, .inspect, .typing, .painting, .thinking, .wave, .nod, .hop, .bow, .doubleBlink, .tilt, .eyeSmile, .pirouette, .backflip, .skillet, .comet, .doze, .heart, .music, .coffee, .working, .idle, .pomodoro, .speak, .timer, .dnd, .magsafe, .petSelect, .shelfAdd, .petlink, .cleanMode, .portrait: break
             }
         }
     }
@@ -989,6 +1017,39 @@ extension CompanionDelegate {
             }
         case .cleanMode:
             CleanModeManager.shared.start(seconds: command.cleanMode?.seconds ?? 30)
+        case .portrait:
+            guard let pr = command.portrait else { return }
+            let store = LivePortraitStore.shared
+            switch pr.action {
+            case "create":
+                if let path = pr.photoPath?.trimmingCharacters(in: .whitespacesAndNewlines),
+                   FileManager.default.fileExists(atPath: path) {
+                    store.bakeNewPortrait(from: URL(fileURLWithPath: path), customName: pr.name, activateOnComplete: true)
+                }
+            case "select":
+                if let id = pr.id?.trimmingCharacters(in: .whitespacesAndNewlines), !id.isEmpty {
+                    store.selectPortrait(id: id, activate: true)
+                } else if let name = pr.name?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty,
+                          let match = store.entries.first(where: { $0.name.localizedCaseInsensitiveCompare(name) == .orderedSame }) {
+                    store.selectPortrait(id: match.id, activate: true)
+                }
+            case "emotion":
+                if let id = pr.id?.trimmingCharacters(in: .whitespacesAndNewlines), !id.isEmpty {
+                    store.selectPortrait(id: id, activate: true)
+                } else if let name = pr.name?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty,
+                          let match = store.entries.first(where: { $0.name.localizedCaseInsensitiveCompare(name) == .orderedSame }) {
+                    store.selectPortrait(id: match.id, activate: true)
+                }
+                if let em = pr.emotion, let rx = LivePortraitReaction.named(em) {
+                    store.triggerReaction(rx)
+                }
+            case "enable":
+                store.enabled = true
+            case "disable":
+                store.enabled = false
+            default:
+                break
+            }
         default:
             break
         }

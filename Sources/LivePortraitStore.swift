@@ -44,6 +44,17 @@ enum LivePortraitReaction: Int, CaseIterable, Identifiable {
     case flustered = 14
     case skeptical = 15
     case stifledLaugh = 16
+    case eyeRoll = 17
+    case thinking = 18
+    case laugh = 19
+    case sleepy = 20
+    case stern = 21
+    case angry = 22
+    case smirk = 23
+    case annoyed = 24
+    case plead = 25
+    case awe = 26
+    case bored = 27
 
     var id: Int { rawValue }
 
@@ -64,8 +75,54 @@ enum LivePortraitReaction: Int, CaseIterable, Identifiable {
         case .flustered: return LT("Смутилась")
         case .skeptical: return LT("Недоверчивая")
         case .stifledLaugh: return LT("Сдерживает смех")
+        case .eyeRoll: return LT("Закатила глаза")
+        case .thinking: return LT("Задумалась")
+        case .laugh: return LT("Смеётся")
+        case .sleepy: return LT("Сонная")
+        case .stern: return LT("Строгая")
+        case .angry: return LT("Злая")
+        case .smirk: return LT("Ухмылка")
+        case .annoyed: return LT("Раздражена")
+        case .plead: return LT("Просит")
+        case .awe: return LT("Восхищение")
+        case .bored: return LT("Скучает")
         case .surprised: return LT("Ого!")
         case .talk: return LT("Говорит")
+        }
+    }
+
+    static func named(_ raw: String) -> LivePortraitReaction? {
+        let key = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased().replacingOccurrences(of: "_", with: "").replacingOccurrences(of: "-", with: "")
+        if let num = Int(key), let r = LivePortraitReaction(rawValue: num) { return r }
+        switch key {
+        case "smile": return .smile
+        case "coysmile", "coy": return .coySmile
+        case "shysmile", "shy": return .shySmile
+        case "wink", "winkl", "winkleft": return .wink
+        case "winkright", "winkr": return .winkRight
+        case "kiss": return .kiss
+        case "airkiss": return .airKiss
+        case "curious": return .curious
+        case "dreamy": return .dreamy
+        case "surprised", "surp": return .surprised
+        case "flustered": return .flustered
+        case "skeptical": return .skeptical
+        case "stifledlaugh": return .stifledLaugh
+        case "sly": return .sly
+        case "pout": return .pout
+        case "eyeroll": return .eyeRoll
+        case "thinking": return .thinking
+        case "laugh": return .laugh
+        case "sleepy": return .sleepy
+        case "stern": return .stern
+        case "angry": return .angry
+        case "smirk": return .smirk
+        case "annoyed": return .annoyed
+        case "plead": return .plead
+        case "awe": return .awe
+        case "bored": return .bored
+        default: return nil
         }
     }
 }
@@ -350,9 +407,13 @@ final class LivePortraitStore: ObservableObject {
         return dir
     }
 
-    var modelDirectory: URL {
-        FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".cache/dots-liveportrait", isDirectory: true)
+    nonisolated static var defaultModelDirectory: URL {
+        let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support", isDirectory: true)
+        return appSupport.appendingPathComponent("DotsCompanion/models", isDirectory: true)
     }
+
+    var modelDirectory: URL { Self.defaultModelDirectory }
 
     var totalCacheBytes: Int64 {
         entries.reduce(0) { $0 + $1.packSizeBytes }
@@ -699,7 +760,7 @@ final class LivePortraitStore: ObservableObject {
         saveCachedSourceCopy(from: resolvedSource, id: id)
         refreshModelsStatus()
         guard modelsAvailable else {
-            lastError = LT("Локальные модели LivePortrait не найдены в ~/.cache/dots-liveportrait")
+            lastError = LT("Локальные модели LivePortrait не найдены")
             return
         }
         guard let dev = ensureMetalDevice(), let queue = sharedQueue else {
@@ -772,7 +833,7 @@ final class LivePortraitStore: ObservableObject {
         guard !isBaking else { return }
         refreshModelsStatus()
         guard modelsAvailable else {
-            lastError = LT("Локальные модели LivePortrait не найдены в ~/.cache/dots-liveportrait")
+            lastError = LT("Локальные модели LivePortrait не найдены")
             return
         }
         guard let dev = ensureMetalDevice(), let queue = sharedQueue else {

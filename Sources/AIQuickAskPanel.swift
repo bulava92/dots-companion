@@ -2,17 +2,6 @@ import AppKit
 import Combine
 import SwiftUI
 
-private struct AIWindowDragBackground: NSViewRepresentable {
-    final class DragView: NSView {
-        override var mouseDownCanMoveWindow: Bool { true }
-        override func mouseDown(with event: NSEvent) {
-            window?.performDrag(with: event)
-        }
-    }
-    func makeNSView(context: Context) -> DragView { DragView() }
-    func updateNSView(_ nsView: DragView, context: Context) {}
-}
-
 struct AIQuickChatMessage: Identifiable {
     var id: UUID = UUID()
     let isUser: Bool
@@ -542,15 +531,12 @@ struct AIQuickAskView: View {
         .frame(width: 568, alignment: .leading)
         .fixedSize(horizontal: false, vertical: true)
         .background(
-            ZStack {
-                RoundedRectangle(cornerRadius: 18, style: .continuous)
-                    .fill(.ultraThinMaterial)
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 18, style: .continuous)
-                            .strokeBorder(Color.white.opacity(0.14), lineWidth: 1)
-                    )
-                AIWindowDragBackground()
-            }
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .fill(.ultraThinMaterial)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 18, style: .continuous)
+                        .strokeBorder(Color.white.opacity(0.14), lineWidth: 1)
+                )
         )
         .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
         .background(
@@ -678,7 +664,6 @@ struct AIQuickAskView: View {
             .fixedSize()
         }
         .frame(maxWidth: .infinity)
-        .background(AIWindowDragBackground())
     }
 
     @ViewBuilder

@@ -348,8 +348,7 @@ enum LivePortraitPackIO {
             let flowCount = Int(data.withUnsafeBytes { $0.loadUnaligned(fromByteOffset: 40, as: UInt32.self) })
             let isASTC = (fmtFlag == 1)
             if isASTC && !device.supportsFamily(.apple2) { return nil }
-            guard [LivePortraitLayout.baseSlices, LivePortraitLayout.legacyConsonantSlices,
-                   LivePortraitLayout.speechSlices, LivePortraitLayout.totalSlices].contains(sliceCount),
+            guard sliceCount == LivePortraitLayout.totalSlices,
                   hairDim == 256,
                   fgDim == fgMaskDim,
                   flowCount == LivePortraitLayout.totalFlowSlices else { return nil }

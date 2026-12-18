@@ -60,6 +60,7 @@ BASE_OPS = {
     "companion_shelf": "shelf_add",
     "companion_petlink": "petlink",
     "companion_clean_mode": "clean_mode",
+    "companion_portrait": "portrait",
 }
 
 def active_ops() -> dict[str, str]:
@@ -89,6 +90,13 @@ PET_ACCESSORIES = ("none", "halo", "crown", "bow", "glasses", "sprout", "tiara",
 PET_SKINS = ("obsidian", "ceramic", "copper", "smoked")
 PET_EYE_COLORS = ("ice", "mint", "lavender", "amber", "rose", "coral")
 PETLINK_ACTIONS = ("message", "reaction", "card")
+PORTRAIT_ACTIONS = ("create", "select", "emotion", "enable", "disable")
+PORTRAIT_EMOTIONS = (
+    "smile", "coySmile", "shySmile", "wink", "winkRight", "kiss", "airKiss",
+    "curious", "dreamy", "surprised", "flustered", "skeptical", "stifledLaugh",
+    "sly", "pout", "eyeRoll", "thinking", "laugh", "sleepy", "stern", "angry",
+    "smirk", "annoyed", "plead", "awe", "bored",
+)
 
 
 def _bad_text(s: object, limit: int, allow_newlines: bool = True) -> bool:
@@ -265,6 +273,44 @@ def tool_schemas() -> list[dict]:
             "destructiveHint": False,
             "openWorldHint": False,
             "idempotentHint": True,
+        },
+    })
+    tools.append({
+        "name": "companion_list_portraits",
+        "description": "List baked Live Portraits (id, name) and all available portrait emotions.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {},
+            "additionalProperties": False,
+        },
+        "annotations": {
+            "readOnlyHint": True,
+            "destructiveHint": False,
+            "openWorldHint": False,
+            "idempotentHint": True,
+        },
+    })
+    tools.append({
+        "name": "companion_portrait",
+        "description": "Create a Live Portrait from a photo, switch the active portrait, trigger any emotion, or toggle portrait mode.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "action": {"type": "string", "enum": list(PORTRAIT_ACTIONS)},
+                "id": {"type": "string", "description": "Portrait id (for select/emotion)"},
+                "name": {"type": "string", "description": "Portrait name (for create/select/emotion)"},
+                "photoPath": {"type": "string", "description": "Absolute image path (required for create)"},
+                "emotion": {"type": "string", "enum": list(PORTRAIT_EMOTIONS), "description": "Emotion name (required for emotion)"},
+                "idempotencyKey": UUID_SCHEMA,
+            },
+            "required": ["action"],
+            "additionalProperties": False,
+        },
+        "annotations": {
+            "readOnlyHint": False,
+            "destructiveHint": False,
+            "openWorldHint": False,
+            "idempotentHint": False,
         },
     })
     tools.append({
@@ -548,6 +594,31 @@ def validate_command(name: str, args: dict | None) -> dict:
             raise ValueError("seconds must be an integer in 10..120")
         return {"id": ident, "kind": "clean_mode", "cleanMode": {"seconds": sec}}
 
+    if kind == "portrait":
+        if not clean_keys <= {"action", "id", "name", "photoPath", "emotion"}:
+            raise ValueError("companion_portrait accepts only action, id, name, photoPath, emotion")
+        action = args.get("action")
+        if action not in PORTRAIT_ACTIONS:
+            raise ValueError(f"action must be one of {PORTRAIT_ACTIONS}")
+        payload: dict = {"action": action}
+        if "id" in args and str(args["id"]).strip():
+            payload["id"] = str(args["id"]).strip()[:64]
+        if "name" in args and str(args["name"]).strip():
+            payload["name"] = str(args["name"]).strip()[:64]
+        if action == "create":
+            path = args.get("photoPath")
+            if type(path) is not str or not path.strip() or len(path) > 512:
+                raise ValueError("photoPath is required for action=create")
+            payload["photoPath"] = path.strip()
+        if action == "select" and "id" not in payload and "name" not in payload:
+            raise ValueError("id or name is required for action=select")
+        if action == "emotion":
+            emo = args.get("emotion")
+            if emo not in PORTRAIT_EMOTIONS:
+                raise ValueError(f"emotion must be one of {PORTRAIT_EMOTIONS}")
+            payload["emotion"] = emo
+        return {"id": ident, "kind": "portrait", "portrait": payload}
+
     if clean_keys:
         raise ValueError(f"Unexpected arguments for {name}")
     return {"id": ident, "kind": kind}
@@ -729,6 +800,19 @@ class MCPDispatcher:
                     return self._tool_result(req_id, {"error": "companion_list_pets takes no arguments"}, is_error=True)
                 pets = self.mailbox.list_pets()
                 return self._tool_result(req_id, {"count": len(pets), "pets": pets}, is_error=False)
+            if name == "companion_list_portraits":
+                if args not in (None, {}):
+                    return self._tool_result(req_id, {"error": "companion_list_portraits takes no arguments"}, is_error=True)
+                meta = Path.home() / "Library/Caches/DotsCompanion/live-portraits/portraits.json"
+                items = []
+                if meta.exists():
+                    try:
+                        raw = json.loads(meta.read_text(encoding="utf-8"))
+                        if isinstance(raw, list):
+                            items = [{"id": p.get("id"), "name": p.get("name")} for p in raw if isinstance(p, dict)]
+                    except Exception:
+                        pass
+                return self._tool_result(req_id, {"count": len(items), "portraits": items, "emotions": list(PORTRAIT_EMOTIONS)}, is_error=False)
             if name == "companion_save_pet":
                 if not isinstance(args, dict):
                     return self._tool_result(req_id, {"error": "Arguments must be an object"}, is_error=True)

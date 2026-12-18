@@ -1033,20 +1033,34 @@ final class LivePortraitMTKView: MTKView, MTKViewDelegate {
         startReaction(reaction, now: CACurrentMediaTime(), manual: false)
     }
 
+    private static func reactionDuration(for reaction: LivePortraitReaction, manual: Bool) -> Double {
+        switch reaction {
+        case .kiss:                    return 2.5
+        case .airKiss:                 return 2.9
+        case .wink, .winkRight:        return manual ? 1.4 : 1.9
+        case .surprised:               return 1.85
+        case .eyeRoll:                 return 2.5
+        case .thinking:                return manual ? 3.2 : 3.6
+        case .laugh:                   return manual ? 2.8 : 3.2
+        case .sleepy:                  return manual ? 3.5 : 4.2
+        case .stern, .angry, .annoyed: return manual ? 1.85 : 2.2
+        case .dreamy, .awe:            return manual ? 1.9 : 2.3
+        case .smirk, .plead:           return manual ? 2.1 : 2.5
+        case .bored:                   return manual ? 2.8 : 3.4
+        case .stifledLaugh, .flustered: return manual ? 2.2 : 2.6
+        case .skeptical, .sly, .pout:  return manual ? 2.1 : 2.5
+        case .smile:                   return manual ? 2.2 : Double.random(in: 2.4...3.4)
+        default:                       return manual ? 2.2 : Double.random(in: 2.4...3.2)
+        }
+    }
+
     private func startReaction(_ reaction: LivePortraitReaction, now: Double, manual: Bool) {
         autoIdleMood = 0
         burstStarted = now
         burstMood = reaction.rawValue
         autoIdlePeakFrac = 1.0
         heartTriggeredForBurst = false
-        switch reaction {
-        case .kiss:      burstUntil = now + 2.4
-        case .airKiss:   burstUntil = now + 2.8
-        case .wink, .winkRight: burstUntil = now + (manual ? 1.1 : 2.0)
-        case .stifledLaugh, .flustered: burstUntil = now + (manual ? 1.65 : 2.2)
-        case .surprised: burstUntil = now + 1.15
-        default:         burstUntil = now + (manual ? 1.4 : 2.2)
-        }
+        burstUntil = now + Self.reactionDuration(for: reaction, manual: manual)
         clickPulse = 0.7
     }
 
@@ -1172,28 +1186,27 @@ final class LivePortraitMTKView: MTKView, MTKViewDelegate {
                     idleBag = [1, 1, 5, 5, 6, 2, 11, 9, 10, 7, 8,
                                LivePortraitReaction.sly.rawValue, LivePortraitReaction.pout.rawValue,
                                LivePortraitReaction.flustered.rawValue, LivePortraitReaction.skeptical.rawValue,
-                               LivePortraitReaction.stifledLaugh.rawValue].shuffled()
+                               LivePortraitReaction.stifledLaugh.rawValue, LivePortraitReaction.eyeRoll.rawValue,
+                               LivePortraitReaction.thinking.rawValue, LivePortraitReaction.laugh.rawValue,
+                               LivePortraitReaction.sleepy.rawValue, LivePortraitReaction.stern.rawValue,
+                               LivePortraitReaction.smirk.rawValue, LivePortraitReaction.annoyed.rawValue,
+                               LivePortraitReaction.plead.rawValue, LivePortraitReaction.awe.rawValue,
+                               LivePortraitReaction.bored.rawValue].shuffled()
                 }
                 let pick = idleBag.removeFirst()
+                let reaction = LivePortraitReaction(rawValue: pick) ?? .none
                 idleStarted = now
                 autoIdleMood = pick
                 heartTriggeredForBurst = false
-                switch pick {
-                case 1:
+                switch reaction {
+                case .smile:
                     autoIdlePeakFrac = Float.random(in: 0.45...0.95)
-                    autoIdleUntil = now + Double.random(in: 2.2...3.4)
-                case 5, 6, 9, 10:
+                case .coySmile, .shySmile, .curious, .dreamy:
                     autoIdlePeakFrac = Float.random(in: 0.68...0.95)
-                    autoIdleUntil = now + Double.random(in: 2.2...3.2)
-                case 2, 11:
-                    autoIdlePeakFrac = 1.0; autoIdleUntil = now + 2.2
-                case 7:
-                    autoIdlePeakFrac = 1.0; autoIdleUntil = now + 2.5
-                case 8:
-                    autoIdlePeakFrac = 1.0; autoIdleUntil = now + 2.8
                 default:
-                    autoIdlePeakFrac = 1.0; autoIdleUntil = now + 2.2
+                    autoIdlePeakFrac = 1.0
                 }
+                autoIdleUntil = now + Self.reactionDuration(for: reaction, manual: false)
             }
         }
 
@@ -1202,8 +1215,7 @@ final class LivePortraitMTKView: MTKView, MTKViewDelegate {
         let start = manual ? burstStarted : idleStarted
         let gestureTime = Float(now - start)
         gesture.update(realSpeaking ? .none : mood, elapsed: gestureTime,
-                       duration: Float((manual ? burstUntil : autoIdleUntil) - start), peak: autoIdlePeakFrac, dt: dt, preview: previewing,
-                       extended: pack.frames.arrayLength == LivePortraitLayout.totalSlices)
+                       duration: Float((manual ? burstUntil : autoIdleUntil) - start), peak: autoIdlePeakFrac, dt: dt, preview: previewing)
         var slices = SIMD4<UInt32>(repeating: LivePortraitLayout.neutralSlice)
         var flowH = SIMD4<UInt32>(repeating: 0)
         var flowV = SIMD4<UInt32>(repeating: UInt32(LivePortraitLayout.vFlowBase))
@@ -1286,7 +1298,9 @@ final class LivePortraitMTKView: MTKView, MTKViewDelegate {
                     ? min(liveMouthRaw, smoothLipOpen + maxRise)
                     : smoothLipOpen * exp(-dt * 36)
                 if !realSpeaking && smoothLipOpen < 0.015 {
+                    let ending = idleEmotionsEnabled ? tts.consumeSpeechEndingReaction() : .none
                     playback = .yawTracking
+                    if ending != .none { startReaction(ending, now: now, manual: false) }
                 }
                 let amount = min(1, max(0, smoothLipOpen))
                 lipShape = amount < 0.10 ? liveShape : lipShape + (liveShape - lipShape) * (1 - exp(-dt * 38))
@@ -1404,8 +1418,9 @@ final class LivePortraitMTKView: MTKView, MTKViewDelegate {
         let gazeGoal = smoothTilt * SIMD2<Float>(0.016, 0.009) + glance + gazeJitter * 0.55 - counterGaze
         gaze += (gazeGoal - gaze) * (1 - exp(-dt * 32))
         let reaction = now < burstUntil ? LivePortraitReaction(rawValue: burstMood) : nil
-        var affect = SIMD2<Float>(min(1, 0.08 + cue.x + max(0, accent) * 0.20),
-                                  max(cue.y, max(0, accent) * 0.35))
+        let baseSmile = cue.x < 0 ? cue.x : min(1, 0.08 + cue.x + max(0, accent) * 0.20)
+        let baseBrow = cue.y != 0 ? cue.y : max(0, accent) * 0.35
+        var affect = SIMD2<Float>(baseSmile, baseBrow)
         var wink = SIMD2<Float>.zero
         switch reaction {
         case .smile, .coySmile, .shySmile: affect.x = 1
@@ -1423,11 +1438,15 @@ final class LivePortraitMTKView: MTKView, MTKViewDelegate {
                      still: Float(mouseIdleSec), jitter: gazeJitter, dt: dt,
                      active: is2D > 0.5 && !preCenterForSpeech && !trackingMotion.returning)
         let attentionWeight: Float = previewing ? 0 : 1 - gesture.detail.z
-        let resting = SIMD4<Float>(focus.smile, focus.brow, 0, 0) * attentionWeight + gesture.face
+        let microAmt: Float = (previewing || mood != .none) ? 0 : attentionWeight * (1 - min(1, speechWeight))
+        let microSmile = (0.045 + 0.045 * sin(t * 0.43 + 0.5) + 0.025 * sin(t * 0.19)) * microAmt
+        let microBrow = (0.075 * sin(t * 0.58 + 1.4) + 0.045 * sin(t * 0.27)) * microAmt
+        let microLid = (0.025 + 0.025 * sin(t * 0.37 + 2.1)) * microAmt
+        let resting = SIMD4<Float>(focus.smile + microSmile, focus.brow + microBrow, microLid, microLid) * attentionWeight + gesture.face
         let voiced = SIMD4<Float>(speechAffect.x, speechAffect.y, wink.x, wink.y)
         var expression = (voiced * speechWeight + resting * (1 - speechWeight)) * centerGate
-        expression.x = min(1, expression.x)
-        expression.y = min(1.28, expression.y)
+        expression.x = max(-1, min(1, expression.x))
+        expression.y = max(-1, min(1.28, expression.y))
         let animatingFace = simd_distance(expression, lastExpression) > 0.05 * dt
         lastExpression = expression
         // At 120 Hz a missed refresh during a 30 fps hold costs 41.7 ms.

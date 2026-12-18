@@ -456,6 +456,13 @@ final class VoiceTTSManager: NSObject, ObservableObject, AVAudioPlayerDelegate, 
     private var meterTimer: Timer?
     private var localMouthDecayAt: TimeInterval = 0
     private var lipTimeline: [LivePortraitVoicePose] = []
+    private var pendingEndingReaction: LivePortraitReaction = .none
+
+    func consumeSpeechEndingReaction() -> LivePortraitReaction {
+        let r = pendingEndingReaction
+        pendingEndingReaction = .none
+        return r
+    }
     private let localSynthesizer = AVSpeechSynthesizer()
     private let portraitVoice = LivePortraitLocalSpeech()
     private var cache: [String: Data] = [:]
@@ -495,6 +502,7 @@ final class VoiceTTSManager: NSObject, ObservableObject, AVAudioPlayerDelegate, 
             .replacingOccurrences(of: "\n", with: " ")
             .trimmingCharacters(in: .whitespacesAndNewlines)
         guard !cleaned.isEmpty else { return }
+        pendingEndingReaction = LivePortraitVoicePose.endingReaction(for: cleaned)
 
         if automatic {
             guard VoiceTTSPrefs.enabled else { return }

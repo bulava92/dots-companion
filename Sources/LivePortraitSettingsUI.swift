@@ -35,7 +35,18 @@ struct LivePortraitSettingsView: View {
         (.shySmile, "sun.haze"),
         (.curious, "questionmark"),
         (.dreamy, "moon.stars"),
-        (.winkRight, "eye.fill")
+        (.winkRight, "eye.fill"),
+        (.eyeRoll, "eyes"),
+        (.thinking, "brain.head.profile"),
+        (.laugh, "face.smiling.fill"),
+        (.sleepy, "zzz"),
+        (.stern, "minus.circle"),
+        (.angry, "flame"),
+        (.smirk, "theatermask.and.paintbrush"),
+        (.annoyed, "bolt.slash"),
+        (.plead, "hands.sparkles"),
+        (.awe, "sparkles.tv"),
+        (.bored, "clock")
     ]
 
     var body: some View {
@@ -225,7 +236,7 @@ struct LivePortraitSettingsView: View {
                 "\(store.frameStyle.title) • \(Int(store.portraitSize)) pt • \(codec) (\(mb) MB)"
             )
         }
-        return LT("Загрузи любой портрет — за ~35 секунд соберётся живой 120 Hz компаньон с эмоциями, физикой волос и Lip-Sync")
+        return LT("Загрузи любой портрет — соберётся живой 120 Hz компаньон с эмоциями, физикой волос и Lip-Sync")
     }
 
     private func errorBanner(_ message: String) -> some View {

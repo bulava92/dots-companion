@@ -19,6 +19,10 @@ final class AIQuickAskWindowController: NSObject, NSWindowDelegate {
     private var sizeCancellables = Set<AnyCancellable>()
     private var isProgrammaticMove = false
     private var pasteMonitor: Any?
+    private var dragMonitor: Any?
+    private var dragAnchorScreen: NSPoint?
+    private var dragAnchorOrigin: NSPoint = .zero
+    private var didDragWindow = false
     private weak var lastDelegate: CompanionDelegate?
     let vm = AIQuickAskViewModel()
 
@@ -46,6 +50,7 @@ final class AIQuickAskWindowController: NSObject, NSWindowDelegate {
         vm.resetFor(context: context, autoStartVoice: autoStartVoice)
         measuredHeight = 0
         installPasteMonitor()
+        installDragMonitor()
 
         if panel == nil {
             let hc = NSHostingController(rootView: AIQuickAskView(
@@ -136,6 +141,7 @@ final class AIQuickAskWindowController: NSObject, NSWindowDelegate {
 
     func close() {
         removePasteMonitor()
+        removeDragMonitor()
         pendingRefit?.cancel()
         pendingRefit = nil
         sizeCancellables.removeAll()
@@ -176,6 +182,53 @@ final class AIQuickAskWindowController: NSObject, NSWindowDelegate {
             NSEvent.removeMonitor(m)
             pasteMonitor = nil
         }
+    }
+
+    private func installDragMonitor() {
+        guard dragMonitor == nil else { return }
+        dragMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .leftMouseDragged, .leftMouseUp]) { [weak self] event in
+            guard let self, let panel = self.panel, event.window === panel else { return event }
+            switch event.type {
+            case .leftMouseDown:
+                let hit = panel.contentView?.hitTest(event.locationInWindow)
+                if hit is NSTextView || hit is NSTextField {
+                    self.dragAnchorScreen = nil
+                    return event
+                }
+                self.dragAnchorScreen = NSEvent.mouseLocation
+                self.dragAnchorOrigin = panel.frame.origin
+                self.didDragWindow = false
+                return event
+            case .leftMouseDragged:
+                guard let anchor = self.dragAnchorScreen else { return event }
+                let cur = NSEvent.mouseLocation
+                let dx = cur.x - anchor.x
+                let dy = cur.y - anchor.y
+                if !self.didDragWindow && hypot(dx, dy) < 4 { return event }
+                self.didDragWindow = true
+                panel.setFrameOrigin(NSPoint(x: self.dragAnchorOrigin.x + dx, y: self.dragAnchorOrigin.y + dy))
+                self.saveWindowPosition(panel)
+                return nil
+            case .leftMouseUp:
+                self.dragAnchorScreen = nil
+                if self.didDragWindow {
+                    self.didDragWindow = false
+                    return nil
+                }
+                return event
+            default:
+                return event
+            }
+        }
+    }
+
+    private func removeDragMonitor() {
+        if let m = dragMonitor {
+            NSEvent.removeMonitor(m)
+            dragMonitor = nil
+        }
+        dragAnchorScreen = nil
+        didDragWindow = false
     }
 
     private func saveWindowPosition(_ p: NSWindow) {

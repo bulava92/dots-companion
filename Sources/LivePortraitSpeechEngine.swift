@@ -509,9 +509,7 @@ final class LivePortraitSpeechEngine: @unchecked Sendable {
     private var flowCache: [Int: MTLTexture] = [:]
     private var freeFlowTextures: [MTLTexture] = []
 
-    var modelDirectory: URL {
-        FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".cache/dots-liveportrait", isDirectory: true)
-    }
+    var modelDirectory: URL { LivePortraitStore.defaultModelDirectory }
 
     var isAvailable: Bool {
         let fm = FileManager.default

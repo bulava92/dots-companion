@@ -3,7 +3,7 @@ import Foundation
 /// A reading of a clause, computed once alongside the audio. The focus is a
 /// range of letters in the same coordinate system used for lip articulation.
 private struct Phrase {
-    enum Tone { case plain, greeting, invitation, praise, gratitude, surprise, concern, comfort }
+    enum Tone { case plain, greeting, invitation, praise, gratitude, surprise, concern, comfort, laugh, tease, stern, curious }
     var tone: Tone = .plain
     var strength: Float = 1
     var focus: Range<Int>
@@ -35,6 +35,14 @@ private struct Phrase {
             let reading: Tone?
             if ["ой", "ах", "ого", "ух", "вау", "ох"].contains(word) {
                 reading = .surprise
+            } else if matches("хаха", "ахах", "хехе", "хихи", "ржу", "смешн", "шутк", "шучу", "прикол", "весел") {
+                reading = .laugh
+            } else if matches("хватит", "прекрат", "надоел", "бесит", "злюсь", "злая", "сержус", "дурак", "достал", "нельзя", "строг") {
+                reading = .stern
+            } else if matches("конечн", "серьёзн", "серьезн", "неужел", "подкол", "дразн", "ну да", "ага") {
+                reading = .tease
+            } else if matches("думаю", "интересн", "пожалуй", "почему", "зачем", "странн", "любопыт", "кстати") {
+                reading = .curious
             } else if matches("груст", "страш", "больно", "тревож", "ужас", "плох", "боюсь", "жаль",
                               "сожал", "прости", "извини", "пережива", "расстраива") {
                 reading = negated ? .comfort : .concern
@@ -129,8 +137,12 @@ extension LivePortraitVoicePose {
             case .invitation: (warmth, brow, tilt, nod) = (0.54, 0.43, -0.45, -0.22)
             case .gratitude:  (warmth, brow, tilt, nod) = (0.65, 0.16, -0.24, 0.47)
             case .praise:     (warmth, brow, tilt, nod) = (0.79, 0.39, 0.32, 0.23)
-            case .concern:    (warmth, brow, tilt, nod) = (-0.56, 0.12, -0.26, 0.29)
+            case .concern:    (warmth, brow, tilt, nod) = (-0.56, -0.18, -0.26, 0.29)
             case .comfort:    (warmth, brow, tilt, nod) = (0.21, 0.25, -0.28, 0.18)
+            case .laugh:      (warmth, brow, tilt, nod) = (0.90, 0.48, 0.36, -0.24)
+            case .tease:      (warmth, brow, tilt, nod) = (0.52, 0.62, -0.46, 0.15)
+            case .stern:      (warmth, brow, tilt, nod) = (-0.78, -0.78, -0.22, 0.34)
+            case .curious:    (warmth, brow, tilt, nod) = (0.24, 0.56, -0.52, -0.18)
             case .surprise:
                 warmth = delighted ? 0.43 : (worried ? -0.38 : 0)
                 brow = worried ? 0.44 : 0.91
@@ -152,10 +164,35 @@ extension LivePortraitVoicePose {
                 let swell = 0.61 + 0.39 * ramp(stress, -12, 4) - 0.23 * ramp(stress, 9, 40)
                 let smile = min(0.88, warmth * emphasis) * hold * swell
                 if abs(smile) > abs(track[j].expression.x) { track[j].expression.x = max(-1, min(1, smile)) }
-                track[j].expression.y = max(track[j].expression.y, min(1, brow * emphasis * lift))
+                let b = max(-1, min(1, brow * emphasis * lift))
+                if abs(b) > abs(track[j].expression.y) { track[j].expression.y = b }
                 track[j].head.x += nod * lift
                 track[j].head.z += tilt * hold
             }
+        }
+    }
+
+    /// Pick a matching baked reaction to play cleanly right as a spoken line finishes.
+    static func endingReaction(for text: String) -> LivePortraitReaction {
+        let clauses = text.split { ",.!?;:\n".contains($0) }.map(Phrase.init).filter { $0.count > 0 }
+        guard let last = clauses.last else { return .none }
+        let chosen = clauses.reversed().first { $0.tone != .plain } ?? last
+        switch chosen.tone {
+        case .laugh:      return chosen.strength > 1 ? .laugh : .stifledLaugh
+        case .tease:      return chosen.stop == "?" ? .skeptical : (chosen.strength > 1 ? .eyeRoll : .sly)
+        case .stern:      return chosen.stop == "!" || chosen.strength > 1 ? .angry : .stern
+        case .curious:    return chosen.stop == "?" ? .curious : .thinking
+        case .surprise:   return .surprised
+        case .greeting:   return .smile
+        case .invitation: return .wink
+        case .gratitude:  return .airKiss
+        case .praise:     return chosen.strength > 1 ? .flustered : .smile
+        case .concern:    return .pout
+        case .comfort:    return .dreamy
+        case .plain:
+            if chosen.stop == "?" { return .curious }
+            if chosen.stop == "!" { return .smile }
+            return .none
         }
     }
 }

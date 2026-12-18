@@ -462,6 +462,27 @@ struct AppearanceTabView: View {
                 PetStudioSheetView(initial: session.pet) {
                     studioSession = nil
                 }
+            SectionCard(title: LT("Анимации и фирменные трюки"), subtitle: L("Нажми, чтобы \(model.companionName) исполнил реакцию прямо на экране", "Click to have \(model.companionName) perform a reaction on screen")) {
+                VStack(alignment: .leading, spacing: 10) {
+                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 3), spacing: 8) {
+                        ForEach(ControlCenterModel.basicAnimations, id: \.0) { title, symbol, effect in
+                            PillButton(title: title, symbol: symbol, compact: true, fullWidth: true) {
+                                model.playEffect(effect)
+                            }
+                        }
+                    }
+                    Divider().opacity(0.5)
+                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 3), spacing: 8) {
+                        ForEach(SignatureMotion.allCases, id: \.rawValue) { motion in
+                            PillButton(title: motion.title, compact: true, fullWidth: true) {
+                                if let eff = Effect(rawValue: motion.rawValue) {
+                                    model.playEffect(eff)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
             }
             }
 

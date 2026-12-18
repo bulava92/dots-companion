@@ -753,21 +753,21 @@ import IOKit.ps
                     var active = false
                     for i in 0...Int(rate * 2) {
                         expression.update(mood, elapsed: Float(i) / rate, duration: 2, peak: 1,
-                                          dt: 1 / rate, preview: true, extended: true)
+                                          dt: 1 / rate, preview: true)
                         let frame = expression.frames
                         active = active || frame.w == 1
                         precondition(frame.x >= 0 && frame.y >= 0 && max(frame.x, frame.y) < Float(LivePortraitLayout.totalSlices))
                         precondition(expression.face == .zero && expression.detail == .zero)
                     }
                     precondition(active && expression.frames.w == 0)
-                    expression.update(.none, elapsed: 0, duration: 0, peak: 0, dt: 1 / rate, extended: true)
+                    expression.update(.none, elapsed: 0, duration: 0, peak: 0, dt: 1 / rate)
                     precondition(expression.frames.w == 0)
                     for i in 0...Int(rate * 0.4) {
                         expression.update(mood, elapsed: Float(i) / rate, duration: 2, peak: 1,
-                                          dt: 1 / rate, extended: true)
+                                          dt: 1 / rate)
                     }
                     for _ in 0..<Int(rate * 0.2) {
-                        expression.update(.none, elapsed: 0, duration: 0, peak: 0, dt: 1 / rate, extended: true)
+                        expression.update(.none, elapsed: 0, duration: 0, peak: 0, dt: 1 / rate)
                     }
                     precondition(expression.frames.w == 0)
                 }
