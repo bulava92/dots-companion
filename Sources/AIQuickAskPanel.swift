@@ -632,6 +632,25 @@ struct AIQuickAskView: View {
             }
             .layoutPriority(1)
 
+            let accessMode = store.config.computerAccessMode
+            AIHeaderMenuPill(
+                title: accessMode.shortBadge,
+                symbol: accessMode.symbol,
+                tint: accessMode.tint,
+                symbolTint: accessMode.tint,
+                active: accessMode.isFullAccess
+            ) {
+                ForEach(AIComputerAccessMode.allCases) { m in
+                    Button {
+                        store.config.computerAccessMode = m
+                        store.save()
+                    } label: {
+                        Label(m.title, systemImage: accessMode == m ? "checkmark" : m.symbol)
+                    }
+                }
+            }
+            .layoutPriority(1)
+
             Spacer(minLength: 4)
 
             HStack(spacing: 5) {

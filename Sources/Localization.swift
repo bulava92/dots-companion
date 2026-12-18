@@ -1192,7 +1192,24 @@ final class AppLocalization: ObservableObject {
         "Скопировать скин (JSON) для отправки": "Copy skin (JSON) to share",
         "Скин Пикси": "Pixie Skin",
         "Применить": "Apply",
-        "Применён": "Applied"
+        "Применён": "Applied",
+
+        // Full Computer Access
+        "Доступ к компьютеру": "Computer Access",
+        "Ограниченный (Шлюз + MCP)": "Restricted (Gateway + MCP)",
+        "Полный (подтверждать опасное)": "Full (Confirm Sensitive)",
+        "Без ограничений (всё сразу)": "Unrestricted (Run Everything)",
+        "Ограниченный": "Restricted",
+        "Огр.": "Safe",
+        "Полный": "Full",
+        "Без ограничений": "Unrestricted",
+        "Всё": "All",
+        "Только встроенные команды Пикси, Шлюз Mac (одобренные папки) и подключённые MCP-серверы": "Only built-in Pixie tools, Mac Gateway (approved folders), and connected MCP servers",
+        "Shell, любые файлы, AppleScript, запуск приложений и экран. Опасные команды (удаление, sudo, системные пути) спрашивают разрешение": "Shell, any files, AppleScript, app launch, and screen info. Sensitive actions (delete, sudo, system paths) ask for approval",
+        "Полный доступ к Mac без подтверждений — любые команды, файлы и скрипты выполняются сразу": "Full access to your Mac without confirmations — any command, file edit, or script runs immediately",
+        "Пикси может выполнять любые команды и править файлы без вопросов. Будь внимателен с недоверенными файлами.": "Pixie can run any command and edit any file without asking. Be careful with untrusted files.",
+        "Опасные команды (rm, sudo, системные пути, ключи) запрашивают подтверждение перед запуском.": "Sensitive actions (rm, sudo, system paths, credentials) will ask for confirmation before running.",
+        "Доступ к диску…": "Disk Access…"
     ]
 }
 

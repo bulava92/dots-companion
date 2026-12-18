@@ -754,3 +754,76 @@ export async function mcpStdioRunningIds(): Promise<string[]> {
   if (!isTauriEnv()) return [];
   return invoke<string[]>("mcp_stdio_running_ids").catch(() => []);
 }
+
+export interface PowerShellResult {
+  ok: boolean;
+  exitCode: number;
+  timedOut: boolean;
+  stdout: string;
+  stderr: string;
+  truncated: boolean;
+}
+
+export interface PowerFileReadResult {
+  ok: boolean;
+  path: string;
+  totalLines: number;
+  truncated: boolean;
+  content: string;
+}
+
+export interface PowerFileWriteResult {
+  ok: boolean;
+  path: string;
+  bytesWritten: number;
+  append: boolean;
+}
+
+export async function powerShell(params: {
+  command: string;
+  cwd?: string;
+  timeoutSeconds?: number;
+}): Promise<PowerShellResult> {
+  return invoke<PowerShellResult>("power_shell", {
+    command: params.command,
+    cwd: params.cwd ?? null,
+    timeoutSeconds: params.timeoutSeconds ?? null,
+  });
+}
+
+export async function powerFileRead(params: {
+  path: string;
+  startLine?: number;
+  endLine?: number;
+}): Promise<PowerFileReadResult> {
+  return invoke<PowerFileReadResult>("power_file_read", {
+    path: params.path,
+    startLine: params.startLine ?? null,
+    endLine: params.endLine ?? null,
+  });
+}
+
+export async function powerFileWrite(params: {
+  path: string;
+  content: string;
+  append?: boolean;
+}): Promise<PowerFileWriteResult> {
+  return invoke<PowerFileWriteResult>("power_file_write", {
+    path: params.path,
+    content: params.content,
+    append: params.append ?? false,
+  });
+}
+
+export async function powerFileExists(path: string): Promise<boolean> {
+  if (!isTauriEnv()) return false;
+  return invoke<boolean>("power_file_exists", { path }).catch(() => false);
+}
+
+export async function powerOpen(target: string): Promise<PowerShellResult> {
+  return invoke<PowerShellResult>("power_open", { target });
+}
+
+export async function powerScreenInfo(includeClipboard = true): Promise<string> {
+  return invoke<string>("power_screen_info", { includeClipboard });
+}

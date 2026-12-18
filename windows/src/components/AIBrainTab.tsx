@@ -12,6 +12,7 @@ import {
   resolveProviderKey,
   saveAIBrainConfig,
   type AIBrainConfig,
+  type AIComputerAccessMode,
   type AIProviderKind,
   type AIRouteBinding,
   type AISTTProvider,
@@ -525,6 +526,47 @@ export const AIBrainTab: React.FC<AIBrainTabProps> = ({ settings }) => {
             checked={config.smartDropAutoAnalyze}
             onChange={(v) => void commitConfig({ ...config, smartDropAutoAnalyze: v })}
           />
+
+          <div className="cc-row-between">
+            <span>{t("Доступ к компьютеру", "Computer Access")}</span>
+            <select
+              className={`cc-select ${
+                config.computerAccessMode === "unrestricted"
+                  ? "is-access-unrestricted"
+                  : config.computerAccessMode === "confirmDangerous"
+                  ? "is-access-confirm"
+                  : ""
+              }`}
+              value={config.computerAccessMode ?? "restricted"}
+              onChange={(e) =>
+                void commitConfig({
+                  ...config,
+                  computerAccessMode: e.target.value as AIComputerAccessMode,
+                })
+              }
+            >
+              <option value="restricted">{t("Ограниченный (встроенные + MCP)", "Restricted (Built-in + MCP)")}</option>
+              <option value="confirmDangerous">{t("Полный (подтверждать опасное)", "Full (Confirm Sensitive)")}</option>
+              <option value="unrestricted">{t("Без ограничений (всё сразу)", "Unrestricted (Run Everything)")}</option>
+            </select>
+          </div>
+          {(config.computerAccessMode === "confirmDangerous" || config.computerAccessMode === "unrestricted") && (
+            <div
+              className={`ai-access-warning ${
+                config.computerAccessMode === "unrestricted" ? "is-danger" : "is-warn"
+              }`}
+            >
+              {config.computerAccessMode === "unrestricted"
+                ? t(
+                    "Пикси может выполнять любые PowerShell-команды, править файлы и запускать программы без подтверждений.",
+                    "Pixie can run any PowerShell command, edit files, and launch apps without asking."
+                  )
+                : t(
+                    "Доступны PowerShell, любые файлы, запуск программ и окна. Опасные команды (удаление, системные пути, реестр, ключи) спросят подтверждение.",
+                    "PowerShell, any files, app launch, and windows are enabled. Sensitive actions (delete, system paths, registry, credentials) ask for approval."
+                  )}
+            </div>
+          )}
 
           <div className="cc-field-group">
             <span className="cc-field-label">{t("Дополнительный промпт / стиль общения Пикси (необязательно)")}</span>

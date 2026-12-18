@@ -9,9 +9,11 @@ import {
   loadAIBrainConfig,
   resolvedRouteFor,
   resolveProviderKey,
+  saveAIBrainConfig,
   transcribeBlobWithCloud,
   type AIBrainConfig,
   type AIChatTurn,
+  type AIComputerAccessMode,
   type AIProviderKind,
   type AIRouteBinding,
   type AITaskRole,
@@ -895,6 +897,28 @@ export const AIQuickAskWindow: React.FC = () => {
             )}
             <span>{enabledMcpCount > 0 ? `MCP · ${enabledMcpCount}` : "MCP"}</span>
           </button>
+
+          <select
+            className={`aiask-select aiask-access-select ${
+              config.computerAccessMode === "unrestricted"
+                ? "is-unrestricted"
+                : config.computerAccessMode === "confirmDangerous"
+                ? "is-confirm"
+                : ""
+            }`}
+            title={t("Доступ к компьютеру", "Computer Access")}
+            value={config.computerAccessMode ?? "restricted"}
+            onChange={(e) => {
+              const nextMode = e.target.value as AIComputerAccessMode;
+              const nextCfg: AIBrainConfig = { ...config, computerAccessMode: nextMode };
+              setConfig(nextCfg);
+              void saveAIBrainConfig(nextCfg);
+            }}
+          >
+            <option value="restricted">🔒 {t("Огр.", "Safe")}</option>
+            <option value="confirmDangerous">⚡ {t("Полный", "Full")}</option>
+            <option value="unrestricted">🔥 {t("Всё", "All")}</option>
+          </select>
         </div>
 
         <div className="aiask-header-actions">

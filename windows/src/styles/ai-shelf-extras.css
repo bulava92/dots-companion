@@ -604,3 +604,30 @@
 .shelf-clip-pin-chip {
   color: #66f2cc;
 }
+
+.ai-access-warning {
+  font-size: 11px;
+  line-height: 1.4;
+  padding: 8px 10px;
+  border-radius: 9px;
+  border: 1px solid rgba(255, 179, 71, 0.32);
+  background: rgba(255, 179, 71, 0.11);
+  color: rgba(255, 255, 255, 0.9);
+}
+
+.ai-access-warning.is-danger {
+  border-color: rgba(255, 92, 92, 0.42);
+  background: rgba(255, 92, 92, 0.14);
+}
+
+.aiask-access-select.is-confirm,
+.cc-select.is-access-confirm {
+  border-color: rgba(255, 179, 71, 0.55);
+  color: #ffd08a;
+}
+
+.aiask-access-select.is-unrestricted,
+.cc-select.is-access-unrestricted {
+  border-color: rgba(255, 92, 92, 0.65);
+  color: #ff9a9a;
+}

@@ -172,6 +172,7 @@ export async function streamOpenAIResponses(params: {
   tools: StreamToolDef[];
   executeTool: StreamToolExecutor;
   callbacks: StreamCallbacks;
+  maxSteps?: number;
 }): Promise<StreamReply> {
   const userParts: any[] = [{ type: "input_text", text: params.userText }];
   for (const img of params.media) {
@@ -196,7 +197,8 @@ export async function streamOpenAIResponses(params: {
   }));
   const toolSummaries: string[] = [];
 
-  for (let step = 0; step < 8; step++) {
+  const maxSteps = params.maxSteps ?? 8;
+  for (let step = 0; step < maxSteps; step++) {
     const body: any = {
       model: params.model,
       instructions: params.systemPrompt,
@@ -322,7 +324,7 @@ export async function streamOpenAIResponses(params: {
       }
     }
 
-    if (!fnCalls.length || step === 7) {
+    if (!fnCalls.length || step === maxSteps - 1) {
       const final = stepText.trim() || toolSummaries.join(" · ");
       if (!final) throw new Error("Модель вернула пустой ответ.");
       return { text: final, toolSummaries };
@@ -361,6 +363,7 @@ export async function streamOpenAIChat(params: {
   tools: StreamToolDef[];
   executeTool: StreamToolExecutor;
   callbacks: StreamCallbacks;
+  maxSteps?: number;
 }): Promise<StreamReply> {
   const imageItems = params.media.filter((m) => m.mimeType.startsWith("image/"));
   const userContent =
@@ -387,7 +390,8 @@ export async function streamOpenAIChat(params: {
   if (params.apiKey) headers.Authorization = `Bearer ${params.apiKey}`;
   const toolSummaries: string[] = [];
 
-  for (let step = 0; step < 8; step++) {
+  const maxSteps = params.maxSteps ?? 8;
+  for (let step = 0; step < maxSteps; step++) {
     const body: any = { model: params.model, messages, stream: true };
     if (openAITools.length) {
       body.tools = openAITools;
@@ -471,7 +475,7 @@ export async function streamOpenAIChat(params: {
       .map(([, v]) => v)
       .filter((tc) => tc.function.name);
 
-    if (!calls.length || step === 7) {
+    if (!calls.length || step === maxSteps - 1) {
       const final = stepText.trim() || toolSummaries.join(" · ");
       if (!final) throw new Error("Модель вернула пустой ответ.");
       return { text: final, toolSummaries };
@@ -510,6 +514,7 @@ export async function streamClaudeMessages(params: {
   tools: StreamToolDef[];
   executeTool: StreamToolExecutor;
   callbacks: StreamCallbacks;
+  maxSteps?: number;
 }): Promise<StreamReply> {
   const userBlocks: any[] = [];
   for (const img of params.media) {
@@ -540,7 +545,8 @@ export async function streamClaudeMessages(params: {
   const headers = { "x-api-key": params.apiKey, "anthropic-version": "2023-06-01" };
   const toolSummaries: string[] = [];
 
-  for (let step = 0; step < 8; step++) {
+  const maxSteps = params.maxSteps ?? 8;
+  for (let step = 0; step < maxSteps; step++) {
     const body: any = {
       model: params.model,
       max_tokens: 1200,
@@ -655,7 +661,7 @@ export async function streamClaudeMessages(params: {
       (b): b is Extract<BlockAcc, { type: "tool_use" }> => b.type === "tool_use" && Boolean(b.name)
     );
 
-    if (!toolUses.length || step === 7) {
+    if (!toolUses.length || step === maxSteps - 1) {
       const final = stepText.trim() || toolSummaries.join(" · ");
       if (!final) throw new Error("Модель вернула пустой ответ.");
       return { text: final, toolSummaries };
@@ -689,6 +695,7 @@ export async function streamGeminiGenerate(params: {
   tools: StreamToolDef[];
   executeTool: StreamToolExecutor;
   callbacks: StreamCallbacks;
+  maxSteps?: number;
 }): Promise<StreamReply> {
   const userParts: any[] = [];
   for (const m of params.media) {
@@ -717,7 +724,8 @@ export async function streamGeminiGenerate(params: {
   });
   const toolSummaries: string[] = [];
 
-  for (let step = 0; step < 8; step++) {
+  const maxSteps = params.maxSteps ?? 8;
+  for (let step = 0; step < maxSteps; step++) {
     const body: any = {
       systemInstruction: { parts: [{ text: params.systemPrompt }] },
       contents,
@@ -769,7 +777,7 @@ export async function streamGeminiGenerate(params: {
       }
     }
 
-    if (!fnCalls.length || step === 7) {
+    if (!fnCalls.length || step === maxSteps - 1) {
       const final = stepText.trim() || toolSummaries.join(" · ");
       if (!final) throw new Error("Модель вернула пустой ответ.");
       return { text: final, toolSummaries };

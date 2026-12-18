@@ -5,6 +5,7 @@ mod fling;
 mod hotkeys;
 mod mcp_client;
 mod pet_extras;
+mod power_tools;
 mod protocol;
 mod screenshot_clipboard;
 mod settings;
@@ -739,6 +740,12 @@ pub fn run() {
             mcp_client::mcp_stdio_stop,
             mcp_client::mcp_stdio_stop_all,
             mcp_client::mcp_stdio_running_ids,
+            power_tools::power_shell,
+            power_tools::power_file_read,
+            power_tools::power_file_write,
+            power_tools::power_file_exists,
+            power_tools::power_open,
+            power_tools::power_screen_info,
         ])
         .build(tauri::generate_context!())
         .expect("error while building Dots Companion")

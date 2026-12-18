@@ -237,6 +237,61 @@ struct AIRouteBinding: Codable, Equatable {
     var model: String
 }
 
+enum AIComputerAccessMode: String, CaseIterable, Codable, Identifiable {
+    case restricted
+    case confirmDangerous
+    case unrestricted
+
+    var id: String { rawValue }
+
+    var isFullAccess: Bool { self != .restricted }
+
+    var maxToolSteps: Int { isFullAccess ? 16 : 8 }
+
+    var title: String {
+        switch self {
+        case .restricted: return LT("Ограниченный (Шлюз + MCP)")
+        case .confirmDangerous: return LT("Полный (подтверждать опасное)")
+        case .unrestricted: return LT("Без ограничений (всё сразу)")
+        }
+    }
+
+    var shortBadge: String {
+        switch self {
+        case .restricted: return LT("Огр.")
+        case .confirmDangerous: return LT("Полный")
+        case .unrestricted: return LT("Всё")
+        }
+    }
+
+    var subtitle: String {
+        switch self {
+        case .restricted:
+            return LT("Только встроенные команды Пикси, Шлюз Mac (одобренные папки) и подключённые MCP-серверы")
+        case .confirmDangerous:
+            return LT("Shell, любые файлы, AppleScript, запуск приложений и экран. Опасные команды (удаление, sudo, системные пути) спрашивают разрешение")
+        case .unrestricted:
+            return LT("Полный доступ к Mac без подтверждений — любые команды, файлы и скрипты выполняются сразу")
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .restricted: return "lock.shield"
+        case .confirmDangerous: return "bolt.shield.fill"
+        case .unrestricted: return "flame.fill"
+        }
+    }
+
+    var tint: Color {
+        switch self {
+        case .restricted: return .secondary
+        case .confirmDangerous: return .orange
+        case .unrestricted: return .red
+        }
+    }
+}
+
 struct AIBrainConfig: Codable, Equatable {
     var providers: [String: AIProviderSettings] = [:]
     var defaultRoute: AIRouteBinding = AIRouteBinding(provider: .deepseek, model: "deepseek-flash")
@@ -247,10 +302,38 @@ struct AIBrainConfig: Codable, Equatable {
     var autoSpeakVoiceQueries: Bool = true
     var smartDropAutoAnalyze: Bool = false
     var enableGatewayTools: Bool = true
+    var computerAccessMode: AIComputerAccessMode = .restricted
     var customSystemPrompt: String = ""
     var agentHooksEnabled: Bool = true
     var agentHooksMagSafe: Bool = true
     var agentHooksSound: Bool = true
+
+    init() {}
+
+    private enum CodingKeys: String, CodingKey {
+        case providers, defaultRoute, taskRoutes, sttProvider, sttLocale
+        case autoSpeakReplies, autoSpeakVoiceQueries, smartDropAutoAnalyze
+        case enableGatewayTools, computerAccessMode, customSystemPrompt
+        case agentHooksEnabled, agentHooksMagSafe, agentHooksSound
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        providers = try c.decodeIfPresent([String: AIProviderSettings].self, forKey: .providers) ?? [:]
+        defaultRoute = try c.decodeIfPresent(AIRouteBinding.self, forKey: .defaultRoute) ?? AIRouteBinding(provider: .deepseek, model: "deepseek-flash")
+        taskRoutes = try c.decodeIfPresent([String: AIRouteBinding].self, forKey: .taskRoutes) ?? [:]
+        sttProvider = try c.decodeIfPresent(AISTTProvider.self, forKey: .sttProvider) ?? .appleSpeech
+        sttLocale = try c.decodeIfPresent(String.self, forKey: .sttLocale) ?? "ru-RU"
+        autoSpeakReplies = try c.decodeIfPresent(Bool.self, forKey: .autoSpeakReplies) ?? false
+        autoSpeakVoiceQueries = try c.decodeIfPresent(Bool.self, forKey: .autoSpeakVoiceQueries) ?? true
+        smartDropAutoAnalyze = try c.decodeIfPresent(Bool.self, forKey: .smartDropAutoAnalyze) ?? false
+        enableGatewayTools = try c.decodeIfPresent(Bool.self, forKey: .enableGatewayTools) ?? true
+        computerAccessMode = try c.decodeIfPresent(AIComputerAccessMode.self, forKey: .computerAccessMode) ?? .restricted
+        customSystemPrompt = try c.decodeIfPresent(String.self, forKey: .customSystemPrompt) ?? ""
+        agentHooksEnabled = try c.decodeIfPresent(Bool.self, forKey: .agentHooksEnabled) ?? true
+        agentHooksMagSafe = try c.decodeIfPresent(Bool.self, forKey: .agentHooksMagSafe) ?? true
+        agentHooksSound = try c.decodeIfPresent(Bool.self, forKey: .agentHooksSound) ?? true
+    }
 }
 
 enum AIKeySource: Equatable {

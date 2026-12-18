@@ -282,6 +282,9 @@ final class AIToolExecutor {
             )
         ]
 
+        if AIConfigStore.shared.config.computerAccessMode.isFullAccess {
+            defs.append(contentsOf: LocalPowerTools.toolDefinitions())
+        }
         let gatewayAvailable = MacGatewayStore.shared.snapshot.runningCount > 0
             || FileManager.default.fileExists(atPath: CompanionRuntime.gatewayDir.appendingPathComponent("mcp-rich-token").path)
             || FileManager.default.fileExists(atPath: CompanionRuntime.gatewayDir.appendingPathComponent("mcp-token").path)
@@ -387,6 +390,9 @@ final class AIToolExecutor {
             return ("{\"ok\":false}", "Empty text")
 
         default:
+            if let powerRes = await LocalPowerTools.shared.executeTool(call, mode: AIConfigStore.shared.config.computerAccessMode) {
+                return powerRes
+            }
             if let gwRes = await MacGatewayToolBridge.shared.executeTool(call) {
                 return gwRes
             }
@@ -586,7 +592,11 @@ final class AIBrainClient {
         let executor = AIToolExecutor(delegate: delegate)
         let tools = enableTools ? executor.toolDefinitions(includeGateway: store.config.enableGatewayTools) : []
 
-        var systemPrompt = buildSystemPrompt(custom: store.config.customSystemPrompt, hasTools: !tools.isEmpty)
+        var systemPrompt = buildSystemPrompt(
+            custom: store.config.customSystemPrompt,
+            hasTools: !tools.isEmpty,
+            fullAccess: store.config.computerAccessMode.isFullAccess
+        )
         if !executor.mcpSystemPromptFragment.isEmpty {
             systemPrompt += "\n\n" + executor.mcpSystemPromptFragment
         }
@@ -849,7 +859,7 @@ final class AIBrainClient {
         }
     }
 
-    private func buildSystemPrompt(custom: String, hasTools: Bool) -> String {
+    private func buildSystemPrompt(custom: String, hasTools: Bool, fullAccess: Bool) -> String {
         let lang = AppLocalization.isEnglishNow ? "English" : "Russian"
         let df = ISO8601DateFormatter()
         df.timeZone = .current
@@ -860,6 +870,9 @@ final class AIBrainClient {
         ]
         if hasTools {
             parts.append("Use available tools whenever the user asks to set timers, Pomodoro, DND, MagSafe LED, animations, save to Pocket, check/create/update Apple Reminders or Apple Calendar events, control Apple Music, or search Mac files. After executing a tool, confirm briefly.")
+            if fullAccess {
+                parts.append(LocalPowerTools.systemPromptFragment)
+            }
         }
         let extra = custom.trimmingCharacters(in: .whitespacesAndNewlines)
         if !extra.isEmpty {
@@ -916,7 +929,8 @@ final class AIBrainClient {
         }
 
         var toolSummaries: [String] = []
-        for step in 0..<8 {
+        let maxSteps = AIConfigStore.shared.config.computerAccessMode.maxToolSteps
+        for step in 0..<maxSteps {
             var payload: [String: Any] = [
                 "model": route.model,
                 "instructions": systemPrompt,
@@ -964,7 +978,7 @@ final class AIBrainClient {
                 fnCalls = calls
             }
 
-            if fnCalls.isEmpty || step == 7 {
+            if fnCalls.isEmpty || step == maxSteps - 1 {
                 let final = stepText.trimmingCharacters(in: .whitespacesAndNewlines)
                 if !final.isEmpty {
                     return AIBrainResponse(text: final, route: route, toolSummaries: toolSummaries)
@@ -1050,7 +1064,8 @@ final class AIBrainClient {
         }
 
         var toolSummaries: [String] = []
-        for step in 0..<8 {
+        let maxSteps = AIConfigStore.shared.config.computerAccessMode.maxToolSteps
+        for step in 0..<maxSteps {
             var payload: [String: Any] = [
                 "model": route.model,
                 "messages": messages
@@ -1086,7 +1101,7 @@ final class AIBrainClient {
                 assistantMsg = msg
             }
 
-            if rawToolCalls.isEmpty || step == 7 {
+            if rawToolCalls.isEmpty || step == maxSteps - 1 {
                 let final = text.trimmingCharacters(in: .whitespacesAndNewlines)
                 if !final.isEmpty {
                     return AIBrainResponse(text: final, route: route, toolSummaries: toolSummaries)
@@ -1195,7 +1210,8 @@ final class AIBrainClient {
         ]
 
         var toolSummaries: [String] = []
-        for step in 0..<8 {
+        let maxSteps = AIConfigStore.shared.config.computerAccessMode.maxToolSteps
+        for step in 0..<maxSteps {
             var payload: [String: Any] = [
                 "model": route.model,
                 "max_tokens": 2048,
@@ -1224,7 +1240,7 @@ final class AIBrainClient {
 
             let toolUses = blocks.filter { ($0["type"] as? String) == "tool_use" }
 
-            if toolUses.isEmpty || step == 7 {
+            if toolUses.isEmpty || step == maxSteps - 1 {
                 let final = stepText.trimmingCharacters(in: .whitespacesAndNewlines)
                 if !final.isEmpty {
                     return AIBrainResponse(text: final, route: route, toolSummaries: toolSummaries)
@@ -1324,7 +1340,8 @@ final class AIBrainClient {
         }
 
         var toolSummaries: [String] = []
-        for step in 0..<8 {
+        let maxSteps = AIConfigStore.shared.config.computerAccessMode.maxToolSteps
+        for step in 0..<maxSteps {
             var payload: [String: Any] = [
                 "systemInstruction": ["parts": [["text": systemPrompt]]],
                 "contents": contents
@@ -1355,7 +1372,7 @@ final class AIBrainClient {
                 fnCalls = rawParts.compactMap { $0["functionCall"] as? [String: Any] }
             }
 
-            if fnCalls.isEmpty || step == 7 {
+            if fnCalls.isEmpty || step == maxSteps - 1 {
                 let final = stepText.trimmingCharacters(in: .whitespacesAndNewlines)
                 if !final.isEmpty {
                     return AIBrainResponse(text: final, route: route, toolSummaries: toolSummaries)

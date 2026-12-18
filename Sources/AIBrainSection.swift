@@ -490,6 +490,58 @@ struct AIBrainSection: View {
 
                 Divider().opacity(0.3)
 
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(spacing: 10) {
+                        HStack(spacing: 6) {
+                            Image(systemName: store.config.computerAccessMode.symbol)
+                                .font(.system(size: 12.5, weight: .semibold))
+                                .foregroundStyle(store.config.computerAccessMode.tint)
+                            Text(LT("Доступ к компьютеру"))
+                                .font(.system(size: 12, weight: .semibold))
+                        }
+                        Spacer()
+                        DotsDropdownPicker(
+                            options: AIComputerAccessMode.allCases,
+                            selection: Binding(
+                                get: { store.config.computerAccessMode },
+                                set: { store.config.computerAccessMode = $0; store.save() }
+                            ),
+                            titleFor: { $0.title },
+                            width: 250,
+                            tint: store.config.computerAccessMode.isFullAccess ? store.config.computerAccessMode.tint : accent
+                        )
+                    }
+
+                    Text(store.config.computerAccessMode.subtitle)
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+
+                    if store.config.computerAccessMode.isFullAccess {
+                        HStack(spacing: 8) {
+                            Image(systemName: store.config.computerAccessMode == .unrestricted ? "exclamationmark.triangle.fill" : "shield.lefthalf.filled")
+                                .font(.system(size: 11.5))
+                                .foregroundStyle(store.config.computerAccessMode.tint)
+                            Text(store.config.computerAccessMode == .unrestricted
+                                 ? LT("Пикси может выполнять любые команды и править файлы без вопросов. Будь внимателен с недоверенными файлами.")
+                                 : LT("Опасные команды (rm, sudo, системные пути, ключи) запрашивают подтверждение перед запуском."))
+                                .font(.system(size: 10.5))
+                                .foregroundStyle(.primary.opacity(0.88))
+                                .fixedSize(horizontal: false, vertical: true)
+                            Spacer(minLength: 4)
+                            PillButton(title: LT("Доступ к диску…"), symbol: "externaldrive.badge.checkmark", tint: store.config.computerAccessMode.tint, compact: true) {
+                                if let u = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles") {
+                                    NSWorkspace.shared.open(u)
+                                }
+                            }
+                        }
+                        .padding(8)
+                        .background(RoundedRectangle(cornerRadius: 9).fill(store.config.computerAccessMode.tint.opacity(0.11)))
+                    }
+                }
+
+                Divider().opacity(0.3)
+
                 VStack(alignment: .leading, spacing: 4) {
                     Text(LT("Дополнительный промпт / стиль общения Пикси (необязательно)"))
                         .font(.system(size: 11.5, weight: .medium))
