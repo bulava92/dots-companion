@@ -496,8 +496,8 @@ final class VoiceTTSManager: NSObject, ObservableObject, AVAudioPlayerDelegate, 
     private var streamChunks: [String] = []
     private var streamIndex: Int = 0
     private var streamConfig: StreamConfig?
-    private var prefetchTask: Task<PreparedChunk?, Never>?
-    private var prefetchedChunk: PreparedChunk?
+    private var prefetchTask: Task<Result<PreparedChunk, Error>, Never>?
+    private var prefetchedChunk: Result<PreparedChunk, Error>?
     private var streamGeneration: UInt64 = 0
 
     private override init() {
@@ -709,7 +709,8 @@ final class VoiceTTSManager: NSObject, ObservableObject, AVAudioPlayerDelegate, 
             do {
                 let cached = try await self.fetchChunk(
                     text: firstText, provider: provider, model: model, voice: voice,
-                    instructions: instructions, apiKey: apiKey, cacheKey: firstKey
+                    instructions: instructions, apiKey: apiKey, cacheKey: firstKey,
+                    nextText: chunks.count > 1 ? chunks[1] : nil
                 )
                 guard !Task.isCancelled, self.streamGeneration == gen else { return }
                 let (player, samples16k) = try await Self.preparePlayerAndPCM(cached.audio, volume: volume)
@@ -745,7 +746,8 @@ final class VoiceTTSManager: NSObject, ObservableObject, AVAudioPlayerDelegate, 
 
     private func fetchChunk(
         text: String, provider: VoiceTTSProvider, model: String, voice: String,
-        instructions: String, apiKey: String, cacheKey: String
+        instructions: String, apiKey: String, cacheKey: String,
+        previousText: String? = nil, nextText: String? = nil
     ) async throws -> CachedTTS {
         if let cached = cache[cacheKey] { return cached }
         let result: CachedTTS
@@ -755,7 +757,10 @@ final class VoiceTTSManager: NSObject, ObservableObject, AVAudioPlayerDelegate, 
         case .gemini:
             result = CachedTTS(audio: try await Self.fetchGeminiTTS(apiKey: apiKey, model: model, voice: voice, instructions: instructions, text: text), timings: nil)
         case .elevenlabs:
-            let (data, timings) = try await Self.fetchElevenLabsTTS(apiKey: apiKey, model: model, voiceId: voice, text: text)
+            let (data, timings) = try await Self.fetchElevenLabsTTS(
+                apiKey: apiKey, model: model, voiceId: voice, text: text,
+                previousText: previousText, nextText: nextText
+            )
             result = CachedTTS(audio: data, timings: timings)
         case .deepseek:
             result = CachedTTS(audio: try await Self.fetchDeepSeekTTS(apiKey: apiKey, voiceId: voice, text: text), timings: nil)
@@ -773,21 +778,29 @@ final class VoiceTTSManager: NSObject, ObservableObject, AVAudioPlayerDelegate, 
         prefetchedChunk = nil
         guard streamGeneration == gen, index < streamChunks.count, let config = streamConfig else { return }
         let chunkText = streamChunks[index]
+        let prevText = index > 0 ? streamChunks[index - 1] : nil
+        let nextText = index + 1 < streamChunks.count ? streamChunks[index + 1] : nil
         let key = Self.cacheKey(text: chunkText, provider: config.provider, model: config.model, voice: config.voice, instructions: config.instructions)
         prefetchTask = Task { [weak self] in
-            guard let self else { return nil }
+            guard let self else { return .failure(CancellationError()) }
             do {
                 let cached = try await self.fetchChunk(
                     text: chunkText, provider: config.provider, model: config.model, voice: config.voice,
-                    instructions: config.instructions, apiKey: config.apiKey, cacheKey: key
+                    instructions: config.instructions, apiKey: config.apiKey, cacheKey: key,
+                    previousText: prevText, nextText: nextText
                 )
-                guard !Task.isCancelled, self.streamGeneration == gen else { return nil }
+                guard !Task.isCancelled, self.streamGeneration == gen else { return .failure(CancellationError()) }
                 let prepared = try await Self.prepareChunk(cached, text: chunkText, volume: config.volume)
-                guard !Task.isCancelled, self.streamGeneration == gen else { return nil }
-                self.prefetchedChunk = prepared
-                return prepared
+                guard !Task.isCancelled, self.streamGeneration == gen else { return .failure(CancellationError()) }
+                let result: Result<PreparedChunk, Error> = .success(prepared)
+                self.prefetchedChunk = result
+                return result
             } catch {
-                return nil
+                let result: Result<PreparedChunk, Error> = .failure(error)
+                if !Task.isCancelled, self.streamGeneration == gen {
+                    self.prefetchedChunk = result
+                }
+                return result
             }
         }
     }
@@ -1106,6 +1119,9 @@ final class VoiceTTSManager: NSObject, ObservableObject, AVAudioPlayerDelegate, 
             self.stopMetering()
             let gen = self.streamGeneration
             if self.streamIndex + 1 < self.streamChunks.count {
+                if LivePortraitStore.shared.canUseDittoSpeech {
+                    LivePortraitSpeechEngine.shared.stopSpeech(fadeOut: true)
+                }
                 self.streamIndex += 1
                 let ready = self.prefetchedChunk
                 self.prefetchedChunk = nil
@@ -1114,15 +1130,25 @@ final class VoiceTTSManager: NSObject, ObservableObject, AVAudioPlayerDelegate, 
                 self.currentTask?.cancel()
                 self.currentTask = Task { [weak self] in
                     guard let self else { return }
-                    let next: PreparedChunk?
+                    let nextResult: Result<PreparedChunk, Error>?
                     if let ready {
-                        next = ready
+                        nextResult = ready
                     } else {
                         self.isLoading = true
-                        next = await pending?.value
+                        nextResult = await pending?.value
                     }
                     guard !Task.isCancelled, self.streamGeneration == gen else { return }
-                    guard let next else {
+                    let next: PreparedChunk
+                    switch nextResult {
+                    case .success(let chunk):
+                        next = chunk
+                    case .failure(let error):
+                        if !(error is CancellationError) {
+                            self.lastError = error.localizedDescription
+                        }
+                        self.finishStream()
+                        return
+                    case nil:
                         self.finishStream()
                         return
                     }
@@ -1131,6 +1157,7 @@ final class VoiceTTSManager: NSObject, ObservableObject, AVAudioPlayerDelegate, 
                     let started = await self.startPrepared(next, gen: gen, preparePortraitFirst: true)
                     guard !Task.isCancelled, self.streamGeneration == gen else { return }
                     guard started else {
+                        self.lastError = LT("Не удалось воспроизвести аудио")
                         self.finishStream()
                         return
                     }
@@ -1320,7 +1347,9 @@ final class VoiceTTSManager: NSObject, ObservableObject, AVAudioPlayerDelegate, 
         apiKey: String,
         model: String,
         voiceId: String,
-        text: String
+        text: String,
+        previousText: String? = nil,
+        nextText: String? = nil
     ) async throws -> (Data, [LivePortraitCharTiming]?) {
         let safeVoice = voiceId.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !safeVoice.isEmpty,
@@ -1328,7 +1357,7 @@ final class VoiceTTSManager: NSObject, ObservableObject, AVAudioPlayerDelegate, 
               let url = URL(string: "https://api.elevenlabs.io/v1/text-to-speech/\(encoded)/with-timestamps") else {
             throw NSError(domain: "VoiceTTS", code: -1, userInfo: [NSLocalizedDescriptionKey: LT("Некорректный Voice ID ElevenLabs")])
         }
-        let body: [String: Any] = [
+        var body: [String: Any] = [
             "text": text,
             "model_id": model.isEmpty ? VoiceTTSPrefs.defaultElevenLabsModel : model,
             "voice_settings": [
@@ -1336,6 +1365,12 @@ final class VoiceTTSManager: NSObject, ObservableObject, AVAudioPlayerDelegate, 
                 "similarity_boost": 0.75,
             ],
         ]
+        if let previousText, !previousText.isEmpty {
+            body["previous_text"] = previousText
+        }
+        if let nextText, !nextText.isEmpty {
+            body["next_text"] = nextText
+        }
         var req = URLRequest(url: url)
         req.httpMethod = "POST"
         req.timeoutInterval = 30

@@ -27,30 +27,7 @@ struct LivePortraitExpression {
             nextBase = start
             count = n
             cycle = true
-            let len = max(0.01, length)
-            let u = min(1, max(0, t / len))
-            let total = Float(n + 1)
-            if u <= 0 {
-                target = 0
-            } else if u >= 1 {
-                target = total
-            } else {
-                let attack = min(0.32, len * 0.24)
-                let release = min(0.38, len * 0.26)
-                let peak = total * 0.5
-                if t < attack {
-                    target = peak * sin((t / attack) * .pi * 0.5)
-                } else if t <= len - release {
-                    let holdLen = max(0.01, len - attack - release)
-                    let hp = (t - attack) / holdLen
-                    let env = ramp(hp / 0.18) * ramp((1 - hp) / 0.18)
-                    let breath = 1.5 * sin((t - attack) * 2.8) * env
-                    target = peak + breath
-                } else {
-                    let rp = (t - (len - release)) / release
-                    target = peak + (total - peak) * ramp(rp)
-                }
-            }
+            target = Float(n + 1) * min(1, max(0, t / max(0.01, length)))
         }
         if let index = Layout.cycles.firstIndex(of: mood) {
             play(UInt32(Layout.speechSlices + index * Layout.reactionSteps), Layout.reactionSteps, duration)
