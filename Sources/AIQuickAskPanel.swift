@@ -528,7 +528,7 @@ struct AIQuickAskView: View {
             }
         }
         .padding(14)
-        .frame(width: 568, alignment: .leading)
+        .frame(width: 624, alignment: .leading)
         .fixedSize(horizontal: false, vertical: true)
         .background(
             RoundedRectangle(cornerRadius: 18, style: .continuous)
@@ -557,7 +557,7 @@ struct AIQuickAskView: View {
                 symbol: route.provider.symbol,
                 tint: route.provider.accentColor,
                 symbolTint: route.provider.accentColor,
-                minWidth: 148,
+                minWidth: 108,
                 maxWidth: 230
             ) {
                 Button(LT("Авто по задаче")) { vm.manualRouteOverride = nil }
@@ -637,7 +637,7 @@ struct AIQuickAskView: View {
             }
             .layoutPriority(1)
 
-            Spacer(minLength: 4)
+            Spacer(minLength: 2)
 
             HStack(spacing: 5) {
                 AIQuickHistoryMenuButton(
@@ -681,6 +681,7 @@ struct AIQuickAskView: View {
                 }
             }
             .fixedSize()
+            .layoutPriority(2)
         }
         .frame(maxWidth: .infinity)
     }

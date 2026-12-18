@@ -10,8 +10,8 @@ final class LocalPowerTools: Sendable {
 
     static let toolNames: Set<String> = [
         "mac_shell",
-        "mac_file_read",
-        "mac_file_write",
+        "mac_fs_read",
+        "mac_fs_write",
         "mac_applescript",
         "mac_open",
         "mac_screen_info"
@@ -33,8 +33,8 @@ final class LocalPowerTools: Sendable {
                 ]
             ),
             AIToolDefinition(
-                name: "mac_file_read",
-                description: "Read any text file on this Mac (supports ~). Optionally slice by 1-based start_line/end_line.",
+                name: "mac_fs_read",
+                description: "Read any text file on this Mac without folder restrictions (supports ~). Optionally slice by 1-based start_line/end_line.",
                 parameters: [
                     "type": "object",
                     "properties": [
@@ -46,8 +46,8 @@ final class LocalPowerTools: Sendable {
                 ]
             ),
             AIToolDefinition(
-                name: "mac_file_write",
-                description: "Create, overwrite, or append to a text file on this Mac (creates parent directories if needed).",
+                name: "mac_fs_write",
+                description: "Create, overwrite, or append to any text file on this Mac (creates parent directories if needed).",
                 parameters: [
                     "type": "object",
                     "properties": [
@@ -100,7 +100,7 @@ final class LocalPowerTools: Sendable {
         """
         FULL COMPUTER ACCESS IS ENABLED. You have direct macOS power tools:
         - mac_shell: run any zsh command (files, git, scripts, processes, network, brew, python/node, system tools)
-        - mac_file_read / mac_file_write: read and edit any file on disk
+        - mac_fs_read / mac_fs_write: read and edit any file on disk without folder limits
         - mac_applescript: control any macOS application, windows, browsers, volume, Finder
         - mac_open: launch apps, open files or URLs
         - mac_screen_info: inspect active app, open windows, clipboard, or capture screenshot
@@ -144,9 +144,9 @@ final class LocalPowerTools: Sendable {
         switch call.name {
         case "mac_shell":
             return await executeShell(call.arguments)
-        case "mac_file_read":
+        case "mac_fs_read":
             return await executeFileRead(call.arguments)
-        case "mac_file_write":
+        case "mac_fs_write":
             return await executeFileWrite(call.arguments)
         case "mac_applescript":
             return await executeAppleScript(call.arguments)
@@ -192,7 +192,7 @@ final class LocalPowerTools: Sendable {
             }
             return nil
 
-        case "mac_file_write":
+        case "mac_fs_write":
             let rawPath = (args["path"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             let expanded = expandPath(rawPath)
             let append = (args["append"] as? Bool) ?? false
@@ -213,7 +213,7 @@ final class LocalPowerTools: Sendable {
             }
             return nil
 
-        case "mac_file_read":
+        case "mac_fs_read":
             let rawPath = (args["path"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             let expanded = expandPath(rawPath)
             let lower = expanded.lowercased()
@@ -325,7 +325,7 @@ final class LocalPowerTools: Sendable {
     private func executeFileRead(_ args: [String: Any]) async -> (output: String, summary: String) {
         let rawPath = (args["path"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         guard !rawPath.isEmpty else {
-            return (encodeJSON(["ok": false, "error": "Missing path"]), "mac_file_read error")
+            return (encodeJSON(["ok": false, "error": "Missing path"]), "mac_fs_read error")
         }
         let path = expandPath(rawPath)
         let startLine = args["start_line"] as? Int
@@ -374,7 +374,7 @@ final class LocalPowerTools: Sendable {
     private func executeFileWrite(_ args: [String: Any]) async -> (output: String, summary: String) {
         let rawPath = (args["path"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         guard !rawPath.isEmpty else {
-            return (encodeJSON(["ok": false, "error": "Missing path"]), "mac_file_write error")
+            return (encodeJSON(["ok": false, "error": "Missing path"]), "mac_fs_write error")
         }
         let content = args["content"] as? String ?? ""
         let append = (args["append"] as? Bool) ?? false

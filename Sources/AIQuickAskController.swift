@@ -64,7 +64,7 @@ final class AIQuickAskWindowController: NSObject, NSWindowDelegate {
             ))
             hc.sizingOptions = []
             let p = AIAskFloatingPanel(
-                contentRect: NSRect(x: 0, y: 0, width: 568, height: 120),
+                contentRect: NSRect(x: 0, y: 0, width: 624, height: 120),
                 styleMask: [.borderless],
                 backing: .buffered,
                 defer: false
@@ -76,7 +76,7 @@ final class AIQuickAskWindowController: NSObject, NSWindowDelegate {
             p.level = UserDefaults.standard.bool(forKey: Self.pinKey) ? .floating : .normal
             p.hidesOnDeactivate = false
             p.isMovable = true
-            p.isMovableByWindowBackground = true
+            p.isMovableByWindowBackground = false
             p.delegate = self
             p.contentViewController = hc
             hosting = hc
@@ -190,6 +190,12 @@ final class AIQuickAskWindowController: NSObject, NSWindowDelegate {
             guard let self, let panel = self.panel, event.window === panel else { return event }
             switch event.type {
             case .leftMouseDown:
+                // Only allow dragging from the top header bar so text selection in messages works freely.
+                let inHeader = event.locationInWindow.y >= panel.frame.height - 52
+                guard inHeader else {
+                    self.dragAnchorScreen = nil
+                    return event
+                }
                 let hit = panel.contentView?.hitTest(event.locationInWindow)
                 if hit is NSTextView || hit is NSTextField {
                     self.dragAnchorScreen = nil
@@ -248,7 +254,7 @@ final class AIQuickAskWindowController: NSObject, NSWindowDelegate {
             return min(660, max(96, measuredHeight))
         }
         if let hosting {
-            let fitted = hosting.sizeThatFits(in: CGSize(width: 568, height: 680)).height
+            let fitted = hosting.sizeThatFits(in: CGSize(width: 624, height: 680)).height
             if fitted > 60 {
                 return min(660, max(96, ceil(fitted)))
             }
@@ -260,7 +266,7 @@ final class AIQuickAskWindowController: NSObject, NSWindowDelegate {
 
     private func positionPanel(_ panel: NSWindow, near avatar: CGRect?, preserveOrigin: Bool) {
         let targetHeight = resolvedTargetHeight(for: panel)
-        let size = NSSize(width: 568, height: targetHeight)
+        let size = NSSize(width: 624, height: targetHeight)
         let savedTopLeft = preserveOrigin ? nil : savedTopLeftPosition()
         let screen = (preserveOrigin ? panel.screen : nil)
             ?? savedTopLeft.flatMap { pt in
