@@ -223,16 +223,30 @@ inline float4 lpSampleCAS(
     return !lpFourPoses && w.y >= 0.998f ? bottom : mix(top, bottom, w.y);
 }
 
-inline float lpSampleAlpha(
-    texture2d_array<float> fgMasks, sampler samp, float2 uv, uint4 sl, float2 f, float is2D
+inline float lpAlphaRow(
+    texture2d_array<float> fgMasks, texture2d_array<float> flows, sampler samp,
+    float2 uv, uint2 slices, uint2 flow, float x
 ) {
-    float top = (f.x <= 0.002f) ? fgMasks.sample(samp, uv, sl.x).r
-        : ((f.x >= 0.998f) ? fgMasks.sample(samp, uv, sl.y).r
-        : mix(fgMasks.sample(samp, uv, sl.x).r, fgMasks.sample(samp, uv, sl.y).r, f.x));
-    if (is2D < 0.5f || f.y <= 0.002f) return top;
-    float bot = (f.x <= 0.002f) ? fgMasks.sample(samp, uv, sl.z).r
-        : ((f.x >= 0.998f) ? fgMasks.sample(samp, uv, sl.w).r
-        : mix(fgMasks.sample(samp, uv, sl.z).r, fgMasks.sample(samp, uv, sl.w).r, f.x));
+    float left = (x < 0.998f) ? fgMasks.sample(samp, lpWarp(flows, samp, uv, flow.x, x), slices.x).r : 0.0f;
+    if (x <= 0.002f) return left;
+    float right = fgMasks.sample(samp, lpWarp(flows, samp, uv, flow.y, 1.0f - x), slices.y).r;
+    return (x >= 0.998f) ? right : mix(left, right, x);
+}
+
+inline float lpSampleAlpha(
+    texture2d_array<float> fgMasks, texture2d_array<float> flows, sampler samp,
+    float2 uv, uint4 sl, uint4 fH, uint4 fV, float2 f, float is2D
+) {
+    if (is2D < 0.5f) {
+        return (f.x <= 0.002f) ? fgMasks.sample(samp, uv, sl.x).r
+            : ((f.x >= 0.998f) ? fgMasks.sample(samp, uv, sl.y).r
+            : mix(fgMasks.sample(samp, uv, sl.x).r, fgMasks.sample(samp, uv, sl.y).r, f.x));
+    }
+    float top = (f.y < 0.998f)
+        ? lpAlphaRow(fgMasks, flows, samp, lpWarpRow(flows, samp, uv, fV.xz, f.x, f.y), sl.xy, fH.xy, f.x)
+        : 0.0f;
+    if (f.y <= 0.002f) return top;
+    float bot = lpAlphaRow(fgMasks, flows, samp, lpWarpRow(flows, samp, uv, fV.yw, f.x, 1.0f - f.y), sl.zw, fH.zw, f.x);
     return (f.y >= 0.998f) ? bot : mix(top, bot, f.y);
 }
 
@@ -393,7 +407,7 @@ fragment float4 lpFace(
         outerShadow = (1.0f - smoothstep(radius - 0.02f, radius + 0.14f, length(p - shOff))) * 0.46f * (1.0f - frameMask);
         frameUV = (uv - float2(0.5f, 0.50f)) * 1.06f + float2(0.5f, 0.465f);
         // Foreground portrait shifts slightly forward toward the cursor for 3D depth separation.
-        uv = frameUV - u.tilt * float2(0.014f, 0.010f) * (1.0f - u.reactionFrames.w);
+        uv = frameUV - u.tilt * float2(0.011f, 0.008f) * (1.0f - u.reactionFrames.w);
         float2 lp = float2(-0.32f, -0.38f) + u.tilt * 0.25f;
         float dome = exp(-dot(p - lp, p - lp) * 4.4f);
         float rimG = smoothstep(0.64f, 0.82f, dist) * max(0.0f, dot(normalize(p + 1e-4f), normalize(lp)));
@@ -409,7 +423,7 @@ fragment float4 lpFace(
         float2 shOff = float2(-u.tilt.x * 0.024f, 0.044f - u.tilt.y * 0.022f);
         outerShadow = (1.0f - smoothstep(-0.01f, 0.14f, lpSdRBox(p - shOff, hs, 0.22f))) * 0.44f * (1.0f - frameMask);
         frameUV = (uv - float2(0.5f, 0.50f)) * 1.04f + float2(0.5f, 0.47f);
-        uv = frameUV - u.tilt * float2(0.012f, 0.009f) * (1.0f - u.reactionFrames.w);
+        uv = frameUV - u.tilt * float2(0.010f, 0.007f) * (1.0f - u.reactionFrames.w);
         float2 lp = float2(-0.30f, -0.44f) + u.tilt * 0.23f;
         glassSpec = exp(-dot(p - lp, p - lp) * 4.2f) * 0.07f * frameMask;
     } else {
@@ -697,7 +711,7 @@ fragment float4 lpFace(
             }
         }
     }
-    float fgAlpha = lpSampleAlpha(fgMasks, samp, sampleUV, u.slices, u.cellFrac, u.is2D);
+    float fgAlpha = lpSampleAlpha(fgMasks, flows, samp, sampleUV, u.slices, u.flowH, u.flowV, u.cellFrac, u.is2D);
 
     float2 lids = max(float2(u.blinkT), u.speechExpression.zw);
     if (max(lids.x, lids.y) > 0.01f) {
@@ -762,18 +776,25 @@ fragment float4 lpFace(
             : lpSampleCrisp(frames, samp, q, sB, rxSharp).rgb;
         col = mix(col, mix(a, b, k.z), k.w);
     }
-    // Layered 3D depth parallax: composite the portrait over its inpainted background plate
-    // with a velvety pre-blurred Gaussian depth shadow in bgPlate.a (1 tap, zero jagged hair ghosts).
+    // Layered 3D depth parallax: smoothly fades in with real tilt (1:1 match at rest & during reactions,
+    // zero background jump) and rescues fine hair strands/earrings missed by 256px person segmentation.
     if (u.mode < 1.5f) {
-        float layerMix = 1.0f - u.reactionFrames.w;
-        float fg = smoothstep(0.06f, 0.88f, fgAlpha);
-        if (layerMix > 0.002f && fg < 0.995f) {
-            float2 bgUV = clamp((frameUV - 0.5f) * 1.06f + 0.5f + u.tilt * float2(0.048f, 0.034f), 0.004f, 0.996f);
-            float3 bgCol = bgPlate.sample(samp, bgUV).rgb;
-            float2 shUV = clamp(sampleUV - float2(0.010f, 0.014f) - u.tilt * float2(0.026f, 0.018f), 0.004f, 0.996f);
-            float sh = bgPlate.sample(samp, shUV).a;
-            bgCol *= (1.0f - smoothstep(0.05f, 0.90f, sh) * 0.24f);
-            col = mix(col, mix(bgCol, col, fg), layerMix);
+        float2 pTilt = u.tilt * (1.0f - u.reactionFrames.w);
+        float parallaxAmt = smoothstep(0.03f, 0.28f, length(pTilt)) * (1.0f - u.reactionFrames.w);
+        if (parallaxAmt > 0.002f) {
+            float2 refUV = clamp(sampleUV, 0.004f, 0.996f);
+            float4 bgRef = bgPlate.sample(samp, refUV);
+            float nearHead = max(smoothstep(0.01f, 0.28f, bgRef.a), smoothstep(0.01f, 0.25f, fgAlpha));
+            float strandRescue = smoothstep(0.048f, 0.145f, length(col - bgRef.rgb)) * nearHead;
+            float fg = max(smoothstep(0.05f, 0.78f, fgAlpha), strandRescue);
+            if (fg < 0.995f) {
+                float2 bgUV = clamp(frameUV + pTilt * float2(0.036f, 0.026f), 0.004f, 0.996f);
+                float3 bgCol = bgPlate.sample(samp, bgUV).rgb;
+                float2 shUV = clamp(sampleUV - float2(0.008f, 0.012f) - pTilt * float2(0.024f, 0.016f), 0.004f, 0.996f);
+                float sh = bgPlate.sample(samp, shUV).a;
+                bgCol *= (1.0f - smoothstep(0.06f, 0.90f, sh) * 0.16f * parallaxAmt);
+                col = mix(col, mix(bgCol, col, fg), parallaxAmt);
+            }
         }
     }
     // Grade the finished face before adding the frame, shadows and reactions.
@@ -791,7 +812,7 @@ fragment float4 lpFace(
         float bottomFade = 1.0f - smoothstep(0.79f, 0.96f, bCurve);
         float silA = smoothstep(0.18f, 0.88f, fgAlpha) * bottomFade * inBounds;
         float2 shUV = clamp(baseUV - float2(0.0f, 0.024f), 0.002f, 0.998f);
-        float shA = lpSampleAlpha(fgMasks, samp, shUV, u.slices, u.cellFrac, u.is2D);
+        float shA = lpSampleAlpha(fgMasks, flows, samp, shUV, u.slices, u.flowH, u.flowV, u.cellFrac, u.is2D);
         shA = smoothstep(0.20f, 0.85f, shA) * bottomFade * 0.30f * (1.0f - silA);
         col = clamp(col + g, 0.0f, 1.0f);
         baseA = silA + shA;
