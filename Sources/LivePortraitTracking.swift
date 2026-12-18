@@ -56,24 +56,26 @@ struct LivePortraitTracking {
     // sits near a corner. Only guard against a zero or off-screen span.
     static func cursorAxis(_ distance: Float, span: Float) -> Float {
         let t = min(1, max(-1, distance / max(1, span)))
-        return 0.46 * tanh(t * 2.1) / tanh(2.1) + 0.54 * t
+        return 0.25 * tanh(t * 1.6) / tanh(1.6) + 0.75 * t
     }
 
     func headDirection(_ tilt: SIMD2<Float>) -> SIMD2<Float> {
         let t = simd_clamp(tilt, SIMD2(repeating: -1), SIMD2(repeating: 1))
         let gain = SIMD2(t.x < 0 ? negativeGain.x : positiveGain.x, t.y < 0 ? negativeGain.y : positiveGain.y)
-        // Keep the full pitch at centre. The lower diagonals can use
-        // another half step without reaching the distorted corner samples.
+        // Keep the full upward pitch across the whole top edge; inset yaw on
+        // upper corners instead of clamping pitch so the face stays undistorted
+        // while still tracking all the way to the top of the screen.
         let eased = t * (1 + gain * (1 - t * t))
         let side = LivePortraitVoicePose.ramp(abs(t.x), 0.42, 0.97)
         let reach = LivePortraitVoicePose.ramp(abs(t.y), 0.18, 0.90)
-        let edge = t.y > 0 ? 0.5 * side : 0
+        let edge = t.y > 0 ? 0.85 * side : side
         let pitch = 1 - (1 - reach * (1 - side + edge)) / Self.origin.y
-        // On the right, the outer column pinches the far eyelid. On
-        // the left only the low corner narrows the cheek. Approach the
-        // last usable pose smoothly without a flat spot at the edge.
+        // Inset outer columns on corners where extreme combined yaw + pitch
+        // compresses the far eyelid or stretches the jawline.
         let down = LivePortraitVoicePose.ramp(t.y, 0.12, 0.94)
-        let inset = t.x > 0 ? (narrowRightLid ? 1 : down) : (compressedLowerLeft ? down : 0)
+        let up = LivePortraitVoicePose.ramp(-t.y, 0.20, 0.92)
+        let lowerInset = t.x > 0 ? (narrowRightLid ? 1 : down) : (compressedLowerLeft ? down : 0)
+        let inset = max(lowerInset, 1.2 * up)
         let limit = 1 - inset / Self.origin.x
         let yaw = t.x * (limit + min(gain.x, 0.45 * limit) * (1 - t.x * t.x))
         return SIMD2(yaw, eased.y * pitch)

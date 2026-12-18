@@ -375,7 +375,7 @@ fragment float4 lpFace(
         innerShadow = smoothstep(radius - 0.14f, radius, length(inShP)) * 0.24f * frameMask;
         float2 shOff = float2(-u.tilt.x * 0.028f, 0.046f - u.tilt.y * 0.024f);
         outerShadow = (1.0f - smoothstep(radius - 0.02f, radius + 0.14f, length(p - shOff))) * 0.46f * (1.0f - frameMask);
-        uv = (uv - float2(0.5f, 0.48f)) * 0.94f + float2(0.5f, 0.48f);
+        uv = (uv - float2(0.5f, 0.50f)) * 1.06f + float2(0.5f, 0.465f);
         float2 lp = float2(-0.32f, -0.38f) + u.tilt * 0.25f;
         float dome = exp(-dot(p - lp, p - lp) * 4.4f);
         float rimG = smoothstep(0.64f, 0.82f, dist) * max(0.0f, dot(normalize(p + 1e-4f), normalize(lp)));
@@ -390,7 +390,7 @@ fragment float4 lpFace(
         innerShadow = smoothstep(-0.13f, 0.0f, dIn) * 0.22f * frameMask;
         float2 shOff = float2(-u.tilt.x * 0.024f, 0.044f - u.tilt.y * 0.022f);
         outerShadow = (1.0f - smoothstep(-0.01f, 0.14f, lpSdRBox(p - shOff, hs, 0.22f))) * 0.44f * (1.0f - frameMask);
-        uv = (uv - float2(0.5f, 0.48f)) * 0.94f + float2(0.5f, 0.48f);
+        uv = (uv - float2(0.5f, 0.50f)) * 1.04f + float2(0.5f, 0.47f);
         float2 lp = float2(-0.30f, -0.44f) + u.tilt * 0.23f;
         glassSpec = exp(-dot(p - lp, p - lp) * 4.2f) * 0.07f * frameMask;
     } else {
@@ -1354,7 +1354,7 @@ final class LivePortraitMTKView: MTKView, MTKViewDelegate {
         let extent = simd_abs(trackingMotion.facing)
         let outer = max(extent.x, extent.y * 1.5)
         let detail = is2D * LivePortraitVoicePose.ramp(outer, 0.48, 1) * 0.40
-        let dynSharpen = min(0.90, 0.16 + detail + mid2D * (0.72 - detail))
+        let dynSharpen = min(0.92, 0.44 + detail * 0.8 + mid2D * (0.48 - detail * 0.5))
 
         let line = dittoFrame?.lipLine ?? (is2D > 0.5 ? pack.mouthGrid.sample(slices, cellFrac) : pack.lipLine)
         if centerGate > 0.5 && mood == .airKiss && gestureTime >= 0.66 && !heartTriggeredForBurst {

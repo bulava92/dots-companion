@@ -47,7 +47,10 @@ struct LivePortraitAttention {
         // The lead disappears when the head catches up. Keep a small downward
         // fixation inside the lids while both the target and the face are low.
         let down = LivePortraitVoicePose.ramp(min(target.y, facing.y), 0.20, 0.88)
-        let goal = active ? saccade * reach + fixation + SIMD2(0, 0.017 * down) : .zero
+        let downRight = down * LivePortraitVoicePose.ramp(facing.x, 0.25, 0.80)
+        let upLeft = LivePortraitVoicePose.ramp(min(-target.y, -facing.y), 0.20, 0.88)
+                   * LivePortraitVoicePose.ramp(-facing.x, 0.25, 0.80)
+        let goal = active ? saccade * reach + fixation + SIMD2(0, 0.019 * down + 0.018 * downRight - 0.016 * upLeft) : .zero
 
         // Preserve eye velocity through brief corrections and frame-rate changes.
         let omega: Float = 58 + 54 * LivePortraitVoicePose.ramp(simd_length(residual), 0.72, 1.32)
@@ -63,7 +66,7 @@ struct LivePortraitAttention {
 
     func lead(for eyes: LivePortraitEyePoseBox, lowerDiagonal: Float = 0, glance: SIMD2<Float> = .zero) -> SIMD2<Float> {
         let span = max(0.08, simd_distance(eyes.leftCenter, eyes.rightCenter))
-        let limit = simd_min(eyes.leftRadius, eyes.rightRadius) / span * SIMD2<Float>(0.20, 0.20 + 0.075 * lowerDiagonal)
+        let limit = simd_min(eyes.leftRadius, eyes.rightRadius) / span * SIMD2<Float>(0.20, 0.26 + 0.10 * lowerDiagonal)
         return simd_clamp(gaze + glance + SIMD2(0, 0.009 * lowerDiagonal), -limit, limit)
     }
 }
