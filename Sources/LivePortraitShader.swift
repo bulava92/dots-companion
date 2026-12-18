@@ -344,6 +344,7 @@ fragment float4 lpFace(
     texture2d_array<float> reactionFrames [[texture(9)]],
     texture3d<float> colorLUT [[texture(10)]],
     texture2d_array<float> reactionFlows [[texture(11)]],
+    texture2d<float> bgPlate [[texture(12)]],
     constant float2 *neutralEdges [[buffer(3)]],
     constant float2 *edgesA [[buffer(1)]],
     constant float2 *edgesB [[buffer(2)]],
@@ -378,6 +379,7 @@ fragment float4 lpFace(
 
     float frameMask = 1.0f, borderRing = 0.0f, innerBevel = 0.0f, innerShadow = 0.0f, outerShadow = 0.0f, glassSpec = 0.0f;
     float2 uv = pInner * 0.5f + 0.5f;
+    float2 frameUV = uv;
 
     if (u.mode < 0.5f) {
         float radius = 0.82f;
@@ -389,7 +391,9 @@ fragment float4 lpFace(
         innerShadow = smoothstep(radius - 0.14f, radius, length(inShP)) * 0.24f * frameMask;
         float2 shOff = float2(-u.tilt.x * 0.028f, 0.046f - u.tilt.y * 0.024f);
         outerShadow = (1.0f - smoothstep(radius - 0.02f, radius + 0.14f, length(p - shOff))) * 0.46f * (1.0f - frameMask);
-        uv = (uv - float2(0.5f, 0.50f)) * 1.06f + float2(0.5f, 0.465f);
+        frameUV = (uv - float2(0.5f, 0.50f)) * 1.06f + float2(0.5f, 0.465f);
+        // Foreground portrait shifts slightly forward toward the cursor for 3D depth separation.
+        uv = frameUV - u.tilt * float2(0.014f, 0.010f) * (1.0f - u.reactionFrames.w);
         float2 lp = float2(-0.32f, -0.38f) + u.tilt * 0.25f;
         float dome = exp(-dot(p - lp, p - lp) * 4.4f);
         float rimG = smoothstep(0.64f, 0.82f, dist) * max(0.0f, dot(normalize(p + 1e-4f), normalize(lp)));
@@ -404,7 +408,8 @@ fragment float4 lpFace(
         innerShadow = smoothstep(-0.13f, 0.0f, dIn) * 0.22f * frameMask;
         float2 shOff = float2(-u.tilt.x * 0.024f, 0.044f - u.tilt.y * 0.022f);
         outerShadow = (1.0f - smoothstep(-0.01f, 0.14f, lpSdRBox(p - shOff, hs, 0.22f))) * 0.44f * (1.0f - frameMask);
-        uv = (uv - float2(0.5f, 0.50f)) * 1.04f + float2(0.5f, 0.47f);
+        frameUV = (uv - float2(0.5f, 0.50f)) * 1.04f + float2(0.5f, 0.47f);
+        uv = frameUV - u.tilt * float2(0.012f, 0.009f) * (1.0f - u.reactionFrames.w);
         float2 lp = float2(-0.30f, -0.44f) + u.tilt * 0.23f;
         glassSpec = exp(-dot(p - lp, p - lp) * 4.2f) * 0.07f * frameMask;
     } else {
@@ -692,9 +697,7 @@ fragment float4 lpFace(
             }
         }
     }
-    float fgAlpha = (u.mode >= 1.5f)
-        ? lpSampleAlpha(fgMasks, samp, sampleUV, u.slices, u.cellFrac, u.is2D)
-        : 1.0f;
+    float fgAlpha = lpSampleAlpha(fgMasks, samp, sampleUV, u.slices, u.cellFrac, u.is2D);
 
     float2 lids = max(float2(u.blinkT), u.speechExpression.zw);
     if (max(lids.x, lids.y) > 0.01f) {
@@ -758,6 +761,20 @@ fragment float4 lpFace(
             ? lpSampleCrisp(reactionFrames, samp, uvB, sB - \(LivePortraitLayout.speechSlices)u, rxSharp).rgb
             : lpSampleCrisp(frames, samp, q, sB, rxSharp).rgb;
         col = mix(col, mix(a, b, k.z), k.w);
+    }
+    // Layered 3D depth parallax: composite the portrait over its inpainted background plate
+    // with a velvety pre-blurred Gaussian depth shadow in bgPlate.a (1 tap, zero jagged hair ghosts).
+    if (u.mode < 1.5f) {
+        float layerMix = 1.0f - u.reactionFrames.w;
+        float fg = smoothstep(0.06f, 0.88f, fgAlpha);
+        if (layerMix > 0.002f && fg < 0.995f) {
+            float2 bgUV = clamp((frameUV - 0.5f) * 1.06f + 0.5f + u.tilt * float2(0.048f, 0.034f), 0.004f, 0.996f);
+            float3 bgCol = bgPlate.sample(samp, bgUV).rgb;
+            float2 shUV = clamp(sampleUV - float2(0.010f, 0.014f) - u.tilt * float2(0.026f, 0.018f), 0.004f, 0.996f);
+            float sh = bgPlate.sample(samp, shUV).a;
+            bgCol *= (1.0f - smoothstep(0.05f, 0.90f, sh) * 0.24f);
+            col = mix(col, mix(bgCol, col, fg), layerMix);
+        }
     }
     // Grade the finished face before adding the frame, shadows and reactions.
     if (u.adjustmentsExtra.y > 0.5f) {

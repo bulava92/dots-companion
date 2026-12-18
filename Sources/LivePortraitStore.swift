@@ -169,6 +169,7 @@ struct LivePortraitPack {
     let fgMasks: MTLTexture        // GPU-private texture2d_array (128x128, r8Unorm silhouette alpha for base slices)
     let flows: MTLTexture          // GPU-private texture2d_array (128x128 x 272 slices, rg8Snorm bidirectional flows)
     let hairMask: MTLTexture       // 256x256 r8Unorm hair-strand mask
+    let bgPlate: MTLTexture        // 256x256 rgba8Unorm inpainted background plate for layered 3D parallax
     let reactionStream: LivePortraitReactionStream // Reusable 52-slice GPU slot streamed on demand from .lp3
     let poseEyes: [[LivePortraitEyePoseBox]]
     let rimColor: SIMD4<Float>

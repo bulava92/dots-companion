@@ -967,6 +967,7 @@ final class LivePortraitMTKView: MTKView, MTKViewDelegate {
             enc.setFragmentTexture(pack.reactionStream.texture, index: 9)
             enc.setFragmentTexture(colorLUTTex, index: 10)
             enc.setFragmentTexture(pack.reactionStream.flowTexture ?? dummyReactionFlowTex, index: 11)
+            enc.setFragmentTexture(pack.bgPlate, index: 12)
             enc.setFragmentBytes(&u, length: MemoryLayout<LPRenderUniformsSwift>.stride, index: 0)
             if !tracking {
                 enc.setFragmentTexture(pack.lipCalibration.arches ?? pack.frames, index: 8)

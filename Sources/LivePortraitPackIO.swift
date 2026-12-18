@@ -1,5 +1,5 @@
 import Foundation
-import Metal
+@preconcurrency import Metal
 import Vision
 import ImageIO
 import CoreGraphics
@@ -236,6 +236,21 @@ enum LivePortraitPackIO {
         float2 uv = (float2(gid) + 0.5f + v) / 512.0f;
         float4 c = clamp(dstImg.sample(s, uv), 0.0f, 1.0f);
         outRGBA[gid.y * 512 + gid.x] = uchar4(
+            uchar(c.r * 255.0f + 0.5f),
+            uchar(c.g * 255.0f + 0.5f),
+            uchar(c.b * 255.0f + 0.5f),
+            255
+        );
+    }
+    kernel void lpDecGrid256(
+        texture2d_array<float, access::sample> frames [[texture(0)]],
+        device uchar4 *outRGBA [[buffer(0)]],
+        uint3 gid [[thread_position_in_grid]]
+    ) {
+        if (gid.x >= 256 || gid.y >= 256 || gid.z >= 77) return;
+        constexpr sampler s(mag_filter::linear, min_filter::linear, address::clamp_to_edge);
+        float4 c = clamp(frames.sample(s, (float2(gid.xy) + 0.5f) / 256.0f, gid.z), 0.0f, 1.0f);
+        outRGBA[(gid.z * 256 + gid.y) * 256 + gid.x] = uchar4(
             uchar(c.r * 255.0f + 0.5f),
             uchar(c.g * 255.0f + 0.5f),
             uchar(c.b * 255.0f + 0.5f),
@@ -694,42 +709,6 @@ enum LivePortraitPackIO {
             // The 31 baked emotions (1612 slices = ~450 MB) stream on demand into a
             // single reusable 52-slice GPU texture via LivePortraitReactionStream.
             let baseSliceCount = LivePortraitLayout.speechSlices
-            let baseFgTotalBytes = baseSliceCount * loadedFgSliceBytes
-
-            // Upload R8 fgMasks array (fgDim x fgDim, GPU-private)
-            let fgDesc = MTLTextureDescriptor()
-            fgDesc.textureType = .type2DArray
-            fgDesc.pixelFormat = .r8Unorm
-            fgDesc.width = fgDim
-            fgDesc.height = fgDim
-            fgDesc.arrayLength = baseSliceCount
-            fgDesc.usage = [.shaderRead]
-            fgDesc.storageMode = .private
-            guard let fgTex = device.makeTexture(descriptor: fgDesc),
-                  let fgStBuf = device.makeBuffer(length: baseFgTotalBytes, options: .storageModeShared) else { return nil }
-            _ = data.withUnsafeBytes { raw in
-                if isSingleFgMask {
-                    memset(fgStBuf.contents(), 0xFF, baseFgTotalBytes)
-                    let neutralOff = Int(LivePortraitLayout.neutralSlice) * loadedFgSliceBytes
-                    memcpy(fgStBuf.contents().advanced(by: neutralOff), raw.baseAddress!.advanced(by: fgOffset), loadedFgSliceBytes)
-                } else {
-                    memcpy(fgStBuf.contents(), raw.baseAddress!.advanced(by: fgOffset), baseFgTotalBytes)
-                }
-            }
-            if let cmd = queue.makeCommandBuffer(), let blit = cmd.makeBlitCommandEncoder() {
-                for sl in 0..<baseSliceCount {
-                    blit.copy(
-                        from: fgStBuf, sourceOffset: sl * loadedFgSliceBytes,
-                        sourceBytesPerRow: fgDim, sourceBytesPerImage: loadedFgSliceBytes,
-                        sourceSize: MTLSize(width: fgDim, height: fgDim, depth: 1),
-                        to: fgTex, destinationSlice: sl, destinationLevel: 0,
-                        destinationOrigin: MTLOrigin(x: 0, y: 0, z: 0)
-                    )
-                }
-                blit.endEncoding()
-                cmd.commit()
-                cmd.waitUntilCompleted()
-            }
 
             // Upload 128x128 rg8Snorm bidirectional Optical Flow array (~8.5 MB GPU-private)
             let flDesc = MTLTextureDescriptor()
@@ -795,7 +774,31 @@ enum LivePortraitPackIO {
                     }
                 }
             }
-            guard let reactionStream = LivePortraitReactionStream(
+
+            // Read stored neutral mask as fallback, then run per-pose Vision neural segmentation
+            // on all 77 grid poses (~350 ms on ANE) and build the clean inpainted background plate.
+            var fallbackNeutralMask = [UInt8](repeating: 255, count: fgMaskSliceBytes)
+            data.withUnsafeBytes { raw in
+                let srcOff = isSingleFgMask
+                    ? fgOffset
+                    : (fgOffset + Int(LivePortraitLayout.neutralSlice) * loadedFgSliceBytes)
+                let srcPtr = raw.baseAddress!.advanced(by: srcOff).assumingMemoryBound(to: UInt8.self)
+                if fgDim == fgMaskDim {
+                    memcpy(&fallbackNeutralMask, srcPtr, fgMaskSliceBytes)
+                } else {
+                    for y in 0..<fgMaskDim {
+                        let sy = min(fgDim - 1, y * fgDim / fgMaskDim)
+                        for x in 0..<fgMaskDim {
+                            fallbackNeutralMask[y * fgMaskDim + x] = srcPtr[sy * fgDim + min(fgDim - 1, x * fgDim / fgMaskDim)]
+                        }
+                    }
+                }
+            }
+            guard let (fgTex, bgPlate) = buildDepthLayers(
+                device: device, queue: queue, frames: dst,
+                fallbackNeutralMask: fallbackNeutralMask, baseSliceCount: baseSliceCount
+            ),
+            let reactionStream = LivePortraitReactionStream(
                 device: device, queue: queue, fileURL: url,
                 framesOffset: framesOffset, frameBytes: frameBytes, isASTC: isASTC,
                 reactionFlowsOffset: hasReactionFlows ? reactionFlowsOffset : nil
@@ -814,11 +817,254 @@ enum LivePortraitPackIO {
             }
             return LivePortraitPack(
                 id: id, name: name, frames: dst, fgMasks: fgTex, flows: flowTex,
-                hairMask: hairTex, reactionStream: reactionStream, poseEyes: eyes, rimColor: rim, isASTC: isASTC,
+                hairMask: hairTex, bgPlate: bgPlate, reactionStream: reactionStream, poseEyes: eyes, rimColor: rim, isASTC: isASTC,
                 lipLine: lipLine, mouthGrid: LivePortraitMouthGrid(lipLine, flows: flStBuf.contents(), size: flowDim), sealCorrection: sealCorrection,
                 lipCalibration: LivePortraitLipCalibration(frames: dst, queue: queue, line: lipLine, packURL: url)
             )
         }
+    }
+
+    /// Decode all 77 grid poses at 256x256 in one GPU pass, generate true per-pose hair/head
+    /// neural mattes via Apple Vision (.balanced), and synthesize a clean 256x256 inpainted
+    /// background plate (with a pre-blurred Gaussian depth shadow in alpha) for 3D parallax.
+    private static func buildDepthLayers(
+        device: MTLDevice,
+        queue: MTLCommandQueue,
+        frames: MTLTexture,
+        fallbackNeutralMask: [UInt8],
+        baseSliceCount: Int
+    ) -> (MTLTexture, MTLTexture)? {
+        let n0 = fgMaskDim // 256
+        let gridCount = LivePortraitLayout.gridCount // 77
+        let frameBytes256 = n0 * n0 * 4
+        let maskSliceBytes = n0 * n0
+
+        guard let lib = try? device.makeLibrary(source: warpMetalSource, options: nil),
+              let fn = lib.makeFunction(name: "lpDecGrid256"),
+              let pso = try? device.makeComputePipelineState(function: fn),
+              let gridBuf = device.makeBuffer(length: gridCount * frameBytes256, options: .storageModeShared),
+              let cmd = queue.makeCommandBuffer(),
+              let enc = cmd.makeComputeCommandEncoder() else { return nil }
+        enc.setComputePipelineState(pso)
+        enc.setTexture(frames, index: 0)
+        enc.setBuffer(gridBuf, offset: 0, index: 0)
+        enc.dispatchThreads(MTLSize(width: n0, height: n0, depth: gridCount),
+                            threadsPerThreadgroup: MTLSize(width: 8, height: 8, depth: 1))
+        enc.endEncoding()
+        cmd.commit()
+        cmd.waitUntilCompleted()
+
+        let fgDesc = MTLTextureDescriptor()
+        fgDesc.textureType = .type2DArray
+        fgDesc.pixelFormat = .r8Unorm
+        fgDesc.width = n0
+        fgDesc.height = n0
+        fgDesc.arrayLength = baseSliceCount
+        fgDesc.usage = [.shaderRead]
+        fgDesc.storageMode = .private
+        guard let fgTex = device.makeTexture(descriptor: fgDesc),
+              let fgStBuf = device.makeBuffer(length: baseSliceCount * maskSliceBytes, options: .storageModeShared) else { return nil }
+
+        let gridAddr = UInt(bitPattern: gridBuf.contents())
+        let fgAddr = UInt(bitPattern: fgStBuf.contents())
+        let sem = DispatchSemaphore(value: 2)
+        let bmp = CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipLast.rawValue)
+
+        DispatchQueue.concurrentPerform(iterations: gridCount) { sl in
+            sem.wait()
+            defer { sem.signal() }
+            autoreleasepool {
+                let srcPtr = UnsafeRawPointer(bitPattern: gridAddr)!.advanced(by: sl * frameBytes256)
+                let dstPtr = UnsafeMutablePointer<UInt8>(bitPattern: fgAddr)!.advanced(by: sl * maskSliceBytes)
+                let sliceData = Data(bytesNoCopy: UnsafeMutableRawPointer(mutating: srcPtr), count: frameBytes256, deallocator: .none)
+                guard let prov = CGDataProvider(data: sliceData as CFData),
+                      let cg = CGImage(width: n0, height: n0, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: n0 * 4,
+                                       space: livePortraitSRGB, bitmapInfo: bmp, provider: prov, decode: nil,
+                                       shouldInterpolate: false, intent: .defaultIntent) else {
+                    _ = fallbackNeutralMask.withUnsafeBytes { memcpy(dstPtr, $0.baseAddress!, maskSliceBytes) }
+                    return
+                }
+                let req = VNGeneratePersonSegmentationRequest()
+                req.qualityLevel = .balanced
+                req.outputPixelFormat = kCVPixelFormatType_OneComponent8
+                if (try? VNImageRequestHandler(cgImage: cg, options: [:]).perform([req])) != nil,
+                   let pb = req.results?.first?.pixelBuffer {
+                    CVPixelBufferLockBaseAddress(pb, .readOnly)
+                    defer { CVPixelBufferUnlockBaseAddress(pb, .readOnly) }
+                    let w = CVPixelBufferGetWidth(pb), h = CVPixelBufferGetHeight(pb), bpr = CVPixelBufferGetBytesPerRow(pb)
+                    if w > 0, h > 0, let base = CVPixelBufferGetBaseAddress(pb)?.assumingMemoryBound(to: UInt8.self) {
+                        for y in 0..<n0 {
+                            let fy = (Float(y) + 0.5) * Float(h) / Float(n0) - 0.5
+                            let y0 = max(0, min(h - 1, Int(floor(fy)))), y1 = min(h - 1, y0 + 1), ty = max(0, min(1, fy - Float(y0)))
+                            let r0 = y0 * bpr, r1 = y1 * bpr
+                            for x in 0..<n0 {
+                                let fx = (Float(x) + 0.5) * Float(w) / Float(n0) - 0.5
+                                let x0 = max(0, min(w - 1, Int(floor(fx)))), x1 = min(w - 1, x0 + 1), tx = max(0, min(1, fx - Float(x0)))
+                                let top = Float(base[r0 + x0]) * (1 - tx) + Float(base[r0 + x1]) * tx
+                                let bot = Float(base[r1 + x0]) * (1 - tx) + Float(base[r1 + x1]) * tx
+                                dstPtr[y * n0 + x] = UInt8(max(0, min(255, Int(top * (1 - ty) + bot * ty + 0.5))))
+                            }
+                        }
+                        return
+                    }
+                }
+                _ = fallbackNeutralMask.withUnsafeBytes { memcpy(dstPtr, $0.baseAddress!, maskSliceBytes) }
+            }
+        }
+
+        // Speech viseme & blink slices sit at the neutral frontal pose
+        let neutralSlice = Int(LivePortraitLayout.neutralSlice)
+        let neutralMaskPtr = fgStBuf.contents().advanced(by: neutralSlice * maskSliceBytes)
+        for sl in gridCount..<baseSliceCount {
+            memcpy(fgStBuf.contents().advanced(by: sl * maskSliceBytes), neutralMaskPtr, maskSliceBytes)
+        }
+        if let upCmd = queue.makeCommandBuffer(), let blit = upCmd.makeBlitCommandEncoder() {
+            for sl in 0..<baseSliceCount {
+                blit.copy(
+                    from: fgStBuf, sourceOffset: sl * maskSliceBytes,
+                    sourceBytesPerRow: n0, sourceBytesPerImage: maskSliceBytes,
+                    sourceSize: MTLSize(width: n0, height: n0, depth: 1),
+                    to: fgTex, destinationSlice: sl, destinationLevel: 0,
+                    destinationOrigin: MTLOrigin(x: 0, y: 0, z: 0)
+                )
+            }
+            blit.endEncoding()
+            upCmd.commit()
+            upCmd.waitUntilCompleted()
+        }
+
+        // Build clean 256x256 inpainted background plate from neutral RGB + fresh neural mask
+        let rgb256 = gridBuf.contents().advanced(by: neutralSlice * frameBytes256).assumingMemoryBound(to: UInt8.self)
+        let mask256 = neutralMaskPtr.assumingMemoryBound(to: UInt8.self)
+
+        // Dilate silhouette by 6 px so semi-transparent hair tips never bleed into the background plate
+        var dilated = [Float](repeating: 0, count: maskSliceBytes)
+        for y in 0..<n0 {
+            for x in 0..<n0 {
+                var m: UInt8 = 0
+                for dy in -6...6 {
+                    let yy = max(0, min(n0 - 1, y + dy))
+                    for dx in -6...6 {
+                        let v = mask256[yy * n0 + max(0, min(n0 - 1, x + dx))]
+                        if v > m { m = v }
+                    }
+                }
+                dilated[y * n0 + x] = Float(m) / 255.0
+            }
+        }
+
+        struct Level { let dim: Int; var r, g, b, w: [Float] }
+        var levels: [Level] = []
+        var r0 = [Float](repeating: 0, count: maskSliceBytes), g0 = r0, b0 = r0, w0 = r0
+        for i in 0..<maskSliceBytes {
+            let bgW = max(0, min(1, 1.0 - dilated[i] * 1.45))
+            let w = bgW * bgW
+            r0[i] = Float(rgb256[i * 4]) / 255.0 * w
+            g0[i] = Float(rgb256[i * 4 + 1]) / 255.0 * w
+            b0[i] = Float(rgb256[i * 4 + 2]) / 255.0 * w
+            w0[i] = w
+        }
+        levels.append(Level(dim: n0, r: r0, g: g0, b: b0, w: w0))
+        while levels.last!.dim > 1 {
+            let prev = levels.last!, d = prev.dim / 2
+            var r = [Float](repeating: 0, count: d * d), g = r, b = r, w = r
+            for y in 0..<d {
+                for x in 0..<d {
+                    var sr: Float = 0, sg: Float = 0, sb: Float = 0, sw: Float = 0
+                    for dy in 0..<2 {
+                        for dx in 0..<2 {
+                            let idx = (y * 2 + dy) * prev.dim + (x * 2 + dx)
+                            sr += prev.r[idx]; sg += prev.g[idx]; sb += prev.b[idx]; sw += prev.w[idx]
+                        }
+                    }
+                    let o = y * d + x
+                    if sw > 1e-5 {
+                        let nw = min(1.0, sw * 0.5)
+                        let s = nw / sw
+                        r[o] = sr * s; g[o] = sg * s; b[o] = sb * s; w[o] = nw
+                    }
+                }
+            }
+            levels.append(Level(dim: d, r: r, g: g, b: b, w: w))
+        }
+
+        var curDim = 1
+        var curR = [levels.last!.w[0] > 1e-6 ? levels.last!.r[0] / levels.last!.w[0] : 0.14]
+        var curG = [levels.last!.w[0] > 1e-6 ? levels.last!.g[0] / levels.last!.w[0] : 0.14]
+        var curB = [levels.last!.w[0] > 1e-6 ? levels.last!.b[0] / levels.last!.w[0] : 0.16]
+        for li in stride(from: levels.count - 2, through: 0, by: -1) {
+            let lv = levels[li], d = lv.dim
+            var nr = [Float](repeating: 0, count: d * d), ng = nr, nb = nr
+            for y in 0..<d {
+                let fy = (Float(y) + 0.5) * 0.5 - 0.5
+                let y0 = max(0, min(curDim - 1, Int(floor(fy)))), y1 = min(curDim - 1, y0 + 1), ty = max(0, min(1, fy - Float(y0)))
+                for x in 0..<d {
+                    let fx = (Float(x) + 0.5) * 0.5 - 0.5
+                    let x0 = max(0, min(curDim - 1, Int(floor(fx)))), x1 = min(curDim - 1, x0 + 1), tx = max(0, min(1, fx - Float(x0)))
+                    func bl(_ a: [Float]) -> Float {
+                        (a[y0 * curDim + x0] * (1 - tx) + a[y0 * curDim + x1] * tx) * (1 - ty)
+                        + (a[y1 * curDim + x0] * (1 - tx) + a[y1 * curDim + x1] * tx) * ty
+                    }
+                    let idx = y * d + x, w = lv.w[idx]
+                    nr[idx] = lv.r[idx] + (1 - w) * bl(curR)
+                    ng[idx] = lv.g[idx] + (1 - w) * bl(curG)
+                    nb[idx] = lv.b[idx] + (1 - w) * bl(curB)
+                }
+            }
+            curDim = d; curR = nr; curG = ng; curB = nb
+        }
+
+        func blurScalar(_ src: [Float], radius r: Int) -> [Float] {
+            var tmp = src, out = src
+            let inv = 1.0 / Float(2 * r + 1)
+            for y in 0..<n0 {
+                let row = y * n0
+                for x in 0..<n0 {
+                    var s: Float = 0
+                    for d in -r...r { s += src[row + max(0, min(n0 - 1, x + d))] }
+                    tmp[row + x] = s * inv
+                }
+            }
+            for y in 0..<n0 {
+                let row = y * n0
+                for x in 0..<n0 {
+                    var s: Float = 0
+                    for d in -r...r { s += tmp[max(0, min(n0 - 1, y + d)) * n0 + x] }
+                    out[row + x] = s * inv
+                }
+            }
+            return out
+        }
+        func blurMasked(_ arr: [Float], radius r: Int) -> [Float] {
+            let blurred = blurScalar(arr, radius: r)
+            var out = arr
+            for i in 0..<maskSliceBytes {
+                let bl = min(1, dilated[i] * 1.4)
+                out[i] = arr[i] * (1 - bl) + blurred[i] * bl
+            }
+            return out
+        }
+        curR = blurMasked(curR, radius: 6)
+        curG = blurMasked(curG, radius: 6)
+        curB = blurMasked(curB, radius: 6)
+
+        var softShadow = [Float](repeating: 0, count: maskSliceBytes)
+        for i in 0..<maskSliceBytes { softShadow[i] = Float(mask256[i]) / 255.0 }
+        for _ in 0..<3 { softShadow = blurScalar(softShadow, radius: 14) }
+
+        var plateBytes = [UInt8](repeating: 255, count: frameBytes256)
+        for i in 0..<maskSliceBytes {
+            plateBytes[i * 4]     = UInt8(max(0, min(255, Int(curR[i] * 255 + 0.5))))
+            plateBytes[i * 4 + 1] = UInt8(max(0, min(255, Int(curG[i] * 255 + 0.5))))
+            plateBytes[i * 4 + 2] = UInt8(max(0, min(255, Int(curB[i] * 255 + 0.5))))
+            plateBytes[i * 4 + 3] = UInt8(max(0, min(255, Int(softShadow[i] * 255 + 0.5))))
+        }
+        let bgDesc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba8Unorm, width: n0, height: n0, mipmapped: false)
+        bgDesc.usage = [.shaderRead]
+        bgDesc.storageMode = .shared
+        guard let bgTex = device.makeTexture(descriptor: bgDesc) else { return nil }
+        bgTex.replace(region: MTLRegionMake2D(0, 0, n0, n0), mipmapLevel: 0, withBytes: plateBytes, bytesPerRow: n0 * 4)
+        return (fgTex, bgTex)
     }
 
     static func smoothPoseEyes(_ input: [[LivePortraitEyePoseBox]]) -> [[LivePortraitEyePoseBox]] {
