@@ -56,16 +56,30 @@ private final class SpeechRecording {
                 return
             }
             let frequency = UInt32(pcm.format.sampleRate)
-            guard pcm.format.channelCount == 1, rate == 0 || rate == frequency,
-                  let values = pcm.floatChannelData?[0] else {
+            guard pcm.format.channelCount == 1, rate == 0 || rate == frequency else {
+                finished = true
+                Task { @MainActor in completion(nil) }
+                return
+            }
+            let count = Int(pcm.frameLength)
+            if let values = pcm.floatChannelData?[0] {
+                let input = UnsafeBufferPointer(start: values, count: count)
+                let output = input.map { Int16(clamping: Int(($0 * 32768).rounded())).littleEndian }
+                output.withUnsafeBytes { samples.append(contentsOf: $0) }
+            } else if let values = pcm.int16ChannelData?[0] {
+                if Int16(1).littleEndian == 1 {
+                    samples.append(contentsOf: UnsafeRawBufferPointer(start: values, count: count * 2))
+                } else {
+                    let input = UnsafeBufferPointer(start: values, count: count)
+                    let output = input.map(\.littleEndian)
+                    output.withUnsafeBytes { samples.append(contentsOf: $0) }
+                }
+            } else {
                 finished = true
                 Task { @MainActor in completion(nil) }
                 return
             }
             rate = frequency
-            let input = UnsafeBufferPointer(start: values, count: Int(pcm.frameLength))
-            let output = input.map { Int16(clamping: Int(($0 * 32768).rounded())).littleEndian }
-            output.withUnsafeBytes { samples.append(contentsOf: $0) }
         }
     }
 }

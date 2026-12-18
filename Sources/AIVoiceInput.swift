@@ -57,14 +57,14 @@ final class AIVoiceInputController: ObservableObject {
         lastSpeechAt = Date().timeIntervalSince1970
 
         Task { @MainActor in
-            let micOK = await requestMicPermission()
+            let micOK = await Self.requestMicPermission()
             guard micOK else {
                 state = .error(LT("Нет доступа к микрофону. Разреши в Системных настройках → Конфиденциальность → Микрофон."))
                 return
             }
 
             if activeProvider == .appleSpeech {
-                let speechOK = await requestSpeechPermission()
+                let speechOK = await Self.requestSpeechPermission()
                 guard speechOK else {
                     state = .error(LT("Нет доступа к распознаванию речи Apple Speech. Разреши в Системных настройках → Конфиденциальность."))
                     return
@@ -168,7 +168,7 @@ final class AIVoiceInputController: ObservableObject {
 
     // MARK: - Permissions
 
-    private func requestMicPermission() async -> Bool {
+    nonisolated private static func requestMicPermission() async -> Bool {
         switch AVCaptureDevice.authorizationStatus(for: .audio) {
         case .authorized:
             return true
@@ -183,7 +183,7 @@ final class AIVoiceInputController: ObservableObject {
         }
     }
 
-    private func requestSpeechPermission() async -> Bool {
+    nonisolated private static func requestSpeechPermission() async -> Bool {
         switch SFSpeechRecognizer.authorizationStatus() {
         case .authorized:
             return true
@@ -226,16 +226,8 @@ final class AIVoiceInputController: ObservableObject {
             state = .error(LT("Микрофон не найден или аудиовход недоступен."))
             return
         }
-        inputNode.installTap(onBus: 0, bufferSize: 1024, format: format) { [weak self] buffer, _ in
-            request.append(buffer)
-            let level = Self.computeRMSLevel(buffer)
-            Task { @MainActor [weak self] in
-                guard let self, self.state == .listening else { return }
-                self.audioLevel = self.audioLevel * 0.65 + level * 0.35
-                if level > 0.08 {
-                    self.lastSpeechAt = Date().timeIntervalSince1970
-                }
-            }
+        Self.installSpeechTap(on: inputNode, format: format, request: request) { [weak self] level in
+            self?.handleAudioLevel(level)
         }
         hasInputTap = true
 
@@ -249,27 +241,25 @@ final class AIVoiceInputController: ObservableObject {
             return
         }
 
-        recognitionTask = recognizer.recognitionTask(with: request) { [weak self] result, error in
-            Task { @MainActor [weak self] in
-                guard let self else { return }
-                if let result {
-                    self.transcript = result.bestTranscription.formattedString
-                    self.lastSpeechAt = Date().timeIntervalSince1970
-                    if result.isFinal && (self.state == .listening || self.state == .transcribing) {
+        recognitionTask = Self.startRecognitionTask(recognizer: recognizer, request: request) { [weak self] text, isFinal, errorMessage in
+            guard let self else { return }
+            if let text {
+                self.transcript = text
+                self.lastSpeechAt = Date().timeIntervalSince1970
+                if isFinal && (self.state == .listening || self.state == .transcribing) {
+                    self.finalizeAppleSpeech()
+                }
+            } else if let errorMessage {
+                if self.state == .listening {
+                    let existing = self.transcript.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !existing.isEmpty {
                         self.finalizeAppleSpeech()
+                    } else {
+                        self.cancel()
+                        self.state = .error(errorMessage)
                     }
-                } else if let error {
-                    if self.state == .listening {
-                        let text = self.transcript.trimmingCharacters(in: .whitespacesAndNewlines)
-                        if !text.isEmpty {
-                            self.finalizeAppleSpeech()
-                        } else {
-                            self.cancel()
-                            self.state = .error(error.localizedDescription)
-                        }
-                    } else if self.state == .transcribing {
-                        self.finalizeAppleSpeech()
-                    }
+                } else if self.state == .transcribing {
+                    self.finalizeAppleSpeech()
                 }
             }
         }
@@ -313,16 +303,8 @@ final class AIVoiceInputController: ObservableObject {
             )
             cloudRecorderFile = file
             cloudTempURL = tempURL
-            inputNode.installTap(onBus: 0, bufferSize: 2048, format: format) { [weak self] buffer, _ in
-                try? file.write(from: buffer)
-                let level = Self.computeRMSLevel(buffer)
-                Task { @MainActor [weak self] in
-                    guard let self, self.state == .listening else { return }
-                    self.audioLevel = self.audioLevel * 0.65 + level * 0.35
-                    if level > 0.08 {
-                        self.lastSpeechAt = Date().timeIntervalSince1970
-                    }
-                }
+            Self.installFileTap(on: inputNode, format: format, file: file) { [weak self] level in
+                self?.handleAudioLevel(level)
             }
             hasInputTap = true
             engine.prepare()
@@ -414,6 +396,65 @@ final class AIVoiceInputController: ObservableObject {
             engine.stop()
         }
         audioEngine = nil
+    }
+
+    private func handleAudioLevel(_ level: CGFloat) {
+        guard state == .listening else { return }
+        audioLevel = audioLevel * 0.65 + level * 0.35
+        if level > 0.08 {
+            lastSpeechAt = Date().timeIntervalSince1970
+        }
+    }
+
+    nonisolated private static func installSpeechTap(
+        on inputNode: AVAudioInputNode,
+        format: AVAudioFormat,
+        request: SFSpeechAudioBufferRecognitionRequest,
+        onLevel: @escaping @MainActor (CGFloat) -> Void
+    ) {
+        inputNode.installTap(onBus: 0, bufferSize: 1024, format: format) { buffer, _ in
+            request.append(buffer)
+            let level = computeRMSLevel(buffer)
+            Task { @MainActor in
+                onLevel(level)
+            }
+        }
+    }
+
+    nonisolated private static func installFileTap(
+        on inputNode: AVAudioInputNode,
+        format: AVAudioFormat,
+        file: AVAudioFile,
+        onLevel: @escaping @MainActor (CGFloat) -> Void
+    ) {
+        inputNode.installTap(onBus: 0, bufferSize: 2048, format: format) { buffer, _ in
+            try? file.write(from: buffer)
+            let level = computeRMSLevel(buffer)
+            Task { @MainActor in
+                onLevel(level)
+            }
+        }
+    }
+
+    nonisolated private static func startRecognitionTask(
+        recognizer: SFSpeechRecognizer,
+        request: SFSpeechAudioBufferRecognitionRequest,
+        onResult: @escaping @MainActor (_ text: String?, _ isFinal: Bool, _ errorMessage: String?) -> Void
+    ) -> SFSpeechRecognitionTask {
+        recognizer.recognitionTask(with: request) { result, error in
+            if let result {
+                let text = result.bestTranscription.formattedString
+                let isFinal = result.isFinal
+                Task { @MainActor in
+                    onResult(text, isFinal, nil)
+                }
+            } else if let error {
+                let message = error.localizedDescription
+                Task { @MainActor in
+                    onResult(nil, false, message)
+                }
+            }
+        }
     }
 
     private nonisolated static func computeRMSLevel(_ buffer: AVAudioPCMBuffer) -> CGFloat {

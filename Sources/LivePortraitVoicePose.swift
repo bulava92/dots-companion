@@ -6,6 +6,12 @@ enum LivePortraitConsonant: Int, CaseIterable {
     case bilabial, labiodental, sibilant, postalveolar, dental, affricate
 }
 
+struct LivePortraitCharTiming: Sendable {
+    let character: Character
+    let startSec: Double
+    let endSec: Double
+}
+
 /// Continuous position between the rounded (-1), open (0) and wide (+1)
 /// strips in a portrait pack. All tracks use the player's clock.
 struct LivePortraitVoicePose {
@@ -517,7 +523,8 @@ struct LivePortraitVoicePose {
     /// Use the short-term spectrum to tell a voiced nasal closure from a
     /// vowel of the same loudness. A high-frequency fricative needs a small
     /// gap even when its volume is well below the surrounding syllables.
-    static func analyze(_ pcm: UnsafeBufferPointer<Float>, rate: Double, text: String) -> [Self] {
+    static func analyze(_ pcm: UnsafeBufferPointer<Float>, rate: Double, text: String,
+                        charTimings: [LivePortraitCharTiming]? = nil) -> [Self] {
         guard !pcm.isEmpty, rate > 0 else { return [] }
         let hop = rate / 60, radius = max(1, Int(rate * 0.013))
         let n = Int(ceil(Double(pcm.count) / hop))
@@ -555,10 +562,37 @@ struct LivePortraitVoicePose {
             poses[i].open = voice * jaw * (1 - hiss) + 0.26 * hiss * ramp(loud, 0.035, 0.14)
             poses[i].shape = wide - (1 - wide) * (1 - ramp(bright, 0.155, 0.278))
         }
-        // Expand digits into words before splitting so times/decimals do not break clauses,
-        // then align clauses to voiced spans via segment DP instead of all-or-nothing equality.
-        let expanded = expandNumbers(text.lowercased())
-        let parts = expanded.split { ",.!?;:…\n".contains($0) }.filter { $0.contains(where: \.isLetter) }
+        let delimiters = ",.!?;:…\n"
+        let expanded: String
+        var partLetterTimings: [[LivePortraitCharTiming]]? = nil
+        if let timings = charTimings, !timings.isEmpty {
+            // ElevenLabs normalized_alignment already expands numbers into words.
+            var buf = ""
+            buf.reserveCapacity(timings.count)
+            var grouped: [[LivePortraitCharTiming]] = []
+            var current: [LivePortraitCharTiming] = []
+            for t in timings {
+                for ch in String(t.character).lowercased() {
+                    buf.append(ch)
+                    if delimiters.contains(ch) {
+                        if !current.isEmpty {
+                            grouped.append(current)
+                            current.removeAll(keepingCapacity: true)
+                        }
+                    } else if ch.isLetter {
+                        current.append(t)
+                    }
+                }
+            }
+            if !current.isEmpty { grouped.append(current) }
+            expanded = buf
+            partLetterTimings = grouped
+        } else {
+            // Expand digits into words before splitting so times/decimals do not break clauses,
+            // then align clauses to voiced spans via segment DP instead of all-or-nothing equality.
+            expanded = expandNumbers(text.lowercased())
+        }
+        let parts = expanded.split { delimiters.contains($0) }.filter { $0.contains(where: \.isLetter) }
         let visemes = parts.map(transcribeVisemes)
         var spans: [Range<Int>] = []
         for i in 0..<n where level[i] > peak * 0.065 {
@@ -583,20 +617,90 @@ struct LivePortraitVoicePose {
         var fricatives = [LivePortraitConsonant](repeating: .sibilant, count: n)
         var clocks = [[Float]](repeating: [], count: parts.count)
         let vowels = "аеёиоуыэюя"
-        let (segments, partSpans) = alignParts(visemes, parts: parts, spans: spans, level: level)
-        var visemeClocks = visemes.map { [Float](repeating: -1, count: $0.chars.count + 1) }
         let partHasVowel = visemes.map { $0.chars.contains { vowels.contains($0) } }
-        for seg in segments {
+        let segments: [AlignedSegment]
+        let partSpans: [Range<Int>]
+        let segmentTimes: [[Float]]?
+        if let grouped = partLetterTimings, grouped.count == parts.count {
+            let maxFrame = Float(n)
+            func toFrame(_ sec: Double) -> Float {
+                sec.isFinite ? min(maxFrame, max(0, Float(sec * 60.0))) : 0
+            }
+            var timedSegments: [AlignedSegment] = []
+            var timedSpans = [Range<Int>](repeating: 0..<0, count: parts.count)
+            var timedClocks: [[Float]] = []
+            for i in parts.indices {
+                let vp = visemes[i]
+                let vCount = vp.chars.count
+                let origCount = parts[i].filter(\.isLetter).count
+                let lt = grouped[i]
+                guard origCount > 0, vCount > 0, !lt.isEmpty else { continue }
+                var origTimes = [Float](repeating: 0, count: origCount + 1)
+                for k in 0..<origCount {
+                    let src = lt.count == origCount ? k : min(lt.count - 1, k * lt.count / origCount)
+                    origTimes[k] = toFrame(lt[src].startSec)
+                }
+                origTimes[origCount] = toFrame(lt[lt.count - 1].endSec)
+                for k in 0..<origCount {
+                    origTimes[k + 1] = max(origTimes[k], origTimes[k + 1])
+                }
+                let vTimes: [Float]
+                if vp.origToViseme.isEmpty {
+                    vTimes = origTimes
+                } else {
+                    var mapped = [Float](repeating: -1, count: vCount + 1)
+                    let map = vp.origToViseme
+                    for k in 0...min(origCount, map.count - 1) {
+                        let vi = min(vCount, map[k])
+                        if mapped[vi] < 0 { mapped[vi] = origTimes[k] }
+                    }
+                    if mapped[0] < 0 { mapped[0] = origTimes[0] }
+                    mapped[vCount] = origTimes[origCount]
+                    var left = 0
+                    for vi in 1...vCount where mapped[vi] >= 0 {
+                        if vi > left + 1 {
+                            let stepT = (mapped[vi] - mapped[left]) / Float(vi - left)
+                            for m in (left + 1)..<vi { mapped[m] = mapped[left] + Float(m - left) * stepT }
+                        }
+                        left = vi
+                    }
+                    for vi in 0..<vCount { mapped[vi + 1] = max(mapped[vi], mapped[vi + 1]) }
+                    vTimes = mapped
+                }
+                if partHasVowel[i] { clocks[i] = origTimes }
+                let loFrame = max(0, min(n, Int(vTimes[0])))
+                let hiFrame = max(loFrame, min(n, Int(vTimes[vCount].rounded(.up))))
+                let span = loFrame..<hiFrame
+                timedSpans[i] = span
+                timedSegments.append(AlignedSegment(partIndex: i, visemeOffset: 0, text: vp.text, chars: vp.chars, span: span))
+                timedClocks.append(vTimes)
+            }
+            segments = timedSegments
+            partSpans = timedSpans
+            segmentTimes = timedClocks
+        } else {
+            (segments, partSpans) = alignParts(visemes, parts: parts, spans: spans, level: level)
+            segmentTimes = nil
+        }
+        var visemeClocks = segmentTimes == nil
+            ? visemes.map { [Float](repeating: -1, count: $0.chars.count + 1) }
+            : []
+        for (segIdx, seg) in segments.enumerated() {
             let part = seg.text
             let span = seg.span
             let chars = seg.chars
             guard !chars.isEmpty, !span.isEmpty, partHasVowel[seg.partIndex] else { continue }
             let step = Float(span.count) / Float(chars.count)
-            let times = letterClock(part, span: span, chars: chars, level: level, peak: peak, brightness: brightness)
-            for tIdx in 0...chars.count {
-                let dst = seg.visemeOffset + tIdx
-                if dst < visemeClocks[seg.partIndex].count {
-                    visemeClocks[seg.partIndex][dst] = times[tIdx]
+            let times: [Float]
+            if let precomputed = segmentTimes {
+                times = precomputed[segIdx]
+            } else {
+                times = letterClock(part, span: span, chars: chars, level: level, peak: peak, brightness: brightness)
+                for tIdx in 0...chars.count {
+                    let dst = seg.visemeOffset + tIdx
+                    if dst < visemeClocks[seg.partIndex].count {
+                        visemeClocks[seg.partIndex][dst] = times[tIdx]
+                    }
                 }
             }
                 var k = 0
@@ -759,13 +863,15 @@ struct LivePortraitVoicePose {
                     }
                 }
         }
-        for i in visemes.indices where partHasVowel[i] {
-            let vc = visemeClocks[i]
-            guard !vc.isEmpty, vc.allSatisfy({ $0 >= 0 }) else { continue }
-            if visemes[i].origToViseme.isEmpty {
-                clocks[i] = vc
-            } else {
-                clocks[i] = visemes[i].origToViseme.map { vc[min($0, vc.count - 1)] }
+        if segmentTimes == nil {
+            for i in visemes.indices where partHasVowel[i] {
+                let vc = visemeClocks[i]
+                guard !vc.isEmpty, vc.allSatisfy({ $0 >= 0 }) else { continue }
+                if visemes[i].origToViseme.isEmpty {
+                    clocks[i] = vc
+                } else {
+                    clocks[i] = visemes[i].origToViseme.map { vc[min($0, vc.count - 1)] }
+                }
             }
         }
 

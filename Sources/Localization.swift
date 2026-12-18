@@ -1263,6 +1263,7 @@ final class AppLocalization: ObservableObject {
         "Анализ портрета...": "Analyzing portrait...",
         "Генерация 2D-ракурсов...": "Generating 2D head poses...",
         "Оптический поток ракурсов...": "Computing optical flow...",
+        "Оптический поток эмоций...": "Computing emotion optical flow...",
         "Улыбки, поцелуи и эмоции...": "Baking smiles, kisses & emotions...",
         "Виземы речи и моргания...": "Baking speech visemes & blinks...",
         "Восстановление деталей и сжатие ASTC...": "Restoring detail & ASTC compression...",

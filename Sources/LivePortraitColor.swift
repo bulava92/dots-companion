@@ -4,6 +4,101 @@ import simd
 
 let livePortraitSRGB = CGColorSpace(name: CGColorSpace.sRGB)!
 
+private func smoothstep(_ e0: Float, _ e1: Float, _ x: Float) -> Float {
+    let t = min(1, max(0, (x - e0) / (e1 - e0)))
+    return t * t * (3 - 2 * t)
+}
+
+private func srgbToLinearChannel(_ x: Float) -> Float {
+    let v = max(0, x)
+    return v <= 0.04045 ? v / 12.92 : powf((v + 0.055) / 1.055, 2.4)
+}
+
+private func linearToSrgbChannel(_ x: Float) -> Float {
+    let v = max(0, x)
+    return v <= 0.0031308 ? v * 12.92 : 1.055 * powf(v, 1.0 / 2.4) - 0.055
+}
+
+private func srgbToLinear(_ c: SIMD3<Float>) -> SIMD3<Float> {
+    SIMD3(srgbToLinearChannel(c.x), srgbToLinearChannel(c.y), srgbToLinearChannel(c.z))
+}
+
+private func linearToSrgb(_ c: SIMD3<Float>) -> SIMD3<Float> {
+    SIMD3(linearToSrgbChannel(c.x), linearToSrgbChannel(c.y), linearToSrgbChannel(c.z))
+}
+
+private func linearToOKLab(_ c: SIMD3<Float>) -> SIMD3<Float> {
+    let l = cbrtf(max(0, 0.4122214708 * c.x + 0.5363325363 * c.y + 0.0514459929 * c.z))
+    let m = cbrtf(max(0, 0.2119034982 * c.x + 0.6806995451 * c.y + 0.1073969566 * c.z))
+    let s = cbrtf(max(0, 0.0883024619 * c.x + 0.2817188376 * c.y + 0.6299787005 * c.z))
+    return SIMD3(
+        0.2104542553 * l + 0.7936177850 * m - 0.0040720468 * s,
+        1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * s,
+        0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * s
+    )
+}
+
+private func oklabToLinear(_ lab: SIMD3<Float>) -> SIMD3<Float> {
+    let l_ = lab.x + 0.3963377774 * lab.y + 0.2158037573 * lab.z
+    let m_ = lab.x - 0.1055613458 * lab.y - 0.0638541728 * lab.z
+    let s_ = lab.x - 0.0894841775 * lab.y - 1.2914855480 * lab.z
+    let l = l_ * l_ * l_
+    let m = m_ * m_ * m_
+    let s = s_ * s_ * s_
+    return SIMD3(
+        +4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s,
+        -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s,
+        -0.0041960863 * l - 0.7034186147 * m + 1.7076147010 * s
+    )
+}
+
+private func oklabTint(_ tint: SIMD3<Float>) -> SIMD3<Float> {
+    guard tint != .zero else { return .zero }
+    return linearToOKLab(SIMD3<Float>(repeating: 0.5) + tint) - SIMD3<Float>(0.79370053, 0, 0)
+}
+
+private func oklabToSrgb(_ lab: SIMD3<Float>) -> SIMD3<Float> {
+    let L = min(1, max(0, lab.x))
+    guard L > 0 else { return .zero }
+    guard L < 1 else { return SIMD3(repeating: 1) }
+    var a = lab.y, b = lab.z
+    var rgb = oklabToLinear(SIMD3(L, a, b))
+    let l3 = L * L * L
+    for _ in 0..<2 {
+        let mn = min(rgb.x, min(rgb.y, rgb.z))
+        let mx = max(rgb.x, max(rgb.y, rgb.z))
+        guard mn < 0 || mx > 1 else { break }
+        var t: Float = 1
+        if mn < 0 { t = min(t, l3 / max(1e-5, l3 - mn)) }
+        if mx > 1 { t = min(t, (1 - l3) / max(1e-5, mx - l3)) }
+        a *= t
+        b *= t
+        rgb = oklabToLinear(SIMD3(L, a, b))
+    }
+    let mn = min(rgb.x, min(rgb.y, rgb.z))
+    let mx = max(rgb.x, max(rgb.y, rgb.z))
+    if mn < 0 || mx > 1 {
+        var t: Float = 1
+        if mn < 0 { t = min(t, l3 / max(1e-5, l3 - mn)) }
+        if mx > 1 { t = min(t, (1 - l3) / max(1e-5, mx - l3)) }
+        rgb = SIMD3(repeating: l3) + (rgb - SIMD3(repeating: l3)) * t
+    }
+    return linearToSrgb(simd_clamp(rgb, .zero, SIMD3(repeating: 1)))
+}
+
+private func skinMask(_ c: SIMD3<Float>) -> Float {
+    let y = simd_dot(c, SIMD3<Float>(0.299, 0.587, 0.114))
+    let cb = (c.z - y) * 0.564
+    let cr = (c.x - y) * 0.713
+    let chroma = simd_length(SIMD2<Float>(cb, cr)) / max(y, 0.08)
+    guard chroma > 0.06 && chroma < 0.90 else { return 0 }
+    var deg = atan2f(cr, cb) * (180 / .pi)
+    if deg < 0 { deg += 360 }
+    let hue = smoothstep(95, 115, deg) * (1 - smoothstep(145, 168, deg))
+    let sat = smoothstep(0.06, 0.18, chroma) * (1 - smoothstep(0.55, 0.90, chroma))
+    return hue * sat
+}
+
 enum LivePortraitFilter: String, CaseIterable {
     case original, vivid, warm, cool, soft, dramatic, mono, noir
 
@@ -77,12 +172,7 @@ enum LivePortraitFilter: String, CaseIterable {
         return m
     }
 
-    private static func smoothstep(_ e0: Float, _ e1: Float, _ x: Float) -> Float {
-        let t = min(1, max(0, (x - e0) / (e1 - e0)))
-        return t * t * (3 - 2 * t)
-    }
-
-    // Exact CPU twin of lpApplyGrade in LivePortraitView.swift for settings previews.
+    // Color-grade pass used for both the live 3D LUT and settings previews.
     static func applyGrade(_ col: SIMD3<Float>, _ g: simd_float4x4) -> SIMD3<Float> {
         let amount = g[3].w
         guard amount > 0 else { return col }
@@ -114,17 +204,23 @@ enum LivePortraitFilter: String, CaseIterable {
         let wH0 = smoothstep(0.42, 1.0, l2); let wH = wH0 * wH0
         let wM = max(0, 1 - wS - wH)
         let env = smoothstep(0.0, 0.08, l2) * (1 - smoothstep(0.92, 1.0, l2))
-        c = simd_clamp(c + (shadowTint * wS + midTint * wM + highTint * wH) * (0.25 + 0.75 * env), .zero, SIMD3(repeating: 1))
+        let tintShift = (oklabTint(shadowTint) * wS + oklabTint(midTint) * wM + oklabTint(highTint) * wH) * (0.25 + 0.75 * env)
+
+        var lab = linearToOKLab(srgbToLinear(c))
+        lab.x += tintShift.x * 0.25
+        lab.y += tintShift.y
+        lab.z += tintShift.z
 
         if mono < 0.99 {
-            let l3 = simd_dot(c, SIMD3<Float>(0.299, 0.587, 0.114))
             let mx = max(c.x, max(c.y, c.z))
             let mn = min(c.x, min(c.y, c.z))
             let curSat = mx > 1e-4 ? (mx - mn) / mx : 0
-            let skin = smoothstep(0.0, 0.14, c.x - c.y) * smoothstep(0.0, 0.10, c.y - c.z)
-            let effSat = satMul + vibrance * (1 - curSat * 0.60) * (1 - skin * 0.55)
-            c = simd_clamp(SIMD3(repeating: l3) + (c - SIMD3(repeating: l3)) * effSat, .zero, SIMD3(repeating: 1))
+            let skin = skinMask(c)
+            let effSat = max(0, satMul + vibrance * (1 - curSat * 0.60) * (1 - skin * 0.55))
+            lab.y *= effSat
+            lab.z *= effSat
         }
+        c = oklabToSrgb(lab)
         return col * (1 - amount) + c * amount
     }
 }
@@ -166,31 +262,35 @@ struct LivePortraitAdjustments: Equatable, Codable {
         return SIMD4(v, 0, 0, 0)
     }
 
-    // Same operations as the Metal fragment, on the small settings preview.
+    // Adjustments pass used for both the live 3D LUT and settings previews.
     static func apply(_ rgb: SIMD3<Float>, _ parameters: SIMD4<Float>, extra: SIMD4<Float> = .zero) -> SIMD3<Float> {
         let shift = parameters.x + SIMD3<Float>(1.0, 0.18, -0.95) * parameters.w
         var c = simd_clamp(rgb + rgb * (1 - rgb) * shift, .zero, SIMD3(repeating: 1))
         let l = simd_dot(c, SIMD3<Float>(0.299, 0.587, 0.114))
         let sl = l * l * (3 - 2 * l)
         let tl = min(1, max(0, l + (sl - l) * parameters.y))
-        let ratio = l > 1e-4 ? (tl / l) : 1.0
+        let ratio = l > 1e-3 ? min(tl / l, 2.0) : 1.0
         c = simd_clamp(c * ratio * 0.85 + (c + SIMD3(repeating: tl - l)) * 0.15, .zero, SIMD3(repeating: 1))
-        if parameters.z != 0 {
-            let g = simd_dot(c, SIMD3<Float>(0.299, 0.587, 0.114))
-            c = simd_clamp(c + (c - SIMD3(repeating: g)) * parameters.z, .zero, SIMD3(repeating: 1))
-        }
-        if extra.x != 0 {
-            let g = simd_dot(c, SIMD3<Float>(0.299, 0.587, 0.114))
-            let mx = max(c.x, max(c.y, c.z))
-            let mn = min(c.x, min(c.y, c.z))
-            let sat = mx > 1e-4 ? (mx - mn) / mx : 0
-            let s1 = min(1, max(0, (c.x - c.y) / 0.14))
-            let s2 = min(1, max(0, (c.y - c.z) / 0.10))
-            let skin = (s1 * s1 * (3 - 2 * s1)) * (s2 * s2 * (3 - 2 * s2))
-            let vib = extra.x > 0
-                ? extra.x * (1 - sat * 0.55) * (1 - skin * 0.50)
-                : extra.x * (0.45 + sat * 0.55)
-            c = simd_clamp(c + (c - SIMD3(repeating: g)) * vib, .zero, SIMD3(repeating: 1))
+        if parameters.z != 0 || extra.x != 0 {
+            var lab = linearToOKLab(srgbToLinear(c))
+            if parameters.z != 0 {
+                let eff = max(0, 1 + parameters.z)
+                lab.y *= eff
+                lab.z *= eff
+            }
+            if extra.x != 0 {
+                let mx = max(c.x, max(c.y, c.z))
+                let mn = min(c.x, min(c.y, c.z))
+                let sat = mx > 1e-4 ? (mx - mn) / mx : 0
+                let skin = skinMask(c)
+                let vib = extra.x > 0
+                    ? extra.x * (1 - sat * 0.55) * (1 - skin * 0.50)
+                    : extra.x * (0.45 + sat * 0.55)
+                let eff = max(0, 1 + vib)
+                lab.y *= eff
+                lab.z *= eff
+            }
+            c = oklabToSrgb(lab)
         }
         return c
     }
@@ -242,6 +342,50 @@ struct LivePortraitAdjustments: Equatable, Codable {
                     contrast: bounded((173 - range) * 0.38, 22),
                     saturation: color < 5 ? 0 : bounded((57 - color) * 0.38, 16),
                     temperature: reference > Double(count) * 0.01 ? bounded(-cast / reference, 18) : 0)
+    }
+}
+
+enum LivePortraitLUT {
+    static let size = 33
+
+    static func isIdentity(filter: LivePortraitFilter, strength: Double, adjustments: LivePortraitAdjustments) -> Bool {
+        (filter == .original || strength <= 0)
+            && adjustments.parameters == .zero
+            && adjustments.extraParameters == .zero
+    }
+
+    static func buildRGBA16Unorm(filter: LivePortraitFilter, strength: Double, adjustments: LivePortraitAdjustments) -> [UInt16] {
+        let n = size
+        let inv = Float(1) / Float(n - 1)
+        let params = adjustments.parameters
+        let extra = adjustments.extraParameters
+        let hasAdj = params != .zero || extra != .zero
+        let matrix = filter.matrix(strength: strength)
+        let hasGrade = matrix[3].w > 0
+        var data = [UInt16](repeating: 0, count: n * n * n * 4)
+        var i = 0
+        for b in 0..<n {
+            let fb = Float(b) * inv
+            for g in 0..<n {
+                let fg = Float(g) * inv
+                for r in 0..<n {
+                    var c = SIMD3<Float>(Float(r) * inv, fg, fb)
+                    if hasAdj {
+                        c = LivePortraitAdjustments.apply(c, params, extra: extra)
+                    }
+                    if hasGrade {
+                        c = LivePortraitFilter.applyGrade(c, matrix)
+                    }
+                    let q = simd_clamp(c * 65535 + 0.5, .zero, SIMD3<Float>(repeating: 65535))
+                    data[i] = UInt16(q.x)
+                    data[i + 1] = UInt16(q.y)
+                    data[i + 2] = UInt16(q.z)
+                    data[i + 3] = 65535
+                    i += 4
+                }
+            }
+        }
+        return data
     }
 }
 

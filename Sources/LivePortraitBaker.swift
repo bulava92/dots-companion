@@ -552,19 +552,23 @@ final class LivePortraitBaker {
 
         // 5. Color calibration, multi-scale detail restoration, Vision foreground alpha, ASTC 4x4 compression
         onProgress(0.84, LT("Восстановление деталей и сжатие ASTC..."))
-        let (srcMean, srcStd) = Self.rgbStats(rgbaBytes: rgba, count: 256 * 256)
         var neuBytes = [UInt8](repeating: 255, count: 512 * 512 * 4)
         neutralTex.getBytes(&neuBytes, bytesPerRow: 512 * 4, from: MTLRegionMake2D(0, 0, 512, 512), mipmapLevel: 0)
-        let (genMean, genStd) = Self.rgbStats(rgbaBytes: neuBytes, count: 512 * 512)
-        let gain = SIMD3<Float>(
-            min(1.18, max(0.86, 1.0 + ((srcStd.x / max(0.02, genStd.x)) - 1.0) * 0.65)),
-            min(1.18, max(0.86, 1.0 + ((srcStd.y / max(0.02, genStd.y)) - 1.0) * 0.65)),
-            min(1.18, max(0.86, 1.0 + ((srcStd.z / max(0.02, genStd.z)) - 1.0) * 0.65))
-        )
-        let bias = (srcMean - genMean * gain) * 0.65
-        var refBytes = neuBytes
-        Self.applyLUT(&refBytes, gain: gain, bias: bias)
+        // Embed foreground mask on neutral frame ONCE (no per-frame matte jitter on ears/hair!)
+        Self.embedForegroundAlpha(&neuBytes)
         let neutralEyes = poseEyes[LivePortraitLayout.centerRow][LivePortraitLayout.centerCol]
+        let yGain: Float, yBias: Float, cbBias: Float, crBias: Float
+        if let src = Self.faceYCbCrStats(rgba512: orig512RGBA, maskRGBA512: neuBytes, eyes: neutralEyes),
+           let gen = Self.faceYCbCrStats(rgba512: neuBytes, maskRGBA512: neuBytes, eyes: neutralEyes) {
+            yGain = min(1.18, max(0.86, 1.0 + ((src.yStd / max(0.02, gen.yStd)) - 1.0) * 0.65))
+            yBias = (src.yMean - gen.yMean) * 0.65 + gen.yMean * (1.0 - yGain)
+            cbBias = (src.cbMean - gen.cbMean) * 0.65
+            crBias = (src.crMean - gen.crMean) * 0.65
+        } else {
+            (yGain, yBias, cbBias, crBias) = (1, 0, 0, 0)
+        }
+        var refBytes = neuBytes
+        Self.applyYCbCrCalibration(&refBytes, yGain: yGain, yBias: yBias, cbBias: cbBias, crBias: crBias)
         let (origL, origR) = Self.measureFaceHalvesSharpness(orig512RGBA, eyes: neutralEyes)
         let (neuL, neuR) = Self.measureFaceHalvesSharpness(refBytes, eyes: neutralEyes)
         let origMean = max(35.0, 0.5 * (origL + origR))
@@ -593,9 +597,7 @@ final class LivePortraitBaker {
         }
 
         calibrateSliceDetail(&refBytes, eyes: neutralEyes)
-        // Embed foreground mask on neutral frame ONCE for hairMask (no per-frame matte jitter on ears/hair!)
-        Self.embedForegroundAlpha(&refBytes)
-        let neutralFg128 = Self.downsampleAlpha128(rgba512: refBytes)
+        let neutralFg256 = Self.downsampleAlpha256(rgba512: refBytes)
 
         let allUnique: [MTLTexture] = poseGrid.flatMap { $0 }
             + lipOpenFrames + lipRoundFrames + lipWideFrames
@@ -604,9 +606,6 @@ final class LivePortraitBaker {
         let useASTC = device.supportsFamily(.apple2)
         var slicePayloads = [Data](repeating: Data(), count: allUnique.count)
         var gridPostRGBA = [[UInt8]](repeating: [], count: LivePortraitLayout.gridCount)
-        let defaultFgData = Data(repeating: 255, count: LivePortraitPackIO.fgMaskSliceBytes)
-        var fgMaskPayloads = [Data](repeating: defaultFgData, count: allUnique.count)
-        fgMaskPayloads[Int(LivePortraitLayout.neutralSlice)] = Data(neutralFg128)
         let neutralPostBytes = refBytes
 
         // Process LUT, uniform left/right detail restoration & opaque top-down ASTC 4x4 in parallel
@@ -618,11 +617,12 @@ final class LivePortraitBaker {
             defer { sem.signal() }
             autoreleasepool {
                 var bytes = [UInt8](repeating: 255, count: 512 * 512 * 4)
-                if i == Int(LivePortraitLayout.neutralSlice) {
+                let isNeutral = (i == Int(LivePortraitLayout.neutralSlice))
+                if isNeutral {
                     bytes = refBytes
                 } else {
                     allUnique[i].getBytes(&bytes, bytesPerRow: 512 * 4, from: MTLRegionMake2D(0, 0, 512, 512), mipmapLevel: 0)
-                    Self.applyLUT(&bytes, gain: gain, bias: bias)
+                    Self.applyYCbCrCalibration(&bytes, yGain: yGain, yBias: yBias, cbBias: cbBias, crBias: crBias)
                     let eyesForSlice: LivePortraitEyePoseBox
                     if i < LivePortraitLayout.gridCount {
                         let r = i / LivePortraitLayout.gridCols, c = i % LivePortraitLayout.gridCols
@@ -666,9 +666,16 @@ final class LivePortraitBaker {
             rows: LivePortraitLayout.gridRows,
             cols: LivePortraitLayout.gridCols
         ) { frac in
-            onProgress(0.75 + frac * 0.22, LT("Оптический поток ракурсов..."))
+            onProgress(0.75 + frac * 0.14, LT("Оптический поток ракурсов..."))
         }
         gridPostRGBA.removeAll(keepingCapacity: false)
+
+        onProgress(0.89, LT("Оптический поток эмоций..."))
+        let reactionFlowPayloads = LivePortraitPackIO.bakeReactionOpticalFlows(
+            reactionFrames: reactionFrames
+        ) { frac in
+            onProgress(0.89 + frac * 0.08, LT("Оптический поток эмоций..."))
+        }
 
         // Save 160x160 circular thumbnail + compute adaptive rimColor + prebake 256x256 hairMask
         onProgress(0.97, LT("Сохранение пака портрета..."))
@@ -684,8 +691,9 @@ final class LivePortraitBaker {
             url: packURL,
             useASTC: useASTC,
             slicePayloads: slicePayloads,
-            fgMaskPayloads: fgMaskPayloads,
+            neutralFgMask: Data(neutralFg256),
             flowPayloads: flowPayloads,
+            reactionFlowPayloads: reactionFlowPayloads,
             poseEyes: poseEyes,
             hairMaskBytes: hairMaskBytes,
             rimColor: rimColor
@@ -890,30 +898,40 @@ final class LivePortraitBaker {
         return dst
     }
 
-    private static func rgbStats(rgbaBytes b: [UInt8], count: Int) -> (SIMD3<Float>, SIMD3<Float>) {
-        var sr = 0.0, sg = 0.0, sb = 0.0, s2r = 0.0, s2g = 0.0, s2b = 0.0, n = 0.0
-        let step = max(1, count / 16384)
-        for i in stride(from: 0, to: count, by: step) {
-            let p = i * 4
-            let r = Double(b[p])/255, g = Double(b[p+1])/255, bl = Double(b[p+2])/255
-            sr += r; sg += g; sb += bl; s2r += r*r; s2g += g*g; s2b += bl*bl; n += 1
+    private static func faceYCbCrStats(
+        rgba512 b: [UInt8], maskRGBA512 mask: [UInt8], eyes: LivePortraitEyePoseBox
+    ) -> (yMean: Float, yStd: Float, cbMean: Float, crMean: Float)? {
+        let mid = (eyes.leftCenter + eyes.rightCenter) * 0.5, sp = max(0.08, simd_length(eyes.rightCenter - eyes.leftCenter)) * 512.0
+        let cx = max(40, min(472, Int(round(mid.x * 512.0)))), cy = max(40, min(472, Int(round(mid.y * 512.0))))
+        let xMin = max(0, cx - Int(sp * 1.15)), xMax = min(512, cx + Int(sp * 1.15))
+        let yMin = max(0, cy - Int(sp * 0.65)), yMax = min(512, cy + Int(sp * 1.65))
+        var sy = 0.0, s2y = 0.0, scb = 0.0, scr = 0.0, n = 0.0
+        for y in stride(from: yMin, to: yMax, by: 2) {
+            for x in stride(from: xMin, to: xMax, by: 2) {
+                let p = (y * 512 + x) * 4
+                guard mask[p + 3] > 200 else { continue }
+                let r = Double(b[p]) / 255.0, g = Double(b[p + 1]) / 255.0, bl = Double(b[p + 2]) / 255.0
+                let lum = 0.299 * r + 0.587 * g + 0.114 * bl
+                sy += lum; s2y += lum * lum; scb += -0.168736 * r - 0.331264 * g + 0.5 * bl; scr += 0.5 * r - 0.418688 * g - 0.081312 * bl; n += 1
+            }
         }
-        let mr = sr/n, mg = sg/n, mb = sb/n
-        return (SIMD3(Float(mr), Float(mg), Float(mb)),
-                SIMD3(Float(sqrt(max(1e-4, s2r/n - mr*mr))), Float(sqrt(max(1e-4, s2g/n - mg*mg))), Float(sqrt(max(1e-4, s2b/n - mb*mb)))))
+        guard n > 0 else { return nil }
+        let my = sy / n
+        return (Float(my), Float(sqrt(max(1e-4, s2y / n - my * my))), Float(scb / n), Float(scr / n))
     }
 
-    private static func applyLUT(_ bytes: inout [UInt8], gain: SIMD3<Float>, bias: SIMD3<Float>) {
-        var lutR = [UInt8](repeating: 0, count: 256), lutG = lutR, lutB = lutR
-        for v in 0..<256 {
-            let f = Float(v) / 255.0
-            lutR[v] = UInt8(min(255, max(0, Int((f * gain.x + bias.x) * 255.0 + 0.5))))
-            lutG[v] = UInt8(min(255, max(0, Int((f * gain.y + bias.y) * 255.0 + 0.5))))
-            lutB[v] = UInt8(min(255, max(0, Int((f * gain.z + bias.z) * 255.0 + 0.5))))
-        }
+    private static func applyYCbCrCalibration(_ bytes: inout [UInt8], yGain: Float, yBias: Float, cbBias: Float, crBias: Float) {
+        let dGain = yGain - 1.0
+        let offR = (yBias + 1.402 * crBias) * 255.0 + 0.5
+        let offG = (yBias - 0.344136 * cbBias - 0.714136 * crBias) * 255.0 + 0.5
+        let offB = (yBias + 1.772 * cbBias) * 255.0 + 0.5
         for i in 0..<(512 * 512) {
             let p = i * 4
-            bytes[p] = lutR[Int(bytes[p])]; bytes[p+1] = lutG[Int(bytes[p+1])]; bytes[p+2] = lutB[Int(bytes[p+2])]
+            let r = Float(bytes[p]), g = Float(bytes[p + 1]), b = Float(bytes[p + 2])
+            let dy = dGain * (0.299 * r + 0.587 * g + 0.114 * b)
+            bytes[p]     = UInt8(min(255, max(0, Int(r + dy + offR))))
+            bytes[p + 1] = UInt8(min(255, max(0, Int(g + dy + offG))))
+            bytes[p + 2] = UInt8(min(255, max(0, Int(b + dy + offB))))
         }
     }
 
@@ -989,15 +1007,16 @@ final class LivePortraitBaker {
             let u = min(1.0, max(0.0, (Float(x) - (splitX - blendHalfW)) * invSpan))
             let t = u * u * (3.0 - 2.0 * u)
             let b = boostL + (boostR - boostL) * t
-            colFine[x] = b * 1.12
-            colMed[x] = b * 0.46
+            colFine[x] = b * 0.56
+            colMed[x] = b * 0.23
         }
+        let cap: Float = 0.055
         for y in 0..<512 {
             let row = y * 512
             for x in 0..<512 {
                 let i = row + x
                 let raw = (lum[i] - bFine[i]) * colFine[x] + (bFine[i] - bMed[i]) * colMed[x]
-                let boost = 0.115 * tanh(raw / 0.115) * 255.0
+                let boost = cap * tanh(raw / cap) * 255.0
                 let p = i * 4
                 bytes[p]   = UInt8(min(255.0, max(0.0, Float(bytes[p])   + boost + 0.5)))
                 bytes[p+1] = UInt8(min(255.0, max(0.0, Float(bytes[p+1]) + boost + 0.5)))
@@ -1087,20 +1106,16 @@ final class LivePortraitBaker {
         return out
     }
 
-    private static func downsampleAlpha128(rgba512 b: [UInt8]) -> [UInt8] {
-        var out = [UInt8](repeating: 255, count: 128 * 128)
-        for y in 0..<128 {
-            let sy0 = y * 4
-            for x in 0..<128 {
-                let sx0 = x * 4
-                var sum = 0
-                for dy in 0..<4 {
-                    let row = (sy0 + dy) * 512
-                    for dx in 0..<4 {
-                        sum += Int(b[(row + sx0 + dx) * 4 + 3])
-                    }
-                }
-                out[y * 128 + x] = UInt8(sum >> 4)
+    private static func downsampleAlpha256(rgba512 b: [UInt8]) -> [UInt8] {
+        let dim = LivePortraitPackIO.fgMaskDim
+        var out = [UInt8](repeating: 255, count: dim * dim)
+        for y in 0..<dim {
+            let row0 = (y * 2) * 512, row1 = row0 + 512
+            for x in 0..<dim {
+                let sx = x * 2
+                let sum = Int(b[(row0 + sx) * 4 + 3]) + Int(b[(row0 + sx + 1) * 4 + 3])
+                    + Int(b[(row1 + sx) * 4 + 3]) + Int(b[(row1 + sx + 1) * 4 + 3])
+                out[y * dim + x] = UInt8((sum + 2) >> 2)
             }
         }
         return out

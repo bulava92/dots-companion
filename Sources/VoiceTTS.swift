@@ -468,10 +468,37 @@ final class VoiceTTSManager: NSObject, ObservableObject, AVAudioPlayerDelegate, 
     private(set) var speechReactionToken = UUID()
     private let localSynthesizer = AVSpeechSynthesizer()
     private let portraitVoice = LivePortraitLocalSpeech()
-    private var cache: [String: Data] = [:]
+    private struct CachedTTS: Sendable {
+        let audio: Data
+        let timings: [LivePortraitCharTiming]?
+    }
+
+    private struct PreparedChunk: @unchecked Sendable {
+        let player: AVAudioPlayer
+        let samples16k: [Float]
+        let timeline: [LivePortraitVoicePose]
+        let text: String
+    }
+
+    private struct StreamConfig: Sendable {
+        let provider: VoiceTTSProvider
+        let model: String
+        let voice: String
+        let instructions: String
+        let apiKey: String
+        let volume: Float
+    }
+
+    private var cache: [String: CachedTTS] = [:]
     private var cacheOrder: [String] = []
     private let maxCacheEntries = 24
     private let maxInputChars = 600
+    private var streamChunks: [String] = []
+    private var streamIndex: Int = 0
+    private var streamConfig: StreamConfig?
+    private var prefetchTask: Task<PreparedChunk?, Never>?
+    private var prefetchedChunk: PreparedChunk?
+    private var streamGeneration: UInt64 = 0
 
     private override init() {
         super.init()
@@ -572,6 +599,13 @@ final class VoiceTTSManager: NSObject, ObservableObject, AVAudioPlayerDelegate, 
     func prewarmPortraitVoice() { portraitVoice.prewarm() }
 
     func stop() {
+        streamGeneration &+= 1
+        prefetchTask?.cancel()
+        prefetchTask = nil
+        prefetchedChunk = nil
+        streamChunks = []
+        streamIndex = 0
+        streamConfig = nil
         currentTask?.cancel()
         currentTask = nil
         stopMetering()
@@ -654,10 +688,18 @@ final class VoiceTTSManager: NSObject, ObservableObject, AVAudioPlayerDelegate, 
         stop()
         lastError = nil
         activeText = rawText
-        let cacheKey = "\(provider.rawValue)|\(model)|\(voice)|\(instructions)|\(text)"
+        let chunks = Self.splitForStreaming(text)
+        let config = StreamConfig(provider: provider, model: model, voice: voice, instructions: instructions, apiKey: apiKey, volume: volume)
+        streamChunks = chunks
+        streamIndex = 0
+        streamConfig = config
+        streamGeneration &+= 1
+        let gen = streamGeneration
 
-        if let cached = cache[cacheKey] {
-            playAudioData(cached, text: text, volume: volume)
+        let firstText = chunks[0]
+        let firstKey = Self.cacheKey(text: firstText, provider: provider, model: model, voice: voice, instructions: instructions)
+        if chunks.count == 1, let cached = cache[firstKey] {
+            playAudioData(cached.audio, text: firstText, volume: volume, timings: cached.timings)
             return
         }
 
@@ -665,61 +707,142 @@ final class VoiceTTSManager: NSObject, ObservableObject, AVAudioPlayerDelegate, 
         currentTask = Task { [weak self] in
             guard let self else { return }
             do {
-                let audioData: Data
-                switch provider {
-                case .openai:
-                    audioData = try await Self.fetchOpenAITTS(
-                        apiKey: apiKey,
-                        model: model,
-                        voice: voice,
-                        instructions: instructions,
-                        text: text
-                    )
-                case .gemini:
-                    audioData = try await Self.fetchGeminiTTS(
-                        apiKey: apiKey,
-                        model: model,
-                        voice: voice,
-                        instructions: instructions,
-                        text: text
-                    )
-                case .elevenlabs:
-                    audioData = try await Self.fetchElevenLabsTTS(
-                        apiKey: apiKey,
-                        model: model,
-                        voiceId: voice,
-                        text: text
-                    )
-                case .deepseek:
-                    audioData = try await Self.fetchDeepSeekTTS(
-                        apiKey: apiKey,
-                        voiceId: voice,
-                        text: text
-                    )
-                case .local:
+                let cached = try await self.fetchChunk(
+                    text: firstText, provider: provider, model: model, voice: voice,
+                    instructions: instructions, apiKey: apiKey, cacheKey: firstKey
+                )
+                guard !Task.isCancelled, self.streamGeneration == gen else { return }
+                let (player, samples16k) = try await Self.preparePlayerAndPCM(cached.audio, volume: volume)
+                guard !Task.isCancelled, self.streamGeneration == gen else { return }
+                async let portrait: Void = self.preparePortrait(samples16k)
+                let timeline = await Self.buildLipTimeline(samples16k: samples16k, text: firstText, timings: cached.timings)
+                await portrait
+                guard !Task.isCancelled, self.streamGeneration == gen else { return }
+                let prepared = PreparedChunk(player: player, samples16k: samples16k, timeline: timeline, text: firstText)
+                let started = await self.startPrepared(prepared, gen: gen, preparePortraitFirst: false)
+                guard started, self.streamGeneration == gen else {
+                    if !Task.isCancelled, self.streamGeneration == gen {
+                        self.lastError = LT("Не удалось воспроизвести аудио")
+                        self.finishStream()
+                    }
                     return
                 }
-                guard !Task.isCancelled else { return }
-                self.storeCache(key: cacheKey, data: audioData)
-                self.playAudioData(audioData, text: text, volume: volume)
+                if self.streamChunks.count > 1 { self.schedulePrefetch(for: 1, gen: gen) }
             } catch is CancellationError {
-                guard !Task.isCancelled else { return }
+                guard !Task.isCancelled, self.streamGeneration == gen else { return }
                 self.isLoading = false
             } catch {
-                guard !Task.isCancelled else { return }
-                self.isLoading = false
-                self.isSpeaking = false
-                self.activeText = nil
+                guard !Task.isCancelled, self.streamGeneration == gen else { return }
                 self.lastError = error.localizedDescription
+                self.finishStream()
             }
         }
     }
 
-    private func storeCache(key: String, data: Data) {
+    private static func cacheKey(text: String, provider: VoiceTTSProvider, model: String, voice: String, instructions: String) -> String {
+        "\(provider.rawValue)|\(model)|\(voice)|\(instructions)|\(text)"
+    }
+
+    private func fetchChunk(
+        text: String, provider: VoiceTTSProvider, model: String, voice: String,
+        instructions: String, apiKey: String, cacheKey: String
+    ) async throws -> CachedTTS {
+        if let cached = cache[cacheKey] { return cached }
+        let result: CachedTTS
+        switch provider {
+        case .openai:
+            result = CachedTTS(audio: try await Self.fetchOpenAITTS(apiKey: apiKey, model: model, voice: voice, instructions: instructions, text: text), timings: nil)
+        case .gemini:
+            result = CachedTTS(audio: try await Self.fetchGeminiTTS(apiKey: apiKey, model: model, voice: voice, instructions: instructions, text: text), timings: nil)
+        case .elevenlabs:
+            let (data, timings) = try await Self.fetchElevenLabsTTS(apiKey: apiKey, model: model, voiceId: voice, text: text)
+            result = CachedTTS(audio: data, timings: timings)
+        case .deepseek:
+            result = CachedTTS(audio: try await Self.fetchDeepSeekTTS(apiKey: apiKey, voiceId: voice, text: text), timings: nil)
+        case .local:
+            throw CancellationError()
+        }
+        try Task.checkCancellation()
+        storeCache(key: cacheKey, value: result)
+        return result
+    }
+
+    private func schedulePrefetch(for index: Int, gen: UInt64) {
+        prefetchTask?.cancel()
+        prefetchTask = nil
+        prefetchedChunk = nil
+        guard streamGeneration == gen, index < streamChunks.count, let config = streamConfig else { return }
+        let chunkText = streamChunks[index]
+        let key = Self.cacheKey(text: chunkText, provider: config.provider, model: config.model, voice: config.voice, instructions: config.instructions)
+        prefetchTask = Task { [weak self] in
+            guard let self else { return nil }
+            do {
+                let cached = try await self.fetchChunk(
+                    text: chunkText, provider: config.provider, model: config.model, voice: config.voice,
+                    instructions: config.instructions, apiKey: config.apiKey, cacheKey: key
+                )
+                guard !Task.isCancelled, self.streamGeneration == gen else { return nil }
+                let prepared = try await Self.prepareChunk(cached, text: chunkText, volume: config.volume)
+                guard !Task.isCancelled, self.streamGeneration == gen else { return nil }
+                self.prefetchedChunk = prepared
+                return prepared
+            } catch {
+                return nil
+            }
+        }
+    }
+
+    private func startPrepared(_ prepared: PreparedChunk, gen: UInt64, preparePortraitFirst: Bool) async -> Bool {
+        if preparePortraitFirst {
+            await preparePortrait(prepared.samples16k)
+        }
+        guard !Task.isCancelled, streamGeneration == gen else { return false }
+        prepared.player.isMeteringEnabled = prepared.timeline.isEmpty
+        prepared.player.prepareToPlay()
+        prepared.player.delegate = self
+        let started = await Self.startAudio(prepared)
+        guard !Task.isCancelled, streamGeneration == gen else {
+            if started {
+                prepared.player.delegate = nil
+                prepared.player.stop()
+            }
+            return false
+        }
+        isLoading = false
+        guard started else {
+            prepared.player.delegate = nil
+            LivePortraitSpeechEngine.shared.stopSpeech()
+            return false
+        }
+        stopMetering()
+        currentPlayer = prepared.player
+        lipTimeline = prepared.timeline
+        liveVisemeKind = 0
+        isSpeaking = true
+        if prepared.timeline.isEmpty { startAudioMetering() }
+        return true
+    }
+
+    private func finishStream() {
+        prefetchTask?.cancel()
+        prefetchTask = nil
+        prefetchedChunk = nil
+        streamChunks = []
+        streamIndex = 0
+        streamConfig = nil
+        stopMetering()
+        LivePortraitSpeechEngine.shared.stopSpeech()
+        currentPlayer = nil
+        isLoading = false
+        isSpeaking = false
+        activeText = nil
+    }
+
+    private func storeCache(key: String, value: CachedTTS) {
         if cache[key] == nil {
             cacheOrder.append(key)
         }
-        cache[key] = data
+        cache[key] = value
         while cacheOrder.count > maxCacheEntries {
             let oldest = cacheOrder.removeFirst()
             cache.removeValue(forKey: oldest)
@@ -747,44 +870,106 @@ final class VoiceTTSManager: NSObject, ObservableObject, AVAudioPlayerDelegate, 
         return String(window)
     }
 
-    private func playAudioData(_ data: Data, text: String, volume: Float) {
+    nonisolated static func splitForStreaming(_ text: String) -> [String] {
+        guard text.count > 90 else { return [text] }
+        let chars = Array(text)
+        let closers: Set<Character> = ["»", "\"", "'", "”", "’", ")"]
+        var rawChunks: [String] = []
+        var start = 0
+        var i = 0
+        while i < chars.count {
+            let c = chars[i]
+            if ".!?…".contains(c) {
+                var end = i + 1
+                while end < chars.count, closers.contains(chars[end]) { end += 1 }
+                let atBoundary = end == chars.count || chars[end].isWhitespace
+                let isDecimal = c == "." && i > 0 && chars[i - 1].isNumber && i + 1 < chars.count && chars[i + 1].isNumber
+                if atBoundary && !isDecimal {
+                    let piece = String(chars[start..<end]).trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !piece.isEmpty { rawChunks.append(piece) }
+                    while end < chars.count, chars[end].isWhitespace { end += 1 }
+                    start = end
+                    i = end
+                    continue
+                }
+            }
+            i += 1
+        }
+        if start < chars.count {
+            let tail = String(chars[start...]).trimmingCharacters(in: .whitespacesAndNewlines)
+            if !tail.isEmpty { rawChunks.append(tail) }
+        }
+        if rawChunks.isEmpty { return [text] }
+
+        // Split an overly long opening sentence on a clause break so first audio starts sooner.
+        if rawChunks[0].count > 120 {
+            let first = Array(rawChunks[0])
+            let maxPos = min(100, first.count - 25)
+            var bestCut: (index: Int, distance: Int)?
+            if maxPos >= 50 {
+                for pos in 50...maxPos {
+                    let isClause = (first[pos] == "," || first[pos] == ";") && pos + 1 < first.count && first[pos + 1] == " "
+                    let isDash = first[pos] == "—" && pos > 0 && first[pos - 1] == " " && pos + 1 < first.count && first[pos + 1] == " "
+                    guard isClause || isDash else { continue }
+                    let cut = pos + 1
+                    let dist = abs(cut - 80)
+                    if bestCut == nil || dist < bestCut!.distance {
+                        bestCut = (cut, dist)
+                    }
+                }
+            }
+            if let cut = bestCut?.index {
+                let head = String(first[..<cut]).trimmingCharacters(in: .whitespacesAndNewlines)
+                let rest = String(first[cut...]).trimmingCharacters(in: .whitespacesAndNewlines)
+                if head.count >= 25 && rest.count >= 25 {
+                    rawChunks[0] = head
+                    rawChunks.insert(rest, at: 1)
+                }
+            }
+        }
+
+        var merged: [String] = []
+        for piece in rawChunks {
+            if piece.count < 25, !merged.isEmpty {
+                merged[merged.count - 1] += " " + piece
+            } else {
+                merged.append(piece)
+            }
+        }
+        if merged.count > 1, merged[0].count < 25 {
+            merged[1] = merged[0] + " " + merged[1]
+            merged.removeFirst()
+        }
+        return merged.isEmpty ? [text] : merged
+    }
+
+    private func playAudioData(_ data: Data, text: String, volume: Float, timings: [LivePortraitCharTiming]? = nil) {
         isLoading = true
+        let gen = streamGeneration
         currentTask = Task { [weak self] in
             guard let self, !Task.isCancelled else { return }
             do {
                 // Decode once in memory so Ditto and the lip timeline share the same 16 kHz PCM
                 // without writing temporary files or blocking drawing.
                 let (player, samples16k) = try await Self.preparePlayerAndPCM(data, volume: volume)
-                guard !Task.isCancelled else { return }
+                guard !Task.isCancelled, self.streamGeneration == gen else { return }
                 async let portrait: Void = self.preparePortrait(samples16k)
-                let timeline = await Self.buildLipTimeline(samples16k: samples16k, text: text)
+                let timeline = await Self.buildLipTimeline(samples16k: samples16k, text: text, timings: timings)
                 await portrait
-                guard !Task.isCancelled else { return }
-                player.isMeteringEnabled = timeline.isEmpty
-                player.prepareToPlay()
-                player.delegate = self
-                let started = await Self.startAudio(player)
-                guard !Task.isCancelled else { started?.stop(); return }
-                self.isLoading = false
-                guard let started else {
-                    LivePortraitSpeechEngine.shared.stopSpeech()
-                    self.lastError = LT("Не удалось воспроизвести аудио")
-                    self.activeText = nil
+                guard !Task.isCancelled, self.streamGeneration == gen else { return }
+                let prepared = PreparedChunk(player: player, samples16k: samples16k, timeline: timeline, text: text)
+                let started = await self.startPrepared(prepared, gen: gen, preparePortraitFirst: false)
+                guard started else {
+                    if !Task.isCancelled, self.streamGeneration == gen {
+                        self.lastError = LT("Не удалось воспроизвести аудио")
+                        self.finishStream()
+                    }
                     return
                 }
-                self.stopMetering()
-                self.currentPlayer = started
-                self.lipTimeline = timeline
-                self.liveVisemeKind = 0
-                self.isSpeaking = true
-                if timeline.isEmpty { self.startAudioMetering() }
             } catch {
-                guard !Task.isCancelled else { return }
-                LivePortraitSpeechEngine.shared.stopSpeech()
+                guard !Task.isCancelled, self.streamGeneration == gen else { return }
                 self.lastError = LT("Не удалось декодировать аудио от API")
-                self.isLoading = false
-                self.isSpeaking = false
-                self.activeText = nil
+                self.finishStream()
             }
         }
     }
@@ -812,10 +997,17 @@ final class VoiceTTSManager: NSObject, ObservableObject, AVAudioPlayerDelegate, 
     }
 
     // Opening the output device on first play can block for several display frames.
-    // Hand the player back to the main actor only after that call returns.
-    nonisolated private static func startAudio(_ player: sending AVAudioPlayer) async -> sending AVAudioPlayer? {
-        guard !Task.isCancelled, player.play() else { return nil }
-        return player
+    // Run `play()` off the main actor and report the result back.
+    nonisolated private static func startAudio(_ prepared: PreparedChunk) async -> Bool {
+        guard !Task.isCancelled else { return false }
+        return prepared.player.play()
+    }
+
+    nonisolated private static func prepareChunk(_ cached: CachedTTS, text: String, volume: Float) async throws -> PreparedChunk {
+        let (player, samples16k) = try await preparePlayerAndPCM(cached.audio, volume: volume)
+        let timeline = await buildLipTimeline(samples16k: samples16k, text: text, timings: cached.timings)
+        try Task.checkCancellation()
+        return PreparedChunk(player: player, samples16k: samples16k, timeline: timeline, text: text)
     }
 
     nonisolated private static func preparePlayerAndPCM(_ data: Data, volume: Float) async throws
@@ -835,10 +1027,14 @@ final class VoiceTTSManager: NSObject, ObservableObject, AVAudioPlayerDelegate, 
         return (player, samples16k)
     }
 
-    nonisolated private static func buildLipTimeline(samples16k: [Float], text: String) async -> [LivePortraitVoicePose] {
+    nonisolated private static func buildLipTimeline(
+        samples16k: [Float],
+        text: String,
+        timings: [LivePortraitCharTiming]? = nil
+    ) async -> [LivePortraitVoicePose] {
         guard !samples16k.isEmpty else { return [] }
         return samples16k.withUnsafeBufferPointer {
-            LivePortraitVoicePose.analyze($0, rate: LivePortraitAudioDecoder.sampleRate, text: text)
+            LivePortraitVoicePose.analyze($0, rate: LivePortraitAudioDecoder.sampleRate, text: text, charTimings: timings)
         }
     }
 
@@ -906,11 +1102,45 @@ final class VoiceTTSManager: NSObject, ObservableObject, AVAudioPlayerDelegate, 
     nonisolated func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
         Task { @MainActor [weak self] in
             guard let self, self.currentPlayer === player else { return }
-            self.stopMetering()
-            LivePortraitSpeechEngine.shared.stopSpeech()
             self.currentPlayer = nil
-            self.isSpeaking = false
-            self.activeText = nil
+            self.stopMetering()
+            let gen = self.streamGeneration
+            if self.streamIndex + 1 < self.streamChunks.count {
+                self.streamIndex += 1
+                let ready = self.prefetchedChunk
+                self.prefetchedChunk = nil
+                let pending = self.prefetchTask
+                self.prefetchTask = nil
+                self.currentTask?.cancel()
+                self.currentTask = Task { [weak self] in
+                    guard let self else { return }
+                    let next: PreparedChunk?
+                    if let ready {
+                        next = ready
+                    } else {
+                        self.isLoading = true
+                        next = await pending?.value
+                    }
+                    guard !Task.isCancelled, self.streamGeneration == gen else { return }
+                    guard let next else {
+                        self.finishStream()
+                        return
+                    }
+                    self.currentSpeechReaction = LivePortraitVoicePose.speechReaction(for: next.text)
+                    self.speechReactionToken = UUID()
+                    let started = await self.startPrepared(next, gen: gen, preparePortraitFirst: true)
+                    guard !Task.isCancelled, self.streamGeneration == gen else { return }
+                    guard started else {
+                        self.finishStream()
+                        return
+                    }
+                    if self.streamIndex + 1 < self.streamChunks.count {
+                        self.schedulePrefetch(for: self.streamIndex + 1, gen: gen)
+                    }
+                }
+                return
+            }
+            self.finishStream()
         }
     }
 
@@ -1091,11 +1321,11 @@ final class VoiceTTSManager: NSObject, ObservableObject, AVAudioPlayerDelegate, 
         model: String,
         voiceId: String,
         text: String
-    ) async throws -> Data {
+    ) async throws -> (Data, [LivePortraitCharTiming]?) {
         let safeVoice = voiceId.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !safeVoice.isEmpty,
               let encoded = safeVoice.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed),
-              let url = URL(string: "https://api.elevenlabs.io/v1/text-to-speech/\(encoded)") else {
+              let url = URL(string: "https://api.elevenlabs.io/v1/text-to-speech/\(encoded)/with-timestamps") else {
             throw NSError(domain: "VoiceTTS", code: -1, userInfo: [NSLocalizedDescriptionKey: LT("Некорректный Voice ID ElevenLabs")])
         }
         let body: [String: Any] = [
@@ -1110,7 +1340,7 @@ final class VoiceTTSManager: NSObject, ObservableObject, AVAudioPlayerDelegate, 
         req.httpMethod = "POST"
         req.timeoutInterval = 30
         req.setValue(apiKey, forHTTPHeaderField: "xi-api-key")
-        req.setValue("audio/mpeg", forHTTPHeaderField: "Accept")
+        req.setValue("application/json", forHTTPHeaderField: "Accept")
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.httpBody = try JSONSerialization.data(withJSONObject: body)
 
@@ -1121,7 +1351,38 @@ final class VoiceTTSManager: NSObject, ObservableObject, AVAudioPlayerDelegate, 
                 NSLocalizedDescriptionKey: parseAPIError(data: data, status: status, provider: "ElevenLabs"),
             ])
         }
-        return data
+        struct ELAlignment: Decodable {
+            let characters: [String]
+            let character_start_times_seconds: [Double]
+            let character_end_times_seconds: [Double]
+        }
+        struct ELTimestampResponse: Decodable {
+            let audio_base64: String
+            let alignment: ELAlignment?
+            let normalized_alignment: ELAlignment?
+        }
+        let decoded = try JSONDecoder().decode(ELTimestampResponse.self, from: data)
+        guard let audio = Data(base64Encoded: decoded.audio_base64) else {
+            throw NSError(domain: "VoiceTTS", code: -2, userInfo: [
+                NSLocalizedDescriptionKey: LT("ElevenLabs не вернул аудиоданные"),
+            ])
+        }
+        if let align = decoded.normalized_alignment ?? decoded.alignment,
+           align.characters.count == align.character_start_times_seconds.count,
+           align.characters.count == align.character_end_times_seconds.count {
+            var timings: [LivePortraitCharTiming] = []
+            timings.reserveCapacity(align.characters.count)
+            for i in align.characters.indices {
+                guard let ch = align.characters[i].first else { continue }
+                timings.append(LivePortraitCharTiming(
+                    character: ch,
+                    startSec: align.character_start_times_seconds[i],
+                    endSec: align.character_end_times_seconds[i]
+                ))
+            }
+            return (audio, timings.isEmpty ? nil : timings)
+        }
+        return (audio, nil)
     }
 
     private static func fetchDeepSeekTTS(
@@ -1173,378 +1434,5 @@ final class VoiceTTSManager: NSObject, ObservableObject, AVAudioPlayerDelegate, 
             }
         }
         return "\(provider) HTTP \(status)"
-    }
-}
-
-struct VoiceTTSCardView: View {
-    @ObservedObject private var tts = VoiceTTSManager.shared
-    @State private var enabled = VoiceTTSPrefs.enabled
-    @State private var autoSpeak = VoiceTTSPrefs.autoSpeak
-    @State private var muteOnCalls = VoiceTTSPrefs.muteOnCalls
-    @State private var provider = VoiceTTSPrefs.provider
-    @State private var modelText = VoiceTTSPrefs.activeModel(for: VoiceTTSPrefs.provider)
-    @State private var voice = VoiceTTSPrefs.activeVoice(for: VoiceTTSPrefs.provider)
-    @State private var instructions = VoiceTTSPrefs.instructions
-    @State private var volume = VoiceTTSPrefs.volume
-    @State private var localRate = VoiceTTSPrefs.localRate
-
-    private var keyInfo: (key: String?, sourceLabel: String?) { provider.resolveAPIKeyWithSource() }
-    private var hasKey: Bool { !provider.requiresAPIKey || keyInfo.key != nil }
-
-    private var activeVoiceOptions: [(id: String, label: String)] {
-        if provider == .elevenlabs {
-            var base = tts.elevenLabsVoices.isEmpty ? provider.voicePresets : tts.elevenLabsVoices
-            if !voice.isEmpty && !base.contains(where: { $0.id == voice }) {
-                base.insert((voice, L("Из конфига (\(voice.prefix(8))…)", "From config (\(voice.prefix(8))…)")), at: 0)
-            }
-            return base
-        }
-        return provider.voicePresets
-    }
-
-    private func syncFieldsForProvider(_ p: VoiceTTSProvider) {
-        modelText = VoiceTTSPrefs.activeModel(for: p)
-        voice = VoiceTTSPrefs.activeVoice(for: p)
-    }
-
-    private func saveModel(_ value: String) {
-        modelText = value
-        switch provider {
-        case .openai: VoiceTTSPrefs.openaiModel = value
-        case .gemini: VoiceTTSPrefs.geminiModel = value
-        case .elevenlabs: VoiceTTSPrefs.elevenLabsModel = value
-        case .deepseek, .local: break
-        }
-    }
-
-    private func saveVoice(_ value: String) {
-        voice = value
-        switch provider {
-        case .openai: VoiceTTSPrefs.openaiVoice = value
-        case .gemini: VoiceTTSPrefs.geminiVoice = value
-        case .elevenlabs: VoiceTTSPrefs.elevenLabsVoice = value
-        case .deepseek: VoiceTTSPrefs.deepSeekVoice = value
-        case .local: VoiceTTSPrefs.localVoice = value
-        }
-    }
-
-    var body: some View {
-        SectionCard(title: LT("Озвучка (TTS)")) {
-            VStack(alignment: .leading, spacing: 11) {
-                SwitchRow(
-                    title: LT("Включить озвучку голосом"),
-                    isOn: Binding(
-                        get: { enabled },
-                        set: { val in
-                            enabled = val
-                            VoiceTTSPrefs.enabled = val
-                            if !val { tts.stop() }
-                        }
-                    )
-                )
-
-                if enabled {
-                    SwitchRow(
-                        title: LT("Озвучивать карточки автоматически"),
-                        isOn: Binding(
-                            get: { autoSpeak },
-                            set: { val in
-                                autoSpeak = val
-                                VoiceTTSPrefs.autoSpeak = val
-                            }
-                        )
-                    )
-                    SwitchRow(
-                        title: LT("Молчать на созвонах и в «Не беспокоить»"),
-                        isOn: Binding(
-                            get: { muteOnCalls },
-                            set: { val in
-                                muteOnCalls = val
-                                VoiceTTSPrefs.muteOnCalls = val
-                            }
-                        )
-                    )
-
-                    Divider().opacity(0.5)
-
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text(LT("Провайдер"))
-                        CompactSegmentedPicker(
-                            options: VoiceTTSProvider.allCases,
-                            titleFor: { $0.title },
-                            selection: Binding(
-                                get: { provider },
-                                set: { p in
-                                    provider = p
-                                    VoiceTTSPrefs.provider = p
-                                    syncFieldsForProvider(p)
-                                    tts.lastError = nil
-                                }
-                            )
-                        )
-                    }
-
-                    HStack(spacing: 6) {
-                        Circle()
-                            .fill(hasKey ? Color.green : Color.orange)
-                            .frame(width: 6, height: 6)
-                        Text(
-                            provider == .local
-                                ? LT("Встроенный синтез речи macOS (офлайн, без ключа)")
-                                : (hasKey
-                                    ? L("Ключ найден (\(keyInfo.sourceLabel ?? provider.configPath))", "Key found (\(keyInfo.sourceLabel ?? provider.configPath))")
-                                    : L("Ключ не найден в \(provider.configPath)", "Key not found in \(provider.configPath)"))
-                        )
-                            .font(.system(size: 11))
-                            .foregroundStyle(.secondary)
-                    }
-                    .padding(.top, -2)
-
-                    if provider == .deepseek {
-                        Text(LT("DeepSeek TTS поддерживает EN, ZH, JA, KO и др. (русский официально пока не поддерживается)."))
-                            .font(.system(size: 10.5))
-                            .foregroundStyle(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-
-                    if !provider.modelPresets.isEmpty {
-                        VStack(alignment: .leading, spacing: 6) {
-                            HStack {
-                                Text(LT("Модель"))
-                                Spacer()
-                                DotsDropdownMenu(title: LT("Выбрать пресет")) {
-                                    ForEach(provider.modelPresets, id: \.self) { preset in
-                                        Button(preset) { saveModel(preset) }
-                                    }
-                                }
-                            }
-                            TextField(
-                                provider == .openai ? VoiceTTSPrefs.defaultOpenAIModel : (provider == .elevenlabs ? VoiceTTSPrefs.defaultElevenLabsModel : VoiceTTSPrefs.defaultGeminiModel),
-                                text: Binding(
-                                    get: { modelText },
-                                    set: { saveModel($0) }
-                                )
-                            )
-                            .textFieldStyle(.roundedBorder)
-                            .font(.system(size: 12, design: .monospaced))
-                        }
-                    }
-
-                    HStack {
-                        Text(LT("Голос"))
-                        Spacer()
-                        if provider == .elevenlabs && hasKey {
-                            Button(tts.isLoadingElevenVoices ? LT("Загрузка…") : LT("Из аккаунта")) {
-                                tts.refreshElevenLabsVoices()
-                            }
-                            .buttonStyle(.plain)
-                            .font(.system(size: 11, weight: .medium))
-                            .foregroundStyle(.secondary)
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 3)
-                            .dotsInteractiveHover(cornerRadius: 6, scale: DotsHoverTokens.buttonScale)
-                            .disabled(tts.isLoadingElevenVoices)
-                        }
-                        let presets = activeVoiceOptions
-                        DotsDropdownPicker(
-                            options: presets.map(\.id),
-                            selection: Binding(
-                                get: { voice },
-                                set: { saveVoice($0) }
-                            ),
-                            titleFor: { id in presets.first(where: { $0.id == id })?.label ?? id },
-                            minWidth: 160
-                        )
-                    }
-
-                    if provider == .elevenlabs {
-                        HStack(spacing: 8) {
-                            Text("Voice ID")
-                                .font(.system(size: 11.5))
-                                .foregroundStyle(.secondary)
-                            TextField(
-                                VoiceTTSPrefs.defaultElevenLabsVoice,
-                                text: Binding(
-                                    get: { voice },
-                                    set: { saveVoice($0) }
-                                )
-                            )
-                            .textFieldStyle(.roundedBorder)
-                            .font(.system(size: 11.5, design: .monospaced))
-                        }
-                    }
-
-                    if provider == .local {
-                        HStack(spacing: 10) {
-                            Text(LT("Скорость"))
-                            Slider(
-                                value: Binding(
-                                    get: { localRate },
-                                    set: { val in
-                                        localRate = val
-                                        VoiceTTSPrefs.localRate = val
-                                    }
-                                ),
-                                in: 0.35...0.65
-                            )
-                            Text(String(format: "%.2f×", localRate / 0.50))
-                                .font(.system(size: 11.5, design: .monospaced))
-                                .foregroundStyle(.secondary)
-                                .frame(width: 42, alignment: .trailing)
-                        }
-                    } else if provider.supportsInstructions {
-                        VStack(alignment: .leading, spacing: 5) {
-                            HStack {
-                                Text(LT("Инструкция (стиль и интонация)"))
-                                Spacer()
-                                if !instructions.isEmpty {
-                                    Button(LT("Очистить")) {
-                                        instructions = ""
-                                        VoiceTTSPrefs.instructions = ""
-                                    }
-                                    .buttonStyle(.plain)
-                                    .font(.system(size: 11, weight: .medium))
-                                    .foregroundStyle(.secondary)
-                                    .padding(.horizontal, 6)
-                                    .padding(.vertical, 2)
-                                    .dotsInteractiveHover(cornerRadius: 6, scale: DotsHoverTokens.buttonScale)
-                                }
-                            }
-                            TextEditor(text: Binding(
-                                get: { instructions },
-                                set: { val in
-                                    instructions = val
-                                    VoiceTTSPrefs.instructions = val
-                                }
-                            ))
-                            .font(.system(size: 12))
-                            .frame(minHeight: 54, maxHeight: 78)
-                            .padding(4)
-                            .background(Color(nsColor: .textBackgroundColor).opacity(0.65), in: RoundedRectangle(cornerRadius: 6))
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 6)
-                                    .stroke(Color.primary.opacity(0.14), lineWidth: 1)
-                            )
-                            Text(LT("Опционально. Например: «Говори тепло, живо и лаконично»."))
-                                .font(.system(size: 10.5))
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-
-                    HStack(spacing: 10) {
-                        Text(LT("Громкость"))
-                        Slider(
-                            value: Binding(
-                                get: { volume },
-                                set: { val in
-                                    volume = val
-                                    VoiceTTSPrefs.volume = val
-                                }
-                            ),
-                            in: 0.1...1.0
-                        )
-                        Text("\(Int(round(volume * 100)))%")
-                            .font(.system(size: 11.5, design: .monospaced))
-                            .foregroundStyle(.secondary)
-                            .frame(width: 36, alignment: .trailing)
-                    }
-
-                    HStack(spacing: 8) {
-                        PillButton(
-                            title: tts.isLoading ? LT("Генерация…") : LT("Проверить голос"),
-                            symbol: "speaker.wave.2.fill",
-                            active: true,
-                            compact: true
-                        ) {
-                            let sample = L("Привет! Я \(CompanionBranding.name()), готов озвучивать твои уведомления и таймеры.", "Hi! I'm \(CompanionBranding.name()), ready to speak your notifications and timers.")
-                            tts.speak(sample, automatic: false)
-                        }
-                        .disabled(tts.isLoading || !hasKey)
-
-                        if tts.isSpeaking || tts.isLoading {
-                            PillButton(title: LT("Стоп"), compact: true) {
-                                tts.stop()
-                            }
-                        }
-                        Spacer()
-                    }
-
-                    if let err = tts.lastError {
-                        Text(err)
-                            .font(.system(size: 11))
-                            .foregroundStyle(.red)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                } else {
-                    Text(LT("Когда выключено, компаньон работает без голосовых запросов к API."))
-                        .font(.system(size: 11))
-                        .foregroundStyle(.secondary)
-                }
-            }
-            .font(.system(size: 12.5))
-        }
-    }
-}
-
-struct VoiceAndSoundTabView: View {
-    @ObservedObject var model: ControlCenterModel
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            PageHeader(
-                title: LT("Звук и голос"),
-                subtitle: LT("Озвучка карточек (OpenAI, Gemini, ElevenLabs, DeepSeek, macOS), сигналы и «Не беспокоить»")
-            )
-
-            VoiceTTSCardView()
-
-            SectionCard(title: LT("Звук карточек и «Не беспокоить»")) {
-                VStack(alignment: .leading, spacing: 11) {
-                    HStack {
-                        Text(LT("Звук карточки"))
-                            .font(.system(size: 12.5))
-                        Spacer()
-                        DotsDropdownPicker(
-                            options: CardChime.allCases,
-                            selection: Binding(get: { model.cardChime }, set: { model.pickCardChime($0) }),
-                            titleFor: { $0.title },
-                            minWidth: 140
-                        )
-                    }
-
-                    Divider().opacity(0.5)
-
-                    HStack {
-                        Text("\(LT("Не беспокоить")): \(model.dndSummary)")
-                            .font(.system(size: 12.5, weight: .medium))
-                        Spacer()
-                    }
-                    ChipFlowLayout(spacing: 7, lineSpacing: 7) {
-                        PillButton(title: LT("Выкл"), active: !model.isDNDNow, tint: model.uiAccentColor, compact: true) {
-                            model.setDND(until: 0)
-                        }
-                        PillButton(title: LT("30 мин"), active: model.dndRemaining > 0 && model.dndRemaining <= 1800, tint: .orange, compact: true) {
-                            model.setDND(until: Date().timeIntervalSince1970 + 1800)
-                        }
-                        PillButton(title: LT("1 час"), active: model.dndRemaining > 1800, tint: .orange, compact: true) {
-                            model.setDND(until: Date().timeIntervalSince1970 + 3600)
-                        }
-                        PillButton(title: LT("До отмены"), active: model.dndUntil < 0, tint: .orange, compact: true) {
-                            model.setDND(until: -1)
-                        }
-                    }
-
-                    SwitchRow(title: LT("Тихо на созвонах"), isOn: Binding(get: { model.quietCalls }, set: { model.setQuietCalls($0) }))
-                    SwitchRow(
-                        title: LT("Клик по питомцу мьютит микрофон"),
-                        subtitle: LT("Когда микрофон активен или замьючен, одиночный клик переключает MUTE"),
-                        isOn: Binding(get: { model.clickToMuteMic }, set: { model.setClickToMuteMic($0) })
-                    )
-                    if model.dotsEnabled {
-                        SwitchRow(title: LT("Тихо в ChatGPT"), isOn: Binding(get: { model.quietChatGPT }, set: { model.setQuietChatGPT($0) }))
-                    }
-                }
-            }
-        }
     }
 }
