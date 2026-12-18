@@ -525,11 +525,11 @@ fragment float4 lpFace(
         offset.y += raise * concern * (inner * 0.085f - 0.022f) * browMask;
         offset.x += sign(face.x) * raise * inner * 0.032f * u.gesture.z * browMask;
         if (face.y > 0.05f) {
-            offset.y += (0.024f * smileSide + 0.018f * min(smile, 0.75f)) * lidMask * smoothstep(0.05f, 0.14f, face.y);
+            offset.y += (0.024f * smileSide + 0.022f * min(smile, 0.80f)) * lidMask * smoothstep(0.05f, 0.14f, face.y);
         }
-        float surprise = clamp(u.speechExpression.y + u.gesture.y * sign(face.x), -0.90f, 1.00f);
+        float surprise = clamp(u.speechExpression.y + u.gesture.y * sign(face.x), -0.95f, 1.05f);
         if (face.y < 0) offset.y += min(0.0f, u.gesture.w) * 0.037f * lidMask;
-        offset.y += raise * surprise * 0.056f * browMask;
+        offset.y += raise * surprise * 0.068f * browMask;
         sampleUV += eyeSpan * lpRot2d(offset, u.eyeTilt);
     }
     if (any(abs(u.hairSway) > 0.0001f)) {
@@ -1305,7 +1305,7 @@ final class LivePortraitMTKView: MTKView, MTKViewDelegate {
             }
         }
 
-        if realSpeaking {
+        if realSpeaking && !tts.hasLipTimeline {
             if speechReactionToken != tts.speechReactionToken {
                 speechReactionToken = tts.speechReactionToken
                 let inferred = tts.currentSpeechReaction
@@ -1328,6 +1328,7 @@ final class LivePortraitMTKView: MTKView, MTKViewDelegate {
             }
         } else {
             speechMood = 0
+            if realSpeaking { speechReactionToken = tts.speechReactionToken }
         }
 
         let manual = now < burstUntil
@@ -1607,18 +1608,20 @@ final class LivePortraitMTKView: MTKView, MTKViewDelegate {
                 break
             }
         }
-        smoothSpeechBrowAsym += (speechBrowAsym - smoothSpeechBrowAsym) * (1 - exp(-dt * 12))
+        let timelineBrowAsym: Float = (realSpeaking && inLipSync) ? mouth.browAsym : 0
+        let targetBrowAsym = max(-1, min(1, timelineBrowAsym + speechBrowAsym))
+        smoothSpeechBrowAsym += (targetBrowAsym - smoothSpeechBrowAsym) * (1 - exp(-dt * 12))
 
         // Follow the speaker's changes in pose, independent of the source
         // photo's orientation. Bound travel in eye spans and roll in radians.
         let angles = dittoFrame?.headAngles ?? mouth.head
         let speechGesture = dittoFrame?.gestureWeight ?? 1
         let baked = realSpeaking && dittoFrame == nil
-        let turn = speechGesture * 0.040 * tanh(angles.y * 0.68) + smoothTilt.x * (baked ? 0.012 : 0.025) + speechHeadDelta.x
-        let nod = speechGesture * (0.044 * tanh(angles.x * 0.50) + accent * (baked ? 0.024 : 0.040))
+        let turn = speechGesture * 0.062 * tanh(angles.y * 0.80) + smoothTilt.x * (baked ? 0.014 : 0.025) + speechHeadDelta.x
+        let nod = speechGesture * (0.058 * tanh(angles.x * 0.62) + accent * (baked ? 0.034 : 0.044))
                   + smoothTilt.y * 0.016 + breathCentered * 0.005 + speechHeadDelta.y
-        let roll = speechGesture * 0.026 * tanh(angles.z * 1.55) - smoothTilt.x * 0.012 + speechHeadDelta.z
-        // Two stages soften changes of velocity; settle briskly after audio ends for a clean beat into ending emotion.
+        let roll = speechGesture * 0.048 * tanh(angles.z * 1.45) - smoothTilt.x * 0.012 + speechHeadDelta.z
+        // Two stages soften changes of velocity; settle briskly after audio ends for a clean exit.
         let follow = realSpeaking
             ? SIMD3<Float>(1 - exp(-dt * 16), 1 - exp(-dt * 19), 1 - exp(-dt * 13))
             : SIMD3<Float>(1 - exp(-dt * 20), 1 - exp(-dt * 22), 1 - exp(-dt * 18))
@@ -1650,8 +1653,8 @@ final class LivePortraitMTKView: MTKView, MTKViewDelegate {
         let glance = SIMD2(cue.z, cue.w)
         let gazeGoal = smoothTilt * SIMD2<Float>(0.016, 0.009) + glance + speechGazeDelta + gazeJitter * 0.55 - counterGaze
         gaze += (gazeGoal - gaze) * (1 - exp(-dt * 32))
-        let baseSmile = cue.x < 0 ? cue.x : min(1, 0.08 + cue.x + max(0, accent) * 0.20)
-        let baseBrow = cue.y != 0 ? cue.y : max(0, accent) * 0.52
+        let baseSmile = cue.x < 0 ? cue.x : min(1, 0.06 + cue.x + max(0, accent) * 0.22)
+        let baseBrow = cue.y != 0 ? (cue.y + max(0, accent) * 0.28) : max(0, accent) * 0.56
         let affect = SIMD2<Float>(
             max(-1, min(1, baseSmile + affectDelta.x)),
             max(-1, min(1.25, baseBrow + affectDelta.y))

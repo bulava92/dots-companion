@@ -19,6 +19,8 @@ struct LivePortraitVoicePose {
     var lipTension = SIMD2<Float>.zero
     // Signed warmth, brow lift and binocular gaze in units of the interocular span.
     var expression = SIMD4<Float>.zero
+    // Signed eyebrow asymmetry per clause (+ raises one brow playfully/curiously).
+    var browAsym: Float = 0
     var blinkCue: Float = 0
 
     static func sample(_ track: [Self], at time: Double) -> Self {
@@ -32,6 +34,7 @@ struct LivePortraitVoicePose {
                     support: a.support + (b.support - a.support) * t,
                     lipTension: a.lipTension + (b.lipTension - a.lipTension) * t,
                     expression: a.expression + (b.expression - a.expression) * t,
+                    browAsym: a.browAsym + (b.browAsym - a.browAsym) * t,
                     blinkCue: a.blinkCue + (b.blinkCue - a.blinkCue) * t)
     }
 

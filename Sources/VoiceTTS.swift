@@ -456,6 +456,7 @@ final class VoiceTTSManager: NSObject, ObservableObject, AVAudioPlayerDelegate, 
     private var meterTimer: Timer?
     private var localMouthDecayAt: TimeInterval = 0
     private var lipTimeline: [LivePortraitVoicePose] = []
+    var hasLipTimeline: Bool { !lipTimeline.isEmpty }
     private(set) var currentSpeechReaction: LivePortraitReaction = .none
     private(set) var speechReactionToken = UUID()
     private let localSynthesizer = AVSpeechSynthesizer()

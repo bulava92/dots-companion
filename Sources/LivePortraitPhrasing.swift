@@ -33,31 +33,31 @@ private struct Phrase {
             default: break
             }
             let reading: Tone?
-            if ["ой", "ах", "ого", "ух", "вау", "ох"].contains(word) {
+            if ["ой", "ах", "ого", "ух", "вау", "ох", "ничего", "обалдеть"].contains(word) {
                 reading = .surprise
-            } else if matches("хаха", "ахах", "хехе", "хихи", "ржу", "смешн", "шутк", "шучу", "прикол", "весел") {
+            } else if matches("хаха", "ахах", "хехе", "хихи", "ржу", "смешн", "шутк", "шучу", "прикол", "весел", "угар") {
                 reading = .laugh
             } else if matches("хватит", "прекрат", "надоел", "бесит", "злюсь", "злая", "сержус", "дурак", "достал", "нельзя", "строг") {
                 reading = .stern
-            } else if matches("конечн", "серьёзн", "серьезн", "неужел", "подкол", "дразн", "ну да", "ага") {
+            } else if matches("конечн", "серьёзн", "серьезн", "неужел", "подкол", "дразн", "ну да", "ага", "правд", "ладно") {
                 reading = .tease
-            } else if matches("думаю", "интересн", "пожалуй", "почему", "зачем", "странн", "любопыт", "кстати") {
+            } else if matches("думаю", "интересн", "пожалуй", "почему", "зачем", "странн", "любопыт", "кстати", "подожд", "знаешь", "слушай") {
                 reading = .curious
-            } else if matches("груст", "страш", "больно", "тревож", "ужас", "плох", "боюсь", "жаль",
+            } else if matches("груст", "страш", "больно", "тревож", "ужас", "плох", "боюсь", "жаль", "жалко", "сложн", "устал",
                               "сожал", "прости", "извини", "пережива", "расстраива") {
                 reading = negated ? .comfort : .concern
-            } else if negated && matches("нрав", "рад", "хочу", "люблю") {
+            } else if negated && matches("нрав", "рад", "хочу", "люблю", "смож") {
                 reading = .concern
             } else if negated {
                 reading = nil
             } else if matches("привет", "здравствуй") || (word == "пока" && words.count == 1) {
                 reading = .greeting
-            } else if matches("улыбни", "улыбнит", "давай", "представь", "посмотри") {
+            } else if matches("улыбни", "улыбнит", "давай", "представь", "посмотри", "смотри") {
                 reading = .invitation
-            } else if matches("спасибо", "благодар", "обнима", "люблю", "скуча", "соскучи") {
+            } else if matches("спасибо", "благодар", "обнима", "люблю", "скуча", "соскучи", "нежно", "тепл") {
                 reading = .gratitude
-            } else if matches("улыб", "смею", "радую", "красив", "прекрасн", "замечательн", "отличн",
-                              "восхит", "обожа", "чудесн", "нрав", "восторг", "великолеп", "потрясающ", "здорово") {
+            } else if matches("улыб", "смею", "радую", "красив", "прекрасн", "замечательн", "отличн", "идеальн", "классн", "супер", "крут",
+                              "восхит", "обожа", "чудесн", "нрав", "восторг", "великолеп", "потрясающ", "здорово", "чисто") {
                 reading = .praise
             } else {
                 reading = nil
@@ -80,26 +80,26 @@ extension LivePortraitVoicePose {
         guard !spans.isEmpty else { return }
         let phrases = parts.map(Phrase.init)
         let aligned = phrases.count == spans.count
-        // Always blink on actual breaths. Avoid glancing away from someone
-        // being greeted or reassured.
-        var lastGlance = -60
+        // Always blink on actual breaths, and weave natural short eye glances on
+        // phrase pauses so the eyes stay alive across long sentences.
+        var lastGlance = -45
         for i in spans.indices.dropFirst() {
             let start = spans[i].lowerBound, end = spans[i - 1].upperBound
             let gap = start - end
-            if gap >= 11 && (!aligned || phrases[i - 1].boundary || gap >= 19) {
+            if gap >= 11 && (!aligned || phrases[i - 1].boundary || gap >= 18) {
                 let onset = end + (gap - 10) / 2
                 for j in onset..<(onset + 3) { track[j].blinkCue = 1 }
             }
             let tone = aligned ? phrases[i].tone : .plain
-            guard gap >= 10, start - lastGlance >= 45,
+            guard gap >= 8, start - lastGlance >= 32,
                   tone != .greeting, tone != .comfort, tone != .gratitude else { continue }
             lastGlance = start
-            let side: Float = track[start].head.y >= 0 ? 1 : -1
-            let look = max(end - 3, start - 23)
-            for j in look..<min(track.count, start + 5) {
-                let weight = ramp(Float(j - look), 0, 4) * (1 - ramp(Float(j - start), -4, 3))
-                track[j].expression.z = side * 0.026 * weight
-                track[j].expression.w = (tone == .surprise ? -0.010 : 0.012) * weight
+            let side: Float = (track[start].head.y >= 0 ? 1 : -1) * (i % 2 == 0 ? 1 : -1)
+            let look = max(end - 2, start - 22)
+            for j in look..<min(track.count, start + 6) {
+                let weight = ramp(Float(j - look), 0, 4) * (1 - ramp(Float(j - start), -4, 4))
+                track[j].expression.z = side * 0.036 * weight
+                track[j].expression.w = (tone == .surprise || tone == .curious ? -0.015 : 0.014) * weight
             }
         }
         guard !phrases.isEmpty else { return }
@@ -109,6 +109,7 @@ extension LivePortraitVoicePose {
         let voiced = aligned ? [] : spans.flatMap { Array($0) }
         let total = phrases.reduce(0) { $0 + $1.count }
         var letter = 0
+        var lastSide: Float = -1
         for (i, phrase) in phrases.enumerated() {
             defer { letter += phrase.count }
             let clock = clocks[i]
@@ -127,46 +128,91 @@ extension LivePortraitVoicePose {
             let delighted = phrase.tone == .surprise && next == .praise
             let worried = phrase.tone == .surprise && next == .concern
             let question = phrase.stop == "?"
-            let emphasis = phrase.strength * (0.8 + 0.2 * min(1, level[beat] / peak))
+            let emphasis = phrase.strength * (0.82 + 0.22 * min(1, level[beat] / peak))
+            // Alternate posture side across consecutive clauses so long sentences flow naturally.
+            let side: Float = -lastSide
+            lastSide = side
             var warmth: Float = 0
             var brow: Float = 0
+            var browAsym: Float = 0
+            var turn: Float = 0
             var tilt: Float = 0
             var nod: Float = 0
+            var gazeX: Float = 0
+            var gazeY: Float = 0
             switch phrase.tone {
-            case .greeting:   (warmth, brow, tilt, nod) = (0.78, 0.54, 0.23, 0.42)
-            case .invitation: (warmth, brow, tilt, nod) = (0.54, 0.43, -0.45, -0.22)
-            case .gratitude:  (warmth, brow, tilt, nod) = (0.65, 0.16, -0.24, 0.47)
-            case .praise:     (warmth, brow, tilt, nod) = (0.79, 0.39, 0.32, 0.23)
-            case .concern:    (warmth, brow, tilt, nod) = (-0.56, -0.18, -0.26, 0.29)
-            case .comfort:    (warmth, brow, tilt, nod) = (0.21, 0.25, -0.28, 0.18)
-            case .laugh:      (warmth, brow, tilt, nod) = (0.90, 0.48, 0.36, -0.24)
-            case .tease:      (warmth, brow, tilt, nod) = (0.52, 0.62, -0.46, 0.15)
-            case .stern:      (warmth, brow, tilt, nod) = (-0.78, -0.78, -0.22, 0.34)
-            case .curious:    (warmth, brow, tilt, nod) = (0.24, 0.56, -0.52, -0.18)
+            case .greeting:
+                (warmth, brow, browAsym, turn, tilt, nod) = (0.82, 0.58, 0.20 * side, 0.36 * side, 0.38 * side, 0.52)
+            case .invitation:
+                (warmth, brow, browAsym, turn, tilt, nod) = (0.60, 0.50, 0.48 * side, 0.46 * side, -0.58 * side, -0.24)
+            case .gratitude:
+                (warmth, brow, browAsym, turn, tilt, nod) = (0.72, 0.22, 0.16 * side, 0.34 * side, -0.40 * side, 0.52)
+            case .praise:
+                (warmth, brow, browAsym, turn, tilt, nod) = (0.86, 0.48, 0.26 * side, 0.42 * side, 0.48 * side, 0.38)
+            case .concern:
+                (warmth, brow, browAsym, turn, tilt, nod) = (-0.68, -0.44, -0.24 * side, -0.44 * side, -0.48 * side, 0.42)
+                (gazeX, gazeY) = (0.022 * side, 0.012)
+            case .comfort:
+                (warmth, brow, browAsym, turn, tilt, nod) = (0.34, 0.30, 0.14 * side, 0.28 * side, -0.44 * side, 0.30)
+            case .laugh:
+                (warmth, brow, browAsym, turn, tilt, nod) = (0.94, 0.56, 0.24 * side, 0.44 * side, 0.56 * side, -0.36)
+            case .tease:
+                (warmth, brow, browAsym, turn, tilt, nod) = (0.58, 0.68, 0.84 * side, -0.52 * side, -0.68 * side, 0.22)
+                (gazeX, gazeY) = (0.026 * side, -0.008)
+            case .stern:
+                (warmth, brow, browAsym, turn, tilt, nod) = (-0.84, -0.92, -0.28 * side, -0.34 * side, -0.20 * side, 0.58)
+            case .curious:
+                (warmth, brow, browAsym, turn, tilt, nod) = (0.28, 0.68, 0.76 * side, 0.54 * side, -0.74 * side, -0.26)
+                (gazeX, gazeY) = (-0.024 * side, -0.010)
             case .surprise:
-                warmth = delighted ? 0.43 : (worried ? -0.38 : 0)
-                brow = worried ? 0.44 : 0.91
-                nod = -0.48
-            case .plain: break
+                warmth = delighted ? 0.52 : (worried ? -0.44 : 0.08)
+                brow = worried ? 0.54 : 1.08
+                browAsym = 0.22 * side
+                turn = -0.32 * side
+                tilt = -0.36 * side
+                nod = -0.66
+            case .plain:
+                // Give plain conversational clauses subtle posture life so long speech never freezes.
+                warmth = 0.14
+                brow = 0.18
+                browAsym = 0.24 * side
+                turn = 0.32 * side
+                tilt = 0.28 * side
+                nod = 0.24
             }
-            if question { brow = max(0.54, brow); warmth *= 0.68; tilt -= 0.24 }
-            else if phrase.stop == "!" { brow = max(0.31, brow); warmth *= 1.09 }
-            guard warmth != 0 || brow != 0 else { continue }
+            if question {
+                brow = max(0.68, brow)
+                browAsym = abs(browAsym) < 0.45 ? 0.72 * side : browAsym
+                warmth *= 0.72
+                tilt = tilt == 0 ? -0.64 * side : tilt - 0.28 * side
+                turn += 0.28 * side
+            } else if phrase.stop == "!" {
+                brow = max(0.42, brow)
+                warmth *= 1.12
+                nod += 0.18
+            }
             let apex = question ? end - 4 : beat
             let onset = phrase.tone == .praise && phrase.strength > 1 ? start : lo
-            let release = (delighted || worried) ? end + 36 : end + 17
+            let release = (delighted || worried) ? end + 36 : end + 18
             for j in max(0, onset - 12)..<min(track.count, release) {
                 let phase = Float(j - apex)
                 let lift = ramp(phase, -13, -3) * (1 - ramp(phase, 0, 19))
                 let settle = 1 - ramp(Float(j - end), -4, Float(release - end))
                 let hold = ramp(Float(j - onset), -10, 10) * settle
                 let stress = Float(j - beat)
-                let swell = 0.61 + 0.39 * ramp(stress, -12, 4) - 0.23 * ramp(stress, 9, 40)
-                let smile = min(0.88, warmth * emphasis) * hold * swell
-                if abs(smile) > abs(track[j].expression.x) { track[j].expression.x = max(-1, min(1, smile)) }
-                let b = max(-1, min(1, brow * emphasis * lift))
+                let swell = 0.62 + 0.38 * ramp(stress, -12, 4) - 0.22 * ramp(stress, 9, 40)
+                let smile = max(-0.95, min(0.95, warmth * emphasis)) * hold * swell
+                if abs(smile) > abs(track[j].expression.x) { track[j].expression.x = smile }
+                let b = max(-1.05, min(1.18, brow * emphasis * (0.42 * hold + 0.68 * lift)))
                 if abs(b) > abs(track[j].expression.y) { track[j].expression.y = b }
+                let asym = max(-1.0, min(1.0, browAsym * emphasis * hold * swell))
+                if abs(asym) > abs(track[j].browAsym) { track[j].browAsym = asym }
+                if gazeX != 0 && abs(track[j].expression.z) < abs(gazeX * lift) {
+                    track[j].expression.z = gazeX * lift
+                    track[j].expression.w = gazeY * lift
+                }
                 track[j].head.x += nod * lift
+                track[j].head.y += turn * hold * 0.78
                 track[j].head.z += tilt * hold
             }
         }
