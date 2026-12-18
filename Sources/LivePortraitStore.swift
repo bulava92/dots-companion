@@ -316,6 +316,7 @@ final class LivePortraitStore: ObservableObject {
         static let size = "live-portrait-size"
         static let idleEmotions = "live-portrait-idle-emotions"
         static let hairPhysics = "live-portrait-hair-physics"
+        static let motionSensor = "live-portrait-motion-sensor"
         static let bakedLips = "live-portrait-baked-lips"
         static let lipSync = "live-portrait-lip-sync"
         static let themeFromPortrait = "live-portrait-theme-accent"
@@ -365,6 +366,10 @@ final class LivePortraitStore: ObservableObject {
 
     @Published var hairPhysicsEnabled: Bool {
         didSet { UserDefaults.standard.set(hairPhysicsEnabled, forKey: Keys.hairPhysics) }
+    }
+
+    @Published var motionSensorEnabled: Bool {
+        didSet { UserDefaults.standard.set(motionSensorEnabled, forKey: Keys.motionSensor) }
     }
 
     @Published var bakedLips: Bool {
@@ -460,6 +465,7 @@ final class LivePortraitStore: ObservableObject {
         }
         self.idleEmotionsEnabled = d.object(forKey: Keys.idleEmotions) == nil ? true : d.bool(forKey: Keys.idleEmotions)
         self.hairPhysicsEnabled = d.object(forKey: Keys.hairPhysics) == nil ? true : d.bool(forKey: Keys.hairPhysics)
+        self.motionSensorEnabled = d.object(forKey: Keys.motionSensor) == nil ? true : d.bool(forKey: Keys.motionSensor)
         self.bakedLips = d.object(forKey: Keys.bakedLips) == nil || d.bool(forKey: Keys.bakedLips)
         self.lipSyncEnabled = d.object(forKey: Keys.lipSync) == nil ? false : d.bool(forKey: Keys.lipSync)
         self.themeFromPortrait = d.object(forKey: Keys.themeFromPortrait) == nil ? true : d.bool(forKey: Keys.themeFromPortrait)

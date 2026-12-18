@@ -509,6 +509,14 @@ struct LivePortraitSettingsView: View {
                     subtitle: LT("Мягкая инерция прядей при поворотах головы и резких движениях курсора"),
                     isOn: $store.hairPhysicsEnabled
                 )
+                if MacMotionSensor.isHardwareAvailable {
+                    Divider().opacity(0.25)
+                    SwitchRow(
+                        title: LT("Датчик положения Mac"),
+                        subtitle: LT("Живой 3D-параллакс, физика волос и реакции при наклоне крышки или корпуса"),
+                        isOn: $store.motionSensorEnabled
+                    )
+                }
                 Divider().opacity(0.25)
                 SwitchRow(
                     title: LT("Синхронизация губ с озвучкой (Lip-Sync)"),

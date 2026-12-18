@@ -45,6 +45,7 @@ final class LivePortraitMTKView: MTKView, MTKViewDelegate {
     var frameStyle: LivePortraitFrameStyle = .circle
     var idleEmotionsEnabled: Bool = true
     var hairPhysicsEnabled: Bool = true
+    var motionSensorEnabled: Bool = true
     var lipSyncEnabled: Bool = true
     var externalDragTiltDeg: Float = 0
     var externalHovered: Bool = false
@@ -113,6 +114,9 @@ final class LivePortraitMTKView: MTKView, MTKViewDelegate {
     private var blink = LivePortraitBlink()
     private var lastExpression = SIMD4<Float>.zero
     private var focus = LivePortraitAttention()
+    private var lastShakeToken: UInt64 = MacMotionSensor.shared.snapshot().shakeToken
+    private var lastLidWakeToken: UInt64 = MacMotionSensor.shared.snapshot().lidWakeToken
+    private var shakeToggle = false
 
     init?(frame: NSRect, pack: LivePortraitPack) {
         let dev = pack.frames.device
@@ -198,10 +202,15 @@ final class LivePortraitMTKView: MTKView, MTKViewDelegate {
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         display.observeVisibility(of: self)
+        MacMotionSensor.shared.setEnabled(motionSensorEnabled && window != nil)
         self.wantsLayer = true
         self.layer?.isOpaque = false
         (self.layer as? CAMetalLayer)?.isOpaque = false
         self.layer?.backgroundColor = NSColor.clear.cgColor
+    }
+
+    deinit {
+        MacMotionSensor.shared.setEnabled(false)
     }
 
     @available(*, unavailable)
@@ -275,7 +284,21 @@ final class LivePortraitMTKView: MTKView, MTKViewDelegate {
     func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {}
 
     func draw(in view: MTKView) {
-        guard window?.isVisible == true else { return }
+        guard window?.isVisible == true else {
+            MacMotionSensor.shared.setEnabled(false)
+            return
+        }
+        MacMotionSensor.shared.setEnabled(motionSensorEnabled)
+        let motion = motionSensorEnabled ? MacMotionSensor.shared.snapshot() : .zero
+        if motion.shakeToken != lastShakeToken {
+            lastShakeToken = motion.shakeToken
+            trigger(shakeToggle ? .flustered : .surprised)
+            shakeToggle.toggle()
+        }
+        if motion.lidWakeToken != lastLidWakeToken {
+            lastLidWakeToken = motion.lidWakeToken
+            trigger(.smile)
+        }
         let now = CACurrentMediaTime()
         let rawDt = now - lastFrameTime
         let dt = Float(min(0.05, max(0.001, rawDt)))
@@ -361,7 +384,7 @@ final class LivePortraitMTKView: MTKView, MTKViewDelegate {
         let holdingBurst = !realSpeaking && (now < burstUntil || (burstMood != 0 && gesture.frames.w > 0.001))
         trackingMotion.updateSpeech(active: realSpeaking || preCenterForSpeech || settlingFromSpeech || holdingBurst, dt: dt)
         let fast = previewing || realSpeaking || preCenterForSpeech || settlingFromSpeech || holdingBurst || trackingMotion.returning || autoIdleMood != 0 ||
-            blinkActive || mouseIdleSec < 0.07 || trackingMotion.moving || abs(externalDragTiltDeg) > 0.5
+            blinkActive || mouseIdleSec < 0.07 || trackingMotion.moving || abs(externalDragTiltDeg) > 0.5 || motion.active
         func minJerk(_ u: Float) -> Float {
             let x = min(1.0, max(0.0, u))
             return x * x * x * (10.0 + x * (-15.0 + 6.0 * x))
@@ -393,9 +416,15 @@ final class LivePortraitMTKView: MTKView, MTKViewDelegate {
             (sin(t * 0.28) * 0.045 + cos(t * 0.17 + 1.1) * 0.030) * idleAmt,
             (sin(t * 0.36 + 0.7) * 0.032 - breathCentered * 0.022) * idleAmt
         )
-        let goalTilt: SIMD2<Float> = previewing ? .zero : cursorTilt * attention + glanceCurrent * idleAmt + idleSway
+        let goalTilt: SIMD2<Float> = previewing
+            ? .zero
+            : simd_clamp(cursorTilt * attention + glanceCurrent * idleAmt + idleSway + motion.tilt * 0.65,
+                         SIMD2(repeating: -1), SIMD2(repeating: 1))
         smoothTilt = simd_mix(smoothTilt, goalTilt, SIMD2<Float>(repeating: 1.0 - exp(-dt * (isIdleNow ? 11.0 : 28.0))))
-        glassTilt = simd_mix(glassTilt, previewing ? .zero : cursorTilt, SIMD2<Float>(repeating: 1.0 - exp(-dt * 7.0)))
+        let glassGoal: SIMD2<Float> = previewing
+            ? .zero
+            : simd_clamp(cursorTilt * attention + motion.tilt * 1.0, SIMD2(repeating: -1), SIMD2(repeating: 1))
+        glassTilt = simd_mix(glassTilt, glassGoal, SIMD2<Float>(repeating: 1.0 - exp(-dt * (motion.active ? 14.0 : 7.0))))
         smoothHover += ((externalHovered ? 1.0 : 0.0) - smoothHover) * (1.0 - exp(-dt * 10.0))
         clickPulse = max(0, clickPulse - dt * 2.4)
 
@@ -619,7 +648,7 @@ final class LivePortraitMTKView: MTKView, MTKViewDelegate {
         let blinkScale = eyeBox.blinkScale(relativeTo: refEye)
 
         if hairPhysicsEnabled {
-            let extRollRad = externalDragTiltDeg * .pi / 180.0
+            let extRollRad = (externalDragTiltDeg + motion.gravityRollDeg * 0.85) * .pi / 180.0
             let inertia = trackingMotion.hairLag
             let hairDrive = SIMD2<Float>(0.038 * tanh(inertia.x * 1.65) - extRollRad * 0.24,
                                          -0.007 * tanh(inertia.y * 1.5))
@@ -995,7 +1024,7 @@ struct LivePortraitOverlayHost: NSViewRepresentable {
     let pack: LivePortraitPack
     @ObservedObject var colors: LivePortraitColors
     let frameStyle: LivePortraitFrameStyle
-    let idleEmotionsEnabled, hairPhysicsEnabled, lipSyncEnabled: Bool
+    let idleEmotionsEnabled, hairPhysicsEnabled, motionSensorEnabled, lipSyncEnabled: Bool
     let dragTiltDeg: Double
     let hovered: Bool
     let reactionRequest: (id: UUID, reaction: LivePortraitReaction)?
@@ -1036,6 +1065,7 @@ struct LivePortraitOverlayHost: NSViewRepresentable {
         v.frameStyle = frameStyle
         v.idleEmotionsEnabled = idleEmotionsEnabled
         v.hairPhysicsEnabled = hairPhysicsEnabled
+        v.motionSensorEnabled = motionSensorEnabled
         v.lipSyncEnabled = lipSyncEnabled
         v.externalDragTiltDeg = Float(dragTiltDeg)
         v.externalHovered = hovered

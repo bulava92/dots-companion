@@ -1314,7 +1314,9 @@ final class AppLocalization: ObservableObject {
         "Полный доступ к Mac без подтверждений — любые команды, файлы и скрипты выполняются сразу": "Full access to your Mac without confirmations — any command, file edit, or script runs immediately",
         "Пикси может выполнять любые команды и править файлы без вопросов. Будь внимателен с недоверенными файлами.": "Pixie can run any command and edit any file without asking. Be careful with untrusted files.",
         "Опасные команды (rm, sudo, системные пути, ключи) запрашивают подтверждение перед запуском.": "Sensitive actions (rm, sudo, system paths, credentials) will ask for confirmation before running.",
-        "Доступ к диску…": "Disk Access…"
+        "Доступ к диску…": "Disk Access…",
+        "Датчик положения Mac": "Mac Motion Sensor",
+        "Живой 3D-параллакс, физика волос и реакции при наклоне крышки или корпуса": "Live 3D parallax, gravity hair sway, and reactions when tilting the lid or MacBook"
     ]
 }
 

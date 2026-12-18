@@ -449,6 +449,7 @@ struct OverlayView: View {
                             frameStyle: livePortrait.frameStyle,
                             idleEmotionsEnabled: livePortrait.idleEmotionsEnabled,
                             hairPhysicsEnabled: livePortrait.hairPhysicsEnabled,
+                            motionSensorEnabled: livePortrait.motionSensorEnabled,
                             lipSyncEnabled: livePortrait.lipSyncEnabled,
                             dragTiltDeg: reduceMotion ? 0 : app.dragTilt,
                             hovered: hovered,
