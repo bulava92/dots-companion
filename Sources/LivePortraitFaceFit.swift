@@ -239,19 +239,19 @@ extension LivePortraitControl {
             let look = pulse(0, 0.13, 0.34, 0.64)
             let dip = pulse(0.04, 0.32, 0.40, 0.83)
             let smile = pulse(0.12, 0.49, 0.57, 1)
-            return LivePortraitControl(pitchDeg: 3.3 * dip, rollDeg: -1.2 * dip,
-                pupilX: -2.1 * look, pupilY: -2.4 * look,
-                blink: 13.9 * bell(u, 0.084, 0.13, 0.205) + 1.3 * smile,
-                smile: 0.16 + 0.43 * smile, mouthEee: 1.3 * smile)
+            return LivePortraitControl(pitchDeg: 5.0 * dip, rollDeg: -2.4 * dip,
+                pupilX: -3.2 * look, pupilY: -3.6 * look,
+                blink: 13.9 * bell(u, 0.084, 0.13, 0.205) + 1.8 * smile, eyebrow: 2.4 * smile,
+                smile: 0.16 + 0.52 * smile, mouthEee: 1.6 * smile, lowerLipTuck: 0.5 * smile)
         case .skeptical:
             // Look aside, then hold one brow up as eye contact returns.
             let look = pulse(0, 0.11, 0.25, 0.46)
             let brow = pulse(0.06, 0.25, 0.38, 0.82)
             let doubt = pulse(0.12, 0.42, 0.54, 1)
             let narrow = bell(u, 0.22, 0.49, 0.88)
-            return LivePortraitControl(pitchDeg: 2.3 * doubt, rollDeg: 2.8 * doubt,
-                pupilX: 4.1 * look, pupilY: 0.85 * doubt, blink: 3.4 * narrow,
-                eyebrow: -2.2 * doubt, browAsym: 1.85 * brow,
+            return LivePortraitControl(pitchDeg: 3.2 * doubt, rollDeg: 4.0 * doubt,
+                pupilX: 5.0 * look, pupilY: 0.85 * doubt, blink: 3.8 * narrow,
+                eyebrow: -3.4 * doubt, browAsym: 3.2 * brow,
                 smile: 0.16 - 0.29 * doubt, mouthAaa: -2.8 * narrow, mouthWoo: 1.5 * doubt)
         case .stifledLaugh:
             // Keep the lips together through the first breath. A shorter
@@ -261,9 +261,9 @@ extension LivePortraitControl {
             let second = bell(u, 0.36, 0.49, 0.68)
             let breath = first + 0.72 * second
             let smile = pulse(0.16, 0.47, 0.53, 1)
-            return LivePortraitControl(pitchDeg: 1.9 * breath - 0.65 * smile,
-                rollDeg: 0.85 * smile, blink: 1.7 * smile + 3.2 * breath,
-                smile: 0.16 + 0.46 * smile + 0.19 * breath,
+            return LivePortraitControl(pitchDeg: 3.0 * breath - 0.65 * smile,
+                rollDeg: 1.4 * smile, blink: 2.2 * smile + 4.5 * breath, eyebrow: 1.8 * smile,
+                smile: 0.16 + 0.52 * smile + 0.28 * breath,
                 mouthAaa: 5.4 * second - 4.2 * press, mouthEee: 1.9 * smile, mouthWoo: 1.9 * press)
         case .sly:
             // The sideways glance resolves before the half-smile.
@@ -353,9 +353,9 @@ extension LivePortraitControl {
         case .plead:
             let wave = bell(u, 0.20, 0.48, 0.78)
             let t = pulse(0.04, 0.22, 0.68, 0.96) + 0.14 * wave
-            return LivePortraitControl(pitchDeg: 5.2 * poseK * t, rollDeg: 5.4 * poseK * t,
-                pupilY: 4.8 * t, blink: -3.2 * t, eyebrow: 6.2 * t,
-                smile: 0.16 + 0.10 * t, mouthAaa: 2.2 * t, mouthWoo: 2.4 * t)
+            return LivePortraitControl(pitchDeg: 6.5 * poseK * t, rollDeg: 6.4 * poseK * t,
+                pupilY: 6.2 * t, blink: -3.6 * t, eyebrow: 8.8 * t,
+                smile: 0.16 + 0.04 * t, mouthAaa: 2.2 * t, mouthWoo: 2.4 * t, lowerLipTuck: 0.6 * t)
         case .awe:
             let wave = bell(u, 0.20, 0.48, 0.78)
             let t = pulse(0.02, 0.20, 0.68, 0.96) + 0.14 * wave

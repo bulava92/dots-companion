@@ -1028,16 +1028,20 @@ final class LivePortraitMTKView: MTKView, MTKViewDelegate {
     }
 
     func trigger(_ reaction: LivePortraitReaction) {
-        guard case .inactive = preview, reaction != .none,
-              simd_length(trackingMotion.offset) < 0.55, simd_length(gridVel) < 3 else { return }
-        startReaction(reaction, now: CACurrentMediaTime(), manual: false)
+        guard case .inactive = preview, reaction != .none else { return }
+        // Reactions are baked from the frontal pose: bring a turned head back first, don't drop the event.
+        if simd_length(trackingMotion.offset) < 0.55, simd_length(gridVel) < 3 {
+            startReaction(reaction, now: CACurrentMediaTime(), manual: false)
+        } else {
+            previewReaction(reaction)
+        }
     }
 
     private static func reactionDuration(for reaction: LivePortraitReaction, manual: Bool) -> Double {
         switch reaction {
         case .kiss:                    return 2.5
         case .airKiss:                 return 2.9
-        case .wink, .winkRight:        return manual ? 1.4 : 1.9
+        case .wink, .winkRight:        return manual ? 1.8 : 2.3
         case .surprised:               return 1.85
         case .eyeRoll:                 return 2.5
         case .thinking:                return manual ? 3.2 : 3.6
@@ -1049,7 +1053,7 @@ final class LivePortraitMTKView: MTKView, MTKViewDelegate {
         case .bored:                   return manual ? 2.8 : 3.4
         case .stifledLaugh, .flustered: return manual ? 2.2 : 2.6
         case .skeptical, .sly, .pout:  return manual ? 2.1 : 2.5
-        case .smile:                   return manual ? 2.2 : Double.random(in: 2.4...3.4)
+        case .smile:                   return manual ? 3.0 : Double.random(in: 3.2...4.4)
         default:                       return manual ? 2.2 : Double.random(in: 2.4...3.2)
         }
     }
