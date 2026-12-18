@@ -46,7 +46,12 @@ struct LivePortraitSettingsView: View {
         (.annoyed, "bolt.slash"),
         (.plead, "hands.sparkles"),
         (.awe, "sparkles.tv"),
-        (.bored, "clock")
+        (.bored, "clock"),
+        (.nod, "checkmark.circle"),
+        (.shakeHead, "xmark.circle"),
+        (.sigh, "wind"),
+        (.sad, "heart.slash"),
+        (.sneeze, "allergens")
     ]
 
     var body: some View {

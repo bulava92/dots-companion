@@ -179,14 +179,14 @@ extension LivePortraitControl {
             let sm = bell(u, 0.00, 0.36, 0.96)
             let hd = bell(u, 0.02, 0.34, 0.88)
             return LivePortraitControl(yawDeg: -4.2 * poseK * hd, pitchDeg: 3.8 * poseK * hd, rollDeg: 4.5 * poseK * hd,
-                pupilX: 1.8 * hd, blink: 4.0 * w + 1.5 * sm, wink: 14.5 * w,
+                pupilX: 1.8 * hd, blink: 1.4 * w + 1.0 * sm, wink: 17.0 * w,
                 eyebrow: 2.2 * sm, browAsym: -0.55 * w, smile: 0.16 + 0.44 * sm, mouthEee: 1.8 * sm)
         case .winkRight:
             let w = bell(u, 0.14, 0.32, 0.54)
             let sm = bell(u, 0.00, 0.36, 0.96)
             let hd = bell(u, 0.02, 0.34, 0.88)
             return LivePortraitControl(yawDeg: 4.5 * poseK * hd, pitchDeg: 3.8 * poseK * hd, rollDeg: -4.5 * poseK * hd,
-                pupilX: -1.8 * hd, blink: 4.0 * w + 1.5 * sm, winkR: 15.5 * w,
+                pupilX: -1.8 * hd, blink: 1.4 * w + 1.0 * sm, winkR: 18.0 * w,
                 eyebrow: 2.2 * sm, browAsym: 0.55 * w, smile: 0.16 + 0.44 * sm, mouthEee: 1.8 * sm)
         case .kiss:
             let pucker = bell(u, 0.04, 0.36, 0.64), eyesClose = bell(u, 0.08, 0.35, 0.60)
@@ -207,7 +207,7 @@ extension LivePortraitControl {
                 yawDeg: (4.2 * hd - 1.5 * send) * poseK,
                 pitchDeg: (-2.5 * pucker - 1.4 * send + 0.6 * afterSmile) * poseK,
                 rollDeg: (4.0 * hd - 1.2 * afterSmile) * poseK,
-                pupilX: -1.4 * hd, blink: 2.2 * afterSmile, wink: 17.5 * w,
+                pupilX: -1.4 * hd, blink: -0.8 * w + 1.8 * afterSmile, wink: 16.5 * w,
                 eyebrow: 2.2 * (pucker + afterSmile * 0.8),
                 smile: 0.16 * (1.0 - pucker * 0.75) + 0.44 * afterSmile,
                 mouthEee: 2.2 * afterSmile, mouthWoo: 10.2 * pucker + 1.8 * send, kissPucker: 0.58 * pucker + 0.12 * send
@@ -216,19 +216,19 @@ extension LivePortraitControl {
             let gaze = pulse(0.00, 0.18, 0.70, 0.95)
             let wave = bell(u, 0.18, 0.46, 0.78)
             let t = pulse(0.04, 0.22, 0.68, 0.96) + 0.15 * wave
-            return LivePortraitControl(yawDeg: (5.2 * t + 1.2 * wave) * poseK, pitchDeg: -1.6 * t - 0.6 * wave,
-                rollDeg: (-6.2 * t - 1.0 * wave) * poseK,
+            return LivePortraitControl(yawDeg: (5.4 * t + 1.2 * wave) * poseK, pitchDeg: -2.0 * t - 0.6 * wave,
+                rollDeg: (-9.2 * t - 1.2 * wave) * poseK,
                 pupilX: -4.2 * gaze - 0.8 * wave, pupilY: 1.6 * gaze,
-                eyebrow: 2.5 * t, browAsym: 1.65 * t + 0.3 * wave,
-                smile: 0.16 + 0.14 * t, mouthAaa: 2.6 * t)
+                eyebrow: 4.2 * t, browAsym: 2.6 * t + 0.4 * wave,
+                smile: 0.16 + 0.14 * t, mouthAaa: 3.4 * t)
         case .dreamy:
             let gaze = pulse(0.00, 0.20, 0.68, 0.94)
             let drift = bell(u, 0.20, 0.50, 0.82)
             let t = pulse(0.04, 0.24, 0.66, 0.96)
-            return LivePortraitControl(yawDeg: -4.5 * poseK * t - 1.0 * drift, pitchDeg: -5.4 * poseK * t - 0.9 * drift,
+            return LivePortraitControl(yawDeg: -4.5 * poseK * t - 1.0 * drift, pitchDeg: -5.0 * poseK * t - 0.8 * drift,
                 rollDeg: 4.2 * poseK * t + 1.0 * drift,
-                pupilX: 2.4 * gaze, pupilY: 4.5 * gaze + 0.8 * drift, blink: 6.4 * t + 1.6 * drift,
-                eyebrow: 2.4 * t, smile: 0.16 + 0.34 * t + 0.08 * drift)
+                pupilX: 2.2 * gaze, pupilY: 2.2 * gaze + 0.4 * drift, blink: 3.2 * t + 0.8 * drift,
+                eyebrow: 2.4 * t, smile: 0.16 + 0.36 * t + 0.08 * drift)
         case .surprised:
             let t = pulse(0.00, 0.16, 0.66, 0.94)
             let gasp = bell(u, 0.12, 0.36, 0.72)
@@ -244,27 +244,26 @@ extension LivePortraitControl {
                 blink: 13.9 * bell(u, 0.084, 0.13, 0.205) + 1.8 * smile, eyebrow: 2.4 * smile,
                 smile: 0.16 + 0.52 * smile, mouthEee: 1.6 * smile, lowerLipTuck: 0.5 * smile)
         case .skeptical:
-            // Look aside, then hold one brow up as eye contact returns.
-            let look = pulse(0, 0.11, 0.25, 0.46)
-            let brow = pulse(0.06, 0.25, 0.38, 0.82)
-            let doubt = pulse(0.12, 0.42, 0.54, 1)
-            let narrow = bell(u, 0.22, 0.49, 0.88)
-            return LivePortraitControl(pitchDeg: 3.2 * doubt, rollDeg: 4.0 * doubt,
-                pupilX: 5.0 * look, pupilY: 0.85 * doubt, blink: 3.8 * narrow,
-                eyebrow: -3.4 * doubt, browAsym: 3.2 * brow,
-                smile: 0.16 - 0.29 * doubt, mouthAaa: -2.8 * narrow, mouthWoo: 1.5 * doubt)
+            // Keep browAsym moderate (<=1.5) so LivePortrait expD[1].y never rolls pupils upward.
+            let look = pulse(0, 0.11, 0.28, 0.52)
+            let brow = pulse(0.06, 0.22, 0.44, 0.86)
+            let doubt = pulse(0.10, 0.36, 0.58, 1)
+            let narrow = bell(u, 0.18, 0.48, 0.88)
+            return LivePortraitControl(pitchDeg: 3.4 * doubt, rollDeg: 6.2 * doubt,
+                pupilX: 5.2 * look, pupilY: -0.6 * doubt, blink: 3.2 * narrow,
+                eyebrow: -5.5 * doubt, browAsym: 1.4 * brow,
+                smile: 0.16 - 0.44 * doubt, mouthAaa: -3.2 * narrow, mouthWoo: 2.6 * doubt)
         case .stifledLaugh:
-            // Keep the lips together through the first breath. A shorter
-            // second exhale parts them just before the smile settles.
-            let press = pulse(0, 0.13, 0.29, 0.48)
-            let first = bell(u, 0.09, 0.25, 0.40)
-            let second = bell(u, 0.36, 0.49, 0.68)
-            let breath = first + 0.72 * second
-            let smile = pulse(0.16, 0.47, 0.53, 1)
-            return LivePortraitControl(pitchDeg: 3.0 * breath - 0.65 * smile,
-                rollDeg: 1.4 * smile, blink: 2.2 * smile + 4.5 * breath, eyebrow: 1.8 * smile,
-                smile: 0.16 + 0.52 * smile + 0.28 * breath,
-                mouthAaa: 5.4 * second - 4.2 * press, mouthEee: 1.9 * smile, mouthWoo: 1.9 * press)
+            // Keep lips firmly pressed together while cheeks & smile corners push up.
+            let press = pulse(0.02, 0.16, 0.56, 0.84)
+            let first = bell(u, 0.10, 0.26, 0.44)
+            let second = bell(u, 0.38, 0.52, 0.72)
+            let breath = first + 0.80 * second
+            let smile = pulse(0.12, 0.40, 0.64, 0.98)
+            return LivePortraitControl(pitchDeg: 2.8 * breath - 0.5 * smile,
+                rollDeg: 1.8 * smile, blink: 1.6 * smile + 3.2 * breath, eyebrow: 2.0 * smile,
+                smile: 0.16 + 0.46 * smile + 0.36 * breath,
+                mouthAaa: -3.8 * press - 1.6 * smile, mouthEee: 1.4 * smile, mouthWoo: 2.4 * press, lowerLipTuck: 0.55 * press)
         case .sly:
             // The sideways glance resolves before the half-smile.
             let look = pulse(0, 0.12, 0.34, 0.60)
@@ -289,7 +288,7 @@ extension LivePortraitControl {
             let hd = pulse(0.02, 0.22, 0.66, 0.96)
             let smirk = pulse(0.24, 0.48, 0.74, 0.98)
             return LivePortraitControl(pitchDeg: -2.8 * hd, rollDeg: 3.6 * hd,
-                pupilX: 6.4 * arcX, pupilY: 13.5 * up, blink: 1.2 * up,
+                pupilX: 4.8 * arcX, pupilY: 11.2 * up, blink: 0.6 * up,
                 eyebrow: 2.2 * up, smile: 0.16 + 0.26 * smirk, mouthEee: 1.8 * smirk)
         case .thinking:
             // Gaze drifts up-right before the head tilts and lips press; subtle mid-hold shift keeps it alive.
@@ -341,8 +340,8 @@ extension LivePortraitControl {
             let wave = bell(u, 0.18, 0.46, 0.78)
             let t = pulse(0.06, 0.24, 0.66, 0.96) + 0.14 * wave
             return LivePortraitControl(yawDeg: -4.2 * poseK * t, pitchDeg: 1.6 * t, rollDeg: 4.6 * poseK * t,
-                pupilX: 3.8 * look, blink: 2.2 * t, winkR: 4.2 * t,
-                eyebrow: 2.8 * t, browAsym: 1.45 * t, smile: 0.16 + 0.42 * t, mouthEee: 2.8 * t)
+                pupilX: 3.8 * look, pupilY: -0.5 * look, blink: 0, winkR: 2.0 * t,
+                eyebrow: 2.2 * t, browAsym: 1.0 * t, smile: 0.16 + 0.52 * t, mouthEee: 3.6 * t)
         case .annoyed:
             let knit = pulse(0.02, 0.18, 0.70, 0.94)
             let close = bell(u, 0.14, 0.40, 0.74)
@@ -359,16 +358,64 @@ extension LivePortraitControl {
         case .awe:
             let wave = bell(u, 0.20, 0.48, 0.78)
             let t = pulse(0.02, 0.20, 0.68, 0.96) + 0.14 * wave
-            return LivePortraitControl(pitchDeg: -3.4 * t, rollDeg: -2.8 * poseK * t,
-                pupilY: 1.5 * t, blink: -3.6 * t, eyebrow: 8.8 * t,
-                smile: 0.16 + 0.46 * t, mouthAaa: 10.5 * t, mouthWoo: 4.2 * t)
+            return LivePortraitControl(pitchDeg: -5.2 * t, rollDeg: -2.8 * poseK * t,
+                pupilY: 1.8 * t, blink: -4.8 * t, eyebrow: 11.8 * t,
+                smile: 0.16 + 0.28 * t, mouthAaa: 18.5 * t, mouthWoo: 7.5 * t)
         case .bored:
-            let look = pulse(0.04, 0.24, 0.66, 0.92)
-            let droop = pulse(0.06, 0.28, 0.68, 0.96)
-            let yawn = bell(u, 0.24, 0.50, 0.80)
-            return LivePortraitControl(yawDeg: 5.0 * poseK * droop, pitchDeg: 2.5 * droop, rollDeg: -5.2 * poseK * droop,
-                pupilX: -5.0 * look, pupilY: -2.2 * look, blink: 7.2 * droop, eyebrow: -1.2 * droop,
-                smile: 0.16 - 0.15 * droop, mouthAaa: 8.5 * yawn, mouthWoo: 4.5 * yawn)
+            let look = pulse(0.04, 0.22, 0.68, 0.94)
+            let droop = pulse(0.06, 0.26, 0.68, 0.96)
+            let yawn = bell(u, 0.20, 0.48, 0.80)
+            let pitch: Float = (2.0 * droop - 3.5 * yawn) * poseK
+            return LivePortraitControl(yawDeg: 5.0 * poseK * droop, pitchDeg: pitch, rollDeg: -5.2 * poseK * droop,
+                pupilX: -5.0 * look, pupilY: -2.0 * look, blink: 6.2 * droop + 4.5 * yawn, eyebrow: -1.4 * droop,
+                smile: 0.16 - 0.18 * droop, mouthAaa: 20.5 * yawn, mouthWoo: 9.0 * yawn)
+        case .nod:
+            // Clean bell-shaped reassuring nod (no long flat hold at the bottom).
+            let down = bell(u, 0.08, 0.38, 0.74)
+            let warm = pulse(0.04, 0.22, 0.72, 0.96)
+            return LivePortraitControl(pitchDeg: 14.5 * poseK * down, rollDeg: 2.0 * poseK * warm,
+                pupilY: 3.0 * down, blink: 4.2 * down, eyebrow: 2.6 * warm,
+                smile: 0.16 + 0.42 * warm)
+        case .shakeHead:
+            // Balanced left -> right -> center shake compensating slight right base yaw.
+            let left = bell(u, 0.04, 0.26, 0.52)
+            let right = bell(u, 0.42, 0.68, 0.94)
+            let hold = pulse(0.04, 0.20, 0.76, 0.96)
+            let yaw: Float = (-11.0 * left + 16.5 * right) * poseK
+            let px: Float = 3.0 * left - 4.2 * right
+            return LivePortraitControl(yawDeg: yaw, pitchDeg: 1.2 * hold, rollDeg: -2.2 * poseK * hold,
+                pupilX: px, eyebrow: -2.2 * hold,
+                smile: 0.16 - 0.18 * hold, mouthEee: 1.4 * hold)
+        case .sigh:
+            // Distinct from sleepy: clear upward inhale first, then soft audible mouth exhale downward.
+            let inhale = bell(u, 0.04, 0.24, 0.46)
+            let exhale = bell(u, 0.36, 0.62, 0.94)
+            let pitch: Float = (-5.2 * inhale + 6.5 * exhale) * poseK
+            return LivePortraitControl(pitchDeg: pitch, rollDeg: 2.6 * poseK * exhale,
+                pupilY: 1.4 * inhale - 1.8 * exhale, blink: 4.0 * inhale + 10.5 * exhale,
+                eyebrow: 5.0 * inhale - 2.8 * exhale,
+                smile: 0.16 - 0.18 * exhale, mouthAaa: 10.5 * exhale, mouthWoo: 7.2 * exhale)
+        case .sad:
+            let wave = bell(u, 0.22, 0.50, 0.78)
+            let t = pulse(0.06, 0.26, 0.70, 0.96) + 0.12 * wave
+            return LivePortraitControl(yawDeg: 2.6 * poseK * t, pitchDeg: 5.2 * poseK * t, rollDeg: 6.2 * poseK * t,
+                pupilX: -1.6 * t, pupilY: 3.2 * t, blink: 3.4 * t, eyebrow: 7.4 * t, browAsym: 0.4 * t,
+                smile: 0.16 - 0.52 * t, mouthWoo: 2.6 * t)
+        case .sneeze:
+            // Overlapping build -> burst with continuous lid tension so eyes never reopen mid-sneeze.
+            let build = bell(u, 0.04, 0.32, 0.52)
+            let burst = bell(u, 0.34, 0.52, 0.72)
+            let after = bell(u, 0.66, 0.82, 0.96)
+            let lidHold = pulse(0.10, 0.28, 0.56, 0.76)
+            let pitch: Float = (-6.8 * build + 10.5 * burst) * poseK
+            let roll: Float = (2.0 * build - 4.6 * burst + 1.8 * after) * poseK
+            let blink: Float = min(17.0, 5.5 * build + 15.5 * burst + 3.5 * lidHold + 1.8 * after)
+            let brow: Float = 6.5 * build - 8.8 * burst + 1.8 * after
+            let smile: Float = 0.16 - 0.24 * burst + 0.42 * after
+            let aaa: Float = 11.5 * build + 7.5 * burst
+            return LivePortraitControl(pitchDeg: pitch, rollDeg: roll,
+                pupilY: -2.0 * build, blink: blink, eyebrow: brow,
+                smile: smile, mouthAaa: aaa, mouthEee: 4.8 * burst, mouthWoo: 3.8 * build)
         default: preconditionFailure("Missing frontal cycle")
         }
     }

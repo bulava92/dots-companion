@@ -55,6 +55,11 @@ enum LivePortraitReaction: Int, CaseIterable, Identifiable {
     case plead = 25
     case awe = 26
     case bored = 27
+    case nod = 28
+    case shakeHead = 29
+    case sigh = 30
+    case sad = 31
+    case sneeze = 32
 
     var id: Int { rawValue }
 
@@ -86,6 +91,11 @@ enum LivePortraitReaction: Int, CaseIterable, Identifiable {
         case .plead: return LT("Просит")
         case .awe: return LT("Восхищение")
         case .bored: return LT("Скучает")
+        case .nod: return LT("Кивок")
+        case .shakeHead: return LT("Не-а")
+        case .sigh: return LT("Вздох")
+        case .sad: return LT("Сочувствие")
+        case .sneeze: return LT("Апчхи!")
         case .surprised: return LT("Ого!")
         case .talk: return LT("Говорит")
         }
@@ -122,6 +132,11 @@ enum LivePortraitReaction: Int, CaseIterable, Identifiable {
         case "plead": return .plead
         case "awe": return .awe
         case "bored": return .bored
+        case "nod", "yes": return .nod
+        case "shakehead", "shake", "no": return .shakeHead
+        case "sigh": return .sigh
+        case "sad", "empathy": return .sad
+        case "sneeze", "achoo": return .sneeze
         default: return nil
         }
     }

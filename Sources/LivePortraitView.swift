@@ -1058,6 +1058,11 @@ final class LivePortraitMTKView: MTKView, MTKViewDelegate {
         case .dreamy, .awe:            return manual ? 1.9 : 2.3
         case .smirk, .plead:           return manual ? 2.1 : 2.5
         case .bored:                   return manual ? 2.8 : 3.4
+        case .nod:                     return manual ? 2.1 : 2.3
+        case .shakeHead:               return manual ? 2.4 : 2.6
+        case .sigh:                    return manual ? 3.0 : 3.4
+        case .sad:                     return manual ? 2.7 : 3.2
+        case .sneeze:                  return manual ? 2.5 : 2.7
         case .stifledLaugh, .flustered: return manual ? 2.2 : 2.6
         case .skeptical, .sly, .pout:  return manual ? 2.1 : 2.5
         case .smile:                   return manual ? 3.0 : Double.random(in: 3.2...4.4)
@@ -1202,7 +1207,8 @@ final class LivePortraitMTKView: MTKView, MTKViewDelegate {
                                LivePortraitReaction.sleepy.rawValue, LivePortraitReaction.stern.rawValue,
                                LivePortraitReaction.smirk.rawValue, LivePortraitReaction.annoyed.rawValue,
                                LivePortraitReaction.plead.rawValue, LivePortraitReaction.awe.rawValue,
-                               LivePortraitReaction.bored.rawValue].shuffled()
+                               LivePortraitReaction.bored.rawValue,
+                               LivePortraitReaction.sigh.rawValue].shuffled()
                 }
                 let pick = idleBag.removeFirst()
                 let reaction = LivePortraitReaction(rawValue: pick) ?? .none

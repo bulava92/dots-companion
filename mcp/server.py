@@ -96,6 +96,7 @@ PORTRAIT_EMOTIONS = (
     "curious", "dreamy", "surprised", "flustered", "skeptical", "stifledLaugh",
     "sly", "pout", "eyeRoll", "thinking", "laugh", "sleepy", "stern", "angry",
     "smirk", "annoyed", "plead", "awe", "bored",
+    "nod", "shakeHead", "sigh", "sad", "sneeze",
 )
 
 
