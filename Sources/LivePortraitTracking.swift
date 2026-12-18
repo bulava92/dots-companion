@@ -101,7 +101,7 @@ struct LivePortraitTracking {
     }
 
     mutating func updateSpeech(active: Bool, dt: Float) {
-        release = active ? 0 : min(1, release + dt / 0.34)
+        release = active ? 0 : min(1, release + dt / 0.52)
     }
 
     mutating func rimGlow(_ target: Float, dt: Float) -> Float {

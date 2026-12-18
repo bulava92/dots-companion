@@ -172,8 +172,8 @@ extension LivePortraitVoicePose {
         }
     }
 
-    /// Pick a matching baked reaction to play cleanly right as a spoken line finishes.
-    static func endingReaction(for text: String) -> LivePortraitReaction {
+    /// Infer an in-speech facial mood from the spoken line's tone and punctuation.
+    static func speechReaction(for text: String) -> LivePortraitReaction {
         let clauses = text.split { ",.!?;:\n".contains($0) }.map(Phrase.init).filter { $0.count > 0 }
         guard let last = clauses.last else { return .none }
         let chosen = clauses.reversed().first { $0.tone != .plain } ?? last

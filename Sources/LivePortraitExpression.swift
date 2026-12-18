@@ -15,16 +15,6 @@ struct LivePortraitExpression {
     private var isCycle = false
     private(set) var frames = SIMD4<Float>.zero // adjacent slices, fraction, opacity
 
-    var activeCycle: LivePortraitReaction? {
-        guard isCycle, frames.w > 0, base >= UInt32(LivePortraitLayout.speechSlices) else { return nil }
-        let idx = Int(base - UInt32(LivePortraitLayout.speechSlices)) / LivePortraitLayout.reactionSteps
-        return LivePortraitLayout.cycles.indices.contains(idx) ? LivePortraitLayout.cycles[idx] : nil
-    }
-
-    var cycleProgress: Float {
-        isCycle && last > 0 ? min(1, max(0, phase / (last + 1))) : 0
-    }
-
     mutating func update(_ mood: LivePortraitReaction, elapsed t: Float, duration: Float, peak: Float, dt: Float, preview: Bool = false) {
         func ramp(_ x: Float) -> Float {
             let u = min(1, max(0, x))
@@ -74,7 +64,7 @@ struct LivePortraitExpression {
             Float(k == 0 || k > UInt32(last) ? Layout.neutralSlice : base + k - 1)
         }
         let edge = isCycle ? min(phase, last + 1 - phase) : phase
-        frames = SIMD4(slice(i), slice(i + 1), phase - Float(i), ramp(edge))
+        frames = SIMD4(slice(i), slice(i + 1), phase - Float(i), ramp(isCycle ? edge / 3.0 : edge))
         let rate: Float = mood == .none ? 9 : 24
         let blend = 1 - exp(-dt * rate)
         face += (f - face) * blend
