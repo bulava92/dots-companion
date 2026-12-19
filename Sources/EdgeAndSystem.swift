@@ -279,6 +279,13 @@ enum PetEdge:CaseIterable {
         case .top:return .pi
         }
     }
+    var portraitPeekAngle:CGFloat {
+        switch self {
+        case .left:return -0.14
+        case .right:return 0.14
+        case .bottom,.top:return 0
+        }
+    }
     func gap(from rect:CGRect,inside bounds:CGRect)->CGFloat {
         switch self {
         case .left:return rect.minX-bounds.minX
@@ -415,23 +422,27 @@ struct EdgeSpritePose {
 }
 final class NativeEdgeCanvas:NSView {
     let sprite=CALayer()
+    private let imageLayer=CALayer()
     var generation=UUID()
-    init(image:CGImage) {
+    init(image:CGImage, overscan:CGFloat = Bot3DScene.viewportOverscan) {
         super.init(frame:.zero)
         wantsLayer=true
         layer?.masksToBounds=true
         sprite.bounds=CGRect(x:0,y:0,width:120,height:120)
-        let imageLayer=CALayer()
-        // Match overscanned 3D viewport so edge-tuck sprite preserves exact body scale without clipping orbiting parts.
-        let side = 120.0 * Bot3DScene.viewportOverscan
-        let off = (120.0 - side) * 0.5
-        imageLayer.frame=CGRect(x:off,y:off,width:side,height:side)
-        imageLayer.contents=image
         imageLayer.contentsGravity = .resize
         imageLayer.magnificationFilter = .linear
         imageLayer.minificationFilter = .trilinear
+        setImage(image, overscan: overscan)
         sprite.addSublayer(imageLayer)
         layer?.addSublayer(sprite)
+    }
+    func setImage(_ image:CGImage, overscan:CGFloat) {
+        let side = 120.0 * overscan
+        let off = (120.0 - side) * 0.5
+        CATransaction.begin();CATransaction.setDisableActions(true)
+        imageLayer.frame=CGRect(x:off,y:off,width:side,height:side)
+        imageLayer.contents=image
+        CATransaction.commit()
     }
     required init?(coder:NSCoder) {nil}
     func prepare(at rect:CGRect,viewport:CGRect,angle:CGFloat) {
@@ -491,20 +502,82 @@ struct PetPeekView:View {
             .accessibilityLabel(LT("Показать фигурку"))
     }
 }
+private func renderPortraitEdgeImage(_ image: NSImage, frameStyle: LivePortraitFrameStyle, rimHex: String) -> CGImage? {
+    let dim = 256
+    guard let cgSrc = image.cgImage(forProposedRect: nil, context: nil, hints: nil),
+          let ctx = CGContext(
+              data: nil, width: dim, height: dim, bitsPerComponent: 8, bytesPerRow: dim * 4,
+              space: CGColorSpaceCreateDeviceRGB(),
+              bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+          ) else { return nil }
+    let side = CGFloat(dim)
+    let inset = side * 0.10
+    let box = CGRect(x: inset, y: inset, width: side - inset * 2, height: side - inset * 2)
+    let path: CGPath = frameStyle == .card
+        ? CGPath(roundedRect: box, cornerWidth: box.width * 0.18, cornerHeight: box.height * 0.18, transform: nil)
+        : CGPath(ellipseIn: box, transform: nil)
+    ctx.saveGState()
+    ctx.addPath(path)
+    ctx.clip()
+    let sw = CGFloat(cgSrc.width), sh = CGFloat(cgSrc.height)
+    let scale = max(box.width / max(1, sw), box.height / max(1, sh))
+    let dw = sw * scale, dh = sh * scale
+    ctx.interpolationQuality = .high
+    ctx.draw(cgSrc, in: CGRect(x: box.midX - dw * 0.5, y: box.midY - dh * 0.5, width: dw, height: dh))
+    ctx.restoreGState()
+    let rim = (NSColor(hexString: rimHex) ?? NSColor.white).withAlphaComponent(0.78)
+    ctx.addPath(path)
+    ctx.setStrokeColor(rim.cgColor)
+    ctx.setLineWidth(3.5)
+    ctx.strokePath()
+    return ctx.makeImage()
+}
 struct LivePetPeekView:View {
     @ObservedObject var app:Companion
+    @ObservedObject private var livePortrait = LivePortraitStore.shared
     let side:PetEdge
     let width:CGFloat
     let height:CGFloat
     var body:some View {
-        PetPeekView(
-            side:side,
-            width:width,
-            height:height,
-            skin:app.skin,
-            eyeColor:app.effectiveEyeColor,
-            nightDim:app.nightVisorActive
-        )
+        if livePortrait.isActiveOnScreen,
+           let entry = livePortrait.activeEntry,
+           let thumb = livePortrait.thumbnailImage(for: entry) {
+            let offset = petPeekOffset(side, CGSize(width: width, height: height))
+            let sz = PetDock.peekArtSize
+            let rim = Color(hexString: entry.rimColorHex, fallback: .white).opacity(0.78)
+            Group {
+                if livePortrait.frameStyle == .card {
+                    Image(nsImage: thumb)
+                        .resizable()
+                        .aspectRatio(contentMode: .fill)
+                        .frame(width: sz * 0.84, height: sz * 0.84)
+                        .clipShape(RoundedRectangle(cornerRadius: sz * 0.16, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: sz * 0.16, style: .continuous).stroke(rim, lineWidth: 1.5))
+                } else {
+                    Image(nsImage: thumb)
+                        .resizable()
+                        .aspectRatio(contentMode: .fill)
+                        .frame(width: sz * 0.86, height: sz * 0.86)
+                        .clipShape(Circle())
+                        .overlay(Circle().stroke(rim, lineWidth: 1.5))
+                }
+            }
+            .shadow(color: .black.opacity(0.35), radius: 2.5, y: 1)
+            .rotationEffect(.radians(-side.portraitPeekAngle))
+            .offset(x: offset.x, y: -offset.y)
+            .frame(width: width, height: height)
+            .clipped()
+            .accessibilityLabel(LT("Показать фигурку"))
+        } else {
+            PetPeekView(
+                side:side,
+                width:width,
+                height:height,
+                skin:app.skin,
+                eyeColor:app.effectiveEyeColor,
+                nightDim:app.nightVisorActive
+            )
+        }
     }
 }
 final class PetPeekHost:NSHostingView<LivePetPeekView> {
@@ -528,8 +601,9 @@ extension CompanionDelegate {
     func styleEdgePeek(_ dock:PetDock,alpha:CGFloat) {
         let rect=dock.tabFrame
         let peek=edgePeekWindow ?? FloatingFigure(contentRect:rect,styleMask:[.borderless,.nonactivatingPanel],backing:.buffered,defer:false)
+        let fsHidden = SmartBehaviorRuntime.shared.hiddenForFullscreenVideo
         peek.isOpaque=false;peek.backgroundColor = .clear;peek.hasShadow=false;peek.hidesOnDeactivate=false
-        peek.ignoresMouseEvents=false;peek.level = .petOverlay
+        peek.ignoresMouseEvents=fsHidden;peek.level = .petOverlay
         peek.collectionBehavior=[.canJoinAllSpaces,.fullScreenAuxiliary,.ignoresCycle]
         let reuseExisting = (peek.contentView is PetPeekHost) && edgePeekSide == dock.side && peek.frame.size == rect.size
         if !reuseExisting {
@@ -545,7 +619,7 @@ extension CompanionDelegate {
         peek.setFrame(rect,display:true)
         peek.contentView?.layoutSubtreeIfNeeded()
         peek.displayIfNeeded()
-        peek.alphaValue=alpha
+        peek.alphaValue=fsHidden ? 0 : alpha
         edgePeekWindow=peek
         peek.orderFrontRegardless()
     }
@@ -567,18 +641,21 @@ extension CompanionDelegate {
         let interrupted=edgeMotionViewport.flatMap { viewport in
             (edgeMotionWindow?.contentView as? NativeEdgeCanvas)?.currentPose(viewport:viewport)
         }
+        let isPortrait = LivePortraitStore.shared.isActiveOnScreen
+        let tuckedAngle = isPortrait ? dock.side.portraitPeekAngle : dock.side.peekAngle
         let live=isTucked ? (dx:CGFloat(0),dy:CGFloat(0),angle:CGFloat(0)) : ambientFaceOffset()
         let resting=isTucked ? dock.peekArt : (avatarFrame() ?? dock.openFace)
         let pose=interrupted ?? edgeMotionStart ?? EdgeSpritePose(art:resting.offsetBy(dx:live.dx,dy:live.dy),
-                                                                   angle:isTucked ? dock.side.peekAngle : live.angle)
+                                                                   angle:isTucked ? tuckedAngle : live.angle)
         stopAmbient()
         let start=pose.art,end=tucked ? dock.peekArt : dock.openFace
-        let angleEnd:CGFloat=tucked ? dock.side.peekAngle : 0
+        let angleEnd:CGFloat=tucked ? tuckedAngle : 0
         clearEdgeMotion()
         isTucked=tucked
         alignPomodoroHUD(animated: animated)
         let settle={ [weak self,weak p] in
             guard let self,let p else {return}
+            let fsHidden = SmartBehaviorRuntime.shared.hiddenForFullscreenVideo
             p.setFrameOrigin(dock.openOrigin)
             if tucked {
                 self.styleEdgePeek(dock,alpha:1)
@@ -586,7 +663,9 @@ extension CompanionDelegate {
                 p.ignoresMouseEvents=true
             } else {
                 self.edgePeekWindow?.orderOut(nil)
-                p.alphaValue=1
+                self.edgePeekWindow?.ignoresMouseEvents=true
+                p.alphaValue=fsHidden ? 0 : 1
+                p.ignoresMouseEvents=fsHidden
                 p.displayIfNeeded()
                 self.updateTracking()
                 DispatchQueue.main.async { [weak self] in self?.restartAmbient() }
@@ -594,18 +673,29 @@ extension CompanionDelegate {
             self.alignPomodoroHUD(animated: false)
         }
         let viewport=dock.animationViewport(from:start)
-        let currentSkinImage = Bot3DSnapshot.render(
-            pose: Bot3DPose(mood: .neutral(blink: 0, lookX: 0, lookY: 0, sly: 0.35), skin: figure.skin, eyeColor: figure.effectiveEyeColor, nightDim: figure.nightVisorActive),
-            side: 384
-        ) ?? OriginalNeutralFace.picture
-        guard animated,!NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,
-              !viewport.isEmpty,start != end,let image=currentSkinImage else {settle();return}
+        let slideOverscan: CGFloat
+        let slideImage: CGImage?
+        if isPortrait, let entry = LivePortraitStore.shared.activeEntry,
+           let thumb = LivePortraitStore.shared.thumbnailImage(for: entry),
+           let portraitCG = renderPortraitEdgeImage(thumb, frameStyle: LivePortraitStore.shared.frameStyle, rimHex: entry.rimColorHex) {
+            slideImage = portraitCG
+            slideOverscan = 1.0
+        } else {
+            slideImage = Bot3DSnapshot.render(
+                pose: Bot3DPose(mood: .neutral(blink: 0, lookX: 0, lookY: 0, sly: 0.35), skin: figure.skin, eyeColor: figure.effectiveEyeColor, nightDim: figure.nightVisorActive),
+                side: 384
+            ) ?? OriginalNeutralFace.picture
+            slideOverscan = Bot3DScene.viewportOverscan
+        }
+        guard animated,!SmartBehaviorRuntime.shared.hiddenForFullscreenVideo,
+              !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,
+              !viewport.isEmpty,start != end,let image=slideImage else {settle();return}
         let window=edgeMotionWindow ?? FloatingFigure(contentRect:viewport,styleMask:[.borderless,.nonactivatingPanel],backing:.buffered,defer:false)
         window.isOpaque=false;window.backgroundColor = .clear;window.hasShadow=false
         window.hidesOnDeactivate=false;window.ignoresMouseEvents=true;window.level = .petOverlay
         window.collectionBehavior=[.canJoinAllSpaces,.fullScreenAuxiliary,.ignoresCycle]
-        let canvas=(window.contentView as? NativeEdgeCanvas) ?? NativeEdgeCanvas(image:image)
-        canvas.sprite.sublayers?.first?.contents = image
+        let canvas=(window.contentView as? NativeEdgeCanvas) ?? NativeEdgeCanvas(image:image, overscan:slideOverscan)
+        canvas.setImage(image, overscan: slideOverscan)
         if window.contentView !== canvas {window.contentView=canvas}
         window.setFrame(viewport,display:false)
         canvas.prepare(at:start,viewport:viewport,angle:pose.angle)
@@ -636,7 +726,10 @@ extension CompanionDelegate {
     func undock(restore:Bool) {
         clearEdgeMotion()
         edgePeekWindow?.orderOut(nil)
-        panel?.alphaValue=1
+        edgePeekWindow?.ignoresMouseEvents=true
+        let fsHidden = SmartBehaviorRuntime.shared.hiddenForFullscreenVideo
+        panel?.alphaValue=fsHidden ? 0 : 1
+        panel?.ignoresMouseEvents=fsHidden
         if restore,let p=panel,let dock=edgeDock {p.setFrameOrigin(dock.openOrigin)}
         let wasTucked=isTucked
         edgeDock=nil;isTucked=false;edgeArmed=false

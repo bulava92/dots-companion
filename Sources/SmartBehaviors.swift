@@ -268,17 +268,22 @@ extension CompanionDelegate {
         let shouldHide = pid != nil
         guard shouldHide != rt.hiddenForFullscreenVideo else { return }
         rt.hiddenForFullscreenVideo = shouldHide
-        let targetAlpha: CGFloat = shouldHide ? 0.0 : 1.0
-        panel?.ignoresMouseEvents = shouldHide
+        let panelAlpha: CGFloat = (shouldHide || isTucked) ? 0.0 : 1.0
+        let peekAlpha: CGFloat = (!shouldHide && isTucked) ? 1.0 : 0.0
+        let bubbleAlpha: CGFloat = shouldHide ? 0.0 : 1.0
+        if shouldHide { clearEdgeMotion() }
+        else if isTucked, let dock = edgeDock { styleEdgePeek(dock, alpha: 0) }
+        panel?.ignoresMouseEvents = shouldHide || isTucked
+        edgePeekWindow?.ignoresMouseEvents = shouldHide || !isTucked
         if shouldHide { bubble?.ignoresMouseEvents = true }
         let animate = !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         if animate {
             NSAnimationContext.runAnimationGroup { ctx in
                 ctx.duration = 0.20
                 ctx.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
-                panel?.animator().alphaValue = targetAlpha
-                bubble?.animator().alphaValue = targetAlpha
-                edgePeekWindow?.animator().alphaValue = targetAlpha
+                panel?.animator().alphaValue = panelAlpha
+                bubble?.animator().alphaValue = bubbleAlpha
+                edgePeekWindow?.animator().alphaValue = peekAlpha
             } completionHandler: { [weak self] in
                 Task { @MainActor [weak self] in
                     if !SmartBehaviorRuntime.shared.hiddenForFullscreenVideo {
@@ -287,9 +292,9 @@ extension CompanionDelegate {
                 }
             }
         } else {
-            panel?.alphaValue = targetAlpha
-            bubble?.alphaValue = targetAlpha
-            edgePeekWindow?.alphaValue = targetAlpha
+            panel?.alphaValue = panelAlpha
+            bubble?.alphaValue = bubbleAlpha
+            edgePeekWindow?.alphaValue = peekAlpha
             if !shouldHide { bubble?.ignoresMouseEvents = false }
         }
     }
