@@ -529,9 +529,9 @@ pub fn open_ai_ask_window(app: &AppHandle, payload: crate::ai_brain::AIAskLaunch
             WebviewUrl::App("index.html?view=aiask".into()),
         )
         .title("Спроси Пикси — Dots Companion")
-        .inner_size(560.0, 520.0)
-        .min_inner_size(480.0, 320.0)
-        .max_inner_size(760.0, 820.0)
+        .inner_size(640.0, 540.0)
+        .min_inner_size(540.0, 320.0)
+        .max_inner_size(820.0, 860.0)
         .center()
         .always_on_top(false)
         .resizable(true)

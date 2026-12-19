@@ -12,6 +12,7 @@ import {
   addShelfUrl,
   compressBlobToJpegBase64,
   pinCurrentClipboardToShelf,
+  readCurrentClipboardContent,
   runShelfOcr,
 } from "../lib/petShelf";
 import { isTauriEnv, listenAction, openAiAsk, setMascotVisible } from "../lib/tauri";
@@ -659,57 +660,75 @@ export function useOverlayDropAndPaste(cb: DropAndPasteCallbacks) {
       cbRef.current.onReactionHop();
       cbRef.current.onChime("tink");
 
-      try {
-        if (navigator.clipboard?.read) {
-          const items = await navigator.clipboard.read();
-          for (const ci of items) {
-            const imgType = ci.types.find((t) => t.startsWith("image/"));
-            if (imgType) {
-              const blob = await ci.getType(imgType);
-              await ingestImageBlob(blob, t("Скриншот из буфера"), canPush);
-              return;
-            }
-          }
-        }
-      } catch {
-        // fallback to readText
-      }
-      try {
-        const text = (await navigator.clipboard?.readText())?.trim();
-        if (!text) return;
+      const captured = await readCurrentClipboardContent({
+        allowNavigatorClipboard: !isTauriEnv(),
+        maxImageSide: canPush ? 1024 : 1280,
+        maxImageBytes: canPush ? 250_000 : 750_000,
+      });
+      if (!captured) return;
+      if (captured.kind === "image") {
         if (canPush && host) {
-          if (text.length > LONG_PASTE_FILE_THRESHOLD) {
-            const res = await host.sendTextAsFile(text);
-            if (res.ok) {
-              cbRef.current.onCard(
-                t(
-                  `Отправила файлом ${targetDesc}: ${res.fileName ?? "text.txt"}`,
-                  `Sent as file ${targetDesc}: ${res.fileName ?? "text.txt"}`
-                ),
-                "praise",
-                "miniChat"
-              );
-            } else {
-              cbRef.current.onCard(
-                t(
-                  `Не удалось отправить текст файлом: ${res.error ?? ""}`,
-                  `Failed to send text file: ${res.error ?? ""}`
-                ),
-                "important",
-                "miniChat"
-              );
-            }
+          await host.sendImage(captured.base64, null);
+          cbRef.current.onCard(
+            target
+              ? t(`Отправила картинку для ${target.name}`, `Sent image to ${target.name}`)
+              : t("Отправила картинку в комнату", "Sent image to room"),
+            "praise",
+            "miniChat"
+          );
+          return;
+        }
+        const item = addShelfImage(captured.base64, captured.title);
+        const ocr = await runShelfOcr(item);
+        if (ocr) {
+          const snippet = ocr.replace(/\n+/g, " ").slice(0, 130);
+          cbRef.current.onCard(
+            t(`OCR скопирован в буфер:\n${snippet}`, `OCR copied to clipboard:\n${snippet}`),
+            "praise",
+            "shelf"
+          );
+        } else {
+          cbRef.current.onCard(
+            t(`Поймала картинку «${captured.title}» в кармашек`, `Saved image "${captured.title}" to pocket`),
+            "note",
+            "shelf"
+          );
+        }
+        void maybeOpenSmartDrop(item);
+        return;
+      }
+      const text = captured.text.trim();
+      if (!text) return;
+      if (canPush && host) {
+        if (text.length > LONG_PASTE_FILE_THRESHOLD) {
+          const res = await host.sendTextAsFile(text);
+          if (res.ok) {
+            cbRef.current.onCard(
+              t(
+                `Отправила файлом ${targetDesc}: ${res.fileName ?? "text.txt"}`,
+                `Sent as file ${targetDesc}: ${res.fileName ?? "text.txt"}`
+              ),
+              "praise",
+              "miniChat"
+            );
           } else {
-            await host.sendChat(text);
-            cbRef.current.onCard(t(`Отправила ${targetDesc}: «${text.slice(0, 80)}»`, `Sent ${targetDesc}: "${text.slice(0, 80)}"`), "praise", "miniChat");
+            cbRef.current.onCard(
+              t(
+                `Не удалось отправить текст файлом: ${res.error ?? ""}`,
+                `Failed to send text file: ${res.error ?? ""}`
+              ),
+              "important",
+              "miniChat"
+            );
           }
         } else {
-          if (/^https?:\/\//i.test(text)) addShelfUrl(text);
-          else addShelfText(text);
-          cbRef.current.onCard(t(`Сохранила в кармашек: «${text.slice(0, 80)}»`, `Saved to pocket: "${text.slice(0, 80)}"`), "note", "shelf");
+          await host.sendChat(text);
+          cbRef.current.onCard(t(`Отправила ${targetDesc}: «${text.slice(0, 80)}»`, `Sent ${targetDesc}: "${text.slice(0, 80)}"`), "praise", "miniChat");
         }
-      } catch {
-        // ignore clipboard permission errors
+      } else {
+        const item = captured.kind === "url" ? addShelfUrl(text) : addShelfText(text);
+        cbRef.current.onCard(t(`Сохранила в кармашек: «${text.slice(0, 80)}»`, `Saved to pocket: "${text.slice(0, 80)}"`), "note", "shelf");
+        void maybeOpenSmartDrop(item);
       }
     };
 

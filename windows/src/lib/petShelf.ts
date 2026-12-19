@@ -263,12 +263,12 @@ export type ClipboardCaptureResult =
   | { kind: "url"; text: string }
   | { kind: "text"; text: string };
 
-function base64ToBlob(b64: string, mime: string): Blob | null {
+export function base64ToBlob(b64: string, mime = ""): Blob | null {
   try {
     const bin = atob(b64);
     const bytes = new Uint8Array(bin.length);
     for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-    return new Blob([bytes], { type: mime });
+    return mime ? new Blob([bytes], { type: mime }) : new Blob([bytes]);
   } catch {
     return null;
   }
@@ -303,7 +303,7 @@ export async function readCurrentClipboardContent(options?: {
 
   const nativePng = await aiReadClipboardImage();
   if (nativePng) {
-    const blob = base64ToBlob(nativePng, "image/png");
+    const blob = base64ToBlob(nativePng);
     if (blob) {
       const b64 = await compressBlobToJpegBase64(blob, maxSide, maxBytes);
       if (b64) {

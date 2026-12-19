@@ -81,23 +81,6 @@ pub async fn ai_http_stream(
             return Err(msg);
         }
 
-        let mut cmd = new_bg_cmd(curl_bin());
-        cmd.arg("-sS")
-            .arg("-N")
-            .arg("--no-buffer")
-            .arg("-i")
-            .arg("--max-time")
-            .arg("180")
-            .arg("-X")
-            .arg(method.to_uppercase())
-            .arg("-K")
-            .arg(&hdr_file);
-
-        let lower = url.to_lowercase();
-        if lower.contains("://127.0.0.1") || lower.contains("://localhost") {
-            cmd.arg("--noproxy").arg("*");
-        }
-
         if let Some(ref b) = body {
             let bf = temp_dir.join(format!("dots-ai-sbody-{file_id}.json"));
             if let Err(e) = fs::write(&bf, b.as_bytes()) {
@@ -114,55 +97,79 @@ pub async fn ai_http_stream(
                 );
                 return Err(msg);
             }
-            cmd.arg("--data-binary").arg(format!("@{}", bf.display()));
             body_file = Some(bf);
         }
-        cmd.arg(&url);
-
-        cmd.stdout(Stdio::piped());
-        match File::create(&err_file) {
-            Ok(f) => {
-                cmd.stderr(Stdio::from(f));
-            }
-            Err(_) => {
-                cmd.stderr(Stdio::null());
-            }
-        }
-
-        let mut child = match cmd.spawn() {
-            Ok(c) => c,
-            Err(e) => {
-                let _ = fs::remove_file(&hdr_file);
-                let _ = fs::remove_file(&err_file);
-                if let Some(ref bf) = body_file {
-                    let _ = fs::remove_file(bf);
-                }
-                let msg = format!("curl stream failed: {e}");
-                let _ = app.emit(
-                    "ai://stream-chunk",
-                    AIStreamChunkEvent {
-                        request_id,
-                        data: String::new(),
-                        done: true,
-                        error: Some(msg.clone()),
-                    },
-                );
-                return Err(msg);
-            }
-        };
 
         let mut stream_err: Option<String> = None;
         let mut http_status: u16 = 0;
         let mut error_body = String::new();
+        let mut exit_ok = false;
+        let mut stderr_text = String::new();
 
-        if let Some(stdout) = child.stdout.take() {
-            let mut reader = BufReader::new(stdout);
-            let mut buf: Vec<u8> = Vec::with_capacity(1024);
-            let mut in_headers = true;
-            let mut saw_status_in_block = false;
-            let mut proxy_connect_block = false;
+        for force_tls12 in [false, true] {
+            stream_err = None;
+            http_status = 0;
+            error_body.clear();
+            let mut cmd = new_bg_cmd(curl_bin());
+            cmd.arg("-sS")
+                .arg("-N")
+                .arg("--no-buffer")
+                .arg("-i")
+                .arg("--max-time")
+                .arg("180")
+                .arg("-X")
+                .arg(method.to_uppercase())
+                .arg("-K")
+                .arg(&hdr_file);
+            crate::ai_brain::configure_curl_network(&mut cmd, &url);
+            if force_tls12 {
+                cmd.arg("--tlsv1.2").arg("--tls-max").arg("1.2");
+            }
+            if let Some(ref bf) = body_file {
+                cmd.arg("--data-binary").arg(format!("@{}", bf.display()));
+            }
+            cmd.arg(&url);
 
-            loop {
+            cmd.stdout(Stdio::piped());
+            match File::create(&err_file) {
+                Ok(f) => {
+                    cmd.stderr(Stdio::from(f));
+                }
+                Err(_) => {
+                    cmd.stderr(Stdio::null());
+                }
+            }
+
+            let mut child = match cmd.spawn() {
+                Ok(c) => c,
+                Err(e) => {
+                    let _ = fs::remove_file(&hdr_file);
+                    let _ = fs::remove_file(&err_file);
+                    if let Some(ref bf) = body_file {
+                        let _ = fs::remove_file(bf);
+                    }
+                    let msg = format!("curl stream failed: {e}");
+                    let _ = app.emit(
+                        "ai://stream-chunk",
+                        AIStreamChunkEvent {
+                            request_id,
+                            data: String::new(),
+                            done: true,
+                            error: Some(msg.clone()),
+                        },
+                    );
+                    return Err(msg);
+                }
+            };
+
+            if let Some(stdout) = child.stdout.take() {
+                let mut reader = BufReader::new(stdout);
+                let mut buf: Vec<u8> = Vec::with_capacity(1024);
+                let mut in_headers = true;
+                let mut saw_status_in_block = false;
+                let mut proxy_connect_block = false;
+
+                loop {
                 buf.clear();
                 let n = match reader.read_until(b'\n', &mut buf) {
                     Ok(0) => break,
@@ -224,8 +231,15 @@ pub async fn ai_http_stream(
             }
         }
 
-        let exit_ok = child.wait().map(|s| s.success()).unwrap_or(false);
-        let stderr_text = fs::read_to_string(&err_file).unwrap_or_default();
+            let wait_status = child.wait().ok();
+            exit_ok = wait_status.map(|s| s.success()).unwrap_or(false);
+            let exit_code = wait_status.and_then(|s| s.code());
+            stderr_text = fs::read_to_string(&err_file).unwrap_or_default();
+            if !force_tls12 && http_status == 0 && exit_code == Some(35) {
+                continue;
+            }
+            break;
+        }
         let _ = fs::remove_file(&hdr_file);
         let _ = fs::remove_file(&err_file);
         if let Some(ref bf) = body_file {

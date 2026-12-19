@@ -11,12 +11,15 @@ import {
   QUICK_REACTION_EMOJIS,
 } from "../lib/petLink";
 import {
+  aiReadClipboardImage,
   getBootstrap,
+  isTauriEnv,
   listenSettingsUpdated,
   openControlTab,
   openPathInExplorer,
   readFilePreview,
 } from "../lib/tauri";
+import { base64ToBlob, compressBlobToJpegBase64 } from "../lib/petShelf";
 import { AppSettings, CardStyle, EYE_COLORS, PetLinkMessage, PetReplyRef } from "../types/companion";
 import { isEnglishUi, useUiLanguage } from "../lib/i18n";
 import { IconFolder, IconSend, IconSliders, IconTrash } from "./Icons";
@@ -980,13 +983,38 @@ export const PetChatWindow: React.FC = () => {
                 onPaste={(e) => {
                   if (!connected) return;
                   const items = Array.from(e.clipboardData?.items ?? []);
-                  const hasMediaOrFile = items.some((it) => it.kind === "file" || it.type.startsWith("image/"));
-                  if (hasMediaOrFile) return;
+                  const files = Array.from(e.clipboardData?.files ?? []);
+                  const imgFile =
+                    items
+                      .find((it) => it.kind === "file" && it.type.startsWith("image/"))
+                      ?.getAsFile() ??
+                    files.find(
+                      (f) => f.type.startsWith("image/") || /\.(png|jpe?g|webp|gif|bmp)$/i.test(f.name)
+                    ) ??
+                    null;
+                  const targetPeerId = selectedTarget?.peerId ?? null;
+                  if (imgFile) {
+                    e.preventDefault();
+                    void compressBlobToJpegBase64(imgFile, 1024, 250_000).then((b64) => {
+                      if (b64) bridgeRef.current?.sendImage(b64, null, targetPeerId);
+                    });
+                    return;
+                  }
                   const pasted = e.clipboardData?.getData("text/plain") ?? "";
+                  if (!pasted && isTauriEnv()) {
+                    void aiReadClipboardImage().then(async (nativeImg) => {
+                      if (!nativeImg) return;
+                      const blob = base64ToBlob(nativeImg);
+                      if (!blob) return;
+                      const b64 = await compressBlobToJpegBase64(blob, 1024, 250_000);
+                      if (b64) bridgeRef.current?.sendImage(b64, null, targetPeerId);
+                    });
+                    return;
+                  }
                   if (pasted.length > LONG_PASTE_FILE_THRESHOLD) {
                     e.preventDefault();
                     bridgeRef.current?.notifyTyping(false);
-                    bridgeRef.current?.sendTextAsFile(pasted, selectedTarget?.peerId ?? null);
+                    bridgeRef.current?.sendTextAsFile(pasted, targetPeerId);
                   }
                 }}
                 onKeyDown={(e) => {

@@ -57,6 +57,90 @@ fn curl_bin() -> &'static str {
     }
 }
 
+#[cfg(target_os = "windows")]
+fn read_windows_system_proxy(url: &str) -> Option<String> {
+    let key = windows_registry::CURRENT_USER
+        .open(r"Software\Microsoft\Windows\CurrentVersion\Internet Settings")
+        .ok()?;
+    let enabled = key.get_u32("ProxyEnable").unwrap_or(0);
+    if enabled == 0 {
+        return None;
+    }
+    let raw = key.get_string("ProxyServer").ok()?;
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let want_https = url.to_ascii_lowercase().starts_with("https://");
+    let chosen = if trimmed.contains('=') {
+        let mut http_p: Option<&str> = None;
+        let mut https_p: Option<&str> = None;
+        let mut socks_p: Option<&str> = None;
+        for part in trimmed.split(';') {
+            let Some((k, v)) = part.split_once('=') else {
+                continue;
+            };
+            let v = v.trim();
+            if v.is_empty() {
+                continue;
+            }
+            match k.trim().to_ascii_lowercase().as_str() {
+                "https" => https_p = Some(v),
+                "http" => http_p = Some(v),
+                "socks" => socks_p = Some(v),
+                _ => {}
+            }
+        }
+        if want_https {
+            https_p
+                .or(http_p)
+                .map(|s| s.to_string())
+                .or_else(|| socks_p.map(|s| if s.contains("://") { s.to_string() } else { format!("socks5h://{s}") }))
+        } else {
+            http_p
+                .or(https_p)
+                .map(|s| s.to_string())
+                .or_else(|| socks_p.map(|s| if s.contains("://") { s.to_string() } else { format!("socks5h://{s}") }))
+        }
+    } else {
+        Some(trimmed.to_string())
+    }?;
+    if chosen.contains("://") {
+        Some(chosen)
+    } else {
+        Some(format!("http://{chosen}"))
+    }
+}
+
+pub(crate) fn configure_curl_network(cmd: &mut Command, url: &str) {
+    cmd.arg("--connect-timeout").arg("15");
+    #[cfg(target_os = "windows")]
+    {
+        // Windows curl.exe uses Schannel: HTTP/2 + CRL revocation + broken IPv6 are
+        // the main causes of `curl: (35) Recv failure: Connection was reset` & stalls.
+        cmd.arg("--http1.1").arg("--ssl-no-revoke").arg("-4");
+    }
+    let lower = url.to_ascii_lowercase();
+    let is_local = lower.contains("://127.0.0.1")
+        || lower.contains("://localhost")
+        || lower.contains("://[::1]");
+    if is_local {
+        cmd.arg("--noproxy").arg("*");
+        return;
+    }
+    #[cfg(target_os = "windows")]
+    {
+        let has_env_proxy = ["HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"]
+            .iter()
+            .any(|k| std::env::var(k).map(|v| !v.trim().is_empty()).unwrap_or(false));
+        if !has_env_proxy {
+            if let Some(proxy) = read_windows_system_proxy(url) {
+                cmd.arg("--proxy").arg(proxy);
+            }
+        }
+    }
+}
+
 fn config_file_path() -> PathBuf {
     let dir = primary_runtime_dir();
     ensure_runtime_dir(&dir);
@@ -222,31 +306,38 @@ pub async fn ai_http_request(
         }
         fs::write(&hdr_file, cfg_lines.join("\n")).map_err(|e| e.to_string())?;
 
-        let mut cmd = new_bg_cmd(curl_bin());
-        cmd.arg("-sS")
-            .arg("--max-time")
-            .arg("60")
-            .arg("-X")
-            .arg(method.to_uppercase())
-            .arg("-K")
-            .arg(&hdr_file)
-            .arg("-o")
-            .arg(&out_file)
-            .arg("-w")
-            .arg("%{http_code}");
-
-        let lower = url.to_lowercase();
-        if lower.contains("://127.0.0.1") || lower.contains("://localhost") {
-            cmd.arg("--noproxy").arg("*");
-        }
-
         if let Some(ref b) = body {
             fs::write(&body_file, b.as_bytes()).map_err(|e| e.to_string())?;
-            cmd.arg("--data-binary").arg(format!("@{}", body_file.display()));
         }
-        cmd.arg(&url);
 
-        let output = cmd.output().map_err(|e| format!("curl failed: {e}"))?;
+        let run_once = |force_tls12: bool| -> Result<std::process::Output, String> {
+            let mut cmd = new_bg_cmd(curl_bin());
+            cmd.arg("-sS")
+                .arg("--max-time")
+                .arg("60")
+                .arg("-X")
+                .arg(method.to_uppercase())
+                .arg("-K")
+                .arg(&hdr_file)
+                .arg("-o")
+                .arg(&out_file)
+                .arg("-w")
+                .arg("%{http_code}");
+            configure_curl_network(&mut cmd, &url);
+            if force_tls12 {
+                cmd.arg("--tlsv1.2").arg("--tls-max").arg("1.2");
+            }
+            if body.is_some() {
+                cmd.arg("--data-binary").arg(format!("@{}", body_file.display()));
+            }
+            cmd.arg(&url);
+            cmd.output().map_err(|e| format!("curl failed: {e}"))
+        };
+
+        let mut output = run_once(false)?;
+        if !output.status.success() && output.status.code() == Some(35) {
+            output = run_once(true)?;
+        }
         let status_str = String::from_utf8_lossy(&output.stdout).trim().to_string();
         let status = status_str.parse::<u16>().unwrap_or(0);
         let resp_body = fs::read_to_string(&out_file).unwrap_or_else(|_| {
@@ -316,6 +407,7 @@ pub async fn ai_http_transcribe(
         if !language.trim().is_empty() {
             cmd.arg("-F").arg(format!("language={}", language.trim()));
         }
+        configure_curl_network(&mut cmd, &url);
         cmd.arg(&url);
 
         let output = cmd.output().map_err(|e| format!("curl failed: {e}"))?;
@@ -371,7 +463,32 @@ pub async fn ai_read_clipboard_image() -> Option<String> {
     tauri::async_runtime::spawn_blocking(move || {
         #[cfg(target_os = "windows")]
         {
-            let script = "Add-Type -AssemblyName System.Windows.Forms; Add-Type -AssemblyName System.Drawing; $img = [System.Windows.Forms.Clipboard]::GetImage(); if ($null -ne $img) { $ms = New-Object System.IO.MemoryStream; $img.Save($ms, [System.Drawing.Imaging.ImageFormat]::Png); [Convert]::ToBase64String($ms.ToArray()); $ms.Dispose(); $img.Dispose() }";
+            let script = r#"
+Add-Type -AssemblyName System.Windows.Forms
+Add-Type -AssemblyName System.Drawing
+$img = [System.Windows.Forms.Clipboard]::GetImage()
+if ($null -ne $img) {
+  $ms = New-Object System.IO.MemoryStream
+  $img.Save($ms, [System.Drawing.Imaging.ImageFormat]::Png)
+  [Convert]::ToBase64String($ms.ToArray())
+  $ms.Dispose()
+  $img.Dispose()
+} elseif ([System.Windows.Forms.Clipboard]::ContainsFileDropList()) {
+  $files = [System.Windows.Forms.Clipboard]::GetFileDropList()
+  foreach ($f in $files) {
+    if ([System.IO.File]::Exists($f)) {
+      $ext = [System.IO.Path]::GetExtension($f).ToLowerInvariant()
+      if ($ext -in @('.png','.jpg','.jpeg','.webp','.gif','.bmp')) {
+        $info = New-Object System.IO.FileInfo($f)
+        if ($info.Length -gt 0 -and $info.Length -le 12582912) {
+          [Convert]::ToBase64String([System.IO.File]::ReadAllBytes($f))
+          break
+        }
+      }
+    }
+  }
+}
+"#;
             let out = new_bg_cmd("powershell.exe")
                 .args(["-NoProfile", "-NonInteractive", "-STA", "-Command", script])
                 .output()

@@ -137,10 +137,7 @@ pub async fn mcp_http_rpc(
             .arg("--data-binary")
             .arg(format!("@{}", body_file.display()));
 
-        let lower = url.to_lowercase();
-        if lower.contains("://127.0.0.1") || lower.contains("://localhost") || lower.contains("://[::1]") {
-            cmd.arg("--noproxy").arg("*");
-        }
+        crate::ai_brain::configure_curl_network(&mut cmd, &url);
         cmd.arg(&url);
 
         let output = cmd.output().map_err(|e| format!("curl failed: {e}"))?;

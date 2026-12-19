@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
+import { getCurrentWebview } from "@tauri-apps/api/webview";
 import {
   AI_PROVIDERS,
   askAIBrain,
@@ -35,9 +36,11 @@ import {
 } from "../lib/aiChatHistory";
 import {
   aiEmitCommands,
+  aiReadClipboardImage,
   aiReadFileAttachment,
   aiTakePendingAsk,
   getBootstrap,
+  isTauriEnv,
   listenAiAskOpen,
   listenSettingsUpdated,
   openControlTab,
@@ -52,7 +55,7 @@ import {
   runAIOrchestrator,
   type AIOrchestratorStep,
 } from "../lib/aiOrchestrator";
-import { addShelfText, type PetShelfItem } from "../lib/petShelf";
+import { addShelfText, base64ToBlob, type PetShelfItem } from "../lib/petShelf";
 import { t, useUiLanguage } from "../lib/i18n";
 import {
   loadMcpState,
@@ -345,13 +348,25 @@ export const AIQuickAskWindow: React.FC = () => {
 
   const handleClipboardPasteEvent = (e: ClipboardEvent | React.ClipboardEvent) => {
     const dt = e.clipboardData;
-    if (!dt?.items) return;
     const imgEntries: Array<{ blob: Blob; name?: string }> = [];
-    for (let i = 0; i < dt.items.length; i++) {
-      const item = dt.items[i];
-      if (item.kind === "file" && item.type.startsWith("image/")) {
-        const file = item.getAsFile();
-        if (file) {
+    if (dt?.items) {
+      for (let i = 0; i < dt.items.length; i++) {
+        const item = dt.items[i];
+        if (item.kind === "file" && item.type.startsWith("image/")) {
+          const file = item.getAsFile();
+          if (file) {
+            imgEntries.push({
+              blob: file,
+              name: file.name || `${t("Скриншот")}.jpg`,
+            });
+          }
+        }
+      }
+    }
+    if (imgEntries.length === 0 && dt?.files?.length) {
+      for (let i = 0; i < dt.files.length; i++) {
+        const file = dt.files[i];
+        if (file.type.startsWith("image/") || /\.(png|jpe?g|webp|gif|bmp)$/i.test(file.name)) {
           imgEntries.push({
             blob: file,
             name: file.name || `${t("Скриншот")}.jpg`,
@@ -359,12 +374,39 @@ export const AIQuickAskWindow: React.FC = () => {
         }
       }
     }
-    if (imgEntries.length === 0) return;
-    const hasText = Boolean(dt.getData("text/plain")?.trim());
-    if (!hasText) {
-      e.preventDefault();
+    const hasText = Boolean(dt?.getData("text/plain")?.trim());
+    if (imgEntries.length > 0) {
+      if (!hasText) {
+        e.preventDefault();
+      }
+      void addImageBlobs(imgEntries);
+      return;
     }
-    void addImageBlobs(imgEntries);
+    if (!hasText && isTauriEnv()) {
+      void (async () => {
+        const nativeImg = await aiReadClipboardImage();
+        if (!nativeImg) return;
+        const blob = base64ToBlob(nativeImg);
+        if (blob) {
+          await addImageBlobs([{ blob, name: `${t("Скриншот")}.png` }]);
+        }
+      })();
+    }
+  };
+
+  const handleDroppedFilePaths = async (paths: string[]) => {
+    const imgEntries: Array<{ blob: Blob; name?: string }> = [];
+    for (const p of paths) {
+      if (!/\.(png|jpe?g|webp|gif|bmp)$/i.test(p)) continue;
+      const att = await aiReadFileAttachment(p);
+      if (att?.base64Data && att.mimeType.startsWith("image/")) {
+        const blob = base64ToBlob(att.base64Data, att.mimeType);
+        if (blob) imgEntries.push({ blob, name: att.filename });
+      }
+    }
+    if (imgEntries.length > 0) {
+      await addImageBlobs(imgEntries);
+    }
   };
 
   const handleFileInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -378,6 +420,7 @@ export const AIQuickAskWindow: React.FC = () => {
   useEffect(() => {
     let unlisten: (() => void) | null = null;
     let unlistenSettings: (() => void) | null = null;
+    let unlistenDrop: (() => void) | null = null;
     const refreshSettings = () => {
       void getBootstrap()
         .then((b) => setAppSettings(b.settings))
@@ -405,6 +448,15 @@ export const AIQuickAskWindow: React.FC = () => {
         void applyLaunch(payload);
       });
       unlistenSettings = await listenSettingsUpdated(refreshSettings).catch(() => null);
+      if (isTauriEnv()) {
+        unlistenDrop = await getCurrentWebview()
+          .onDragDropEvent((event) => {
+            if (event.payload.type === "drop" && event.payload.paths?.length) {
+              void handleDroppedFilePaths(event.payload.paths);
+            }
+          })
+          .catch(() => null);
+      }
     })();
 
     const onKey = (e: KeyboardEvent) => {
@@ -435,6 +487,7 @@ export const AIQuickAskWindow: React.FC = () => {
     return () => {
       unlisten?.();
       unlistenSettings?.();
+      unlistenDrop?.();
       window.removeEventListener("keydown", onKey);
       window.removeEventListener("paste", onWindowPaste);
       stopVoice(false);
@@ -845,7 +898,20 @@ export const AIQuickAskWindow: React.FC = () => {
   });
 
   return (
-    <div className="aiask-shell">
+    <div
+      className="aiask-shell"
+      onDragOver={(e) => {
+        if (e.dataTransfer?.types?.includes("Files")) e.preventDefault();
+      }}
+      onDrop={(e) => {
+        const files = Array.from(e.dataTransfer?.files ?? []).filter(
+          (f) => f.type.startsWith("image/") || /\.(png|jpe?g|webp|gif|bmp)$/i.test(f.name)
+        );
+        if (!files.length) return;
+        e.preventDefault();
+        void addImageBlobs(files.map((f) => ({ blob: f, name: f.name })));
+      }}
+    >
       <div className="aiask-header">
         <div className="aiask-route-picker">
           <select
