@@ -109,13 +109,24 @@ import IOKit.ps
                 UserDefaults.standard.set(NSStringFromPoint(NSPoint(x:origin.x+131,y:origin.y-23)),forKey:"figure-origin-v3")
             }
         }
+        let lp = LivePortraitStore.shared.isActiveOnScreen
+            || (LivePortraitStore.shared.enabled && LivePortraitStore.shared.activeEntry != nil)
+        let sz = CGFloat(lp ? LivePortraitStore.shared.portraitSize : figure.size)
+        let trailing: CGFloat = lp ? 20 : 83
+        let bottom: CGFloat = lp ? 16 : 35
         if let point=UserDefaults.standard.string(forKey:"figure-origin-v3") {
-            let saved=NSPointFromString(point)
-            let face=NSPoint(x:saved.x+p.frame.width-83-figure.size/2,y:saved.y+35+figure.size/2)
-            if NSScreen.screens.contains(where:{$0.visibleFrame.contains(face)}) { p.setFrameOrigin(saved); return }
+            var origin=NSPointFromString(point)
+            let face=NSPoint(x:origin.x+p.frame.width-trailing-sz/2,y:origin.y+bottom+sz/2)
+            if let target=NSScreen.screens.first(where:{$0.visibleFrame.contains(face)}) {
+                let b=target.visibleFrame
+                let minX=origin.x+p.frame.width-trailing-sz, minY=origin.y+bottom
+                origin.x += min(max(minX, b.minX), max(b.minX, b.maxX-sz)) - minX
+                origin.y += min(max(minY, b.minY), max(b.minY, b.maxY-sz)) - minY
+                p.setFrameOrigin(origin); return
+            }
         }
         let r=screen.visibleFrame
-        p.setFrameOrigin(NSPoint(x:r.maxX-176,y:r.minY-3))
+        p.setFrameOrigin(NSPoint(x:r.maxX-(p.frame.width-trailing)-16,y:r.minY+12-bottom))
     }
     func region(at screenPoint: CGPoint) -> String? {
         guard let p=panel else { return nil }
