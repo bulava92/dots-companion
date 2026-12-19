@@ -9,6 +9,7 @@ struct LivePortraitSettingsView: View {
     @ObservedObject private var store = LivePortraitStore.shared
     @ObservedObject private var loc = AppLocalization.shared
     @Environment(\.colorScheme) private var colorScheme
+    @State private var hdrCancelTick: Int = 0
 
     private var uiAccent: Color {
         model.uiAccent(for: colorScheme)
@@ -487,6 +488,61 @@ struct LivePortraitSettingsView: View {
                         }
                         .buttonStyle(.plain)
                         .focusEffectDisabled()
+                    }
+                }
+
+                Divider().opacity(0.25)
+
+                HStack(alignment: .center, spacing: 12) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack(spacing: 6) {
+                            Text(LT("HDR-метка непрочитанных"))
+                                .font(.system(size: 12.5, weight: .medium))
+                            HDRWarningBadge(context: .unreadBadge)
+                        }
+                        Text(LT("Счётчик новых сообщений на Пикси светится в HDR ярче белого (работает отдельно от 3D HDR)"))
+                            .font(.system(size: 11))
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Toggle("", isOn: Binding(
+                        get: { model.hdrUnreadBadge },
+                        set: { enabled in
+                            if enabled {
+                                hdrCancelTick &+= 1
+                                HDRWarningConfirm.confirmEnable(
+                                    context: .unreadBadge,
+                                    onConfirm: { model.setHDRUnreadBadge(true) },
+                                    onCancel: { hdrCancelTick &+= 1 }
+                                )
+                            } else {
+                                model.setHDRUnreadBadge(false)
+                            }
+                        }
+                    ))
+                    .id("lp-hdr-unread-\(hdrCancelTick)")
+                    .labelsHidden()
+                    .toggleStyle(.switch)
+                    .tint(uiAccent)
+                }
+
+                if model.hdrUnreadBadge {
+                    NestedOptionContainer {
+                        HStack(alignment: .center, spacing: 10) {
+                            Text(LT("Яркость HDR"))
+                                .font(.system(size: 11.5, weight: .medium))
+                                .foregroundStyle(.secondary)
+                            Slider(
+                                value: Binding(get: { model.hdrIntensity }, set: { model.setHDRIntensity($0) }),
+                                in: 0.5...2.0,
+                                step: 0.05
+                            )
+                            .tint(uiAccent)
+                            Text("\(Int((model.hdrIntensity * 100).rounded()))%")
+                                .font(.system(size: 11, weight: .semibold).monospacedDigit())
+                                .foregroundStyle(.secondary)
+                                .frame(width: 40, alignment: .trailing)
+                        }
                     }
                 }
             }
