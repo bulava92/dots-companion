@@ -752,11 +752,15 @@ import IOKit.ps
             case .none: break
             }
         }
-        host.copyText={
-            NSPasteboard.general.clearContents()
-            NSPasteboard.general.setString(text,forType:.string)
+        let isReactionCard = ReactionCardTheme.forEffect(figure.cardReactionEffect, fallbackText: text) != nil
+        host.rootView.motion.canCopy = !isReactionCard
+        if !isReactionCard {
+            host.copyText={
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(text,forType:.string)
+            }
         }
-        if VoiceTTSPrefs.enabled {
+        if VoiceTTSPrefs.enabled && !isReactionCard {
             host.rootView.motion.canSpeak = true
             host.rootView.motion.speakTextValue = text
             host.speakText = {
@@ -1046,6 +1050,9 @@ import IOKit.ps
             } else {
                 self.figure.act(Command(id: UUID(), kind: .hop, text: nil, expiresAt: Date().timeIntervalSince1970 + 15))
                 if !quiet { self.playCardChime(.tink, volume: 0.36) }
+            }
+            if LivePortraitStore.shared.isActiveOnScreen {
+                LivePortraitStore.shared.triggerReaction(.forIncomingEffect(effectRaw))
             }
             if !quiet {
                 let title = PetLinkManager.reactions.first(where: { $0.effect == effectRaw })?.title ?? effectRaw

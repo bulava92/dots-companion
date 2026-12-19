@@ -451,6 +451,9 @@ struct OverlayView: View {
                             hairPhysicsEnabled: livePortrait.hairPhysicsEnabled,
                             motionSensorEnabled: livePortrait.motionSensorEnabled,
                             lipSyncEnabled: livePortrait.lipSyncEnabled,
+                            hdrEnabled: livePortrait.hdrEnabled,
+                            hdrHighlights: livePortrait.hdrHighlights,
+                            hdrFrameGlow: livePortrait.hdrFrameGlow,
                             dragTiltDeg: reduceMotion ? 0 : app.dragTilt,
                             hovered: hovered,
                             reactionRequest: livePortrait.reactionRequest,
@@ -741,6 +744,7 @@ final class ResultCardMotion:ObservableObject {
     @Published var hovering=false
     @Published var closeHovering=false
     @Published var copyHovering=false
+    @Published var canCopy=true
     @Published var speakHovering=false
     @Published var canSpeak=false
     @Published var speakTextValue:String?=nil
@@ -954,10 +958,12 @@ final class CardHost: NSHostingView<Bubble> {
     }
     private var closeRect: NSRect { headerSlotRect(0) }
     private var copyRect: NSRect { headerSlotRect(1) }
-    private var speakRect: NSRect { headerSlotRect(2) }
-    private var peerChatRect: NSRect { headerSlotRect(speakText != nil ? 3 : 2) }
+    private var speakRect: NSRect { headerSlotRect(copyText != nil ? 2 : 1) }
+    private var peerChatRect: NSRect {
+        headerSlotRect(1 + (copyText != nil ? 1 : 0) + (speakText != nil ? 1 : 0))
+    }
     private var peerReplyRect: NSRect {
-        let base = speakText != nil ? 3 : 2
+        let base = 1 + (copyText != nil ? 1 : 0) + (speakText != nil ? 1 : 0)
         return headerSlotRect(base + (openMiniChat != nil ? 1 : 0))
     }
     override func resetCursorRects() {

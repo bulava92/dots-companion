@@ -61,6 +61,7 @@ struct LPRenderUniforms {
     float4x4 colorGrade;
     float4 adjustments;
     float4 adjustmentsExtra;
+    float4 hdrParams; // x = portrait highlights, y = frame glow, z = max headroom, w = enabled
 };
 
 float lpSdRBox(float2 p, float2 b, float r) {
@@ -332,6 +333,10 @@ inline float4 lpFrame(float3 col, float2 p, float frameMask, float borderRing,
     float ang = atan2(p.y, p.x);
     float sheen = 0.68f + 0.32f * cos(ang + 2.1f - u.tilt.x * 1.5f);
     float3 ringCol = mix(float3(0.94f, 0.90f, 0.86f), accent, 0.55f + 0.30f * u.talk) * sheen * 1.12f;
+    if (u.hdrParams.w > 0.5f && u.hdrParams.y > 0.001f) {
+        float hdrGain = max(0.0f, u.hdrParams.z - 1.0f);
+        ringCol *= 1.0f + u.hdrParams.y * min(hdrGain, 2.2f);
+    }
     float3 comp = mix(col * frameMask, ringCol, clamp(ringAlpha, 0.0f, 1.0f));
     float compA = max(frameMask, ringAlpha * 0.95f);
     float baseA = compA + outerShadow * (1.0f - compA);
@@ -803,6 +808,9 @@ fragment float4 lpFace(
         col = colorLUT.sample(samp, lutUV).rgb;
     }
     float g = lpDither(position.xy);
+    float hdrHeadroom = max(1.0f, u.hdrParams.z);
+    float hdrGain = max(0.0f, hdrHeadroom - 1.0f);
+    bool hdrOn = u.hdrParams.w > 0.5f && hdrGain > 0.001f;
     float3 baseRGB;
     float baseA;
 
@@ -814,7 +822,14 @@ fragment float4 lpFace(
         float2 shUV = clamp(baseUV - float2(0.0f, 0.024f), 0.002f, 0.998f);
         float shA = lpSampleAlpha(fgMasks, flows, samp, shUV, u.slices, u.flowH, u.flowV, u.cellFrac, u.is2D);
         shA = smoothstep(0.20f, 0.85f, shA) * bottomFade * 0.30f * (1.0f - silA);
-        col = clamp(col + g, 0.0f, 1.0f);
+        col = max(col + g, 0.0f);
+        if (hdrOn && u.hdrParams.x > 0.001f) {
+            float lum = dot(col, float3(0.2126f, 0.7152f, 0.0722f));
+            float hi = smoothstep(0.42f, 0.95f, lum);
+            col = min(col * (1.0f + (hi * hi) * u.hdrParams.x * min(hdrGain, 1.8f)), float3(hdrHeadroom));
+        } else {
+            col = min(col, 1.0f);
+        }
         baseA = silA + shA;
         baseRGB = (col * silA) / max(baseA, 1e-4f);
     } else {
@@ -822,9 +837,17 @@ fragment float4 lpFace(
         // Keep the glass reflection on the frame. Across a moving face its
         // additive light would brighten a different iris with each turn.
         if (lpTracking) glassSpec *= mix(1.0f, smoothstep(0.65f, 1.62f, length(face)), u.turn.y);
-        col = clamp(col * vig + g + float3(1.0f, 0.97f, 0.94f) * (glassSpec + innerBevel * 0.36f), 0.0f, 1.0f);
+        float3 litCol = max(col * vig + g, 0.0f);
+        if (hdrOn && u.hdrParams.x > 0.001f) {
+            float lum = dot(litCol, float3(0.2126f, 0.7152f, 0.0722f));
+            float hi = smoothstep(0.42f, 0.95f, lum);
+            litCol *= 1.0f + (hi * hi) * u.hdrParams.x * min(hdrGain, 1.8f);
+        }
+        float specGain = (hdrOn && u.hdrParams.y > 0.001f) ? (1.0f + u.hdrParams.y * min(hdrGain, 2.2f)) : 1.0f;
+        col = litCol + float3(1.0f, 0.97f, 0.94f) * (glassSpec + innerBevel * 0.36f) * specGain;
+        col = hdrOn ? min(col, float3(hdrHeadroom)) : min(col, 1.0f);
         float4 framed = lpFrame(col, p, frameMask, borderRing, outerShadow, u);
-        baseRGB = framed.rgb;
+        baseRGB = hdrOn ? min(framed.rgb, float3(hdrHeadroom)) : min(framed.rgb, 1.0f);
         baseA = framed.a;
     }
 
@@ -846,6 +869,11 @@ fragment float4 lpFace(
             float spec = exp(-dot(hpLocal - float2(-0.22f, 0.72f), hpLocal - float2(-0.22f, 0.72f)) * 12.0f) * fill * 0.55f;
             float3 heartCol = float3(1.0f, 0.36f, 0.48f) + float3(0.45f, 0.35f, 0.35f) * spec;
             float3 glowCol = float3(1.0f, 0.48f, 0.58f);
+            if (hdrOn) {
+                float hBoost = 1.0f + max(u.hdrParams.x, u.hdrParams.y) * 0.45f * min(hdrGain, 1.6f);
+                heartCol = min(heartCol * hBoost, float3(hdrHeadroom));
+                glowCol = min(glowCol * hBoost, float3(hdrHeadroom));
+            }
             float addA = clamp(fill + glow, 0.0f, 1.0f);
             float3 addPremul = heartCol * fill + glowCol * glow * (1.0f - fill);
             float finalA = addA + baseA * (1.0f - addA);
@@ -893,4 +921,5 @@ struct LPRenderUniformsSwift {
     var colorGrade: simd_float4x4
     var adjustments: SIMD4<Float>
     var adjustmentsExtra: SIMD4<Float>
+    var hdrParams: SIMD4<Float> = .zero
 }

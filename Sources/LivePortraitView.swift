@@ -17,10 +17,17 @@ final class LivePortraitMTKView: MTKView, MTKViewDelegate {
     private var idleStarted = 0.0
     private var lastFastFrame: CFTimeInterval = 0
 
+    private struct PipelineSet {
+        let pipeline, trackingPipeline, fourPosePipeline: MTLRenderPipelineState
+        let reactionPipeline, singlePosePipeline: MTLRenderPipelineState
+        let plainTurnPipeline, plainFourPipeline: MTLRenderPipelineState
+    }
+
     private let commandQueue: MTLCommandQueue
-    private let pipeline, trackingPipeline, fourPosePipeline: MTLRenderPipelineState
-    private let reactionPipeline, singlePosePipeline: MTLRenderPipelineState
-    private let plainTurnPipeline, plainFourPipeline: MTLRenderPipelineState
+    private let shaderLibrary: MTLLibrary
+    private let sdrPipelines: PipelineSet
+    private var hdrPipelines: PipelineSet?
+    private var appliedHDR = false
     private let zeroFlowTex: MTLTexture
     private let dummyReactionFlowTex: MTLTexture
     private let colorLUTTex: MTLTexture
@@ -33,8 +40,13 @@ final class LivePortraitMTKView: MTKView, MTKViewDelegate {
             gesture = LivePortraitExpression()
             burstMood = 0
             burstUntil = 0
+            idleBag = []
             autoIdleMood = 0
             autoIdleUntil = 0
+            idlePhase = .resting(until: CACurrentMediaTime() + 3.5)
+            idleLook = .zero; idleLookVel = .zero; idleLookGoal = .zero
+            idleRoll = 0; idleRollVel = 0; idleRollGoal = 0
+            idlePosesSinceReaction = 0
             reactionWaitStarted = 0
             preview = .inactive
         }
@@ -47,6 +59,9 @@ final class LivePortraitMTKView: MTKView, MTKViewDelegate {
     var hairPhysicsEnabled: Bool = true
     var motionSensorEnabled: Bool = true
     var lipSyncEnabled: Bool = true
+    var hdrEnabled: Bool = false
+    var hdrHighlights: Float = 0.75
+    var hdrFrameGlow: Float = 0.85
     var externalDragTiltDeg: Float = 0
     var externalHovered: Bool = false
 
@@ -68,15 +83,23 @@ final class LivePortraitMTKView: MTKView, MTKViewDelegate {
     private var lastMousePos = NSPoint.zero
     private var lastMouseMoveTime = CACurrentMediaTime()
     private var attention: Float = 1.0
-    private var glanceFrom = SIMD2<Float>(0, 0)
-    private var glanceTo = SIMD2<Float>(0, 0)
-    private var glanceCurrent = SIMD2<Float>(0, 0)
-    private var glanceStartTime: CFTimeInterval = 0
-    private var glanceDuration: CFTimeInterval = 0.65
-    private var nextGlanceTime = CACurrentMediaTime() + 2.0
+    private enum IdlePhase {
+        case resting(until: CFTimeInterval)
+        case pose(until: CFTimeInterval)
+        case settlingForReaction(LivePortraitReaction)
+    }
+    private var idlePhase: IdlePhase = .resting(until: CACurrentMediaTime() + 3.5)
+    private var idleLook = SIMD2<Float>.zero
+    private var idleLookVel = SIMD2<Float>.zero
+    private var idleLookGoal = SIMD2<Float>.zero
+    private var idleRoll: Float = 0
+    private var idleRollVel: Float = 0
+    private var idleRollGoal: Float = 0
+    private var idleLastSide: Float = 1
+    private var idlePosesSinceReaction: Int = 0
+    private var idleCenterReturnAt: CFTimeInterval = -10
     private var wasMouseIdle = false
 
-    private var nextIdleActionTime = CACurrentMediaTime() + 4.0
     private var idleBag: [Int] = []
     private var autoIdleMood: Int = 0
     private var autoIdleUntil: CFTimeInterval = 0
@@ -118,10 +141,7 @@ final class LivePortraitMTKView: MTKView, MTKViewDelegate {
     private var lastLidWakeToken: UInt64 = MacMotionSensor.shared.snapshot().lidWakeToken
     private var shakeToggle = false
 
-    init?(frame: NSRect, pack: LivePortraitPack) {
-        let dev = pack.frames.device
-        guard let queue = dev.makeCommandQueue(),
-              let lib = try? dev.makeLibrary(source: livePortraitRenderMetalSource, options: nil) else { return nil }
+    private static func buildPipelines(device dev: MTLDevice, library lib: MTLLibrary, pixelFormat: MTLPixelFormat) -> PipelineSet? {
         func makePipeline(tracking: Bool, fourPoses: Bool = false, plain: Bool = false, single: Bool = false, reaction: Bool = false) throws -> MTLRenderPipelineState {
             let constants = MTLFunctionConstantValues()
             for (index, flag) in [tracking, fourPoses, plain, single, reaction].enumerated() {
@@ -131,7 +151,7 @@ final class LivePortraitMTKView: MTKView, MTKViewDelegate {
             let descriptor = MTLRenderPipelineDescriptor()
             descriptor.vertexFunction = lib.makeFunction(name: "lpScreen")
             descriptor.fragmentFunction = try lib.makeFunction(name: "lpFace", constantValues: constants)
-            descriptor.colorAttachments[0].pixelFormat = .bgra8Unorm
+            descriptor.colorAttachments[0].pixelFormat = pixelFormat
             return try dev.makeRenderPipelineState(descriptor: descriptor)
         }
         guard let pso = try? makePipeline(tracking: false, reaction: true),
@@ -141,6 +161,18 @@ final class LivePortraitMTKView: MTKView, MTKViewDelegate {
               let turn = try? makePipeline(tracking: true, plain: true),
               let turnFour = try? makePipeline(tracking: true, fourPoses: true, plain: true),
               let four = try? makePipeline(tracking: true, fourPoses: true) else { return nil }
+        return PipelineSet(
+            pipeline: pso, trackingPipeline: grid, fourPosePipeline: four,
+            reactionPipeline: reaction, singlePosePipeline: single,
+            plainTurnPipeline: turn, plainFourPipeline: turnFour
+        )
+    }
+
+    init?(frame: NSRect, pack: LivePortraitPack) {
+        let dev = pack.frames.device
+        guard let queue = dev.makeCommandQueue(),
+              let lib = try? dev.makeLibrary(source: livePortraitRenderMetalSource, options: nil),
+              let sdr = Self.buildPipelines(device: dev, library: lib, pixelFormat: .bgra8Unorm) else { return nil }
         let ztd = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba8Snorm, width: 1, height: 1, mipmapped: false)
         ztd.usage = [.shaderRead]
         guard let zTex = dev.makeTexture(descriptor: ztd) else { return nil }
@@ -171,13 +203,8 @@ final class LivePortraitMTKView: MTKView, MTKViewDelegate {
         guard let lutTex = dev.makeTexture(descriptor: ltd) else { return nil }
 
         self.commandQueue = queue
-        self.reactionPipeline = reaction
-        self.pipeline = pso
-        self.trackingPipeline = grid
-        self.fourPosePipeline = four
-        self.singlePosePipeline = single
-        self.plainTurnPipeline = turn
-        self.plainFourPipeline = turnFour
+        self.shaderLibrary = lib
+        self.sdrPipelines = sdr
         self.zeroFlowTex = zTex
         self.dummyReactionFlowTex = rfTex
         self.colorLUTTex = lutTex
@@ -207,6 +234,28 @@ final class LivePortraitMTKView: MTKView, MTKViewDelegate {
         self.layer?.isOpaque = false
         (self.layer as? CAMetalLayer)?.isOpaque = false
         self.layer?.backgroundColor = NSColor.clear.cgColor
+        syncHDRMode()
+    }
+
+    func syncHDRMode() {
+        let wantHDR = hdrEnabled
+        if wantHDR && hdrPipelines == nil, let dev = device {
+            hdrPipelines = Self.buildPipelines(device: dev, library: shaderLibrary, pixelFormat: .rgba16Float)
+        }
+        let activeHDR = wantHDR && hdrPipelines != nil
+        let targetFmt: MTLPixelFormat = activeHDR ? .rgba16Float : .bgra8Unorm
+        let metalLayer = self.layer as? CAMetalLayer
+        if appliedHDR != activeHDR || colorPixelFormat != targetFmt || metalLayer?.wantsExtendedDynamicRangeContent != activeHDR {
+            appliedHDR = activeHDR
+            colorPixelFormat = targetFmt
+            colorspace = activeHDR
+                ? CGColorSpace(name: CGColorSpace.extendedSRGB)
+                : CGColorSpace(name: CGColorSpace.sRGB)
+            framebufferOnly = !activeHDR
+            metalLayer?.wantsExtendedDynamicRangeContent = activeHDR
+            metalLayer?.pixelFormat = targetFmt
+            metalLayer?.colorspace = colorspace
+        }
     }
 
     deinit {
@@ -228,6 +277,7 @@ final class LivePortraitMTKView: MTKView, MTKViewDelegate {
             return
         }
         if let idx = LivePortraitLayout.cycles.firstIndex(of: reaction) {
+            guard pack.reactionStream.supportsCycle(idx) else { return }
             _ = pack.reactionStream.ensureLoaded(idx, allowUpload: gesture.frames.w == 0)
         }
         autoIdleMood = 0
@@ -264,6 +314,9 @@ final class LivePortraitMTKView: MTKView, MTKViewDelegate {
         case .sigh:                    return manual ? 3.0 : 3.4
         case .sad:                     return manual ? 2.7 : 3.2
         case .sneeze:                  return manual ? 2.5 : 2.7
+        case .sultry:                  return manual ? 2.9 : 3.4
+        case .headTilt:                return manual ? 2.5 : 3.0
+        case .tease:                   return manual ? 2.4 : 2.8
         case .stifledLaugh, .flustered: return manual ? 2.2 : 2.6
         case .skeptical, .sly, .pout:  return manual ? 2.1 : 2.5
         case .smile:                   return manual ? 3.0 : Double.random(in: 3.2...4.4)
@@ -382,45 +435,154 @@ final class LivePortraitMTKView: MTKView, MTKViewDelegate {
         // Auto-idle emotions (burstMood == 0) still yield immediately to cursor movement.
         if now >= burstUntil && gesture.frames.w <= 0.001 { burstMood = 0 }
         let holdingBurst = !realSpeaking && (now < burstUntil || (burstMood != 0 && gesture.frames.w > 0.001))
+        let holdingIdleReaction = !realSpeaking && isIdleNow && (autoIdleMood != 0 || gesture.frames.w > 0.001)
         trackingMotion.updateSpeech(active: realSpeaking || preCenterForSpeech || settlingFromSpeech || holdingBurst, dt: dt)
-        let fast = previewing || realSpeaking || preCenterForSpeech || settlingFromSpeech || holdingBurst || trackingMotion.returning || autoIdleMood != 0 ||
-            blinkActive || mouseIdleSec < 0.07 || trackingMotion.moving || abs(externalDragTiltDeg) > 0.5 || motion.active
-        func minJerk(_ u: Float) -> Float {
-            let x = min(1.0, max(0.0, u))
-            return x * x * x * (10.0 + x * (-15.0 + 6.0 * x))
+
+        // Critically damped spring helper (C1-continuous velocity, zero pop on target switches).
+        func spring2(_ value: inout SIMD2<Float>, _ vel: inout SIMD2<Float>, to target: SIMD2<Float>, omega: Float, h: Float) {
+            let d = value - target
+            let travel = (vel + d * omega) * h
+            let decay = exp(-omega * h)
+            value = target + (d + travel) * decay
+            vel = (vel - travel * omega) * decay
+        }
+        func spring1(_ value: inout Float, _ vel: inout Float, to target: Float, omega: Float, h: Float) {
+            let d = value - target
+            let travel = (vel + d * omega) * h
+            let decay = exp(-omega * h)
+            value = target + (d + travel) * decay
+            vel = (vel - travel * omega) * decay
+        }
+        func nextIdleReaction() -> LivePortraitReaction? {
+            if idleBag.isEmpty {
+                idleBag = [1, 1, 5, 5, 6, 2, 11, 9, 10, 7, 8,
+                           LivePortraitReaction.sly.rawValue, LivePortraitReaction.pout.rawValue,
+                           LivePortraitReaction.flustered.rawValue, LivePortraitReaction.skeptical.rawValue,
+                           LivePortraitReaction.stifledLaugh.rawValue, LivePortraitReaction.eyeRoll.rawValue,
+                           LivePortraitReaction.thinking.rawValue, LivePortraitReaction.laugh.rawValue,
+                           LivePortraitReaction.sleepy.rawValue, LivePortraitReaction.stern.rawValue,
+                           LivePortraitReaction.smirk.rawValue, LivePortraitReaction.annoyed.rawValue,
+                           LivePortraitReaction.plead.rawValue, LivePortraitReaction.awe.rawValue,
+                           LivePortraitReaction.bored.rawValue,
+                           LivePortraitReaction.sigh.rawValue,
+                           LivePortraitReaction.sultry.rawValue,
+                           LivePortraitReaction.headTilt.rawValue,
+                           LivePortraitReaction.headTilt.rawValue,
+                           LivePortraitReaction.tease.rawValue].filter { raw in
+                    guard let r = LivePortraitReaction(rawValue: raw),
+                          let idx = LivePortraitLayout.cycles.firstIndex(of: r) else { return false }
+                    return pack.reactionStream.supportsCycle(idx)
+                }.shuffled()
+            }
+            guard !idleBag.isEmpty else { return nil }
+            return LivePortraitReaction(rawValue: idleBag.removeFirst())
         }
 
-        if isIdleNow && !wasMouseIdle {
-            glanceFrom = smoothTilt
-            glanceTo = SIMD2(Float.random(in: -0.07...0.07), Float.random(in: -0.06...0.06))
-            glanceStartTime = now
-            glanceDuration = 0.62
-            nextGlanceTime = now + Double.random(in: 3.8...6.5)
-        } else if isIdleNow && now >= nextGlanceTime {
-            glanceFrom = glanceCurrent
-            glanceTo = SIMD2(Float.random(in: -0.14...0.14), Float.random(in: -0.09...0.09))
-            glanceStartTime = now
-            glanceDuration = Double.random(in: 0.75...1.10)
-            nextGlanceTime = now + glanceDuration + Double.random(in: 3.2...6.0)
+        // Single coordinated idle conductor: only starts natural head tilts / glances after 3s of real
+        // stillness (so brief reading pauses while working never twitch the head), never interrupts an
+        // in-progress pose, and always settles both offset and neck roll cleanly to zero before a baked reaction.
+        let deepIdle = isIdleNow && mouseIdleSec >= 2.8
+        let canConductIdle = !previewing && !realSpeaking && !preCenterForSpeech && !holdingBurst
+        if !isIdleNow || !canConductIdle {
+            if autoIdleMood != 0 { autoIdleMood = 0 }
+            idleLookGoal = .zero
+            idleRollGoal = 0
+            idlePhase = .resting(until: now + Double.random(in: 2.2...3.8))
+            idlePosesSinceReaction = 0
+        } else {
+            if !wasMouseIdle {
+                idleLook = smoothTilt
+                idleLookVel = .zero
+                idleLookGoal = .zero
+                idleRollGoal = 0
+                idlePhase = .resting(until: now + Double.random(in: 2.2...3.6))
+            }
+            if autoIdleMood != 0 {
+                idleLookGoal = .zero
+                idleRollGoal = 0
+                if now >= autoIdleUntil && gesture.frames.w <= 0.001 {
+                    autoIdleMood = 0
+                    idlePosesSinceReaction = 0
+                    idlePhase = .resting(until: now + Double.random(in: 3.4...5.8))
+                }
+            } else if deepIdle {
+                switch idlePhase {
+                case .resting(let until):
+                    idleLookGoal = .zero
+                    idleRollGoal = 0
+                    if now >= until {
+                        let wantsReaction = idleEmotionsEnabled && (idlePosesSinceReaction >= 2 || (idlePosesSinceReaction >= 1 && Float.random(in: 0...1) < 0.55))
+                        if wantsReaction, let pick = nextIdleReaction() {
+                            if let idx = LivePortraitLayout.cycles.firstIndex(of: pick) {
+                                _ = pack.reactionStream.ensureLoaded(idx, allowUpload: gesture.frames.w == 0)
+                            }
+                            idlePhase = .settlingForReaction(pick)
+                        } else {
+                            // Alternate natural stillness beats: attentive head tilt facing viewer OR gentle thoughtful look aside.
+                            idleLastSide = Float.random(in: 0...1) < 0.72 ? -idleLastSide : idleLastSide
+                            if Float.random(in: 0...1) < 0.48 {
+                                // Attentive head tilt while still looking toward the user.
+                                idleLookGoal = SIMD2(idleLastSide * Float.random(in: 0.02...0.06), Float.random(in: -0.04...0.03))
+                                idleRollGoal = idleLastSide * Float.random(in: 0.045...0.072)
+                                idlePhase = .pose(until: now + Double.random(in: 2.8...4.6))
+                            } else {
+                                // Calm glance slightly aside within the crisp inner grid cells + gentle matched neck tilt.
+                                let gx = idleLastSide * Float.random(in: 0.16...0.27)
+                                let gy = Float.random(in: -0.10...0.08)
+                                idleLookGoal = SIMD2(gx, gy)
+                                idleRollGoal = -idleLastSide * Float.random(in: 0.028...0.052)
+                                idlePhase = .pose(until: now + Double.random(in: 2.4...3.9))
+                            }
+                            idlePosesSinceReaction += 1
+                        }
+                    }
+                case .pose(let until):
+                    if now >= until {
+                        let wasLookingAside = simd_length(idleLook) > 0.12
+                        idleLookGoal = .zero
+                        idleRollGoal = 0
+                        if wasLookingAside { idleCenterReturnAt = now + 0.55 }
+                        idlePhase = .resting(until: now + Double.random(in: 2.2...3.8))
+                    }
+                case .settlingForReaction(let reaction):
+                    idleLookGoal = .zero
+                    idleRollGoal = 0
+                    if !idleEmotionsEnabled {
+                        idlePhase = .resting(until: now + 3.0)
+                    } else if simd_length(trackingMotion.offset) < 0.14 && simd_length(gridVel) < 0.9 && abs(idleRoll) < 0.004 && gesture.frames.w <= 0.001 {
+                        idleStarted = now
+                        autoIdleMood = reaction.rawValue
+                        heartTriggeredForBurst = false
+                        autoIdleUntil = now + Self.reactionDuration(for: reaction, manual: false)
+                        idlePhase = .resting(until: autoIdleUntil + 3.0)
+                    }
+                }
+            }
         }
         wasMouseIdle = isIdleNow
 
-        let gu = Float((now - glanceStartTime) / max(0.05, glanceDuration))
-        glanceCurrent = simd_mix(glanceFrom, glanceTo, SIMD2<Float>(repeating: minJerk(gu)))
+        let idleStep = min(dt, 1.0 / 30)
+        spring2(&idleLook, &idleLookVel, to: idleLookGoal, omega: isIdleNow ? 3.2 : 7.5, h: idleStep)
+        spring1(&idleRoll, &idleRollVel, to: idleRollGoal, omega: isIdleNow ? 2.9 : 6.8, h: idleStep)
+        let idleMoving = simd_length(idleLookVel) > 0.045 || abs(idleRollVel) > 0.015
 
         let targetAtt: Float = isIdleNow ? 0.0 : 1.0
-        attention += (targetAtt - attention) * (1.0 - exp(-dt * 8.0))
-        let breathCentered: Float = sin(t * 1.44)
+        attention += (targetAtt - attention) * (1.0 - exp(-dt * 7.5))
+        let db = max(Float(0), sin(t * 0.13 + 0.8))
+        let db2 = db * db
+        let deepBreath: Float = db2 * db2 * db2 * db2 * 0.55 * (1.0 - attention)
+        let breathCentered: Float = sin(t * 1.44) + deepBreath
         let idleAmt = 1.0 - attention
+        let swayDamp: Float = holdingIdleReaction ? 0 : 1
         let idleSway = SIMD2<Float>(
-            (sin(t * 0.28) * 0.045 + cos(t * 0.17 + 1.1) * 0.030) * idleAmt,
-            (sin(t * 0.36 + 0.7) * 0.032 - breathCentered * 0.022) * idleAmt
+            (sin(t * 0.27) * 0.032 + cos(t * 0.16 + 1.1) * 0.020) * idleAmt * swayDamp,
+            (sin(t * 0.34 + 0.7) * 0.022 - breathCentered * 0.018) * idleAmt * swayDamp
         )
-        let goalTilt: SIMD2<Float> = previewing
+        let goalTilt: SIMD2<Float> = (previewing || holdingIdleReaction)
             ? .zero
-            : simd_clamp(cursorTilt * attention + glanceCurrent * idleAmt + idleSway + motion.tilt * 0.65,
+            : simd_clamp(cursorTilt * attention + idleLook * idleAmt + idleSway + motion.tilt * 0.65,
                          SIMD2(repeating: -1), SIMD2(repeating: 1))
-        smoothTilt = simd_mix(smoothTilt, goalTilt, SIMD2<Float>(repeating: 1.0 - exp(-dt * (isIdleNow ? 11.0 : 28.0))))
+        smoothTilt = simd_mix(smoothTilt, goalTilt, SIMD2<Float>(repeating: 1.0 - exp(-dt * (isIdleNow ? 10.0 : 28.0))))
         let glassGoal: SIMD2<Float> = previewing
             ? .zero
             : simd_clamp(cursorTilt * attention + motion.tilt * 1.0, SIMD2(repeating: -1), SIMD2(repeating: 1))
@@ -428,36 +590,12 @@ final class LivePortraitMTKView: MTKView, MTKViewDelegate {
         smoothHover += ((externalHovered ? 1.0 : 0.0) - smoothHover) * (1.0 - exp(-dt * 10.0))
         clickPulse = max(0, clickPulse - dt * 2.4)
 
+        let fast = previewing || realSpeaking || preCenterForSpeech || settlingFromSpeech || holdingBurst || holdingIdleReaction ||
+            trackingMotion.returning || blinkActive || mouseIdleSec < 0.07 || trackingMotion.moving ||
+            abs(externalDragTiltDeg) > 0.5 || motion.active
+
         let facingForward = simd_length(trackingMotion.offset) < 0.73 && simd_length(gridVel) < 4
         if !facingForward && !holdingBurst { burstUntil = 0 }
-        if previewing || !facingForward || !isIdleNow || !idleEmotionsEnabled || realSpeaking || preCenterForSpeech {
-            autoIdleMood = 0
-            nextIdleActionTime = now + Double.random(in: 3.6...6.0)
-        } else if now >= burstUntil {
-            if autoIdleMood != 0 && now >= autoIdleUntil {
-                autoIdleMood = 0
-                nextIdleActionTime = now + Double.random(in: 4.5...9.0)
-            } else if autoIdleMood == 0 && now >= nextIdleActionTime {
-                if idleBag.isEmpty {
-                    idleBag = [1, 1, 5, 5, 6, 2, 11, 9, 10, 7, 8,
-                               LivePortraitReaction.sly.rawValue, LivePortraitReaction.pout.rawValue,
-                               LivePortraitReaction.flustered.rawValue, LivePortraitReaction.skeptical.rawValue,
-                               LivePortraitReaction.stifledLaugh.rawValue, LivePortraitReaction.eyeRoll.rawValue,
-                               LivePortraitReaction.thinking.rawValue, LivePortraitReaction.laugh.rawValue,
-                               LivePortraitReaction.sleepy.rawValue, LivePortraitReaction.stern.rawValue,
-                               LivePortraitReaction.smirk.rawValue, LivePortraitReaction.annoyed.rawValue,
-                               LivePortraitReaction.plead.rawValue, LivePortraitReaction.awe.rawValue,
-                               LivePortraitReaction.bored.rawValue,
-                               LivePortraitReaction.sigh.rawValue].shuffled()
-                }
-                let pick = idleBag.removeFirst()
-                let reaction = LivePortraitReaction(rawValue: pick) ?? .none
-                idleStarted = now
-                autoIdleMood = pick
-                heartTriggeredForBurst = false
-                autoIdleUntil = now + Self.reactionDuration(for: reaction, manual: false)
-            }
-        }
 
         if realSpeaking && !tts.hasLipTimeline {
             if speechReactionToken != tts.speechReactionToken {
@@ -589,7 +727,7 @@ final class LivePortraitMTKView: MTKView, MTKViewDelegate {
         }
         switch playback {
         case .yawTracking:
-            if previewing || holdingBurst {
+            if previewing || holdingBurst || holdingIdleReaction {
                 trackingMotion.center(omega: previewing ? 25 : 14, dt: dt)
             } else {
                 trackingMotion.track(goalTilt, idle: isIdleNow, preparing: preCenterForSpeech, dt: dt)
@@ -796,6 +934,20 @@ final class LivePortraitMTKView: MTKView, MTKViewDelegate {
             case .sleepy, .bored:
                 speechHeadDelta = SIMD3(0.026, 0.028, -0.058) * env
                 affectDelta = SIMD2(-0.34, -0.36) * env
+            case .sultry:
+                affectDelta = SIMD2(0.46, 0.18) * env
+                speechBrowAsym = -0.45 * env
+                speechHeadDelta = SIMD3(0.032, -0.022, -0.072) * env
+                speechGazeDelta = SIMD2(-0.020, -0.012) * env
+            case .headTilt:
+                affectDelta = SIMD2(0.44, 0.62) * env
+                speechBrowAsym = 0.72 * env
+                speechHeadDelta = SIMD3(0.026, -0.010, 0.098) * env
+            case .tease:
+                affectDelta = SIMD2(0.56, 0.34) * env
+                speechBrowAsym = 0.92 * env
+                speechHeadDelta = SIMD3(-0.038, 0.020, -0.078) * env
+                speechGazeDelta = SIMD2(0.030, 0.018) * env
             default:
                 break
             }
@@ -819,7 +971,9 @@ final class LivePortraitMTKView: MTKView, MTKViewDelegate {
             : SIMD3<Float>(1 - exp(-dt * 20), 1 - exp(-dt * 22), 1 - exp(-dt * 18))
         headTarget += (SIMD3(turn, nod, roll) * talking - headTarget) * follow
         headPose += (headTarget - headPose) * follow
-        let pose = SIMD4<Float>(headPose, speechWeight)
+        let idleNeckRoll: Float = (previewing || realSpeaking || preCenterForSpeech) ? 0
+            : idleRoll * (1 - speechWeight) * (1 - gesture.frames.w) * is2D
+        let pose = SIMD4<Float>(headPose.x, headPose.y, headPose.z + idleNeckRoll, speechWeight)
         // In each edge pair, even slices move right/down, odd ones left/up.
         var speechFlow = SIMD2<UInt32>.zero
         var speechTravel = SIMD2<Float>.zero
@@ -853,16 +1007,19 @@ final class LivePortraitMTKView: MTKView, MTKViewDelegate {
         )
         let smileRate: Float = affect.x > speechAffect.x ? 12 : 7
         speechAffect += (affect - speechAffect) * SIMD2(1 - exp(-dt * smileRate), 1 - exp(-dt * 17))
-        let look: SIMD2<Float> = previewing ? .zero : trackingMotion.headDirection(goalTilt + (glanceTo - glanceCurrent) * idleAmt)
+        let idleLeadDelta = simd_clamp(idleLookGoal - idleLook, SIMD2(repeating: -0.10), SIMD2(repeating: 0.10)) * (0.55 * idleAmt)
+        let look: SIMD2<Float> = previewing ? .zero : trackingMotion.headDirection(goalTilt + idleLeadDelta)
         focus.update(cursor: cursorTilt, target: look, facing: trackingMotion.facing, distance: distance,
                      still: Float(mouseIdleSec), jitter: gazeJitter, dt: dt,
                      active: is2D > 0.5 && !preCenterForSpeech && !trackingMotion.returning)
         let targetMicroAmt: Float = (previewing || mood != .none) ? 0 : (1 - min(1, speechWeight)) * (1 - gesture.frames.w)
         smoothMicroAmt += (targetMicroAmt - smoothMicroAmt) * (1 - exp(-dt * 8))
         let microAmt = smoothMicroAmt
-        let microSmile = (0.045 + 0.045 * sin(t * 0.43 + 0.5) + 0.025 * sin(t * 0.19)) * microAmt
-        let microBrow = (0.075 * sin(t * 0.58 + 1.4) + 0.045 * sin(t * 0.27)) * microAmt
-        let microLid = (0.025 + 0.025 * sin(t * 0.37 + 2.1)) * microAmt
+        let returnWarmth = LivePortraitVoicePose.ramp(Float(now - idleCenterReturnAt), 0.0, 0.35)
+            * (1.0 - LivePortraitVoicePose.ramp(Float(now - idleCenterReturnAt), 0.95, 2.2)) * idleAmt
+        let microSmile = (0.045 + 0.045 * sin(t * 0.43 + 0.5) + 0.025 * sin(t * 0.19) + 0.16 * returnWarmth) * microAmt
+        let microBrow = (0.075 * sin(t * 0.58 + 1.4) + 0.045 * sin(t * 0.27) + 0.08 * returnWarmth) * microAmt
+        let microLid = (0.025 + 0.025 * sin(t * 0.37 + 2.1) + 0.05 * returnWarmth) * microAmt
         let micro: SIMD4<Float> = previewing ? .zero : SIMD4<Float>(microSmile, microBrow, microLid, microLid)
         let activeResting: SIMD4<Float> = previewing ? .zero : SIMD4<Float>(focus.smile, focus.brow, 0, 0)
         let resting = activeResting + micro
@@ -881,7 +1038,8 @@ final class LivePortraitMTKView: MTKView, MTKViewDelegate {
         let shortHold = (mouseIdleSec < 2.5 || headSpeed > 0.25) &&
             window?.screen?.maximumFramesPerSecond == 120
         let displayCatchingUp = shortHold && display.catchingUp
-        let targetFPS = (fast || animatingFace || displayCatchingUp || (shortHold && now - lastFastFrame < 0.10)) ? 60 : (shortHold ? 40 : 20)
+        let targetFPS = (fast || animatingFace || displayCatchingUp || (shortHold && now - lastFastFrame < 0.10))
+            ? 60 : (shortHold ? 40 : (idleMoving ? 30 : 20))
         if preferredFramesPerSecond != targetFPS {
             preferredFramesPerSecond = targetFPS
         }
@@ -955,7 +1113,13 @@ final class LivePortraitMTKView: MTKView, MTKViewDelegate {
             vowelCorners: lips.vowelCorners, contactCorners: lips.contactCorners, extraCorners: lips.extraCorners,
             colorGrade: LivePortraitFilter.original.matrix(strength: 0),
             adjustments: .zero,
-            adjustmentsExtra: SIMD4(0, hasColorLUT ? 1 : 0, pack.reactionStream.hasFlows ? 1 : 0, 0)
+            adjustmentsExtra: SIMD4(0, hasColorLUT ? 1 : 0, pack.reactionStream.hasFlows ? 1 : 0, 0),
+            hdrParams: SIMD4(
+                hdrHighlights,
+                hdrFrameGlow,
+                appliedHDR ? min(max(Float(window?.screen?.maximumExtendedDynamicRangeColorComponentValue ?? 1.0), 1.0), 4.0) : 1.0,
+                appliedHDR ? 1 : 0
+            )
         )
 
         // A Spaces transition can hold every drawable. Advance the springs,
@@ -980,14 +1144,15 @@ final class LivePortraitMTKView: MTKView, MTKViewDelegate {
             guard let enc = cmd.makeRenderCommandEncoder(descriptor: pass) else { return nil }
             var size = SIMD2(UInt32(target.width), UInt32(target.height))
             enc.setFragmentBytes(&size, length: MemoryLayout<SIMD2<UInt32>>.stride, index: 4)
+            let pset = (target.pixelFormat == .rgba16Float ? hdrPipelines : nil) ?? sdrPipelines
             if tracking && u.reactionFrames.w > 0 {
-                enc.setRenderPipelineState(reactionPipeline)
+                enc.setRenderPipelineState(pset.reactionPipeline)
             } else if tracking && atCorner(u.cellFrac.x, u.textureBlend.x) && atCorner(u.cellFrac.y, u.textureBlend.y) {
-                enc.setRenderPipelineState(singlePosePipeline)
+                enc.setRenderPipelineState(pset.singlePosePipeline)
             } else if plain {
-                enc.setRenderPipelineState(full ? plainFourPipeline : plainTurnPipeline)
+                enc.setRenderPipelineState(full ? pset.plainFourPipeline : pset.plainTurnPipeline)
             } else {
-                enc.setRenderPipelineState(full ? fourPosePipeline : (tracking ? trackingPipeline : pipeline))
+                enc.setRenderPipelineState(full ? pset.fourPosePipeline : (tracking ? pset.trackingPipeline : pset.pipeline))
             }
             enc.setFragmentTexture(pack.frames, index: 0)
             enc.setFragmentTexture(pack.hairMask, index: 1)
@@ -1025,6 +1190,9 @@ struct LivePortraitOverlayHost: NSViewRepresentable {
     @ObservedObject var colors: LivePortraitColors
     let frameStyle: LivePortraitFrameStyle
     let idleEmotionsEnabled, hairPhysicsEnabled, motionSensorEnabled, lipSyncEnabled: Bool
+    let hdrEnabled: Bool
+    let hdrHighlights: Double
+    let hdrFrameGlow: Double
     let dragTiltDeg: Double
     let hovered: Bool
     let reactionRequest: (id: UUID, reaction: LivePortraitReaction)?
@@ -1067,6 +1235,10 @@ struct LivePortraitOverlayHost: NSViewRepresentable {
         v.hairPhysicsEnabled = hairPhysicsEnabled
         v.motionSensorEnabled = motionSensorEnabled
         v.lipSyncEnabled = lipSyncEnabled
+        v.hdrEnabled = hdrEnabled
+        v.hdrHighlights = Float(hdrHighlights)
+        v.hdrFrameGlow = Float(hdrFrameGlow)
+        v.syncHDRMode()
         v.externalDragTiltDeg = Float(dragTiltDeg)
         v.externalHovered = hovered
 

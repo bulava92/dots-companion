@@ -60,6 +60,9 @@ enum LivePortraitReaction: Int, CaseIterable, Identifiable {
     case sigh = 30
     case sad = 31
     case sneeze = 32
+    case sultry = 33
+    case headTilt = 34
+    case tease = 35
 
     var id: Int { rawValue }
 
@@ -96,8 +99,26 @@ enum LivePortraitReaction: Int, CaseIterable, Identifiable {
         case .sigh: return LT("Вздох")
         case .sad: return LT("Сочувствие")
         case .sneeze: return LT("Апчхи!")
+        case .sultry: return LT("Томная")
+        case .headTilt: return LT("Заинтересована")
+        case .tease: return LT("Дразнит")
         case .surprised: return LT("Ого!")
         case .talk: return LT("Говорит")
+        }
+    }
+
+    static func forIncomingEffect(_ effect: String) -> LivePortraitReaction {
+        switch effect {
+        case "wink": return .wink
+        case "heart": return .airKiss
+        case "wave": return .smile
+        case "hop": return .laugh
+        case "pet": return .shySmile
+        case "doze": return .sleepy
+        case "coffee": return .dreamy
+        case "comet": return .awe
+        case "confetti": return .laugh
+        default: return .smile
         }
     }
 
@@ -137,6 +158,9 @@ enum LivePortraitReaction: Int, CaseIterable, Identifiable {
         case "sigh": return .sigh
         case "sad", "empathy": return .sad
         case "sneeze", "achoo": return .sneeze
+        case "sultry", "seductive", "flirty": return .sultry
+        case "headtilt", "tilt", "interested": return .headTilt
+        case "tease", "teasing", "cheeky": return .tease
         default: return nil
         }
     }
@@ -320,6 +344,9 @@ final class LivePortraitStore: ObservableObject {
         static let bakedLips = "live-portrait-baked-lips"
         static let lipSync = "live-portrait-lip-sync"
         static let themeFromPortrait = "live-portrait-theme-accent"
+        static let hdrEnabled = "live-portrait-hdr-enabled"
+        static let hdrHighlights = "live-portrait-hdr-highlights"
+        static let hdrFrameGlow = "live-portrait-hdr-frame-glow"
     }
 
     @Published var enabled: Bool {
@@ -392,6 +419,18 @@ final class LivePortraitStore: ObservableObject {
         didSet { UserDefaults.standard.set(themeFromPortrait, forKey: Keys.themeFromPortrait) }
     }
 
+    @Published var hdrEnabled: Bool {
+        didSet { UserDefaults.standard.set(hdrEnabled, forKey: Keys.hdrEnabled) }
+    }
+
+    @Published var hdrHighlights: Double {
+        didSet { UserDefaults.standard.set(hdrHighlights, forKey: Keys.hdrHighlights) }
+    }
+
+    @Published var hdrFrameGlow: Double {
+        didSet { UserDefaults.standard.set(hdrFrameGlow, forKey: Keys.hdrFrameGlow) }
+    }
+
     @Published private(set) var entries: [LivePortraitEntry] = []
     @Published private(set) var loadedPack: LivePortraitPack? = nil
     @Published private(set) var isBaking = false
@@ -410,6 +449,7 @@ final class LivePortraitStore: ObservableObject {
     @Published private(set) var reactionRequest: (id: UUID, reaction: LivePortraitReaction)? = nil
 
     private let bgQueue = DispatchQueue(label: "guru.shd.dots.liveportrait", qos: .userInitiated)
+    private let bakeQueue = DispatchQueue(label: "guru.shd.dots.liveportrait.bake", qos: .utility)
     private var sharedDevice: MTLDevice?
     private var sharedQueue: MTLCommandQueue?
     private var activeDownloader: LivePortraitModelDownloader?
@@ -469,6 +509,9 @@ final class LivePortraitStore: ObservableObject {
         self.bakedLips = d.object(forKey: Keys.bakedLips) == nil || d.bool(forKey: Keys.bakedLips)
         self.lipSyncEnabled = d.object(forKey: Keys.lipSync) == nil ? false : d.bool(forKey: Keys.lipSync)
         self.themeFromPortrait = d.object(forKey: Keys.themeFromPortrait) == nil ? true : d.bool(forKey: Keys.themeFromPortrait)
+        self.hdrEnabled = d.bool(forKey: Keys.hdrEnabled)
+        self.hdrHighlights = d.object(forKey: Keys.hdrHighlights) == nil ? 0.75 : min(2.0, max(0.0, d.double(forKey: Keys.hdrHighlights)))
+        self.hdrFrameGlow = d.object(forKey: Keys.hdrFrameGlow) == nil ? 0.85 : min(2.0, max(0.0, d.double(forKey: Keys.hdrFrameGlow)))
 
         loadMetadata()
         refreshModelsStatus()
@@ -809,8 +852,10 @@ final class LivePortraitStore: ObservableObject {
         let sourcePath = resolvedSource
         let name = entry.name
 
-        bgQueue.async { [weak self] in
+        bakeQueue.async { [weak self] in
             guard let self else { return }
+            var lastReportedProgress = -1.0
+            var lastReportedStatus = ""
             do {
                 let result: (pack: LivePortraitPack, packBytes: Int64, rimHex: String) = try autoreleasepool {
                     let baker = try LivePortraitBaker(device: dev, commandQueue: queue, modelDir: modelsDir)
@@ -821,6 +866,9 @@ final class LivePortraitStore: ObservableObject {
                         packURL: packURL,
                         thumbURL: thumbURL
                     ) { progress, status in
+                        guard progress >= 0.99 || status != lastReportedStatus || abs(progress - lastReportedProgress) >= 0.015 else { return }
+                        lastReportedProgress = progress
+                        lastReportedStatus = status
                         DispatchQueue.main.async {
                             self.bakeProgress = progress
                             self.bakeStatusText = status
@@ -887,8 +935,10 @@ final class LivePortraitStore: ObservableObject {
         let sourcePath = photoURL.path
         saveCachedSourceCopy(from: sourcePath, id: id)
 
-        bgQueue.async { [weak self] in
+        bakeQueue.async { [weak self] in
             guard let self else { return }
+            var lastReportedProgress = -1.0
+            var lastReportedStatus = ""
             do {
                 let result: (pack: LivePortraitPack, packBytes: Int64, rimHex: String) = try autoreleasepool {
                     let baker = try LivePortraitBaker(device: dev, commandQueue: queue, modelDir: modelsDir)
@@ -899,6 +949,9 @@ final class LivePortraitStore: ObservableObject {
                         packURL: packURL,
                         thumbURL: thumbURL
                     ) { progress, status in
+                        guard progress >= 0.99 || status != lastReportedStatus || abs(progress - lastReportedProgress) >= 0.015 else { return }
+                        lastReportedProgress = progress
+                        lastReportedStatus = status
                         DispatchQueue.main.async {
                             self.bakeProgress = progress
                             self.bakeStatusText = status

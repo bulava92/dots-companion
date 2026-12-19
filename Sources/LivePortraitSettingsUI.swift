@@ -52,7 +52,10 @@ struct LivePortraitSettingsView: View {
         (.shakeHead, "xmark.circle"),
         (.sigh, "wind"),
         (.sad, "heart.slash"),
-        (.sneeze, "allergens")
+        (.sneeze, "allergens"),
+        (.sultry, "moon.haze"),
+        (.headTilt, "face.smiling.inverse"),
+        (.tease, "sparkles.rectangle.stack")
     ]
 
     var body: some View {
@@ -275,16 +278,46 @@ struct LivePortraitSettingsView: View {
 
     // MARK: - Quick Emotion Test
 
+    private var needsReactionRebake: Bool {
+        guard let pack = store.loadedPack,
+              let entry = store.activeEntry,
+              store.cachedSourcePath(for: entry) != nil else { return false }
+        return pack.reactionStream.cycleCount != LivePortraitLayout.cycles.count
+    }
+
+    private func reactionAvailable(_ reaction: LivePortraitReaction) -> Bool {
+        guard reaction != .talk, let pack = store.loadedPack else { return true }
+        guard let idx = LivePortraitLayout.cycles.firstIndex(of: reaction) else { return true }
+        return pack.reactionStream.supportsCycle(idx)
+    }
+
     private var reactionsCard: some View {
         SectionCard(
             title: LT("Проверить эмоции"),
-            subtitle: LT("Мгновенная реакция прямо на экране")
+            subtitle: needsReactionRebake
+                ? LT("Для новых эмоций обнови текущий портрет")
+                : LT("Мгновенная реакция прямо на экране"),
+            trailing: needsReactionRebake ? AnyView(
+                PillButton(
+                    title: LT("Обновить эмоции"),
+                    symbol: "arrow.clockwise",
+                    active: true,
+                    tint: uiAccent,
+                    compact: true
+                ) {
+                    if let id = store.activeEntry?.id {
+                        store.rebakePortrait(id: id)
+                    }
+                }
+                .disabled(store.isBaking)
+            ) : nil
         ) {
             LazyVGrid(
                 columns: [GridItem(.adaptive(minimum: 144), spacing: 7)],
                 spacing: 7
             ) {
                 ForEach(Self.testReactions, id: \.0.rawValue) { reaction, symbol in
+                    let available = reactionAvailable(reaction)
                     PillButton(
                         title: reaction.title,
                         symbol: symbol,
@@ -296,6 +329,9 @@ struct LivePortraitSettingsView: View {
                         store.triggerReaction(reaction)
                     }
                     .minimumScaleFactor(0.8)
+                    .opacity(available ? 1.0 : 0.45)
+                    .disabled(!available)
+                    .help(available ? "" : LT("Нажми «Обновить эмоции», чтобы запечь в этот портрет"))
                 }
             }
         }
@@ -488,6 +524,72 @@ struct LivePortraitSettingsView: View {
                         }
                         .buttonStyle(.plain)
                         .focusEffectDisabled()
+                    }
+                }
+
+                Divider().opacity(0.25)
+
+                HStack(alignment: .center, spacing: 12) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack(spacing: 6) {
+                            Text(LT("HDR-портрет (EDR)"))
+                                .font(.system(size: 12.5, weight: .medium))
+                            HDRWarningBadge(context: .global3D)
+                        }
+                        Text(LT("Светлые блики на портрете и свечение рамки выходят в HDR выше обычного белого"))
+                            .font(.system(size: 11))
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Toggle("", isOn: Binding(
+                        get: { store.hdrEnabled },
+                        set: { enabled in
+                            if enabled {
+                                hdrCancelTick &+= 1
+                                HDRWarningConfirm.confirmEnable(
+                                    context: .global3D,
+                                    onConfirm: { store.hdrEnabled = true },
+                                    onCancel: { hdrCancelTick &+= 1 }
+                                )
+                            } else {
+                                store.hdrEnabled = false
+                            }
+                        }
+                    ))
+                    .id("lp-hdr-portrait-\(hdrCancelTick)")
+                    .labelsHidden()
+                    .toggleStyle(.switch)
+                    .tint(uiAccent)
+                }
+
+                if store.hdrEnabled {
+                    NestedOptionContainer {
+                        VStack(spacing: 8) {
+                            HStack(alignment: .center, spacing: 10) {
+                                Text(LT("Хайлайты портрета"))
+                                    .font(.system(size: 11.5, weight: .medium))
+                                    .foregroundStyle(.secondary)
+                                    .frame(width: 132, alignment: .leading)
+                                Slider(value: $store.hdrHighlights, in: 0.0...2.0, step: 0.05)
+                                    .tint(uiAccent)
+                                Text("\(Int((store.hdrHighlights * 100).rounded()))%")
+                                    .font(.system(size: 11, weight: .semibold).monospacedDigit())
+                                    .foregroundStyle(.secondary)
+                                    .frame(width: 40, alignment: .trailing)
+                            }
+                            HStack(alignment: .center, spacing: 10) {
+                                Text(LT("Свечение рамки"))
+                                    .font(.system(size: 11.5, weight: .medium))
+                                    .foregroundStyle(.secondary)
+                                    .frame(width: 132, alignment: .leading)
+                                Slider(value: $store.hdrFrameGlow, in: 0.0...2.0, step: 0.05)
+                                    .tint(uiAccent)
+                                Text("\(Int((store.hdrFrameGlow * 100).rounded()))%")
+                                    .font(.system(size: 11, weight: .semibold).monospacedDigit())
+                                    .foregroundStyle(.secondary)
+                                    .frame(width: 40, alignment: .trailing)
+                            }
+                        }
                     }
                 }
 

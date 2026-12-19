@@ -416,6 +416,61 @@ extension LivePortraitControl {
             return LivePortraitControl(pitchDeg: pitch, rollDeg: roll,
                 pupilY: -2.0 * build, blink: blink, eyebrow: brow,
                 smile: smile, mouthAaa: aaa, mouthEee: 7.0 * burst, mouthWoo: 6.0 * build)
+        case .sultry:
+            // Slow velvety eyelash blink -> clear focused eyes with full catchlights + lifted chin &
+            // sideways tilt + soft pout melting into a warm mysterious half-smile.
+            let slowBlink = bell(u, 0.04, 0.14, 0.26)
+            let head = pulse(0.03, 0.26, 0.76, 0.98)
+            let drift = bell(u, 0.26, 0.54, 0.84)
+            let poutPhase = bell(u, 0.08, 0.34, 0.66)
+            let warmSmile = pulse(0.44, 0.66, 0.82, 0.98)
+            return LivePortraitControl(
+                yawDeg: (5.6 * head + 0.8 * drift) * poseK,
+                pitchDeg: (-3.2 * head - 0.6 * drift) * poseK,
+                rollDeg: (-8.6 * head - 0.9 * drift) * poseK,
+                pupilX: -0.9 * head, pupilY: 0.6 * head,
+                blink: 14.2 * slowBlink + 1.1 * head,
+                eyebrow: 1.6 * head + 0.6 * warmSmile, browAsym: -0.75 * head,
+                smile: 0.16 - 0.06 * poutPhase + 0.34 * warmSmile,
+                mouthAaa: 2.0 * poutPhase, mouthEee: 1.2 * warmSmile,
+                mouthWoo: 4.8 * poutPhase, kissPucker: 0.26 * poutPhase
+            )
+        case .headTilt:
+            // Single clean expressive attentive head tilt + subtle understanding micro-nod in mid-hold
+            // with bright open eyes and a warm listening smile (no pendulum swing).
+            let gaze = pulse(0.00, 0.16, 0.76, 0.96)
+            let t = pulse(0.03, 0.24, 0.74, 0.98)
+            let nod = bell(u, 0.34, 0.50, 0.68)
+            return LivePortraitControl(
+                yawDeg: (-5.8 * t - 0.8 * nod) * poseK,
+                pitchDeg: (1.6 * t + 3.6 * nod) * poseK,
+                rollDeg: (13.2 * t + 1.2 * nod) * poseK,
+                pupilX: 1.8 * gaze, pupilY: 0.8 * gaze,
+                blink: -0.9 * t + 0.5 * nod,
+                eyebrow: 4.4 * t + 0.8 * nod, browAsym: 1.15 * t,
+                smile: 0.16 + 0.34 * t + 0.08 * nod,
+                mouthAaa: -1.0 * t, mouthEee: 1.4 * t
+            )
+        case .tease:
+            // Organic unified playful teasing smile: quick sideways glance resolves straight back
+            // to the viewer with a slightly lifted chin, knowing smirk, and two suppressed-chuckle beats.
+            let glanceSide = bell(u, 0.02, 0.15, 0.34)
+            let lockOn = pulse(0.22, 0.40, 0.80, 0.96)
+            let pose = pulse(0.04, 0.26, 0.74, 0.98)
+            let beat1 = bell(u, 0.26, 0.40, 0.56)
+            let beat2 = bell(u, 0.48, 0.62, 0.78)
+            let bounce = beat1 + 0.75 * beat2
+            let smirk = pulse(0.10, 0.32, 0.76, 0.98)
+            return LivePortraitControl(
+                yawDeg: (-5.5 * pose - 0.8 * bounce) * poseK,
+                pitchDeg: (-2.4 * pose + 1.8 * bounce) * poseK,
+                rollDeg: (5.8 * pose + 1.2 * bounce) * poseK,
+                pupilX: -2.6 * glanceSide + 1.4 * lockOn, pupilY: -0.6 * pose,
+                blink: 0.3 * smirk + 0.6 * bounce,
+                eyebrow: 2.2 * pose + 0.8 * bounce, browAsym: -0.55 * pose,
+                smile: 0.16 + 0.46 * smirk + 0.12 * bounce,
+                mouthAaa: -2.2 * smirk, mouthEee: 2.2 * smirk
+            )
         default: preconditionFailure("Missing frontal cycle")
         }
     }

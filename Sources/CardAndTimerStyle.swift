@@ -313,12 +313,14 @@ struct CardActionButtons: View {
                     label: isSpeakingThis ? LT("Остановить озвучку") : LT("Озвучить")
                 )
             }
-            circleGlyph(
-                systemName: motion.copied ? "checkmark" : "doc.on.doc",
-                hovered: motion.copyHovering,
-                active: motion.copied,
-                label: LT("Копировать")
-            )
+            if motion.canCopy {
+                circleGlyph(
+                    systemName: motion.copied ? "checkmark" : "doc.on.doc",
+                    hovered: motion.copyHovering,
+                    active: motion.copied,
+                    label: LT("Копировать")
+                )
+            }
             circleGlyph(
                 systemName: "xmark",
                 hovered: motion.closeHovering,

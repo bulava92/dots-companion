@@ -429,7 +429,7 @@ export const NotificationCard: React.FC<NotificationCardProps> = ({
                 <IconChat size={10} />
               </button>
             )}
-            {canSpeak && (
+            {canSpeak && !rxTheme && (
               <button
                 type="button"
                 className={`hud-circle-btn ${isSpeakingThis ? "is-active" : ""}`}
@@ -439,18 +439,20 @@ export const NotificationCard: React.FC<NotificationCardProps> = ({
                 {isSpeakingThis ? <IconStop size={8} /> : <IconSpeaker size={10} />}
               </button>
             )}
-            <button
-              type="button"
-              className={`hud-circle-btn ${copied ? "is-active" : ""}`}
-              title={t("Копировать")}
-              onClick={() => {
-                onCopy();
-                setCopied(true);
-                setTimeout(() => setCopied(false), 1100);
-              }}
-            >
-              {copied ? <IconCheck size={10} /> : <IconCopy size={10} />}
-            </button>
+            {!rxTheme && (
+              <button
+                type="button"
+                className={`hud-circle-btn ${copied ? "is-active" : ""}`}
+                title={t("Копировать")}
+                onClick={() => {
+                  onCopy();
+                  setCopied(true);
+                  setTimeout(() => setCopied(false), 1100);
+                }}
+              >
+                {copied ? <IconCheck size={10} /> : <IconCopy size={10} />}
+              </button>
+            )}
             <button
               type="button"
               className="hud-circle-btn"

@@ -252,6 +252,10 @@ final class AppLocalization: ObservableObject {
         "Нажми, чтобы сменить эмоцию": "Click to change expression",
         "Скин корпуса и размер": "Body Skin & Size",
         "HDR-режим (EDR)": "HDR Mode (EDR)",
+        "HDR-портрет (EDR)": "HDR Portrait (EDR)",
+        "Светлые блики на портрете и свечение рамки выходят в HDR выше обычного белого": "Portrait highlights and frame glow extend into HDR above standard white",
+        "Хайлайты портрета": "Portrait highlights",
+        "Свечение рамки": "Frame glow",
         "HDR-метка непрочитанных": "HDR Unread Badge",
         "Счётчик новых сообщений на Пикси светится в HDR ярче белого (работает отдельно от 3D HDR)": "Makes the unread counter on Pixie glow above SDR white on XDR displays (works independently of 3D HDR)",
         "Яркость HDR": "HDR Intensity",
@@ -1319,7 +1323,13 @@ final class AppLocalization: ObservableObject {
         "Живой 3D-параллакс, физика волос и реакции при наклоне крышки или корпуса": "Live 3D parallax, gravity hair sway, and reactions when tilting the lid or MacBook",
         "ДОБАВИТЬ ТАЙМЕР": "ADD TIMER",
         "Добавить таймер": "Add timer",
-        "Все таймеры отменены": "All timers cancelled"
+        "Все таймеры отменены": "All timers cancelled",
+        "Томная": "Sultry",
+        "Заинтересована": "Interested",
+        "Дразнит": "Tease",
+        "Для новых эмоций обнови текущий портрет": "Re-bake the active portrait to unlock new emotions",
+        "Обновить эмоции": "Update Emotions",
+        "Нажми «Обновить эмоции», чтобы запечь в этот портрет": "Click “Update Emotions” to bake into this portrait"
     ]
 }
 

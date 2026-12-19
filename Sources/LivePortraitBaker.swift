@@ -35,7 +35,8 @@ enum LivePortraitLayout {
         .flustered, .skeptical, .stifledLaugh, .sly, .pout,
         .eyeRoll, .thinking, .laugh, .sleepy, .stern, .angry,
         .smirk, .annoyed, .plead, .awe, .bored,
-        .nod, .shakeHead, .sigh, .sad, .sneeze
+        .nod, .shakeHead, .sigh, .sad, .sneeze,
+        .sultry, .headTilt, .tease
     ]
     static let totalSlices = speechSlices + cycles.count * reactionSteps
 

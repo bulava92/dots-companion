@@ -11,6 +11,7 @@ final class LivePortraitReactionStream: @unchecked Sendable {
     var texture: MTLTexture { slots[activeSlot] }
     var flowTexture: MTLTexture? { flowSlots?[activeSlot] }
     var hasFlows: Bool { flowSlots != nil }
+    let cycleCount: Int
     private let slots: [MTLTexture]
     private let stagingBuffer: MTLBuffer
     private let flowSlots: [MTLTexture]?
@@ -41,11 +42,13 @@ final class LivePortraitReactionStream: @unchecked Sendable {
         framesOffset: Int,
         frameBytes: Int,
         isASTC: Bool,
+        cycleCount: Int = LivePortraitLayout.cycles.count,
         reactionFlowsOffset: Int? = nil
     ) {
         let steps = LivePortraitLayout.reactionSteps
-        guard framesOffset >= 0, frameBytes > 0, steps > 0 else { return nil }
-        let (slicesBytes, slicesOverflow) = LivePortraitLayout.totalSlices.multipliedReportingOverflow(by: frameBytes)
+        let totalSlices = LivePortraitLayout.speechSlices + cycleCount * steps
+        guard framesOffset >= 0, frameBytes > 0, steps > 0, cycleCount > 0 else { return nil }
+        let (slicesBytes, slicesOverflow) = totalSlices.multipliedReportingOverflow(by: frameBytes)
         let (requiredBytes, reqOverflow) = framesOffset.addingReportingOverflow(slicesBytes)
         guard !slicesOverflow, !reqOverflow else { return nil }
 
@@ -57,7 +60,7 @@ final class LivePortraitReactionStream: @unchecked Sendable {
         let fileSize = Int(st.st_size)
         guard fileSize > 0, requiredBytes <= fileSize else { return nil }
         if let flowOff = reactionFlowsOffset {
-            let (totalFlowBytes, flowMulOverflow) = LivePortraitLayout.cycles.count.multipliedReportingOverflow(by: LivePortraitPackIO.reactionFlowCycleBytes)
+            let (totalFlowBytes, flowMulOverflow) = cycleCount.multipliedReportingOverflow(by: LivePortraitPackIO.reactionFlowCycleBytes)
             let (flowEnd, flowAddOverflow) = flowOff.addingReportingOverflow(totalFlowBytes)
             guard flowOff >= 0, !flowMulOverflow, !flowAddOverflow, flowEnd <= fileSize else { return nil }
         }
@@ -97,6 +100,7 @@ final class LivePortraitReactionStream: @unchecked Sendable {
               let mapped = mmap(nil, fileSize, PROT_READ, MAP_SHARED, fd, 0),
               mapped != MAP_FAILED else { return nil }
 
+        self.cycleCount = cycleCount
         self.slots = [slot0, slot1]
         self.stagingBuffer = staging
         self.flowSlots = flowSlots
@@ -114,9 +118,13 @@ final class LivePortraitReactionStream: @unchecked Sendable {
         munmap(mappedPtr, mappedSize)
     }
 
+    func supportsCycle(_ cycleIndex: Int) -> Bool {
+        cycleIndex >= 0 && cycleIndex < min(cycleCount, LivePortraitLayout.cycles.count)
+    }
+
     @MainActor
     func ensureLoaded(_ cycleIndex: Int, allowUpload: Bool) -> LoadState {
-        guard cycleIndex >= 0, cycleIndex < LivePortraitLayout.cycles.count else { return .failed }
+        guard supportsCycle(cycleIndex) else { return .failed }
         if let hit = slotCycle.firstIndex(of: cycleIndex) {
             if allowUpload { activeSlot = hit }
             return hit == activeSlot ? .ready : .loading
@@ -662,7 +670,11 @@ enum LivePortraitPackIO {
             let flowCount = Int(data.withUnsafeBytes { $0.loadUnaligned(fromByteOffset: 40, as: UInt32.self) })
             let isASTC = (fmtFlag == 1)
             if isASTC && !device.supportsFamily(.apple2) { return nil }
-            guard sliceCount == LivePortraitLayout.totalSlices,
+            let reactionSlices = sliceCount - LivePortraitLayout.speechSlices
+            guard reactionSlices > 0,
+                  reactionSlices % LivePortraitLayout.reactionSteps == 0 else { return nil }
+            let cycleCount = reactionSlices / LivePortraitLayout.reactionSteps
+            guard cycleCount > 0,
                   hairDim == 256,
                   fgDim == 128 || fgDim == fgMaskDim,
                   flowCount == LivePortraitLayout.totalFlowSlices else { return nil }
@@ -677,7 +689,7 @@ enum LivePortraitPackIO {
             let flowTotalBytes = flowCount * flowSliceBytes
             let framesOffset = flowOffset + flowTotalBytes
             let reactionFlowsOffset = framesOffset + sliceCount * frameBytes
-            let reactionFlowsTotalBytes = hasReactionFlows ? (LivePortraitLayout.cycles.count * reactionFlowCycleBytes) : 0
+            let reactionFlowsTotalBytes = hasReactionFlows ? (cycleCount * reactionFlowCycleBytes) : 0
             guard data.count == reactionFlowsOffset + reactionFlowsTotalBytes else { return nil }
 
             var eyes = [[LivePortraitEyePoseBox]]()
@@ -801,6 +813,7 @@ enum LivePortraitPackIO {
             let reactionStream = LivePortraitReactionStream(
                 device: device, queue: queue, fileURL: url,
                 framesOffset: framesOffset, frameBytes: frameBytes, isASTC: isASTC,
+                cycleCount: cycleCount,
                 reactionFlowsOffset: hasReactionFlows ? reactionFlowsOffset : nil
             ) else { return nil }
             // The thumbnail is the processed centre pose in the same UV space
