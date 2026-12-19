@@ -268,13 +268,14 @@ extension CompanionDelegate {
         let shouldHide = pid != nil
         guard shouldHide != rt.hiddenForFullscreenVideo else { return }
         rt.hiddenForFullscreenVideo = shouldHide
-        let panelAlpha: CGFloat = (shouldHide || isTucked) ? 0.0 : 1.0
-        let peekAlpha: CGFloat = (!shouldHide && isTucked) ? 1.0 : 0.0
+        let portraitDocked = isTucked && LivePortraitStore.shared.isActiveOnScreen
+        let panelAlpha: CGFloat = (shouldHide || (isTucked && !portraitDocked)) ? 0.0 : 1.0
+        let peekAlpha: CGFloat = (!shouldHide && isTucked && !portraitDocked) ? 1.0 : 0.0
         let bubbleAlpha: CGFloat = shouldHide ? 0.0 : 1.0
         if shouldHide { clearEdgeMotion() }
-        else if isTucked, let dock = edgeDock { styleEdgePeek(dock, alpha: 0) }
-        panel?.ignoresMouseEvents = shouldHide || isTucked
-        edgePeekWindow?.ignoresMouseEvents = shouldHide || !isTucked
+        else if isTucked && !portraitDocked, let dock = edgeDock { styleEdgePeek(dock, alpha: 0) }
+        panel?.ignoresMouseEvents = shouldHide || (isTucked && !portraitDocked)
+        edgePeekWindow?.ignoresMouseEvents = shouldHide || !isTucked || portraitDocked
         if shouldHide { bubble?.ignoresMouseEvents = true }
         let animate = !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         if animate {
@@ -349,7 +350,7 @@ extension CompanionDelegate {
             if SmartBehaviorPrefs.autoDockOnCalls,
                !rt.autoDockedForCall,
                !isTucked,
-               edgeMotion == nil,
+               !isEdgeSliding,
                let p = panel, p.isVisible,
                let face = avatarFrame(),
                let display = activeScreen(face) {
@@ -366,7 +367,8 @@ extension CompanionDelegate {
                     neighbors: neighbors,
                     physicalScreen: display.frame,
                     pointer: edgePoint,
-                    forceSide: side
+                    forceSide: side,
+                    isPortrait: LivePortraitStore.shared.isActiveOnScreen
                 ) {
                     rt.createdDockForCall = (edgeDock == nil)
                     rt.callPreDockOrigin = p.frame.origin

@@ -273,7 +273,8 @@ import IOKit.ps
             lastPointerMovedAt = now
         }
         let pointerRecentlyMoved = (now - lastPointerMovedAt) < 0.60
-        let onFace = edgeMotion == nil && !isTucked && region(at:pointer) == "face"
+        let portraitTucked = isTucked && LivePortraitStore.shared.isActiveOnScreen
+        let onFace = !isEdgeSliding && (!isTucked || (portraitTucked && (edgeDock?.screen.contains(pointer) ?? false))) && region(at:pointer) == "face"
         if figure.hoveringFace != onFace {
             if let cand = hoverCandidate, cand.onFace == onFace {
                 if now - cand.since >= 0.09 {
@@ -286,7 +287,7 @@ import IOKit.ps
         } else {
             hoverCandidate = nil
         }
-        let gazeFrozen = edgeMotion != nil || isTucked || figure.musicVisible
+        let gazeFrozen = isEdgeSliding || (isTucked && !portraitTucked) || figure.musicVisible
         let isAnimating = figure.originalMotionBusy || figure.signature != nil || figure.petHearts || figure.stillExpression != nil
         let faceRect = avatarFrame()
         if !gazeFrozen, let face = faceRect {
@@ -965,7 +966,8 @@ import IOKit.ps
            let display=NSScreen.screens.first(where:{$0.frame.contains(NSEvent.mouseLocation)}) ?? activeScreen(face),
            let dock=makePetDock(face:face,origin:p.frame.origin,screen:display.visibleFrame,
                     neighbors:NSScreen.screens.filter{$0 !== display}.map(\.frame),
-                    physicalScreen:display.frame,pointer:NSEvent.mouseLocation) {
+                    physicalScreen:display.frame,pointer:NSEvent.mouseLocation,
+                    isPortrait:LivePortraitStore.shared.isActiveOnScreen) {
             edgeDock=dock;edgeArmed=false;docked=true
             if figure.card != nil {moveDock(tucked:false,animated:true)}
             else {moveDock(tucked:true,animated:true)}

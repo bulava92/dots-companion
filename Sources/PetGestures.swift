@@ -122,6 +122,10 @@ extension CompanionDelegate {
             return
         }
         guard !dragged, releasedOnFace, clickCount >= 1 else { return }
+        if isTucked {
+            moveDock(tucked: false, animated: true)
+            return
+        }
 
         let hasTriple = PetGesturePrefs.tripleClick != .none
         if !hasTriple {
