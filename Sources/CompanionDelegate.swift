@@ -438,7 +438,10 @@ import IOKit.ps
         let ignore = fsHidden || (!onFace && !figure.dropTargeted)
         if p.ignoresMouseEvents != ignore {p.ignoresMouseEvents=ignore}
         for hud in [pomodoroWindow, QuickTimerManager.shared.hudWindow].compactMap({ $0 }) where hud.isVisible {
-            let hit = visualHUDRect(for: hud).insetBy(dx: -4, dy: -4).contains(pointer)
+            let baseRect = (hud === QuickTimerManager.shared.hudWindow)
+                ? QuickTimerManager.shared.interactiveRect(for: hud)
+                : visualHUDRect(for: hud)
+            let hit = baseRect.insetBy(dx: -4, dy: -4).contains(pointer)
             if hud.ignoresMouseEvents == hit { hud.ignoresMouseEvents = !hit }
         }
     }

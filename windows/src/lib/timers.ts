@@ -5,6 +5,204 @@ export interface QuickTimerParsed {
   label: string | null;
 }
 
+export interface QuickTimerItem {
+  id: string;
+  totalSeconds: number;
+  remainingSeconds: number;
+  fireAtMs: number | null;
+  label: string | null;
+  paused: boolean;
+  finished: boolean;
+  finishedAtMs: number | null;
+  colorIndex: number;
+}
+
+export const MAX_QUICK_TIMERS = 6;
+const QUICK_TIMERS_STORAGE_KEY = "dots.quickTimers.v1";
+
+export function orderQuickTimers(items: QuickTimerItem[]): QuickTimerItem[] {
+  return [...items].sort((a, b) => {
+    if (a.finished !== b.finished) return a.finished ? -1 : 1;
+    if (a.paused !== b.paused) return a.paused ? 1 : -1;
+    return a.remainingSeconds - b.remainingSeconds;
+  });
+}
+
+export function loadPersistedQuickTimers(nowMs = Date.now()): QuickTimerItem[] {
+  try {
+    const raw = localStorage.getItem(QUICK_TIMERS_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    const out: QuickTimerItem[] = [];
+    for (const s of parsed.slice(0, MAX_QUICK_TIMERS)) {
+      if (!s || typeof s.id !== "string") continue;
+      if (s.paused) {
+        if (Number(s.remainingSeconds) > 0) {
+          out.push({
+            id: s.id,
+            totalSeconds: Math.max(Number(s.totalSeconds) || 1, Number(s.remainingSeconds)),
+            remainingSeconds: Math.max(1, Math.floor(Number(s.remainingSeconds))),
+            fireAtMs: null,
+            label: typeof s.label === "string" && s.label.trim() ? s.label.trim() : null,
+            paused: true,
+            finished: false,
+            finishedAtMs: null,
+            colorIndex: Number(s.colorIndex) || 0,
+          });
+        }
+      } else if (typeof s.fireAtMs === "number") {
+        const rem = Math.ceil((s.fireAtMs - nowMs) / 1000);
+        if (rem > 0) {
+          out.push({
+            id: s.id,
+            totalSeconds: Math.max(Number(s.totalSeconds) || rem, rem),
+            remainingSeconds: rem,
+            fireAtMs: s.fireAtMs,
+            label: typeof s.label === "string" && s.label.trim() ? s.label.trim() : null,
+            paused: false,
+            finished: false,
+            finishedAtMs: null,
+            colorIndex: Number(s.colorIndex) || 0,
+          });
+        } else if (nowMs - s.fireAtMs <= 300_000) {
+          out.push({
+            id: s.id,
+            totalSeconds: Math.max(1, Number(s.totalSeconds) || 1),
+            remainingSeconds: 0,
+            fireAtMs: null,
+            label: typeof s.label === "string" && s.label.trim() ? s.label.trim() : null,
+            paused: false,
+            finished: true,
+            finishedAtMs: nowMs,
+            colorIndex: Number(s.colorIndex) || 0,
+          });
+        }
+      }
+    }
+    return out;
+  } catch {
+    return [];
+  }
+}
+
+export function savePersistedQuickTimers(items: QuickTimerItem[], nowMs = Date.now()): void {
+  try {
+    const active = items
+      .filter((it) => !it.finished)
+      .map((it) => ({
+        ...it,
+        fireAtMs: it.paused ? null : nowMs + it.remainingSeconds * 1000,
+      }));
+    if (active.length === 0) {
+      localStorage.removeItem(QUICK_TIMERS_STORAGE_KEY);
+    } else {
+      localStorage.setItem(QUICK_TIMERS_STORAGE_KEY, JSON.stringify(active));
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function addQuickTimerItem(
+  items: QuickTimerItem[],
+  seconds: number,
+  label: string | null,
+  nowMs = Date.now()
+): QuickTimerItem[] {
+  const clamped = Math.max(5, Math.min(86400, Math.round(seconds)));
+  const cleanLabel = label && label.trim() ? label.trim() : null;
+  const next = [...items];
+  if (next.length >= MAX_QUICK_TIMERS) {
+    const finIdx = next.findIndex((x) => x.finished);
+    next.splice(finIdx >= 0 ? finIdx : 0, 1);
+  }
+  const maxColor = next.reduce((m, x) => Math.max(m, x.colorIndex), -1);
+  next.push({
+    id: typeof crypto !== "undefined" && crypto.randomUUID ? crypto.randomUUID() : `qt-${nowMs}-${Math.random().toString(16).slice(2)}`,
+    totalSeconds: clamped,
+    remainingSeconds: clamped,
+    fireAtMs: nowMs + clamped * 1000,
+    label: cleanLabel,
+    paused: false,
+    finished: false,
+    finishedAtMs: null,
+    colorIndex: maxColor + 1,
+  });
+  savePersistedQuickTimers(next, nowMs);
+  return next;
+}
+
+export function toggleQuickTimerItemPause(items: QuickTimerItem[], id: string, nowMs = Date.now()): QuickTimerItem[] {
+  const next = items.map((it) =>
+    it.id === id && !it.finished
+      ? { ...it, paused: !it.paused, fireAtMs: !it.paused ? null : nowMs + it.remainingSeconds * 1000 }
+      : it
+  );
+  savePersistedQuickTimers(next, nowMs);
+  return next;
+}
+
+export function setQuickTimersPaused(
+  items: QuickTimerItem[],
+  shouldPause: boolean,
+  query?: string | null,
+  all = false,
+  nowMs = Date.now()
+): QuickTimerItem[] {
+  const q = query?.trim().toLowerCase() ?? "";
+  let matchedOne = false;
+  const next = items.map((it) => {
+    if (it.finished) return it;
+    const hit = all || !q || (it.label ?? "").toLowerCase().includes(q);
+    if (!hit || (!all && !q && matchedOne)) return it;
+    matchedOne = true;
+    return { ...it, paused: shouldPause, fireAtMs: shouldPause ? null : nowMs + it.remainingSeconds * 1000 };
+  });
+  savePersistedQuickTimers(next, nowMs);
+  return next;
+}
+
+export function stopQuickTimerItem(items: QuickTimerItem[], id: string): QuickTimerItem[] {
+  const next = items.filter((it) => it.id !== id);
+  savePersistedQuickTimers(next);
+  return next;
+}
+
+export function stopQuickTimersMatching(items: QuickTimerItem[], query?: string | null, all = false): QuickTimerItem[] {
+  const q = query?.trim().toLowerCase() ?? "";
+  if (all || (!q && items.length <= 1)) {
+    savePersistedQuickTimers([]);
+    return [];
+  }
+  const next = q
+    ? items.filter((it) => !(it.label ?? "").toLowerCase().includes(q))
+    : items.slice(0, -1);
+  savePersistedQuickTimers(next);
+  return next;
+}
+
+export function tickQuickTimers(
+  items: QuickTimerItem[],
+  nowMs = Date.now()
+): { next: QuickTimerItem[]; newlyFinishedLabels: (string | null)[] } {
+  const newlyFinishedLabels: (string | null)[] = [];
+  const updated = items
+    .map((it) => {
+      if (it.finished || it.paused) return it;
+      if (it.remainingSeconds > 1) {
+        return { ...it, remainingSeconds: it.remainingSeconds - 1 };
+      }
+      newlyFinishedLabels.push(it.label);
+      return { ...it, remainingSeconds: 0, fireAtMs: null, finished: true, finishedAtMs: nowMs };
+    })
+    .filter((it) => !(it.finished && it.finishedAtMs != null && nowMs - it.finishedAtMs >= 60_000));
+  if (newlyFinishedLabels.length > 0 || updated.length !== items.length) {
+    savePersistedQuickTimers(updated, nowMs);
+  }
+  return { next: updated, newlyFinishedLabels };
+}
+
 export function parseQuickTimerInput(raw: string, now = new Date()): QuickTimerParsed | null {
   const trimmed = raw.trim();
   if (!trimmed) return null;

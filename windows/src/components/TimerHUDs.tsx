@@ -1,6 +1,12 @@
 import React, { useEffect, useRef, useState } from "react";
 import { EYE_COLORS, type BotEyeColor, type PomodoroConfig, type PomodoroPhase } from "../types/companion";
-import { formatClock, parseQuickTimerInput } from "../lib/timers";
+import {
+  formatClock,
+  MAX_QUICK_TIMERS,
+  orderQuickTimers,
+  parseQuickTimerInput,
+  type QuickTimerItem,
+} from "../lib/timers";
 import { useUiLanguage } from "../lib/i18n";
 import {
   IconBell,
@@ -20,6 +26,7 @@ interface QuickTimerInputProps {
   width: number;
   tailX: number;
   tailPointsDown: boolean;
+  activeCount?: number;
   onStart: (seconds: number, label: string | null) => void;
   onClose: () => void;
   boxRef: React.RefObject<HTMLDivElement>;
@@ -37,6 +44,7 @@ export const QuickTimerInputBubble: React.FC<QuickTimerInputProps> = ({
   width,
   tailX,
   tailPointsDown,
+  activeCount = 0,
   onStart,
   onClose,
   boxRef,
@@ -86,7 +94,17 @@ export const QuickTimerInputBubble: React.FC<QuickTimerInputProps> = ({
           >
             <IconTimer size={10} color={accent} />
           </span>
-          <span className="visor-card-title">{t("БЫСТРЫЙ ТАЙМЕР")}</span>
+          <span className="visor-card-title">
+            {activeCount > 0 ? t("ДОБАВИТЬ ТАЙМЕР", "ADD TIMER") : t("БЫСТРЫЙ ТАЙМЕР")}
+          </span>
+          {activeCount > 0 && (
+            <span
+              className="qt-count-pill"
+              style={{ backgroundColor: `${accent}29`, color: accent }}
+            >
+              {activeCount}/{MAX_QUICK_TIMERS}
+            </span>
+          )}
         </div>
         <button type="button" className="hud-circle-btn" onClick={onClose} title={t("Закрыть")}>
           <IconClose size={10} />
@@ -194,117 +212,178 @@ function ProgressRing({
 }
 
 export interface QuickTimerHUDProps {
-  active: boolean;
-  finished: boolean;
-  paused: boolean;
-  remainingSeconds: number;
-  totalSeconds: number;
-  label: string | null;
+  timers: QuickTimerItem[];
+  hudAbove: boolean;
   eyeColor: BotEyeColor;
-  onTogglePause: () => void;
-  onStop: () => void;
+  onTogglePause: (id: string) => void;
+  onStop: (id: string) => void;
   hudRef: React.RefObject<HTMLDivElement>;
 }
 
+const TIMER_PALETTE = ["#bde0ff", "#57d6fa", "#fab857", "#b88fff", "#57e6a8", "#ff85ad"];
+const CAPSULE_H = 38;
+const EXPANDED_STEP = 43;
+
 export const QuickTimerHUD: React.FC<QuickTimerHUDProps> = ({
-  active,
-  finished,
-  paused,
-  remainingSeconds,
-  totalSeconds,
-  label,
+  timers,
+  hudAbove,
   eyeColor,
   onTogglePause,
   onStop,
   hudRef,
 }) => {
   const { t } = useUiLanguage();
-  const [hovering, setHovering] = useState(false);
-  if (!active && !finished) return null;
+  const [expanded, setExpanded] = useState(false);
+  const [hoveredId, setHoveredId] = useState<string | null>(null);
+  const collapseTimerRef = useRef<number | null>(null);
 
+  useEffect(() => {
+    return () => {
+      if (collapseTimerRef.current) window.clearTimeout(collapseTimerRef.current);
+    };
+  }, []);
+
+  if (timers.length === 0) return null;
+
+  const sorted = orderQuickTimers(timers);
+  const hasFinished = sorted.some((it) => it.finished);
+  const isExpanded = expanded || hasFinished;
   const eyeAccent = (EYE_COLORS.find((e) => e.id === eyeColor) ?? EYE_COLORS[0]).accent;
   const alertRed = "#ff6b5c";
-  const accent = finished ? alertRed : paused ? "#94a1b8" : eyeAccent;
-  const progress = finished ? 1 : totalSeconds > 0 ? remainingSeconds / totalSeconds : 0;
+  const extraCount = sorted.length > 1 ? sorted.length - 1 : 0;
+  const dir = hudAbove ? -1 : 1;
+  const activeHeight = isExpanded
+    ? CAPSULE_H + Math.max(0, sorted.length - 1) * EXPANDED_STEP
+    : CAPSULE_H + (extraCount > 0 ? 14 : 0);
 
-  let subtitle = t("ТАЙМЕР");
-  if (finished) {
-    if (label && label.trim()) {
-      const upper = label.trim().toUpperCase();
-      subtitle = `${upper.length > 10 ? upper.slice(0, 9) + "…" : upper} · ${t("ГОТОВО")}`;
-    } else {
-      subtitle = t("ВРЕМЯ ВЫШЛО");
+  const handleEnter = () => {
+    if (collapseTimerRef.current) {
+      window.clearTimeout(collapseTimerRef.current);
+      collapseTimerRef.current = null;
     }
-  } else if (paused) {
-    subtitle = t("ПАУЗА");
-  } else if (label && label.trim()) {
-    const upper = label.trim().toUpperCase();
-    subtitle = upper.length > 14 ? upper.slice(0, 13) + "…" : upper;
-  }
+    setExpanded(true);
+  };
 
-  const shouldPulse = finished || (active && !paused && remainingSeconds <= 60);
-  const showControls = hovering || finished;
+  const handleLeave = () => {
+    if (collapseTimerRef.current) window.clearTimeout(collapseTimerRef.current);
+    collapseTimerRef.current = window.setTimeout(() => {
+      setExpanded(false);
+      setHoveredId(null);
+    }, 200);
+  };
 
   return (
     <div
       ref={hudRef}
-      className={`hud-capsule ${finished ? "is-alerting" : ""}`}
-      style={{
-        ["--hud-accent" as string]: accent,
-      }}
-      onMouseEnter={() => setHovering(true)}
-      onMouseLeave={() => setHovering(false)}
-      onClick={() => {
-        if (finished) onStop();
-      }}
+      className={`qt-deck ${hudAbove ? "is-above" : "is-below"} ${isExpanded ? "is-expanded" : ""}`}
+      style={{ height: activeHeight }}
+      onMouseEnter={handleEnter}
+      onMouseLeave={handleLeave}
     >
-      <ProgressRing
-        progress={progress}
-        accent={accent}
-        paused={paused}
-        pulse={shouldPulse}
-        icon={finished ? <IconBell size={9} color={accent} /> : paused ? <IconPause size={8} color={accent} /> : <IconTimer size={9} color={accent} />}
-      />
-      <div className="hud-text-col">
-        <div
-          className="hud-time"
-          style={{ color: finished ? alertRed : paused ? "rgba(245,247,252,0.6)" : "#f5f7fc" }}
-        >
-          {formatClock(remainingSeconds)}
-        </div>
-        <div className="hud-sub" style={{ color: accent }}>
-          {subtitle}
-        </div>
-      </div>
+      {sorted.map((item, idx) => {
+        const baseColor = item.colorIndex === 0 ? eyeAccent : TIMER_PALETTE[Math.abs(item.colorIndex) % TIMER_PALETTE.length];
+        const accent = item.finished ? alertRed : item.paused ? "#94a1b8" : baseColor;
+        const progress = item.finished ? 1 : item.totalSeconds > 0 ? item.remainingSeconds / item.totalSeconds : 0;
+        const shouldPulse = item.finished || (!item.paused && item.remainingSeconds <= 60);
+        const rawLabel = item.label?.trim() || "";
+        const subtitle = item.finished
+          ? rawLabel
+            ? `${rawLabel.toUpperCase()} · ${t("ГОТОВО")}`
+            : t("ВРЕМЯ ВЫШЛО")
+          : item.paused
+          ? rawLabel
+            ? `${rawLabel.toUpperCase()} · ${t("ПАУЗА")}`
+            : t("ПАУЗА")
+          : (rawLabel || t("ТАЙМЕР")).toUpperCase();
 
-      {showControls && (
-        <div className="hud-controls">
-          {!finished && (
-            <button
-              type="button"
-              className="hud-circle-btn"
-              title={paused ? t("Продолжить") : t("Пауза")}
-              onClick={(e) => {
-                e.stopPropagation();
-                onTogglePause();
-              }}
-            >
-              {paused ? <IconPlay size={8} /> : <IconPause size={8} />}
-            </button>
-          )}
-          <button
-            type="button"
-            className="hud-circle-btn is-danger"
-            title={finished ? t("Закрыть") : t("Остановить")}
-            onClick={(e) => {
-              e.stopPropagation();
-              onStop();
+        const yOff = isExpanded
+          ? dir * idx * EXPANDED_STEP
+          : dir * (idx === 0 ? 0 : idx === 1 ? 7.5 : idx === 2 ? 13.5 : 16);
+        const scale = isExpanded ? 1 : idx === 0 ? 1 : idx === 1 ? 0.925 : idx === 2 ? 0.855 : 0.8;
+        const opacity = isExpanded ? 1 : idx === 0 ? 1 : idx === 1 ? 0.72 : idx === 2 ? 0.38 : 0;
+        const controlsVisible = isExpanded || item.finished;
+        const marqueeActive = (hoveredId === item.id || item.finished) && subtitle.length > 13;
+
+        return (
+          <div
+            key={item.id}
+            className={`hud-capsule qt-deck-card ${item.finished ? "is-alerting" : ""} ${hoveredId === item.id ? "is-row-hover" : ""}`}
+            style={{
+              ["--hud-accent" as string]: accent,
+              transform: `translateY(${yOff}px) scale(${scale})`,
+              opacity,
+              zIndex: sorted.length - idx,
+              pointerEvents: isExpanded || idx === 0 ? "auto" : "none",
+            }}
+            onMouseEnter={() => setHoveredId(item.id)}
+            onMouseLeave={() => setHoveredId((cur) => (cur === item.id ? null : cur))}
+            onClick={() => {
+              if (item.finished) onStop(item.id);
             }}
           >
-            {finished ? <IconCheck size={9} /> : <IconStop size={8} />}
-          </button>
-        </div>
-      )}
+            <ProgressRing
+              progress={progress}
+              accent={accent}
+              paused={item.paused}
+              pulse={shouldPulse}
+              icon={
+                item.finished ? (
+                  <IconBell size={9} color={accent} />
+                ) : item.paused ? (
+                  <IconPause size={8} color={accent} />
+                ) : (
+                  <IconTimer size={9} color={accent} />
+                )
+              }
+            />
+            <div className="hud-text-col qt-deck-text">
+              <div
+                className="hud-time"
+                style={{ color: item.finished ? alertRed : item.paused ? "rgba(245,247,252,0.6)" : "#f5f7fc" }}
+              >
+                {formatClock(item.remainingSeconds)}
+              </div>
+              <div className={`hud-sub qt-marquee-wrap ${marqueeActive ? "is-scrolling" : ""}`} style={{ color: accent }}>
+                <span className="qt-marquee-inner">{subtitle}</span>
+              </div>
+            </div>
+
+            <div className="qt-deck-right">
+              {idx === 0 && extraCount > 0 && !controlsVisible && (
+                <span className="qt-extra-pill">+{extraCount}</span>
+              )}
+              {controlsVisible && (
+                <div className="hud-controls">
+                  {!item.finished && (
+                    <button
+                      type="button"
+                      className="hud-circle-btn"
+                      title={item.paused ? t("Продолжить") : t("Пауза")}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onTogglePause(item.id);
+                      }}
+                    >
+                      {item.paused ? <IconPlay size={8} /> : <IconPause size={8} />}
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="hud-circle-btn is-danger"
+                    title={item.finished ? t("Закрыть") : t("Остановить")}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onStop(item.id);
+                    }}
+                  >
+                    {item.finished ? <IconCheck size={9} /> : <IconStop size={8} />}
+                  </button>
+                </div>
+              )}
+            </div>
+          </div>
+        );
+      })}
     </div>
   );
 };

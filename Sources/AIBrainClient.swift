@@ -199,13 +199,14 @@ final class AIToolExecutor {
         var defs: [AIToolDefinition] = [
             AIToolDefinition(
                 name: "pixie_quick_timer",
-                description: "Start, pause, resume, or cancel a quick countdown timer on Dots Companion.",
+                description: "Manage multiple concurrent countdown timers on Dots Companion (up to 6). Use action=start to add a new timer alongside existing ones, list to inspect active timers, or pause/resume/cancel (optionally targeting a specific timer by label or all=true).",
                 parameters: [
                     "type": "object",
                     "properties": [
-                        "action": ["type": "string", "enum": ["start", "pause", "resume", "cancel"]],
+                        "action": ["type": "string", "enum": ["start", "pause", "resume", "cancel", "list"]],
                         "seconds": ["type": "integer", "description": "Duration in seconds (required for start, 5..86400)"],
-                        "label": ["type": "string", "description": "Optional short timer label"]
+                        "label": ["type": "string", "description": "Optional short timer label (for start, or substring filter for pause/resume/cancel)"],
+                        "all": ["type": "boolean", "description": "Optional true to pause/resume/cancel all active timers"]
                     ],
                     "required": ["action"]
                 ]
@@ -303,25 +304,39 @@ final class AIToolExecutor {
         case "pixie_quick_timer":
             let action = (args["action"] as? String ?? "start").lowercased()
             let qt = QuickTimerManager.shared.controller
+            let label = args["label"] as? String
+            let applyAll = (args["all"] as? Bool) ?? false
             if action == "start" {
                 let secs = max(5, min(86400, (args["seconds"] as? Int) ?? 60))
-                let label = args["label"] as? String
                 qt.start(seconds: secs, label: label)
                 if let delegate { QuickTimerManager.shared.syncHUD(for: delegate) }
-                let labelDesc = label.map { " (\($0))" } ?? ""
-                return ("{\"ok\":true,\"seconds\":\(secs)}", L("Таймер \(formatShortDuration(secs))\(labelDesc)", "Timer \(formatShortDuration(secs))\(labelDesc)"))
+                let labelDesc = (label?.isEmpty == false) ? " (\(label!))" : ""
+                return ("{\"ok\":true,\"seconds\":\(secs),\"active_count\":\(qt.activeCount)}", L("Таймер \(formatShortDuration(secs))\(labelDesc)", "Timer \(formatShortDuration(secs))\(labelDesc)"))
+            } else if action == "list" || action == "status" {
+                let list = qt.items.map { item -> [String: Any] in
+                    [
+                        "label": item.label ?? "",
+                        "remaining_seconds": item.remainingSeconds,
+                        "formatted": item.formattedTime,
+                        "paused": item.paused,
+                        "finished": item.isFinished
+                    ]
+                }
+                let data = (try? JSONSerialization.data(withJSONObject: ["ok": true, "count": list.count, "timers": list])) ?? Data("{\"ok\":true,\"count\":0}".utf8)
+                let out = String(data: data, encoding: .utf8) ?? "{\"ok\":true}"
+                return (out, L("Таймеры: \(list.count)", "Timers: \(list.count)"))
             } else if action == "pause" {
-                if qt.isActive && !qt.paused { qt.togglePause() }
+                let n = qt.setPaused(true, matching: label, all: applyAll)
                 if let delegate { QuickTimerManager.shared.syncHUD(for: delegate) }
-                return ("{\"ok\":true}", LT("Таймер на паузе"))
+                return ("{\"ok\":true,\"changed\":\(n)}", LT("Таймер на паузе"))
             } else if action == "resume" {
-                if qt.isActive && qt.paused { qt.togglePause() }
+                let n = qt.setPaused(false, matching: label, all: applyAll)
                 if let delegate { QuickTimerManager.shared.syncHUD(for: delegate) }
-                return ("{\"ok\":true}", LT("Таймер продолжен"))
+                return ("{\"ok\":true,\"changed\":\(n)}", LT("Таймер продолжен"))
             } else {
-                qt.stop()
+                let n = qt.stopMatching(query: label, all: applyAll)
                 if let delegate { QuickTimerManager.shared.syncHUD(for: delegate) }
-                return ("{\"ok\":true}", LT("Таймер отменён"))
+                return ("{\"ok\":true,\"removed\":\(n)}", applyAll ? LT("Все таймеры отменены") : LT("Таймер отменён"))
             }
 
         case "pixie_pomodoro":

@@ -1042,16 +1042,32 @@ struct AIQuickAskView: View {
         let showActions = isHovered || isCopied || isSaved
         return VStack(alignment: .leading, spacing: 6) {
             if !msg.toolSummaries.isEmpty {
-                HStack(spacing: 5) {
-                    ForEach(msg.toolSummaries, id: \.self) { summary in
-                        HStack(spacing: 3) {
-                            Image(systemName: "checkmark.circle.fill").font(.system(size: 9.5))
-                            Text(summary).font(.system(size: 10.5, weight: .medium))
+                let grouped = Self.groupedToolSummaries(msg.toolSummaries)
+                ChipFlowLayout(spacing: 5, lineSpacing: 5) {
+                    ForEach(grouped, id: \.key) { item in
+                        let isWarn = Self.isWarningToolSummary(item.text)
+                        let chipTint: Color = isWarn ? .orange : Color(red: 0.28, green: 0.84, blue: 0.56)
+                        HStack(spacing: 4) {
+                            Image(systemName: isWarn ? "exclamationmark.circle.fill" : "checkmark.circle.fill")
+                                .font(.system(size: 9.5, weight: .semibold))
+                            Text(item.count > 1 ? "\(item.text) ×\(item.count)" : item.text)
+                                .font(.system(size: 10.5, weight: .medium))
+                                .lineLimit(1)
+                                .truncationMode(.tail)
                         }
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 3)
-                        .background(Capsule().fill(Color.green.opacity(0.18)))
-                        .foregroundStyle(.green)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3.5)
+                        .frame(maxWidth: 268, alignment: .leading)
+                        .fixedSize(horizontal: true, vertical: true)
+                        .background(
+                            Capsule(style: .continuous)
+                                .fill(chipTint.opacity(0.14))
+                                .overlay(
+                                    Capsule(style: .continuous)
+                                        .strokeBorder(chipTint.opacity(0.28), lineWidth: 0.8)
+                                )
+                        )
+                        .foregroundStyle(chipTint)
                     }
                 }
             }
@@ -1263,6 +1279,36 @@ struct AIQuickAskView: View {
                 }
             }
         }
+    }
+
+    private struct GroupedToolSummary {
+        let key: String
+        let text: String
+        let count: Int
+    }
+
+    private static func groupedToolSummaries(_ summaries: [String]) -> [GroupedToolSummary] {
+        var order: [String] = []
+        var counts: [String: Int] = [:]
+        for raw in summaries {
+            let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { continue }
+            if counts[trimmed] == nil { order.append(trimmed) }
+            counts[trimmed, default: 0] += 1
+        }
+        return order.enumerated().map { idx, text in
+            GroupedToolSummary(key: "\(idx)|\(text)", text: text, count: counts[text] ?? 1)
+        }
+    }
+
+    private static func isWarningToolSummary(_ text: String) -> Bool {
+        let lower = text.lowercased()
+        return lower.contains("error")
+            || lower.contains("denied")
+            || lower.contains("disabled")
+            || lower.contains("ошибк")
+            || lower.contains("отклон")
+            || lower.contains("отключ")
     }
 
     private func quickActionChip(_ title: String, _ symbol: String, action: @escaping () -> Void) -> some View {

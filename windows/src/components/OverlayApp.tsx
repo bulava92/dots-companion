@@ -14,7 +14,6 @@ import {
   type ActiveOriginalClip,
   type ActiveSignatureClip,
   type PomodoroState,
-  type QuickTimerState,
 } from "./OverlayWidgets";
 import {
   ORIGINAL_MOTIONS,
@@ -64,7 +63,18 @@ import {
   updateSettings,
   writeDisplayedReceipt,
 } from "../lib/tauri";
-import { formatClock } from "../lib/timers";
+import {
+  addQuickTimerItem,
+  formatClock,
+  loadPersistedQuickTimers,
+  orderQuickTimers,
+  setQuickTimersPaused,
+  stopQuickTimerItem,
+  stopQuickTimersMatching,
+  tickQuickTimers,
+  toggleQuickTimerItemPause,
+  type QuickTimerItem,
+} from "../lib/timers";
 import {
   EYE_COLORS,
   type AppSettings,
@@ -97,16 +107,7 @@ export const OverlayApp: React.FC = () => {
     setQuickReplyFocused,
   } = useCardQueue(settingsRef);
   const [qtInputOpen, setQtInputOpen] = useState(false);
-  const [qt, setQt] = useState<QuickTimerState>({
-    active: false,
-    finished: false,
-    paused: false,
-    remainingSeconds: 0,
-    totalSeconds: 1,
-    label: null,
-  });
-  const qtRef = useRef(qt);
-  qtRef.current = qt;
+  const [timers, setTimers] = useState<QuickTimerItem[]>(() => loadPersistedQuickTimers());
 
   const [pomodoro, setPomodoro] = useState<PomodoroState>({
     phase: "idle",
@@ -152,7 +153,6 @@ export const OverlayApp: React.FC = () => {
   const dragDistanceRef = useRef(0);
   const dragStartPosRef = useRef<{ x: number; y: number } | null>(null);
   const alertTimerRef = useRef<number | null>(null);
-  const qtFinishDismissRef = useRef<number | null>(null);
   const pomAlertTimerRef = useRef<number | null>(null);
   const workingTimeoutRef = useRef<number | null>(null);
 
@@ -268,87 +268,57 @@ export const OverlayApp: React.FC = () => {
     setActiveSigMotion(motion);
   }, []);
 
-  // Quick Timer actions
+  // Quick Timer actions (multi-timer)
   const startQuickTimer = useCallback((seconds: number, label: string | null) => {
-    const clamped = Math.max(5, Math.min(86400, seconds));
-    if (qtFinishDismissRef.current) {
-      window.clearTimeout(qtFinishDismissRef.current);
-      qtFinishDismissRef.current = null;
-    }
-    setQt({
-      active: true,
-      finished: false,
-      paused: false,
-      remainingSeconds: clamped,
-      totalSeconds: clamped,
-      label,
-    });
+    setTimers((prev) => addQuickTimerItem(prev, seconds, label));
   }, []);
 
-  const stopQuickTimer = useCallback(() => {
-    if (qtFinishDismissRef.current) {
-      window.clearTimeout(qtFinishDismissRef.current);
-      qtFinishDismissRef.current = null;
-    }
-    setQt({
-      active: false,
-      finished: false,
-      paused: false,
-      remainingSeconds: 0,
-      totalSeconds: 1,
-      label: null,
+  const stopQuickTimerById = useCallback((id: string) => {
+    setTimers((prev) => {
+      const next = stopQuickTimerItem(prev, id);
+      if (!next.some((x) => x.finished)) clearTimerAlert();
+      return next;
     });
-    clearTimerAlert();
   }, [clearTimerAlert]);
 
-  const toggleQuickTimerPause = useCallback(() => {
-    setQt((prev) => (prev.active ? { ...prev, paused: !prev.paused } : prev));
+  const toggleQuickTimerPauseById = useCallback((id: string) => {
+    setTimers((prev) => toggleQuickTimerItemPause(prev, id));
   }, []);
+
+  const hasTickingTimer = timers.some((x) => (!x.finished && !x.paused) || x.finished);
 
   // Quick Timer tick
   useEffect(() => {
-    if (!qt.active || qt.paused) return;
+    if (!hasTickingTimer) return;
     const id = window.setInterval(() => {
-      setQt((prev) => {
-        if (!prev.active || prev.paused) return prev;
-        if (prev.remainingSeconds > 1) {
-          return { ...prev, remainingSeconds: prev.remainingSeconds - 1 };
+      setTimers((prev) => {
+        const { next, newlyFinishedLabels } = tickQuickTimers(prev);
+        if (!next.some((x) => x.finished) && prev.some((x) => x.finished)) {
+          clearTimerAlert();
         }
-        const finishedLabel = prev.label;
-        window.setTimeout(() => {
-          const cfg = settingsRef.current;
-          if (!cfg.visible) void setMascotVisible(true);
-          if (!isDndActive(cfg)) playChime(cfg.chime, 0.5);
-          triggerTimerAlert("TIME!", 10.0);
-          setBurst(true);
-          window.setTimeout(() => setBurst(false), 1750);
-          void playOriginal("hop");
-          const msg =
-            finishedLabel && finishedLabel.trim()
-              ? t(`Время вышло: ${finishedLabel.trim()}`, `Time's up: ${finishedLabel.trim()}`)
-              : t("Быстрый таймер завершён!");
-          showCard({
-            id: crypto.randomUUID(),
-            text: msg,
-            style: "important",
-            filename: null,
-          });
-          if (qtFinishDismissRef.current) window.clearTimeout(qtFinishDismissRef.current);
-          qtFinishDismissRef.current = window.setTimeout(() => {
-            stopQuickTimer();
-          }, 60000);
-        }, 0);
-        return {
-          ...prev,
-          active: false,
-          finished: true,
-          paused: false,
-          remainingSeconds: 0,
-        };
+        if (newlyFinishedLabels.length > 0) {
+          window.setTimeout(() => {
+            const cfg = settingsRef.current;
+            if (!cfg.visible) void setMascotVisible(true);
+            if (!isDndActive(cfg)) playChime(cfg.chime, 0.5);
+            triggerTimerAlert("TIME!", 10.0);
+            setBurst(true);
+            window.setTimeout(() => setBurst(false), 1750);
+            void playOriginal("hop");
+            for (const finishedLabel of newlyFinishedLabels) {
+              const msg =
+                finishedLabel && finishedLabel.trim()
+                  ? t(`Время вышло: ${finishedLabel.trim()}`, `Time's up: ${finishedLabel.trim()}`)
+                  : t("Быстрый таймер завершён!");
+              showCard({ id: crypto.randomUUID(), text: msg, style: "important", filename: null });
+            }
+          }, 0);
+        }
+        return next;
       });
     }, 1000);
     return () => window.clearInterval(id);
-  }, [qt.active, qt.paused, playOriginal, showCard, stopQuickTimer, triggerTimerAlert]);
+  }, [hasTickingTimer, clearTimerAlert, playOriginal, showCard, triggerTimerAlert]);
 
   // Pomodoro actions
   const triggerPomodoroPhaseEffects = useCallback(
@@ -511,8 +481,14 @@ export const OverlayApp: React.FC = () => {
       },
       pomodoroShortLabel: shortLabel,
       pomodoroFormatted: formatClock(pomodoro.remainingSeconds),
-      quickTimerActive: qt.active || qt.finished,
-      quickTimerFormatted: formatClock(qt.remainingSeconds),
+      quickTimerActive: timers.length > 0,
+      quickTimerFormatted: (() => {
+        const primary = orderQuickTimers(timers)[0];
+        if (!primary) return "00:00";
+        return timers.length > 1
+          ? `${timers.length} · ${formatClock(primary.remainingSeconds)}`
+          : formatClock(primary.remainingSeconds);
+      })(),
       isWorking,
       workingStatus,
     });
@@ -522,9 +498,7 @@ export const OverlayApp: React.FC = () => {
     pomodoro.remainingSeconds,
     pomodoro.currentPeriod,
     settings.pomodoro,
-    qt.active,
-    qt.finished,
-    qt.remainingSeconds,
+    timers,
     isWorking,
     workingStatus,
   ]);
@@ -607,12 +581,16 @@ export const OverlayApp: React.FC = () => {
       } else if (cmd.kind === "timer" && cmd.timer) {
         if (cmd.timer.action === "start" && cmd.timer.seconds) {
           startQuickTimer(cmd.timer.seconds, cmd.timer.label ?? null);
-        } else if (cmd.timer.action === "stop") {
-          stopQuickTimer();
+        } else if (cmd.timer.action === "stop" || cmd.timer.action === "cancel") {
+          setTimers((prev) => {
+            const next = stopQuickTimersMatching(prev, cmd.timer?.label, Boolean(cmd.timer?.all));
+            if (!next.some((x) => x.finished)) clearTimerAlert();
+            return next;
+          });
         } else if (cmd.timer.action === "pause") {
-          setQt((p) => (p.active && !p.paused ? { ...p, paused: true } : p));
+          setTimers((prev) => setQuickTimersPaused(prev, true, cmd.timer?.label, Boolean(cmd.timer?.all)));
         } else if (cmd.timer.action === "resume") {
-          setQt((p) => (p.active && p.paused ? { ...p, paused: false } : p));
+          setTimers((prev) => setQuickTimersPaused(prev, false, cmd.timer?.label, Boolean(cmd.timer?.all)));
         }
       } else if (cmd.kind === "dnd" && cmd.dnd) {
         const until =
@@ -731,7 +709,7 @@ export const OverlayApp: React.FC = () => {
       startQuickTimer,
       startWorking,
       stopPomodoro,
-      stopQuickTimer,
+      clearTimerAlert,
       stopWorking,
     ]
   );
@@ -1322,7 +1300,7 @@ export const OverlayApp: React.FC = () => {
   const size = settings.size;
   const layout = computeOverlayLayout(mascotPos, size);
   const pomVisible = pomodoro.phase !== "idle" && settings.pomodoro.showTimer;
-  const qtVisible = qt.active || qt.finished;
+  const qtVisible = timers.length > 0;
 
   // Report hit rects to Rust for transparent click-through
   const syncHitRects = useCallback(() => {
@@ -1393,6 +1371,7 @@ export const OverlayApp: React.FC = () => {
 
       <OverlayFloatingSlot
         qtInputOpen={qtInputOpen}
+        activeTimerCount={timers.length}
         activeCard={activeCard}
         layout={layout}
         belowHudOffset={
@@ -1472,7 +1451,7 @@ export const OverlayApp: React.FC = () => {
         pomVisible={pomVisible}
         qtVisible={qtVisible}
         pomodoro={pomodoro}
-        qt={qt}
+        timers={timers}
         pomodoroConfig={settings.pomodoro}
         eyeColor={activeEyeColor}
         layout={layout}
@@ -1488,8 +1467,8 @@ export const OverlayApp: React.FC = () => {
           setPomodoro((p) => ({ ...p, phaseAlertActive: false }));
           clearTimerAlert();
         }}
-        onToggleQuickTimerPause={toggleQuickTimerPause}
-        onStopQuickTimer={stopQuickTimer}
+        onToggleQuickTimerPause={toggleQuickTimerPauseById}
+        onStopQuickTimer={stopQuickTimerById}
       />
 
       <PreviewControlCenterButton onOpen={() => void openControlCenter()} />

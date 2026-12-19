@@ -186,9 +186,14 @@ extension CompanionDelegate {
         let sub = NSMenu(title: LT("Инструменты"))
 
         let qt = QuickTimerManager.shared.controller
-        let qtTitle = qt.isActive
-            ? L("Быстрый таймер (\(qt.formattedTime))…", "Quick Timer (\(qt.formattedTime))…")
-            : hk.withShortcutLabel(LT("Быстрый таймер…"), for: .quickTimer)
+        let qtTitle: String
+        if qt.activeCount > 1 {
+            qtTitle = L("Быстрые таймеры (\(qt.activeCount) · \(qt.formattedTime))…", "Quick Timers (\(qt.activeCount) · \(qt.formattedTime))…")
+        } else if qt.isActive {
+            qtTitle = L("Быстрый таймер (\(qt.formattedTime))…", "Quick Timer (\(qt.formattedTime))…")
+        } else {
+            qtTitle = hk.withShortcutLabel(LT("Быстрый таймер…"), for: .quickTimer)
+        }
         let qtItem = NSMenuItem(title: qtTitle, action: #selector(toggleQuickTimerInputAction), keyEquivalent: "")
         qtItem.target = self
         sub.addItem(qtItem)

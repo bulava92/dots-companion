@@ -145,9 +145,10 @@ export interface PomodoroCommand {
 }
 
 export interface TimerCommand {
-  action: "start" | "stop" | "pause" | "resume";
+  action: "start" | "stop" | "cancel" | "pause" | "resume";
   seconds?: number;
   label?: string;
+  all?: boolean;
 }
 
 export interface DndCommand {

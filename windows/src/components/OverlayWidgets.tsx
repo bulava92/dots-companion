@@ -9,6 +9,7 @@ import {
 import { DropRingOverlay, MicMutedBadge } from "./OverlayDropAndMute";
 import { NotificationCard, type ActiveCard } from "./NotificationCard";
 import { PomodoroHUD, QuickTimerHUD, QuickTimerInputBubble } from "./TimerHUDs";
+import type { QuickTimerItem } from "../lib/timers";
 import type {
   AppSettings,
   Bot3DPose,
@@ -268,6 +269,7 @@ export const MascotAnchor: React.FC<MascotAnchorProps> = ({
 
 interface OverlayFloatingSlotProps {
   qtInputOpen: boolean;
+  activeTimerCount?: number;
   activeCard: ActiveCard | null;
   layout: OverlayLayout;
   belowHudOffset?: number;
@@ -294,6 +296,7 @@ interface OverlayFloatingSlotProps {
 
 export const OverlayFloatingSlot: React.FC<OverlayFloatingSlotProps> = ({
   qtInputOpen,
+  activeTimerCount = 0,
   activeCard,
   layout,
   belowHudOffset = 0,
@@ -334,6 +337,7 @@ export const OverlayFloatingSlot: React.FC<OverlayFloatingSlotProps> = ({
           width={layout.qtInputWidth}
           tailX={layout.qtInputTailX}
           tailPointsDown={layout.showCardAbove}
+          activeCount={activeTimerCount}
           onStart={onStartQuickTimer}
           onClose={onCloseQuickTimer}
         />
@@ -384,7 +388,7 @@ interface OverlayHudStackProps {
   pomVisible: boolean;
   qtVisible: boolean;
   pomodoro: PomodoroState;
-  qt: QuickTimerState;
+  timers: QuickTimerItem[];
   pomodoroConfig: AppSettings["pomodoro"];
   eyeColor: BotEyeColor;
   layout: OverlayLayout;
@@ -395,15 +399,15 @@ interface OverlayHudStackProps {
   onTogglePomodoroPause: () => void;
   onStopPomodoro: () => void;
   onDismissPomodoroAlert: () => void;
-  onToggleQuickTimerPause: () => void;
-  onStopQuickTimer: () => void;
+  onToggleQuickTimerPause: (id: string) => void;
+  onStopQuickTimer: (id: string) => void;
 }
 
 export const OverlayHudStack: React.FC<OverlayHudStackProps> = ({
   pomVisible,
   qtVisible,
   pomodoro,
-  qt,
+  timers,
   pomodoroConfig,
   eyeColor,
   layout,
@@ -447,12 +451,8 @@ export const OverlayHudStack: React.FC<OverlayHudStackProps> = ({
       {qtVisible && (
         <QuickTimerHUD
           hudRef={qtHudRef}
-          active={qt.active}
-          finished={qt.finished}
-          paused={qt.paused}
-          remainingSeconds={qt.remainingSeconds}
-          totalSeconds={qt.totalSeconds}
-          label={qt.label}
+          timers={timers}
+          hudAbove={!layout.hudBelow}
           eyeColor={eyeColor}
           onTogglePause={onToggleQuickTimerPause}
           onStop={onStopQuickTimer}

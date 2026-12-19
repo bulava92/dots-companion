@@ -385,13 +385,15 @@ interface ToolDef {
 const PIXIE_TOOLS: ToolDef[] = [
   {
     name: "pixie_quick_timer",
-    description: "Start, pause, resume, or cancel a quick countdown timer on Dots Companion.",
+    description:
+      "Manage multiple concurrent countdown timers on Dots Companion (up to 6). Use action=start to add a new timer alongside existing ones, list to inspect active timers, or pause/resume/cancel (optionally targeting a specific timer by label or all=true).",
     parameters: {
       type: "object",
       properties: {
-        action: { type: "string", enum: ["start", "pause", "resume", "cancel"] },
+        action: { type: "string", enum: ["start", "pause", "resume", "cancel", "list"] },
         seconds: { type: "integer", description: "Duration in seconds (5..86400)" },
-        label: { type: "string", description: "Optional short timer label" },
+        label: { type: "string", description: "Optional short timer label (for start, or substring filter for pause/resume/cancel)" },
+        all: { type: "boolean", description: "Optional true to pause/resume/cancel all active timers" },
       },
       required: ["action"],
     },
@@ -475,19 +477,36 @@ async function executePixieTool(
   switch (name) {
     case "pixie_quick_timer": {
       const action = String(args.action ?? "start").toLowerCase();
+      if (action === "list" || action === "status") {
+        let items: unknown[] = [];
+        try {
+          const raw = localStorage.getItem("dots.quickTimers.v1");
+          const parsed = raw ? JSON.parse(raw) : [];
+          if (Array.isArray(parsed)) items = parsed;
+        } catch {
+          items = [];
+        }
+        return {
+          output: JSON.stringify({ ok: true, count: items.length, timers: items }),
+          summary: `Таймеры: ${items.length}`,
+        };
+      }
       const seconds = Math.max(5, Math.min(86400, Number(args.seconds ?? 60) || 60));
       const label = typeof args.label === "string" ? args.label : undefined;
+      const all = Boolean(args.all);
       await aiEmitCommands([
         {
           id: makeId(),
           kind: "timer",
           expiresAt: exp,
-          timer: { action, seconds: action === "start" ? seconds : undefined, label },
+          timer: { action, seconds: action === "start" ? seconds : undefined, label, all },
         },
       ]);
       const desc =
         action === "start"
           ? `Таймер ${seconds >= 60 ? `${Math.round(seconds / 60)}м` : `${seconds}с`}${label ? ` (${label})` : ""}`
+          : all && (action === "cancel" || action === "stop")
+          ? "Все таймеры отменены"
           : `Таймер: ${action}`;
       return { output: JSON.stringify({ ok: true, action, seconds }), summary: desc };
     }

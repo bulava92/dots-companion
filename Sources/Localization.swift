@@ -1316,7 +1316,10 @@ final class AppLocalization: ObservableObject {
         "Опасные команды (rm, sudo, системные пути, ключи) запрашивают подтверждение перед запуском.": "Sensitive actions (rm, sudo, system paths, credentials) will ask for confirmation before running.",
         "Доступ к диску…": "Disk Access…",
         "Датчик положения Mac": "Mac Motion Sensor",
-        "Живой 3D-параллакс, физика волос и реакции при наклоне крышки или корпуса": "Live 3D parallax, gravity hair sway, and reactions when tilting the lid or MacBook"
+        "Живой 3D-параллакс, физика волос и реакции при наклоне крышки или корпуса": "Live 3D parallax, gravity hair sway, and reactions when tilting the lid or MacBook",
+        "ДОБАВИТЬ ТАЙМЕР": "ADD TIMER",
+        "Добавить таймер": "Add timer",
+        "Все таймеры отменены": "All timers cancelled"
     ]
 }
 
