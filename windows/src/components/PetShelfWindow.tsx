@@ -36,7 +36,7 @@ import {
 } from "../lib/tauri";
 import { AppSettings, EYE_COLORS } from "../types/companion";
 import { isEnglishUi, useUiLanguage } from "../lib/i18n";
-import { IconTrash } from "./Icons";
+import { IconClipboard, IconClose, IconHistory, IconLayers, IconSparkles, IconTrash } from "./Icons";
 
 type ShelfTab = "shelf" | "clipboard";
 
@@ -302,54 +302,50 @@ export const PetShelfWindow: React.FC = () => {
     <div className="pc-shell" style={{ ["--cc-accent" as string]: accent }}>
       <div className="pc-toolbar">
         <div
-          className="pc-title-center"
+          className="pc-shelf-counter"
           title={t("Дроп на питомца (быстро — сюда, удержать 0.85с — в чат) или Ctrl+V при наведении")}
         >
-          <span>{t("Кармашек")}</span>
-          <span
-            style={{
-              fontSize: 10,
-              fontWeight: 600,
-              color: accent,
-              background: `${accent}20`,
-              padding: "1px 5.5px",
-              borderRadius: 999,
-            }}
-          >
+          <span className="pc-shelf-counter-badge">
             {activeTab === "shelf"
-              ? `${items.length}/${MAX_SHELF_ITEMS}`
-              : `${clipEntries.length}/${MAX_CLIPBOARD_HISTORY}`}
+              ? `${items.length} / ${MAX_SHELF_ITEMS}`
+              : `${clipEntries.length} / ${MAX_CLIPBOARD_HISTORY}`}
+          </span>
+          <span className="pc-shelf-counter-label">
+            {activeTab === "shelf"
+              ? t("элементов", "items")
+              : t("в буфере", "in history")}
           </span>
         </div>
         <div className="pc-header-right">
           <div className="pc-header-actions">
             <button
               type="button"
-              className="shelf-pin-clip-btn"
+              className="win-pill-btn is-accent"
               disabled={pinBusy}
               title={t("Закрепить буфер в Кармашек")}
               onClick={() => void handleQuickPinClipboard()}
             >
-              📌 {t("Из буфера")}
+              <IconClipboard size={12} />
+              <span>{t("Из буфера")}</span>
             </button>
             {activeTab === "shelf" && items.length > 0 && (
               <button
                 type="button"
-                className="pc-icon-btn pc-icon-danger"
+                className="win-icon-btn is-danger"
                 title={t("Очистить кармашек")}
                 onClick={() => clearShelf()}
               >
-                <IconTrash size={11} />
+                <IconTrash size={13} />
               </button>
             )}
             {activeTab === "clipboard" && clipEntries.length > 0 && (
               <button
                 type="button"
-                className="pc-icon-btn pc-icon-danger"
+                className="win-icon-btn is-danger"
                 title={t("Очистить историю буфера")}
                 onClick={() => clearClipboardHistory()}
               >
-                <IconTrash size={11} />
+                <IconTrash size={13} />
               </button>
             )}
             <WindowPinButton storageKey="dots-pin-petshelf" accent={accent} />
@@ -357,81 +353,57 @@ export const PetShelfWindow: React.FC = () => {
         </div>
       </div>
 
-      <div className="shelf-tabs-bar">
+      <div className="win-segmented" role="tablist">
         <button
           type="button"
-          className={`shelf-tab-btn ${activeTab === "shelf" ? "is-active" : ""}`}
+          role="tab"
+          aria-selected={activeTab === "shelf"}
+          className={`win-seg-tab${activeTab === "shelf" ? " is-active" : ""}`}
           onClick={() => setActiveTab("shelf")}
         >
           <span>{t("Закреплено")}</span>
-          <span className="shelf-tab-count">{items.length}</span>
+          <span className="win-seg-badge">{items.length}</span>
         </button>
         <button
           type="button"
-          className={`shelf-tab-btn ${activeTab === "clipboard" ? "is-active" : ""}`}
+          role="tab"
+          aria-selected={activeTab === "clipboard"}
+          className={`win-seg-tab${activeTab === "clipboard" ? " is-active" : ""}`}
           onClick={() => setActiveTab("clipboard")}
         >
           {clipHistoryEnabled && <span className="shelf-tab-live-dot" />}
           <span>{t("Буфер")}</span>
-          <span className="shelf-tab-count">{clipEntries.length}</span>
+          <span className="win-seg-badge">{clipEntries.length}</span>
         </button>
       </div>
 
       {toastText && <div className="shelf-toast">{toastText}</div>}
 
-      <div className="pc-scroll-pane" style={{ padding: 14 }}>
+      <div className="pc-scroll-pane pc-shelf-pane">
         {activeTab === "shelf" ? (
           items.length === 0 ? (
-            <div className="pc-empty" style={{ marginTop: 40 }}>
+            <div className="pc-empty">
+              <div className="pc-empty-icon">
+                <IconLayers size={19} />
+              </div>
               <div className="pc-empty-title">{t("Кармашек пуст")}</div>
               <div className="pc-empty-sub">
                 {t("Перетащи картинку, файл, папку, ссылку или текст прямо на питомца — или нажми Ctrl+V / «Из буфера».")}
               </div>
             </div>
           ) : (
-            <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+            <div className="pc-shelf-list">
               {items.map((item) => (
-                <div
-                  key={item.id}
-                  style={{
-                    padding: 11,
-                    borderRadius: 13,
-                    background: "rgba(255,255,255,0.055)",
-                    border: "1px solid rgba(255,255,255,0.09)",
-                    display: "flex",
-                    flexDirection: "column",
-                    gap: 9,
-                  }}
-                >
-                  <div style={{ display: "flex", gap: 10, alignItems: "flex-start" }}>
+                <div key={item.id} className="pc-shelf-card">
+                  <div className="pc-shelf-card-head">
                     {item.kind === "image" && item.imageBase64 ? (
                       <img
+                        className="pc-shelf-thumb"
                         src={`data:image/jpeg;base64,${item.imageBase64}`}
                         alt={item.title}
-                        style={{
-                          width: 52,
-                          height: 52,
-                          objectFit: "cover",
-                          borderRadius: 9,
-                          border: "1px solid rgba(255,255,255,0.14)",
-                          flexShrink: 0,
-                        }}
                       />
                     ) : (
-                      <div
-                        style={{
-                          width: 40,
-                          height: 40,
-                          borderRadius: 9,
-                          background: `${accent}22`,
-                          color: accent,
-                          display: "flex",
-                          alignItems: "center",
-                          justifyContent: "center",
-                          fontSize: 18,
-                          flexShrink: 0,
-                        }}
-                      >
+                      <div className="pc-shelf-icon">
                         {item.kind === "url"
                           ? "🔗"
                           : item.kind === "file"
@@ -444,46 +416,21 @@ export const PetShelfWindow: React.FC = () => {
                       </div>
                     )}
 
-                    <div style={{ minWidth: 0, flex: 1 }}>
-                      <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-                        <div
-                          style={{
-                            fontSize: 12.5,
-                            fontWeight: 600,
-                            color: "#fff",
-                            overflow: "hidden",
-                            textOverflow: "ellipsis",
-                            whiteSpace: "nowrap",
-                            flex: 1,
-                          }}
-                        >
-                          {item.title}
-                        </div>
-                        <span style={{ fontSize: 10, color: "rgba(255,255,255,0.42)", flexShrink: 0 }}>
+                    <div className="pc-shelf-card-body">
+                      <div className="pc-shelf-card-title-row">
+                        <div className="pc-shelf-card-title">{item.title}</div>
+                        <span className="pc-shelf-card-time">
                           {formatShelfTime(item.createdAt)}
                         </span>
                       </div>
                       {item.ocrText ? (
-                        <div style={{ fontSize: 11, color: "rgba(255,255,255,0.76)", marginTop: 3, lineHeight: 1.35, userSelect: "text", cursor: "text" }}>
+                        <div className="pc-shelf-card-ocr">
                           {item.ocrText.slice(0, 140)}
                         </div>
                       ) : item.text ? (
-                        <div
-                          style={{
-                            fontSize: 11,
-                            color: "rgba(255,255,255,0.7)",
-                            marginTop: 3,
-                            overflow: "hidden",
-                            textOverflow: "ellipsis",
-                            whiteSpace: "nowrap",
-                            userSelect: "text",
-                            cursor: "text",
-                          }}
-                        >
-                          {item.text}
-                        </div>
+                        <div className="pc-shelf-card-text">{item.text}</div>
                       ) : item.kind === "image" ? (
-                        <div style={{ fontSize: 10.5, color: "rgba(255,255,255,0.42)", marginTop: 3 }}>
+                        <div className="pc-shelf-card-hint">
                           {t("Изображение · нажми OCR, чтобы вытащить текст")}
                         </div>
                       ) : null}
@@ -534,7 +481,8 @@ export const PetShelfWindow: React.FC = () => {
                         });
                       }}
                     >
-                      ✨ {t("ИИ")}
+                      <IconSparkles size={11} />
+                      <span>{t("ИИ")}</span>
                     </button>
 
                     {canSendPetLink && (
@@ -548,7 +496,7 @@ export const PetShelfWindow: React.FC = () => {
                       </button>
                     )}
 
-                    <div style={{ flex: 1, minWidth: 4 }} />
+                    <div className="pc-shelf-spacer" />
 
                     {(item.kind === "url" || item.kind === "file") && (
                       <button
@@ -567,7 +515,7 @@ export const PetShelfWindow: React.FC = () => {
                       title={t("Удалить")}
                       onClick={() => removeShelfItem(item.id)}
                     >
-                      ×
+                      <IconClose size={11} />
                     </button>
                   </div>
                 </div>
@@ -612,7 +560,10 @@ export const PetShelfWindow: React.FC = () => {
             </div>
 
             {clipEntries.length === 0 ? (
-              <div className="pc-empty" style={{ marginTop: 28 }}>
+              <div className="pc-empty pc-empty-compact">
+                <div className="pc-empty-icon">
+                  <IconHistory size={19} />
+                </div>
                 <div className="pc-empty-title">
                   {clipHistoryEnabled ? t("История буфера пуста") : t("История буфера выключена")}
                 </div>
@@ -668,10 +619,17 @@ export const PetShelfWindow: React.FC = () => {
                         className="pc-quick-chip shelf-clip-pin-chip"
                         onClick={() => handlePinHistoryEntry(entry)}
                       >
-                        {pinnedEntryId === entry.id ? t("✓ Закреплено") : `📌 ${t("Закрепить")}`}
+                        {pinnedEntryId === entry.id ? (
+                          t("✓ Закреплено")
+                        ) : (
+                          <>
+                            <IconClipboard size={11} />
+                            <span>{t("Закрепить")}</span>
+                          </>
+                        )}
                       </button>
 
-                      <div style={{ flex: 1, minWidth: 4 }} />
+                      <div className="pc-shelf-spacer" />
 
                       <button
                         type="button"
@@ -679,7 +637,7 @@ export const PetShelfWindow: React.FC = () => {
                         title={t("Удалить")}
                         onClick={() => removeClipboardHistoryItem(entry.id)}
                       >
-                        ×
+                        <IconClose size={11} />
                       </button>
                     </div>
                   </div>

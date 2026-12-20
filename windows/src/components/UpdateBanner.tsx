@@ -1,6 +1,7 @@
 import React from "react";
 import type { UpdateRelease, UpdateState } from "../lib/updater";
 import { useUiLanguage } from "../lib/i18n";
+import { IconRefresh } from "./Icons";
 
 interface UpdateVersionTriggerProps {
   currentVersion: string;
@@ -136,7 +137,10 @@ export const UpdateSidebarButton: React.FC<UpdateSidebarButtonProps> = ({
         onClick={onCheck}
         title={state.message}
       >
-        <span className="cc-update-sidebar-label">{t("Ошибка ↻")}</span>
+        <span className="cc-update-sidebar-label">
+          <span>{t("Ошибка")}</span>
+          <IconRefresh size={12} />
+        </span>
         <span className="cc-update-sidebar-ver">v{currentVersion}</span>
       </button>
     );
@@ -149,7 +153,10 @@ export const UpdateSidebarButton: React.FC<UpdateSidebarButtonProps> = ({
       onClick={onCheck}
       title={t("Проверить обновления")}
     >
-      <span className="cc-update-sidebar-label">{t("Обновления ↻")}</span>
+      <span className="cc-update-sidebar-label">
+        <span>{t("Обновления", "Updates")}</span>
+        <IconRefresh size={12} />
+      </span>
       <span className="cc-update-sidebar-ver">v{currentVersion}</span>
     </button>
   );

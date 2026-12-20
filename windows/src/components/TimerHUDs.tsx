@@ -185,7 +185,7 @@ function ProgressRing({
           style={{ borderColor: accent }}
         />
       )}
-      <svg width={22} height={22} viewBox="0 0 22 22">
+      <svg width={22} height={22} viewBox="0 0 22 22" style={{ overflow: "visible" }}>
         <circle cx={11} cy={11} r={r} fill="none" stroke="rgba(255,255,255,0.14)" strokeWidth={2.4} />
         <circle
           cx={11}
@@ -275,7 +275,7 @@ export const QuickTimerHUD: React.FC<QuickTimerHUDProps> = ({
   return (
     <div
       ref={hudRef}
-      className={`qt-deck ${hudAbove ? "is-above" : "is-below"} ${isExpanded ? "is-expanded" : ""}`}
+      className={`qt-deck ${hudAbove ? "is-above" : "is-below"} ${isExpanded ? "is-expanded" : ""} ${sorted.length > 1 ? "is-multi" : ""}`}
       style={{ height: activeHeight }}
       onMouseEnter={handleEnter}
       onMouseLeave={handleLeave}

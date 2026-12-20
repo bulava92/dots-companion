@@ -96,31 +96,30 @@
 }
 
 .aiask-attach-btn {
-  width: 28px;
-  height: 28px;
-  border-radius: 8px;
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  background: rgba(255, 255, 255, 0.08);
-  color: rgba(255, 255, 255, 0.85);
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border-radius: 9px;
+  border: 1px solid rgba(255, 255, 255, 0.11);
+  background: rgba(255, 255, 255, 0.06);
+  color: rgba(245, 247, 252, 0.78);
   cursor: pointer;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  font-size: 13px;
   flex-shrink: 0;
   transition: transform 140ms ease, background 140ms ease, border-color 140ms ease, color 140ms ease;
 }
 
 .aiask-attach-btn:hover:not(:disabled) {
-  background: rgba(138, 115, 255, 0.2);
-  border-color: rgba(138, 115, 255, 0.6);
+  background: rgba(255, 255, 255, 0.12);
+  border-color: color-mix(in srgb, var(--aiask-accent, #8a73ff) 55%, rgba(255, 255, 255, 0.2));
   color: #ffffff;
-  transform: scale(1.02);
 }
 
 .aiask-attach-btn.has-items {
-  background: rgba(102, 242, 204, 0.18);
-  border-color: rgba(102, 242, 204, 0.55);
+  background: rgba(102, 242, 204, 0.16);
+  border-color: rgba(102, 242, 204, 0.52);
   color: #66f2cc;
 }
 
@@ -170,38 +169,42 @@
 
 .aiask-history-btn {
   position: relative;
-  width: auto;
-  min-width: 26px;
-  padding: 0 6px;
-  gap: 4px;
-  font-size: 12px;
-}
-
-.aiask-history-btn.is-open {
-  background: rgba(138, 115, 255, 0.24);
-  border-color: rgba(138, 115, 255, 0.62);
-  color: #ffffff;
 }
 
 .aiask-history-badge {
-  font-size: 9.5px;
+  position: absolute;
+  top: -4px;
+  right: -4px;
+  min-width: 14px;
+  height: 14px;
+  padding: 0 3.5px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--aiask-accent, #8a73ff) 88%, #1a1c28);
+  border: 1px solid rgba(15, 16, 22, 0.92);
+  color: #ffffff;
+  font-size: 9px;
   font-weight: 700;
+  line-height: 12px;
   font-variant-numeric: tabular-nums;
-  color: #c4b5fd;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
 }
 
 .aiask-history-menu {
   position: absolute;
-  top: 32px;
+  top: 34px;
   right: 0;
   width: 264px;
   max-height: 320px;
   display: flex;
   flex-direction: column;
   border-radius: 12px;
-  background: rgba(24, 24, 30, 0.98);
+  background: rgba(21, 23, 32, 0.98);
   border: 1px solid rgba(255, 255, 255, 0.14);
-  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.58);
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.62);
+  backdrop-filter: blur(18px);
   z-index: 80;
   overflow: hidden;
 }
@@ -622,12 +625,270 @@
 
 .aiask-access-select.is-confirm,
 .cc-select.is-access-confirm {
-  border-color: rgba(255, 179, 71, 0.55);
+  border-color: rgba(255, 179, 71, 0.52);
+  background: rgba(255, 179, 71, 0.1);
   color: #ffd08a;
 }
 
 .aiask-access-select.is-unrestricted,
 .cc-select.is-access-unrestricted {
-  border-color: rgba(255, 92, 92, 0.65);
+  border-color: rgba(255, 92, 92, 0.58);
+  background: rgba(255, 92, 92, 0.12);
   color: #ff9a9a;
+}
+
+/* ---------- AI Quick Ask: macOS-style Unified Dark Polish ---------- */
+.aiask-shell {
+  background:
+    radial-gradient(
+      ellipse 78% 52% at 50% -6%,
+      color-mix(in srgb, var(--aiask-accent, #8a73ff) 14%, transparent),
+      transparent 72%
+    ),
+    radial-gradient(
+      ellipse 64% 40% at 50% 106%,
+      color-mix(in srgb, var(--aiask-accent, #8a73ff) 7%, transparent),
+      transparent 70%
+    ),
+    linear-gradient(180deg, #16171f 0%, #101117 100%);
+}
+
+.aiask-header {
+  padding-bottom: 10px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+}
+
+.aiask-header-actions {
+  gap: 5px;
+}
+
+.aiask-route-picker {
+  gap: 6px;
+}
+
+.aiask-route-select {
+  flex: 1 1 132px;
+  min-width: 96px;
+  max-width: 220px;
+}
+
+.aiask-mode-select,
+.aiask-access-select {
+  flex: 0 0 auto;
+}
+
+.aiask-mode-select.is-deep {
+  border-color: rgba(168, 85, 247, 0.52);
+  background: rgba(168, 85, 247, 0.14);
+  color: #e9d5ff;
+}
+
+.aiask-mode-select.is-orch {
+  border-color: rgba(56, 189, 248, 0.52);
+  background: rgba(34, 211, 238, 0.13);
+  color: #bae6fd;
+}
+
+.aiask-mcp-btn {
+  height: 28px;
+  padding: 0 9px;
+  border-radius: 8px;
+  gap: 5px;
+}
+
+.aiask-mcp-btn.is-active-mint {
+  background: rgba(102, 242, 204, 0.16);
+  border-color: rgba(102, 242, 204, 0.52);
+  color: #66f2cc;
+}
+
+.win-select-menu > .win-select-option + .win-select-group {
+  margin-top: 4px;
+  padding-top: 4px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+/* ---------- AI Quick Ask: Empty State ---------- */
+.aiask-empty {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  padding: 20px 18px 14px;
+  gap: 10px;
+  overflow-y: auto;
+}
+
+.aiask-empty.is-compact {
+  padding: 10px 14px;
+  gap: 7px;
+}
+
+.aiask-empty-medallion {
+  width: 48px;
+  height: 48px;
+  border-radius: 15px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: color-mix(in srgb, var(--aiask-accent, #8a73ff) 78%, #ffffff);
+  background:
+    radial-gradient(
+      circle at 30% 22%,
+      color-mix(in srgb, var(--aiask-accent, #8a73ff) 28%, rgba(255, 255, 255, 0.14)),
+      color-mix(in srgb, var(--aiask-accent, #8a73ff) 10%, rgba(255, 255, 255, 0.04)) 72%
+    );
+  border: 1px solid color-mix(in srgb, var(--aiask-accent, #8a73ff) 42%, rgba(255, 255, 255, 0.16));
+  box-shadow:
+    0 10px 28px color-mix(in srgb, var(--aiask-accent, #8a73ff) 24%, rgba(0, 0, 0, 0.45)),
+    0 1px 0 rgba(255, 255, 255, 0.16) inset;
+  flex-shrink: 0;
+}
+
+.aiask-empty.is-compact .aiask-empty-medallion {
+  width: 38px;
+  height: 38px;
+  border-radius: 12px;
+}
+
+.aiask-empty-title {
+  margin: 2px 0 0;
+  font-size: 16px;
+  font-weight: 600;
+  letter-spacing: -0.015em;
+  color: rgba(247, 249, 255, 0.96);
+}
+
+.aiask-empty-sub {
+  margin: 0;
+  max-width: 330px;
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: rgba(190, 200, 222, 0.64);
+}
+
+.aiask-empty-chips {
+  margin-top: 6px;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 7px;
+  max-width: 400px;
+}
+
+.aiask-empty-chip {
+  height: 30px;
+  padding: 0 11px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.11);
+  background: rgba(255, 255, 255, 0.045);
+  color: rgba(236, 241, 252, 0.86);
+  font-size: 11.5px;
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  transition: background 140ms ease, border-color 140ms ease, color 140ms ease, transform 140ms ease;
+}
+
+.aiask-empty-chip:hover {
+  background: color-mix(in srgb, var(--aiask-accent, #8a73ff) 16%, rgba(255, 255, 255, 0.07));
+  border-color: color-mix(in srgb, var(--aiask-accent, #8a73ff) 48%, rgba(255, 255, 255, 0.2));
+  color: #ffffff;
+  transform: translateY(-1px);
+}
+
+.aiask-empty-chip:active {
+  transform: scale(0.98);
+}
+
+.aiask-empty-chip-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: color-mix(in srgb, var(--aiask-accent, #8a73ff) 75%, #ffffff);
+  opacity: 0.9;
+}
+
+/* ---------- AI Quick Ask: Composer Polish ---------- */
+.aiask-input-bar {
+  padding: 6px 6px 6px 12px;
+  gap: 6px;
+  border-radius: 13px;
+  background: rgba(255, 255, 255, 0.045);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  box-shadow: 0 4px 18px rgba(0, 0, 0, 0.28);
+  transition: border-color 150ms ease, background 150ms ease, box-shadow 150ms ease;
+}
+
+.aiask-input-bar:focus-within {
+  background: rgba(255, 255, 255, 0.06);
+  border-color: color-mix(in srgb, var(--aiask-accent, #8a73ff) 55%, rgba(255, 255, 255, 0.2));
+  box-shadow:
+    0 4px 20px rgba(0, 0, 0, 0.34),
+    0 0 0 2px color-mix(in srgb, var(--aiask-accent, #8a73ff) 16%, transparent);
+}
+
+.aiask-input {
+  min-width: 0;
+  height: 30px;
+  line-height: 30px;
+}
+
+.aiask-input::placeholder {
+  color: rgba(182, 192, 214, 0.5);
+}
+
+.aiask-mic-btn,
+.aiask-send-btn {
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border-radius: 9px;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.aiask-mic-btn {
+  border-color: rgba(255, 255, 255, 0.11);
+  background: rgba(255, 255, 255, 0.06);
+  color: rgba(245, 247, 252, 0.78);
+}
+
+.aiask-mic-btn:hover {
+  background: rgba(255, 255, 255, 0.12);
+  border-color: color-mix(in srgb, var(--aiask-accent, #8a73ff) 55%, rgba(255, 255, 255, 0.2));
+  color: #ffffff;
+  transform: none;
+}
+
+.aiask-send-btn {
+  background: color-mix(in srgb, var(--aiask-accent, #4d8fff) 24%, rgba(255, 255, 255, 0.05));
+  border-color: color-mix(in srgb, var(--aiask-accent, #4d8fff) 60%, rgba(255, 255, 255, 0.18));
+  color: color-mix(in srgb, var(--aiask-accent, #7eb0ff) 78%, #ffffff);
+}
+
+.aiask-send-btn:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--aiask-accent, #4d8fff) 86%, #ffffff 10%);
+  border-color: color-mix(in srgb, var(--aiask-accent, #7eb0ff) 95%, #ffffff);
+  color: #ffffff;
+  transform: none;
+}
+
+.aiask-send-btn.is-stop {
+  background: rgba(239, 68, 68, 0.22);
+  border-color: rgba(248, 113, 113, 0.62);
+  color: #fca5a5;
+}
+
+.aiask-send-btn.is-stop:hover:not(:disabled) {
+  background: rgba(239, 68, 68, 0.85);
+  border-color: rgba(254, 202, 202, 0.85);
+  color: #ffffff;
 }

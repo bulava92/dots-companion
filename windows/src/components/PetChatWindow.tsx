@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
 import { WindowPinButton } from "./WindowPinButton";
+import { DarkSelect, type DarkSelectOption } from "./DarkSelect";
 import {
   createPetLinkBridgeClient,
   formatByteCount,
@@ -22,7 +23,7 @@ import {
 import { base64ToBlob, compressBlobToJpegBase64 } from "../lib/petShelf";
 import { AppSettings, CardStyle, EYE_COLORS, PetLinkMessage, PetReplyRef } from "../types/companion";
 import { isEnglishUi, useUiLanguage } from "../lib/i18n";
-import { IconFolder, IconSend, IconSliders, IconTrash } from "./Icons";
+import { IconChat, IconFolder, IconMoreHorizontal, IconSend, IconSliders, IconTrash } from "./Icons";
 import { cleanReactionBody, resolveReactionTheme } from "./NotificationCard";
 import { PetChatGameCard, PetGameLauncher } from "./PetChatGames";
 import { SharedPetChatCard } from "./CustomPetThumb";
@@ -76,6 +77,7 @@ export const PetChatWindow: React.FC = () => {
   const highlightTimerRef = useRef<number | null>(null);
   const hoveredMsgRef = useRef<PetLinkMessage | null>(null);
   const selectedPreviewMsgRef = useRef<PetLinkMessage | null>(null);
+  const moreWrapRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     const load = async () => {
@@ -222,13 +224,30 @@ export const PetChatWindow: React.FC = () => {
       : t("Отключено");
 
   const statusColor =
-    petSnap.status === "connected"
+    connected
       ? "#4ade80"
       : petSnap.status === "connecting"
       ? "#fbbf24"
       : petSnap.status === "error"
       ? "#f87171"
       : "rgba(173,180,198,0.65)";
+
+  useEffect(() => {
+    if (!headerMenuOpen) return;
+    const onDown = (e: MouseEvent) => {
+      if (moreWrapRef.current?.contains(e.target as Node)) return;
+      setHeaderMenuOpen(false);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setHeaderMenuOpen(false);
+    };
+    window.addEventListener("mousedown", onDown, true);
+    window.addEventListener("keydown", onKey, true);
+    return () => {
+      window.removeEventListener("mousedown", onDown, true);
+      window.removeEventListener("keydown", onKey, true);
+    };
+  }, [headerMenuOpen]);
 
   useEffect(() => {
     setReplyingTo(null);
@@ -293,6 +312,51 @@ export const PetChatWindow: React.FC = () => {
     setCardText("");
   };
 
+  const roomOptions: DarkSelectOption[] = [
+    ...(petSnap.rooms ?? []).map((room) => {
+      const cnt = (petSnap.peersByRoom?.[room.id] ?? []).filter(
+        (p) => p.peerId !== petSnap.peerId
+      ).length;
+      const unr = petSnap.unreadByRoom?.[room.id] ?? 0;
+      const badgeParts: string[] = [];
+      if (cnt > 0) badgeParts.push(String(cnt));
+      if (unr > 0) badgeParts.push(`+${unr}`);
+      const isJoined =
+        connected &&
+        (!petSnap.joinedRoomIds?.length || petSnap.joinedRoomIds.includes(room.id));
+      const roomLabel = room.isPublic ? `🌐 ${room.name}` : room.name;
+      return {
+        value: room.id,
+        label: roomLabel,
+        shortLabel: roomLabel,
+        dotColor: isJoined ? "#4ade80" : statusColor,
+        badge: badgeParts.length > 0 ? badgeParts.join(" · ") : undefined,
+      };
+    }),
+    ...(!(petSnap.rooms ?? []).some((r) => r.isPublic)
+      ? [
+          {
+            value: "__add_public__",
+            label: `+ ${t("Общая комната")}`,
+          },
+        ]
+      : []),
+  ];
+
+  const statusOptions: DarkSelectOption[] = PET_LINK_STATUSES.map((s) => ({
+    value: s.id,
+    label: t(s.title),
+    shortLabel: t(s.shortTitle),
+    dotColor: s.color,
+  }));
+
+  const cardStyleOptions: DarkSelectOption[] = [
+    { value: "note", label: t("Заметка"), dotColor: "#bde0ff" },
+    { value: "praise", label: t("Похвала"), dotColor: "#4ade80" },
+    { value: "reminder", label: t("Напоминание"), dotColor: "#fbbf24" },
+    { value: "important", label: t("Важно"), dotColor: "#f87171" },
+  ];
+
   return (
     <div
       className="pc-shell"
@@ -301,72 +365,56 @@ export const PetChatWindow: React.FC = () => {
       <div className="pc-toolbar">
         <div className="pc-title-inline" title={statusLabel}>
           {(petSnap.rooms?.length ?? 0) > 0 ? (
-            <select
-              className="pc-status-select"
+            <DarkSelect
+              className="pc-room-select"
               value={petSnap.activeRoomId ?? petSnap.rooms?.[0]?.id ?? ""}
-              title={t("Переключить комнату")}
-              onChange={(e) => {
-                if (e.target.value === "__add_public__") {
+              options={roomOptions}
+              triggerDotColor={statusColor}
+              title={`${t("Переключить комнату")} · ${statusLabel}`}
+              menuAlign="left"
+              menuMinWidth={168}
+              onChange={(val) => {
+                if (val === "__add_public__") {
                   bridgeRef.current?.addPublicRoom();
                 } else {
-                  bridgeRef.current?.selectRoom(e.target.value);
+                  bridgeRef.current?.selectRoom(val);
                 }
               }}
-            >
-              {(petSnap.rooms ?? []).map((room) => {
-                const cnt = (petSnap.peersByRoom?.[room.id] ?? []).filter(
-                  (p) => p.peerId !== petSnap.peerId
-                ).length;
-                const unr = petSnap.unreadByRoom?.[room.id] ?? 0;
-                const prefix = room.isPublic ? "🌐 " : "";
-                const suffix = (cnt > 0 ? ` (${cnt})` : "") + (unr > 0 ? ` · +${unr}` : "");
-                return (
-                  <option key={room.id} value={room.id}>
-                    {prefix}
-                    {room.name}
-                    {suffix}
-                  </option>
-                );
-              })}
-              {!(petSnap.rooms ?? []).some((r) => r.isPublic) && (
-                <option value="__add_public__">+ {t("Общая комната")}</option>
-              )}
-            </select>
+            />
           ) : (
-            <span className="pc-title-text">{t("Мини-чат")}</span>
-          )}
-          {!connected && (
-            <span className="pc-status-dot" style={{ background: statusColor }} />
+            <>
+              <span className="pc-status-dot" style={{ background: statusColor }} />
+              <span className="pc-title-text">{t("Мини-чат")}</span>
+            </>
           )}
         </div>
         <div className="pc-header-right">
-          <select
-            className="pc-status-select"
+          <DarkSelect
+            className="pc-presence-select"
             value={petSnap.myStatus ?? "free"}
+            options={statusOptions}
             title={t("Твой статус для собеседника")}
-            onChange={(e) =>
-              bridgeRef.current?.setMyStatus(e.target.value as PetLinkPresenceStatus)
+            menuAlign="right"
+            menuMinWidth={148}
+            onChange={(val) =>
+              bridgeRef.current?.setMyStatus(val as PetLinkPresenceStatus)
             }
-          >
-            {PET_LINK_STATUSES.map((s) => (
-              <option key={s.id} value={s.id}>
-                {t(s.shortTitle)}
-              </option>
-            ))}
-          </select>
+          />
           <div className="pc-header-actions">
             <WindowPinButton storageKey="dots-pin-petchat" accent={accent} />
-            <div className="pc-more-wrap">
+            <div className="pc-more-wrap" ref={moreWrapRef}>
               <button
                 type="button"
-                className="pc-icon-btn"
+                className={`win-icon-btn${headerMenuOpen ? " is-active" : ""}`}
                 title={t("Действия чата")}
+                aria-haspopup="menu"
+                aria-expanded={headerMenuOpen}
                 onClick={() => setHeaderMenuOpen((v) => !v)}
               >
-                ⋯
+                <IconMoreHorizontal size={14} />
               </button>
               {headerMenuOpen && (
-                <div className="pc-more-menu" onMouseLeave={() => setHeaderMenuOpen(false)}>
+                <div className="pc-more-menu" role="menu">
                   <button
                     type="button"
                     className="pc-more-item"
@@ -471,14 +519,14 @@ export const PetChatWindow: React.FC = () => {
 
       {(!petEnabled || !connected) && (
         <div className="pc-banner">
-          <span>
+          <span className="pc-banner-text">
             {petEnabled ? t("Нет подключения к комнате") : t("Связь питомцев выключена")}
           </span>
           <div className="pc-banner-actions">
             {petEnabled && (
               <button
                 type="button"
-                className="cc-pill-btn"
+                className="win-pill-btn is-accent"
                 onClick={() => bridgeRef.current?.connect()}
               >
                 {t("Подключить")}
@@ -486,7 +534,7 @@ export const PetChatWindow: React.FC = () => {
             )}
             <button
               type="button"
-              className="cc-pill-btn"
+              className="win-pill-btn"
               onClick={() => void openControlTab("petlink")}
             >
               {t("Настройки")}
@@ -495,24 +543,24 @@ export const PetChatWindow: React.FC = () => {
         </div>
       )}
 
-      <div className="pc-mode-bar">
-        <div className="pc-mode-segmented">
-          {(
-            [
-              ["chat", t("Чат")],
-              ["card", t("Карточка")],
-            ] as [ChatMode, string][]
-          ).map(([id, label]) => (
-            <button
-              key={id}
-              type="button"
-              className={`pc-mode-btn ${mode === id ? "is-active" : ""}`}
-              onClick={() => setMode(id)}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
+      <div className="win-segmented" role="tablist">
+        {(
+          [
+            ["chat", t("Чат")],
+            ["card", t("Карточка")],
+          ] as [ChatMode, string][]
+        ).map(([id, label]) => (
+          <button
+            key={id}
+            type="button"
+            role="tab"
+            aria-selected={mode === id}
+            className={`win-seg-tab${mode === id ? " is-active" : ""}`}
+            onClick={() => setMode(id)}
+          >
+            {label}
+          </button>
+        ))}
       </div>
 
       {mode === "chat" && (
@@ -521,6 +569,9 @@ export const PetChatWindow: React.FC = () => {
           <div className="pc-messages">
             {petSnap.messages.length === 0 ? (
               <div className="pc-empty">
+                <div className="pc-empty-icon">
+                  <IconChat size={19} />
+                </div>
                 <div className="pc-empty-title">{t("Сообщений пока нет")}</div>
                 <div className="pc-empty-sub">
                   {t("Напиши привет или отправь быструю реакцию ниже")}
@@ -956,7 +1007,7 @@ export const PetChatWindow: React.FC = () => {
                   setGameLauncherOpen((v) => !v);
                 }}
               >
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                   <rect x="2" y="6" width="20" height="12" rx="6" />
                   <path d="M8 10v4M6 12h4" />
                   <circle cx="15.5" cy="11" r="0.8" fill="currentColor" stroke="none" />
@@ -1060,16 +1111,13 @@ export const PetChatWindow: React.FC = () => {
               />
               <div className="cc-row-between">
                 <span className="cc-field-label">{t("Стиль")}</span>
-                <select
-                  className="cc-select"
+                <DarkSelect
                   value={cardStyle}
-                  onChange={(e) => setCardStyle(e.target.value as CardStyle)}
-                >
-                  <option value="note">{t("Заметка")}</option>
-                  <option value="praise">{t("Похвала")}</option>
-                  <option value="reminder">{t("Напоминание")}</option>
-                  <option value="important">{t("Важно")}</option>
-                </select>
+                  options={cardStyleOptions}
+                  menuAlign="right"
+                  menuMinWidth={144}
+                  onChange={(val) => setCardStyle(val as CardStyle)}
+                />
               </div>
               <label className="pc-check-row">
                 <input

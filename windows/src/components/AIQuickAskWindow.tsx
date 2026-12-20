@@ -65,6 +65,29 @@ import {
   type AIMCPServerConfig,
 } from "../lib/aiMcp";
 import { AIMCPTabView, AIMarkdownText } from "./AIMCPTabView";
+import { DarkSelect, type DarkSelectGroup, type DarkSelectOption } from "./DarkSelect";
+import {
+  IconArrowUp,
+  IconBolt,
+  IconBrain,
+  IconChat,
+  IconCheck,
+  IconClose,
+  IconCopy,
+  IconEdit,
+  IconGear,
+  IconHistory,
+  IconImage,
+  IconLayers,
+  IconLock,
+  IconMic,
+  IconShield,
+  IconSparkles,
+  IconSpeaker,
+  IconStop,
+  IconTimer,
+  IconUnlock,
+} from "./Icons";
 import { WindowPinButton } from "./WindowPinButton";
 
 type QuickContext =
@@ -125,7 +148,7 @@ function parseLaunchContext(payload: AIAskLaunchPayload): QuickContext {
 }
 
 export const AIQuickAskWindow: React.FC = () => {
-  useUiLanguage();
+  const { isEnglish } = useUiLanguage();
 
   const [config, setConfig] = useState<AIBrainConfig>(defaultAIBrainConfig);
   const [appSettings, setAppSettings] = useState<AppSettings | null>(null);
@@ -891,15 +914,138 @@ export const AIQuickAskWindow: React.FC = () => {
     setTimeout(() => setSavedId((cur) => (cur === msg.id ? null : cur)), 1400);
   };
 
+  const handleCancelRequest = () => {
+    activeRequestIdRef.current += 1;
+    setBusy(false);
+    setStreamingText("");
+    setStatusText("");
+    setActiveSteps([]);
+    setTimeout(() => inputRef.current?.focus(), 30);
+  };
+
+  const applyQuickPrompt = (text: string) => {
+    setPrompt(text);
+    requestAnimationFrame(() => {
+      const el = inputRef.current;
+      if (el) {
+        el.focus();
+        el.setSelectionRange(text.length, text.length);
+      }
+    });
+  };
+
   const readyProviders = AI_PROVIDERS.filter((p) => {
     if (p.id === effectiveRoute.provider) return true;
     if (p.isCLI) return Boolean(config.providers[p.id]?.baseURL?.trim() || cliBinaries[p.id]);
     return !p.requiresAPIKey || Boolean(resolveProviderKey(config, externalKeys, p.id).key);
   });
 
+  const routeAutoOptions: DarkSelectOption[] = useMemo(
+    () => [
+      {
+        value: "AUTO",
+        label: t("Авто по задаче"),
+        icon: <IconSparkles size={12} />,
+        badge: t("Авто"),
+      },
+    ],
+    [isEnglish]
+  );
+
+  const routeGroups: DarkSelectGroup[] = useMemo(
+    () =>
+      readyProviders.map((p) => ({
+        label: p.title,
+        options: availableModelsFor(config, p.id).map((m) => ({
+          value: `${p.id}::${m}`,
+          label: m,
+          shortLabel: `${p.shortName} · ${m}`,
+          dotColor: p.accent,
+          badge: p.isCLI ? "CLI" : undefined,
+        })),
+      })),
+    [readyProviders, config]
+  );
+
+  const modeOptions: DarkSelectOption[] = useMemo(
+    () => [
+      {
+        value: "fast",
+        label: t("Быстрый"),
+        icon: <IconBolt size={12} />,
+      },
+      {
+        value: "deep",
+        label: t("Глубже"),
+        icon: <IconBrain size={12} />,
+      },
+      {
+        value: "orchestrator",
+        label: t("Оркестратор"),
+        icon: <IconLayers size={12} />,
+      },
+    ],
+    [isEnglish]
+  );
+
+  const accessOptions: DarkSelectOption[] = useMemo(
+    () => [
+      {
+        value: "restricted",
+        label: t("Ограниченный", "Restricted"),
+        shortLabel: t("Огр.", "Safe"),
+        icon: <IconLock size={12} />,
+      },
+      {
+        value: "confirmDangerous",
+        label: t("С подтверждением", "Confirm"),
+        shortLabel: t("Подтв.", "Confirm"),
+        icon: <IconShield size={12} />,
+      },
+      {
+        value: "unrestricted",
+        label: t("Полный доступ", "Full access"),
+        shortLabel: t("Полный", "Full"),
+        icon: <IconUnlock size={12} />,
+      },
+    ],
+    [isEnglish]
+  );
+
+  const quickPromptChips = useMemo(
+    () => [
+      {
+        id: "explain",
+        label: t("Объяснить", "Explain"),
+        prompt: t("Объясни простыми словами: ", "Explain in simple terms: "),
+        icon: <IconSparkles size={12} />,
+      },
+      {
+        id: "translate",
+        label: t("Перевести", "Translate"),
+        prompt: t("Переведи естественно на русский: ", "Translate naturally to English: "),
+        icon: <IconChat size={12} />,
+      },
+      {
+        id: "summarize",
+        label: t("Суммаризовать", "Summarize"),
+        prompt: t("Сделай краткую выжимку по пунктам: ", "Summarize into key bullet points: "),
+        icon: <IconLayers size={12} />,
+      },
+      {
+        id: "timer",
+        label: t("Таймер 15 мин", "15m Timer"),
+        prompt: t("Поставь таймер на 15 минут: ", "Set a timer for 15 minutes: "),
+        icon: <IconTimer size={12} />,
+      },
+    ],
+    [isEnglish]
+  );
+
   return (
     <div
       className="aiask-shell"
+      style={{ "--aiask-accent": activeMeta.accent } as React.CSSProperties}
       onDragOver={(e) => {
         if (e.dataTransfer?.types?.includes("Files")) e.preventDefault();
       }}
@@ -914,11 +1060,16 @@ export const AIQuickAskWindow: React.FC = () => {
     >
       <div className="aiask-header">
         <div className="aiask-route-picker">
-          <select
-            className="aiask-select"
-            value={`${effectiveRoute.provider}::${effectiveRoute.model}`}
-            onChange={(e) => {
-              const val = e.target.value;
+          <DarkSelect
+            className="aiask-route-select"
+            title={t("Модель", "Model")}
+            value={manualRoute ? `${effectiveRoute.provider}::${effectiveRoute.model}` : "AUTO"}
+            displayLabel={`${activeMeta.shortName} · ${effectiveRoute.model}`}
+            triggerDotColor={activeMeta.accent}
+            options={routeAutoOptions}
+            groups={routeGroups}
+            menuMinWidth={224}
+            onChange={(val) => {
               if (val === "AUTO") {
                 setManualRoute(null);
                 return;
@@ -926,36 +1077,23 @@ export const AIQuickAskWindow: React.FC = () => {
               const [provider, model] = val.split("::") as [AIProviderKind, string];
               setManualRoute({ provider, model });
             }}
-          >
-            <option value="AUTO">{t("Авто по задаче")}</option>
-            {readyProviders.map((p) => (
-              <optgroup key={p.id} label={p.title}>
-                {availableModelsFor(config, p.id).map((m) => (
-                  <option key={`${p.id}::${m}`} value={`${p.id}::${m}`}>
-                    {p.shortName} · {m}
-                  </option>
-                ))}
-              </optgroup>
-            ))}
-          </select>
+          />
 
-          <select
-            className={`aiask-select aiask-mode-select ${orchestratorMode ? "is-orch" : deepMode ? "is-deep" : ""}`}
+          <DarkSelect
+            className={`aiask-mode-select ${orchestratorMode ? "is-orch" : deepMode ? "is-deep" : ""}`}
+            title={t("Режим ответа", "Response mode")}
             value={orchestratorMode ? "orchestrator" : deepMode ? "deep" : "fast"}
-            onChange={(e) => {
-              const mode = e.target.value;
+            options={modeOptions}
+            menuMinWidth={154}
+            onChange={(mode) => {
               setDeepMode(mode === "deep");
               setOrchestratorMode(mode === "orchestrator");
             }}
-          >
-            <option value="fast">⚡ {t("Быстрый")}</option>
-            <option value="deep">🧠 {t("Глубже")}</option>
-            <option value="orchestrator">◈ {t("Оркестратор")}</option>
-          </select>
+          />
 
           <button
             type="button"
-            className={`aiask-chip aiask-chip-with-dot ${showMcpTab ? "is-active-mint" : ""}`}
+            className={`win-pill-btn aiask-mcp-btn ${showMcpTab ? "is-active-mint" : ""}`}
             onClick={() => setShowMcpTab((v) => !v)}
           >
             {(mcpRunningIds.length > 0 || enabledMcpCount > 0) && (
@@ -964,8 +1102,8 @@ export const AIQuickAskWindow: React.FC = () => {
             <span>{enabledMcpCount > 0 ? `MCP · ${enabledMcpCount}` : "MCP"}</span>
           </button>
 
-          <select
-            className={`aiask-select aiask-access-select ${
+          <DarkSelect
+            className={`aiask-access-select ${
               config.computerAccessMode === "unrestricted"
                 ? "is-unrestricted"
                 : config.computerAccessMode === "confirmDangerous"
@@ -974,28 +1112,27 @@ export const AIQuickAskWindow: React.FC = () => {
             }`}
             title={t("Доступ к компьютеру", "Computer Access")}
             value={config.computerAccessMode ?? "restricted"}
-            onChange={(e) => {
-              const nextMode = e.target.value as AIComputerAccessMode;
+            options={accessOptions}
+            menuAlign="right"
+            menuMinWidth={176}
+            onChange={(val) => {
+              const nextMode = val as AIComputerAccessMode;
               const nextCfg: AIBrainConfig = { ...config, computerAccessMode: nextMode };
               setConfig(nextCfg);
               void saveAIBrainConfig(nextCfg);
             }}
-          >
-            <option value="restricted">🔒 {t("Огр.", "Safe")}</option>
-            <option value="confirmDangerous">⚡ {t("Полный", "Full")}</option>
-            <option value="unrestricted">🔥 {t("Всё", "All")}</option>
-          </select>
+          />
         </div>
 
         <div className="aiask-header-actions">
           <div className="aiask-history-wrap" ref={historyWrapRef}>
             <button
               type="button"
-              className={`aiask-icon-btn aiask-history-btn ${historyOpen ? "is-open" : ""}`}
+              className={`win-icon-btn aiask-history-btn ${historyOpen ? "is-active" : ""}`}
               title={t("История диалогов")}
               onClick={() => setHistoryOpen((v) => !v)}
             >
-              <span>◷</span>
+              <IconHistory size={14} />
               {sessions.length > 0 && <span className="aiask-history-badge">{sessions.length}</span>}
             </button>
 
@@ -1039,7 +1176,7 @@ export const AIQuickAskWindow: React.FC = () => {
                             handleDeleteSession(s.id);
                           }}
                         >
-                          ×
+                          <IconClose size={11} />
                         </button>
                       </div>
                     ))}
@@ -1063,21 +1200,21 @@ export const AIQuickAskWindow: React.FC = () => {
           {(messages.length > 0 || busy) && (
             <button
               type="button"
-              className="aiask-icon-btn"
+              className="win-icon-btn"
               title={t("Новый чат")}
               onClick={handleNewChat}
             >
-              ✎
+              <IconEdit size={13} />
             </button>
           )}
           <WindowPinButton storageKey="dots-pin-aiask" accent={activeMeta.accent} compact />
           <button
             type="button"
-            className="aiask-icon-btn"
+            className="win-icon-btn"
             title={t("Настройки нейросетей")}
             onClick={() => void openControlTab("aibrain")}
           >
-            ⚙
+            <IconGear size={14} />
           </button>
         </div>
       </div>
@@ -1106,6 +1243,34 @@ export const AIQuickAskWindow: React.FC = () => {
           >
             {t("Модели")}
           </button>
+        </div>
+      )}
+
+      {messages.length === 0 && !busy && context.kind === "plain" && (
+        <div className={`aiask-empty ${pendingImages.length > 0 ? "is-compact" : ""}`}>
+          <div className="aiask-empty-medallion" aria-hidden="true">
+            <IconSparkles size={22} />
+          </div>
+          <h2 className="aiask-empty-title">{t("Чем помочь?", "How can I help?")}</h2>
+          <p className="aiask-empty-sub">
+            {t(
+              "Спроси о чём угодно, вставь скрин через Ctrl+V или перетащи картинку сюда",
+              "Ask anything, paste a screenshot with Ctrl+V, or drop an image here"
+            )}
+          </p>
+          <div className="aiask-empty-chips">
+            {quickPromptChips.map((chip) => (
+              <button
+                key={chip.id}
+                type="button"
+                className="aiask-empty-chip"
+                onClick={() => applyQuickPrompt(chip.prompt)}
+              >
+                <span className="aiask-empty-chip-icon">{chip.icon}</span>
+                <span>{chip.label}</span>
+              </button>
+            ))}
+          </div>
         </div>
       )}
 
@@ -1181,7 +1346,7 @@ export const AIQuickAskWindow: React.FC = () => {
                       title={copiedId === msg.id ? t("Скопировано") : t("Копировать")}
                       onClick={() => void handleCopy(msg)}
                     >
-                      {copiedId === msg.id ? "✓" : "⧉"}
+                      {copiedId === msg.id ? <IconCheck size={11} /> : <IconCopy size={11} />}
                     </button>
                     <button
                       type="button"
@@ -1189,7 +1354,7 @@ export const AIQuickAskWindow: React.FC = () => {
                       title={t("Озвучить")}
                       onClick={() => void handleSpeak(msg)}
                     >
-                      🔊
+                      <IconSpeaker size={12} />
                     </button>
                     <button
                       type="button"
@@ -1197,7 +1362,7 @@ export const AIQuickAskWindow: React.FC = () => {
                       title={savedId === msg.id ? t("Готово") : t("В Полку")}
                       onClick={() => handleSaveToShelf(msg)}
                     >
-                      {savedId === msg.id ? "✓" : "↓"}
+                      {savedId === msg.id ? <IconCheck size={11} /> : "↓"}
                     </button>
                   </div>
                 </div>
@@ -1374,7 +1539,7 @@ export const AIQuickAskWindow: React.FC = () => {
           title={t("Прикрепить картинку (или Ctrl+V)")}
           onClick={() => fileInputRef.current?.click()}
         >
-          🖼
+          <IconImage size={14} />
         </button>
         <button
           type="button"
@@ -1385,16 +1550,27 @@ export const AIQuickAskWindow: React.FC = () => {
           })()}
           onClick={() => startVoice()}
         >
-          {listening ? "■" : "🎙"}
+          {listening ? <IconStop size={11} /> : <IconMic size={14} />}
         </button>
-        <button
-          type="submit"
-          className="aiask-send-btn"
-          disabled={!prompt.trim() && context.kind === "plain" && pendingImages.length === 0}
-          title={t("Отправить")}
-        >
-          ↑
-        </button>
+        {busy ? (
+          <button
+            type="button"
+            className="aiask-send-btn is-stop"
+            title={t("Остановить", "Stop")}
+            onClick={handleCancelRequest}
+          >
+            <IconStop size={11} />
+          </button>
+        ) : (
+          <button
+            type="submit"
+            className="aiask-send-btn"
+            disabled={!prompt.trim() && context.kind === "plain" && pendingImages.length === 0}
+            title={t("Отправить")}
+          >
+            <IconArrowUp size={14} />
+          </button>
+        )}
       </form>
         </>
       )}

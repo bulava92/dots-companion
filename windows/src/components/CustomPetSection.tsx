@@ -103,7 +103,7 @@ export const CustomPetSection: React.FC<CustomPetSectionProps> = ({
         </div>
       </div>
 
-      <div className="cc-inline-actions" style={{ marginBottom: 10 }}>
+      <div className="cc-inline-actions">
         <button
           type="button"
           className="cc-pill-btn is-accent"

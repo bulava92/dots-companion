@@ -378,6 +378,15 @@ pub fn open_control_center_tab(app: &AppHandle, tab: Option<&str>) {
         .center()
         .resizable(true)
         .decorations(true)
+        .theme(Some(tauri::Theme::Dark))
+        .background_color(tauri::window::Color(16, 18, 24, 255))
+        .visible(false)
+        .on_page_load(|window, payload| {
+            if matches!(payload.event(), tauri::webview::PageLoadEvent::Finished) {
+                let _ = window.show();
+                let _ = window.set_focus();
+            }
+        })
         .build()
         {
             apply_native_dark_titlebar(&win, (21, 20, 23));
@@ -422,6 +431,15 @@ pub fn open_pet_chat_window(app: &AppHandle) {
         .center()
         .resizable(true)
         .decorations(true)
+        .theme(Some(tauri::Theme::Dark))
+        .background_color(tauri::window::Color(16, 18, 24, 255))
+        .visible(false)
+        .on_page_load(|window, payload| {
+            if matches!(payload.event(), tauri::webview::PageLoadEvent::Finished) {
+                let _ = window.show();
+                let _ = window.set_focus();
+            }
+        })
         .build()
         {
             apply_native_dark_titlebar(&win, (22, 21, 23));
@@ -466,6 +484,15 @@ pub fn open_pet_shelf_window(app: &AppHandle) {
         .center()
         .resizable(true)
         .decorations(true)
+        .theme(Some(tauri::Theme::Dark))
+        .background_color(tauri::window::Color(16, 18, 24, 255))
+        .visible(false)
+        .on_page_load(|window, payload| {
+            if matches!(payload.event(), tauri::webview::PageLoadEvent::Finished) {
+                let _ = window.show();
+                let _ = window.set_focus();
+            }
+        })
         .build()
         {
             apply_native_dark_titlebar(&win, (22, 21, 23));
@@ -536,6 +563,15 @@ pub fn open_ai_ask_window(app: &AppHandle, payload: crate::ai_brain::AIAskLaunch
         .always_on_top(false)
         .resizable(true)
         .decorations(true)
+        .theme(Some(tauri::Theme::Dark))
+        .background_color(tauri::window::Color(16, 18, 24, 255))
+        .visible(false)
+        .on_page_load(|window, payload| {
+            if matches!(payload.event(), tauri::webview::PageLoadEvent::Finished) {
+                let _ = window.show();
+                let _ = window.set_focus();
+            }
+        })
         .build()
         {
             apply_native_dark_titlebar(&win, (22, 21, 23));

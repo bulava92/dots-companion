@@ -1,14 +1,23 @@
+@import "./win-ui.css";
 @import "./control-center.css";
 @import "./pet-windows.css";
 @import "./pet-studio.css";
 
 :root {
+  color-scheme: dark;
   --ink: #f5f7fc;
   --muted: #adb4c6;
   --mint: #6bf2c2;
   --glass-top: rgba(26, 28, 36, 0.94);
   --glass-bottom: rgba(8, 9, 13, 0.97);
   --font-ui: "Segoe UI Variable", "Segoe UI", system-ui, -apple-system, sans-serif;
+}
+
+select,
+option,
+optgroup {
+  background-color: #181b24;
+  color: #f5f7fc;
 }
 
 * {
@@ -553,7 +562,7 @@ body,
   align-items: flex-end;
 }
 
-.qt-deck.is-expanded {
+.qt-deck.is-expanded.is-multi {
   width: 192px;
 }
 
@@ -576,7 +585,7 @@ body,
   max-width: 192px;
 }
 
-.qt-deck.is-expanded .qt-deck-card.is-front {
+.qt-deck.is-expanded.is-multi .qt-deck-card.is-front {
   width: 100%;
 }
 
@@ -601,7 +610,7 @@ body,
   min-width: 0;
 }
 
-.qt-deck.is-expanded .qt-deck-text {
+.qt-deck.is-expanded.is-multi .qt-deck-text {
   flex: 1;
 }
 
