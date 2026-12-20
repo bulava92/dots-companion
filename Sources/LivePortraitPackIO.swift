@@ -878,18 +878,20 @@ enum LivePortraitPackIO {
         guard let fgTex = device.makeTexture(descriptor: fgDesc),
               let fgStBuf = device.makeBuffer(length: baseSliceCount * maskSliceBytes, options: .storageModeShared) else { return nil }
 
-        let gridAddr = UInt(bitPattern: gridBuf.contents())
-        let fgAddr = UInt(bitPattern: fgStBuf.contents())
-        let sem = DispatchSemaphore(value: 2)
+        let gridBase = gridBuf.contents()
+        let fgBase = fgStBuf.contents().assumingMemoryBound(to: UInt8.self)
         let bmp = CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipLast.rawValue)
+        let segReq = VNGeneratePersonSegmentationRequest()
+        segReq.qualityLevel = .balanced
+        segReq.outputPixelFormat = kCVPixelFormatType_OneComponent8
 
-        DispatchQueue.concurrentPerform(iterations: gridCount) { sl in
-            sem.wait()
-            defer { sem.signal() }
+        // Run person segmentation serially: concurrent VNGeneratePersonSegmentationRequest calls
+        // race inside Apple Vision's VNGenerateSemanticSegmentationCompoundRequest class cache on macOS.
+        for sl in 0..<gridCount {
             autoreleasepool {
-                let srcPtr = UnsafeRawPointer(bitPattern: gridAddr)!.advanced(by: sl * frameBytes256)
-                let dstPtr = UnsafeMutablePointer<UInt8>(bitPattern: fgAddr)!.advanced(by: sl * maskSliceBytes)
-                let sliceData = Data(bytesNoCopy: UnsafeMutableRawPointer(mutating: srcPtr), count: frameBytes256, deallocator: .none)
+                let srcPtr = gridBase.advanced(by: sl * frameBytes256)
+                let dstPtr = fgBase.advanced(by: sl * maskSliceBytes)
+                let sliceData = Data(bytesNoCopy: srcPtr, count: frameBytes256, deallocator: .none)
                 guard let prov = CGDataProvider(data: sliceData as CFData),
                       let cg = CGImage(width: n0, height: n0, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: n0 * 4,
                                        space: livePortraitSRGB, bitmapInfo: bmp, provider: prov, decode: nil,
@@ -897,11 +899,8 @@ enum LivePortraitPackIO {
                     _ = fallbackNeutralMask.withUnsafeBytes { memcpy(dstPtr, $0.baseAddress!, maskSliceBytes) }
                     return
                 }
-                let req = VNGeneratePersonSegmentationRequest()
-                req.qualityLevel = .balanced
-                req.outputPixelFormat = kCVPixelFormatType_OneComponent8
-                if (try? VNImageRequestHandler(cgImage: cg, options: [:]).perform([req])) != nil,
-                   let pb = req.results?.first?.pixelBuffer {
+                if (try? VNImageRequestHandler(cgImage: cg, options: [:]).perform([segReq])) != nil,
+                   let pb = segReq.results?.first?.pixelBuffer {
                     CVPixelBufferLockBaseAddress(pb, .readOnly)
                     defer { CVPixelBufferUnlockBaseAddress(pb, .readOnly) }
                     let w = CVPixelBufferGetWidth(pb), h = CVPixelBufferGetHeight(pb), bpr = CVPixelBufferGetBytesPerRow(pb)
