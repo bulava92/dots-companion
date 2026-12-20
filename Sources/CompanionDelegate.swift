@@ -25,7 +25,7 @@ import IOKit.ps
     var mouseTimer: DispatchSourceTimer?
     var bubble: FloatingFigure?
     var pomodoroWindow: FloatingFigure?
-    private var pomodoroHost: NSHostingView<PomodoroHUDView>?
+    var pomodoroHost: NSHostingView<PomodoroHUDView>?
     var cardToken: AnyCancellable?
     var workingToken: AnyCancellable?
     struct CardSnapshot: Codable, Equatable {
@@ -245,6 +245,8 @@ import IOKit.ps
         guard figure.active, !screenLocked, let p = panel else { return }
         p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]; p.level = .petOverlay
         if !p.isVisible || !p.isOnActiveSpace { p.orderFrontRegardless() }
+        if figure.pomodoro.isActive && figure.pomodoro.config.showTimer { syncPomodoroHUD() }
+        QuickTimerManager.shared.ensureHUDVisible(for: self)
     }
     @objc private func screenLockChanged(_ note:Notification) {
         screenLocked = note.name.rawValue == "com.apple.screenIsLocked" || note.name == NSWorkspace.screensDidSleepNotification
@@ -574,6 +576,12 @@ import IOKit.ps
             self.pomodoroIntegration.sync(pomodoro: self.figure.pomodoro, delegate: self, utilities: self.systemUtilities)
         }
         figure.pomodoro.writeStateFile()
+        if figure.pomodoro.isActive {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { [weak self] in
+                guard let self, self.figure.pomodoro.isActive else { return }
+                self.syncPomodoroHUD()
+            }
+        }
         healthMonitor.onAlert = { [weak self] text, style in
             guard let self else { return }
             if !self.figure.active { self.revealPet() }
@@ -842,78 +850,6 @@ import IOKit.ps
         let layout=speechPlacement(avatar:a,bounds:screen.visibleFrame,size:b.frame.size,avoid:visibleHUDRects())
         if let host=b.contentView as? CardHost,host.rootView.motion.tail != layout.tail {host.rootView.motion.tail=layout.tail}
         b.setFrameOrigin(layout.frame.origin)
-    }
-    func syncPomodoroHUD() {
-        let shouldShow = figure.pomodoro.isActive && figure.pomodoro.config.showTimer
-        guard shouldShow else {
-            pomodoroWindow?.orderOut(nil)
-            if bubble?.isVisible == true { alignBubble() }
-            return
-        }
-        if pomodoroWindow == nil {
-            let w = FloatingFigure(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
-            w.isOpaque = false
-            w.backgroundColor = .clear
-            w.hasShadow = false
-            w.ignoresMouseEvents = true
-            w.hidesOnDeactivate = false
-            w.level = .petOverlay
-            w.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
-            let host = NSHostingView(rootView: PomodoroHUDView(
-                app: figure,
-                pomodoro: figure.pomodoro,
-                onTogglePause: { [weak self] in
-                    self?.figure.clearTimerAlert()
-                    self?.figure.pomodoro.clearPhaseAlert()
-                    self?.figure.pomodoro.togglePause()
-                },
-                onStop: { [weak self] in
-                    self?.figure.clearTimerAlert()
-                    self?.figure.pomodoro.stop()
-                },
-                onLayoutChange: { [weak self] in self?.alignPomodoroHUD() }
-            ))
-            w.contentView = host
-            pomodoroWindow = w
-            pomodoroHost = host
-        }
-        alignPomodoroHUD()
-        if let p = panel, p.isVisible, !isTucked {
-            pomodoroWindow?.order(.below, relativeTo: p.windowNumber)
-        } else {
-            pomodoroWindow?.orderFrontRegardless()
-        }
-        if bubble?.isVisible == true { alignBubble() }
-    }
-    func alignPomodoroHUD(animated: Bool = false, fastMove: Bool = false) {
-        guard let w = pomodoroWindow, let host = pomodoroHost else { return }
-        guard figure.pomodoro.isActive && figure.pomodoro.config.showTimer else { return }
-        let size: CGSize
-        if fastMove && w.frame.width >= 48 && w.frame.height >= 22 {
-            size = w.frame.size
-        } else {
-            host.layoutSubtreeIfNeeded()
-            let fitting = host.fittingSize
-            size = CGSize(width: max(48, ceil(fitting.width)), height: max(22, ceil(fitting.height)))
-        }
-        let avatar = panel?.isVisible == true ? avatarFrame() : nil
-        let peek = edgeDock?.tabFrame
-        let ref = (isTucked ? peek : avatar) ?? avatar ?? peek ?? CGRect(x: 0, y: 0, width: 96, height: 96)
-        guard let screen = activeScreen(ref) else { return }
-        let frame = pomodoroHUDFrame(avatar: avatar, peek: peek, isTucked: isTucked, bounds: screen.visibleFrame, size: size)
-        if fastMove {
-            w.setFrameOrigin(frame.origin)
-        } else if animated && w.isVisible && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
-            NSAnimationContext.runAnimationGroup { ctx in
-                ctx.duration = 0.24
-                ctx.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
-                w.animator().setFrame(frame, display: true)
-            }
-        } else if w.frame.size == frame.size {
-            w.setFrameOrigin(frame.origin)
-        } else {
-            w.setFrame(frame, display: true)
-        }
     }
     func applicationShouldHandleReopen(_ sender:NSApplication,hasVisibleWindows flag:Bool)->Bool {
         revealPet(); openControlCenter(tab: nil); return true
@@ -1464,6 +1400,8 @@ import IOKit.ps
         figure.active=visible
         if visible {
             panel?.orderFrontRegardless();startMouseTracking();updateTracking()
+            if figure.pomodoro.isActive && figure.pomodoro.config.showTimer { syncPomodoroHUD() }
+            QuickTimerManager.shared.ensureHUDVisible(for: self)
             DispatchQueue.main.async { [weak self] in self?.restartAmbient() }
         }
         else {

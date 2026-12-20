@@ -609,7 +609,7 @@ extension CompanionDelegate {
     func moveDock(tucked:Bool,animated:Bool) {
         guard let p=panel,let dock=edgeDock else {return}
         cancelPendingEdgeTuck()
-        if LivePortraitStore.shared.isActiveOnScreen {
+        if LivePortraitStore.shared.expectsPortraitOnScreen {
             stopAmbient()
             clearEdgeMotion()
             edgePeekWindow?.orderOut(nil)
@@ -631,6 +631,7 @@ extension CompanionDelegate {
                 p.alphaValue = hiddenNow ? 0 : 1
                 p.ignoresMouseEvents = hiddenNow
                 self.alignPomodoroHUD(animated: false)
+                self.alignQuickTimerHUD(fastMove: false)
                 self.updateTracking()
                 if !tucked { DispatchQueue.main.async { [weak self] in self?.restartAmbient() } }
             }
@@ -659,6 +660,7 @@ extension CompanionDelegate {
                     self.placing = false
                     self.updatePortraitEdgeMask(panel: p, dock: dock)
                     self.alignPomodoroHUD(animated: false)
+                    self.alignQuickTimerHUD(fastMove: true)
                     if raw >= 1.0 { finishPortraitSlide() }
                 }
             }
@@ -697,6 +699,7 @@ extension CompanionDelegate {
                 DispatchQueue.main.async { [weak self] in self?.restartAmbient() }
             }
             self.alignPomodoroHUD(animated: false)
+            self.alignQuickTimerHUD(fastMove: false)
         }
         let viewport=dock.animationViewport(from:start)
         let currentSkinImage = Bot3DSnapshot.render(
@@ -754,6 +757,7 @@ extension CompanionDelegate {
         edgeDock=nil;isTucked=false;edgeArmed=false
         if wasTucked {restartAmbient()}
         alignPomodoroHUD()
+        alignQuickTimerHUD()
         updateTracking()
     }
 

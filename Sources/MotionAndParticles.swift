@@ -407,7 +407,7 @@ struct OverlayView: View {
     let regions: ([String: CGRect]) -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private var activeVisualSize: Double {
-        livePortrait.isActiveOnScreen ? livePortrait.portraitSize : app.size
+        livePortrait.expectsPortraitOnScreen ? livePortrait.portraitSize : app.size
     }
     private var portraitEventToken: String {
         if let run = app.signature {
@@ -462,6 +462,10 @@ struct OverlayView: View {
                         .frame(width: sz, height: sz)
                         .accessibilityLabel(pack.name)
                         .transition(.identity)
+                    } else if livePortrait.expectsPortraitOnScreen {
+                        Color.clear
+                            .frame(width: sz, height: sz)
+                            .transition(.identity)
                     } else {
                         let isMusicMode = app.musicVisible && !app.onCallIndicator && !app.lowBattery
                         if let run=app.signature { SignatureFace(run:run,size:app.size,skin:app.skin,eyeColor:app.effectiveEyeColor,visorLabel:app.activeVisorLabel,ringAlert:app.ringAlertActive,nightDim:app.nightVisorActive,gaze:app.gaze,hdrEnabled:app.hdrGlow,musicActive:isMusicMode,musicStartedAt:app.musicStartedAt,musicStoppedAt:app.musicStoppedAt,musicStopStartMix:app.musicStopStartMix).id(run.id).transition(.identity) }
@@ -611,7 +615,7 @@ struct OverlayView: View {
             }.frame(width:max(150,sz+24),height:max(138,sz+12),alignment:.bottomTrailing)
             .animation(.spring(response: 0.24, dampingFraction: 0.72), value: app.micMuted)
             .animation(.spring(response: 0.24, dampingFraction: 0.68), value: petLink.unreadCount)
-        }.padding(.trailing, livePortrait.isActiveOnScreen ? 20 : 83).padding(.bottom, livePortrait.isActiveOnScreen ? 16 : 35)
+        }.padding(.trailing, livePortrait.expectsPortraitOnScreen ? 20 : 83).padding(.bottom, livePortrait.expectsPortraitOnScreen ? 16 : 35)
         .frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.bottomTrailing)
         .coordinateSpace(name:"overlay")
         .onPreferenceChange(Regions.self,perform:regions)

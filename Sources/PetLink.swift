@@ -250,6 +250,7 @@ final class PetLinkManager: ObservableObject {
         self.status = enabled ? .disconnected : .disabled
         loadRooms(legacyCode: legacyCode)
         loadHistory()
+        loadUnreadCounts()
         syncActiveRoomViews()
         lanTransport.onPeersChanged = { [weak self] map in
             guard let self else { return }
@@ -472,11 +473,13 @@ final class PetLinkManager: ObservableObject {
 
     private func recomputeTotalUnread() {
         unreadCount = unreadByRoom.values.reduce(0, +)
+        saveUnreadCounts()
     }
 
     func markAllRead() {
         unreadByRoom.removeAll()
         unreadCount = 0
+        saveUnreadCounts()
     }
 
     func notifyTyping(_ active: Bool) {

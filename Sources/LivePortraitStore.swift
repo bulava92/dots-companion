@@ -458,6 +458,10 @@ final class LivePortraitStore: ObservableObject {
         enabled && loadedPack != nil
     }
 
+    var expectsPortraitOnScreen: Bool {
+        enabled && activeEntry != nil && (loadedPack != nil || isLoadingPack)
+    }
+
     var activeEntry: LivePortraitEntry? {
         guard let id = activePortraitId else { return entries.first }
         return entries.first(where: { $0.id == id }) ?? entries.first

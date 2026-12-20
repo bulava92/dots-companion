@@ -151,10 +151,71 @@ struct PomodoroStateSnapshot: Codable, Equatable {
         if phaseAlertActive { phaseAlertActive = false }
     }
 
+    private static let activeStateKey = "dots.pomodoro.active.v1"
+
+    private struct PersistedActiveState: Codable {
+        let phase: PomodoroPhase
+        let paused: Bool
+        let remainingSeconds: Int
+        let endsAt: TimeInterval?
+        let currentPeriod: Int
+    }
+
     init(defaults: UserDefaults = .standard, stateFileURL: URL? = nil) {
         self.defaults = defaults
         self.config = PomodoroConfig.load(from: defaults)
         self.stateFileURL = stateFileURL
+        restoreActiveState()
+    }
+
+    private func persistActiveState() {
+        guard isActive else {
+            defaults.removeObject(forKey: Self.activeStateKey)
+            return
+        }
+        let now = Date().timeIntervalSince1970
+        let state = PersistedActiveState(
+            phase: phase,
+            paused: paused,
+            remainingSeconds: remainingSeconds,
+            endsAt: paused ? nil : now + Double(remainingSeconds),
+            currentPeriod: currentPeriod
+        )
+        if let data = try? JSONEncoder().encode(state) {
+            defaults.set(data, forKey: Self.activeStateKey)
+        }
+    }
+
+    private func restoreActiveState() {
+        guard let data = defaults.data(forKey: Self.activeStateKey),
+              let saved = try? JSONDecoder().decode(PersistedActiveState.self, from: data),
+              saved.phase != .idle else { return }
+        if saved.paused {
+            guard saved.remainingSeconds > 0 else {
+                defaults.removeObject(forKey: Self.activeStateKey)
+                return
+            }
+            phase = saved.phase
+            paused = true
+            remainingSeconds = saved.remainingSeconds
+            currentPeriod = max(1, min(config.periods, saved.currentPeriod))
+            return
+        }
+        guard let endsAt = saved.endsAt else {
+            defaults.removeObject(forKey: Self.activeStateKey)
+            return
+        }
+        let now = Date().timeIntervalSince1970
+        let rem = Int(ceil(endsAt - now))
+        if rem > 0 {
+            phase = saved.phase
+            paused = false
+            remainingSeconds = rem
+            currentPeriod = max(1, min(config.periods, saved.currentPeriod))
+            startLoop()
+        } else {
+            defaults.removeObject(forKey: Self.activeStateKey)
+        }
     }
 
     var isActive: Bool { phase != .idle }
@@ -237,6 +298,7 @@ struct PomodoroStateSnapshot: Codable, Equatable {
         currentPeriod = 1
         remainingSeconds = max(1, config.workMinutes * 60)
         startLoop()
+        persistActiveState()
         writeStateFile()
         onStateChanged?()
     }
@@ -249,6 +311,7 @@ struct PomodoroStateSnapshot: Codable, Equatable {
         paused = false
         currentPeriod = 0
         remainingSeconds = 0
+        persistActiveState()
         writeStateFile()
         onStateChanged?()
     }
@@ -263,6 +326,7 @@ struct PomodoroStateSnapshot: Codable, Equatable {
         paused = true
         timerTask?.cancel()
         timerTask = nil
+        persistActiveState()
         writeStateFile()
         onStateChanged?()
     }
@@ -271,6 +335,7 @@ struct PomodoroStateSnapshot: Codable, Equatable {
         guard isActive, paused else { return }
         paused = false
         startLoop()
+        persistActiveState()
         writeStateFile()
         onStateChanged?()
     }
@@ -348,6 +413,7 @@ struct PomodoroStateSnapshot: Codable, Equatable {
         paused = false
         triggerPhaseAlert(duration: 10.0)
         startLoop()
+        persistActiveState()
         writeStateFile()
         onPhaseTransition?(phase, completedPeriod, config.periods)
         onStateChanged?()
@@ -622,4 +688,86 @@ func pomodoroHUDFrame(avatar: CGRect?, peek: CGRect?, isTucked: Bool, bounds: CG
     x = min(max(bounds.minX + 2, x), bounds.maxX - size.width - 2)
     y = min(max(bounds.minY + 2, y), bounds.maxY - size.height - 2)
     return CGRect(x: x.rounded(), y: y.rounded(), width: size.width, height: size.height)
+}
+
+extension CompanionDelegate {
+    func syncPomodoroHUD() {
+        let shouldShow = figure.pomodoro.isActive && figure.pomodoro.config.showTimer
+        guard shouldShow else {
+            pomodoroWindow?.orderOut(nil)
+            if bubble?.isVisible == true { alignBubble() }
+            return
+        }
+        if pomodoroWindow == nil {
+            let w = FloatingFigure(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+            w.isOpaque = false
+            w.backgroundColor = .clear
+            w.hasShadow = false
+            w.ignoresMouseEvents = true
+            w.hidesOnDeactivate = false
+            w.level = .petOverlay
+            w.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
+            let host = NSHostingView(rootView: PomodoroHUDView(
+                app: figure,
+                pomodoro: figure.pomodoro,
+                onTogglePause: { [weak self] in
+                    self?.figure.clearTimerAlert()
+                    self?.figure.pomodoro.clearPhaseAlert()
+                    self?.figure.pomodoro.togglePause()
+                },
+                onStop: { [weak self] in
+                    self?.figure.clearTimerAlert()
+                    self?.figure.pomodoro.stop()
+                },
+                onLayoutChange: { [weak self] in self?.alignPomodoroHUD() }
+            ))
+            w.contentView = host
+            pomodoroWindow = w
+            pomodoroHost = host
+        }
+        alignPomodoroHUD()
+        if let w = pomodoroWindow {
+            w.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
+            w.level = .petOverlay
+            w.alphaValue = SmartBehaviorRuntime.shared.hiddenForFullscreenVideo ? 0 : 1
+            w.orderFrontRegardless()
+            if let p = panel, p.isVisible, p.isOnActiveSpace, !isTucked {
+                w.order(.below, relativeTo: p.windowNumber)
+            }
+        }
+        if bubble?.isVisible == true { alignBubble() }
+    }
+
+    func alignPomodoroHUD(animated: Bool = false, fastMove: Bool = false) {
+        guard let w = pomodoroWindow, let host = pomodoroHost else { return }
+        guard figure.pomodoro.isActive && figure.pomodoro.config.showTimer else { return }
+        let size: CGSize
+        if fastMove && w.frame.width >= 48 && w.frame.height >= 22 {
+            size = w.frame.size
+        } else {
+            host.layoutSubtreeIfNeeded()
+            let fitting = host.fittingSize
+            size = CGSize(width: max(48, ceil(fitting.width)), height: max(22, ceil(fitting.height)))
+        }
+        let avatar = panel?.isVisible == true ? avatarFrame() : nil
+        let peek = edgeDock?.tabFrame
+        let portraitDocked = isTucked && LivePortraitStore.shared.expectsPortraitOnScreen
+        let effectiveTucked = isTucked && !portraitDocked
+        let ref = (effectiveTucked ? peek : avatar) ?? avatar ?? peek ?? CGRect(x: 0, y: 0, width: 96, height: 96)
+        guard let screen = activeScreen(ref) else { return }
+        let frame = pomodoroHUDFrame(avatar: avatar, peek: peek, isTucked: effectiveTucked, bounds: screen.visibleFrame, size: size)
+        if fastMove {
+            w.setFrameOrigin(frame.origin)
+        } else if animated && w.isVisible && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            NSAnimationContext.runAnimationGroup { ctx in
+                ctx.duration = 0.24
+                ctx.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+                w.animator().setFrame(frame, display: true)
+            }
+        } else if w.frame.size == frame.size {
+            w.setFrameOrigin(frame.origin)
+        } else {
+            w.setFrame(frame, display: true)
+        }
+    }
 }

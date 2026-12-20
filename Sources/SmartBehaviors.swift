@@ -272,11 +272,16 @@ extension CompanionDelegate {
         let panelAlpha: CGFloat = (shouldHide || (isTucked && !portraitDocked)) ? 0.0 : 1.0
         let peekAlpha: CGFloat = (!shouldHide && isTucked && !portraitDocked) ? 1.0 : 0.0
         let bubbleAlpha: CGFloat = shouldHide ? 0.0 : 1.0
+        let qtHUD = QuickTimerManager.shared.hudWindow
         if shouldHide { clearEdgeMotion() }
         else if isTucked && !portraitDocked, let dock = edgeDock { styleEdgePeek(dock, alpha: 0) }
         panel?.ignoresMouseEvents = shouldHide || (isTucked && !portraitDocked)
         edgePeekWindow?.ignoresMouseEvents = shouldHide || !isTucked || portraitDocked
-        if shouldHide { bubble?.ignoresMouseEvents = true }
+        if shouldHide {
+            bubble?.ignoresMouseEvents = true
+            pomodoroWindow?.ignoresMouseEvents = true
+            qtHUD?.ignoresMouseEvents = true
+        }
         let animate = !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         if animate {
             NSAnimationContext.runAnimationGroup { ctx in
@@ -285,6 +290,8 @@ extension CompanionDelegate {
                 panel?.animator().alphaValue = panelAlpha
                 bubble?.animator().alphaValue = bubbleAlpha
                 edgePeekWindow?.animator().alphaValue = peekAlpha
+                pomodoroWindow?.animator().alphaValue = bubbleAlpha
+                qtHUD?.animator().alphaValue = bubbleAlpha
             } completionHandler: { [weak self] in
                 Task { @MainActor [weak self] in
                     if !SmartBehaviorRuntime.shared.hiddenForFullscreenVideo {
@@ -296,6 +303,8 @@ extension CompanionDelegate {
             panel?.alphaValue = panelAlpha
             bubble?.alphaValue = bubbleAlpha
             edgePeekWindow?.alphaValue = peekAlpha
+            pomodoroWindow?.alphaValue = bubbleAlpha
+            qtHUD?.alphaValue = bubbleAlpha
             if !shouldHide { bubble?.ignoresMouseEvents = false }
         }
     }

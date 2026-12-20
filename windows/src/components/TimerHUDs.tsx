@@ -302,12 +302,14 @@ export const QuickTimerHUD: React.FC<QuickTimerHUDProps> = ({
         const scale = isExpanded ? 1 : idx === 0 ? 1 : idx === 1 ? 0.925 : idx === 2 ? 0.855 : 0.8;
         const opacity = isExpanded ? 1 : idx === 0 ? 1 : idx === 1 ? 0.72 : idx === 2 ? 0.38 : 0;
         const controlsVisible = isExpanded || item.finished;
+        const showExtraPill = idx === 0 && extraCount > 0 && !controlsVisible;
+        const hasRightSlot = showExtraPill || controlsVisible;
         const marqueeActive = (hoveredId === item.id || item.finished) && subtitle.length > 13;
 
         return (
           <div
             key={item.id}
-            className={`hud-capsule qt-deck-card ${item.finished ? "is-alerting" : ""} ${hoveredId === item.id ? "is-row-hover" : ""}`}
+            className={`hud-capsule qt-deck-card ${idx === 0 ? "is-front" : "is-back"} ${hasRightSlot ? "has-right" : ""} ${item.finished ? "is-alerting" : ""} ${hoveredId === item.id ? "is-row-hover" : ""}`}
             style={{
               ["--hud-accent" as string]: accent,
               transform: `translateY(${yOff}px) scale(${scale})`,
@@ -348,39 +350,41 @@ export const QuickTimerHUD: React.FC<QuickTimerHUDProps> = ({
               </div>
             </div>
 
-            <div className="qt-deck-right">
-              {idx === 0 && extraCount > 0 && !controlsVisible && (
-                <span className="qt-extra-pill">+{extraCount}</span>
-              )}
-              {controlsVisible && (
-                <div className="hud-controls">
-                  {!item.finished && (
+            {hasRightSlot && (
+              <div className="qt-deck-right">
+                {showExtraPill && (
+                  <span className="qt-extra-pill">+{extraCount}</span>
+                )}
+                {controlsVisible && (
+                  <div className="hud-controls">
+                    {!item.finished && (
+                      <button
+                        type="button"
+                        className="hud-circle-btn"
+                        title={item.paused ? t("Продолжить") : t("Пауза")}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onTogglePause(item.id);
+                        }}
+                      >
+                        {item.paused ? <IconPlay size={8} /> : <IconPause size={8} />}
+                      </button>
+                    )}
                     <button
                       type="button"
-                      className="hud-circle-btn"
-                      title={item.paused ? t("Продолжить") : t("Пауза")}
+                      className="hud-circle-btn is-danger"
+                      title={item.finished ? t("Закрыть") : t("Остановить")}
                       onClick={(e) => {
                         e.stopPropagation();
-                        onTogglePause(item.id);
+                        onStop(item.id);
                       }}
                     >
-                      {item.paused ? <IconPlay size={8} /> : <IconPause size={8} />}
+                      {item.finished ? <IconCheck size={9} /> : <IconStop size={8} />}
                     </button>
-                  )}
-                  <button
-                    type="button"
-                    className="hud-circle-btn is-danger"
-                    title={item.finished ? t("Закрыть") : t("Остановить")}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onStop(item.id);
-                    }}
-                  >
-                    {item.finished ? <IconCheck size={9} /> : <IconStop size={8} />}
-                  </button>
-                </div>
-              )}
-            </div>
+                  </div>
+                )}
+              </div>
+            )}
           </div>
         );
       })}

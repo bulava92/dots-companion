@@ -114,6 +114,7 @@ final class QuickTimerController: ObservableObject {
     @Published var items: [QuickTimerItem] = []
     @Published var hudAboveAvatar = false
     @Published var stackExpanded = false
+    var collapsedCapsuleWidth: CGFloat = QuickTimerHUDView.capsuleWidth
 
     init() { restorePersisted() }
 
@@ -433,6 +434,7 @@ private struct QuickTimerMarqueeLabel: View {
     let text: String
     let color: Color
     let active: Bool
+    var maxWidth: CGFloat? = nil
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var scrollOffset: CGFloat = 0
     @State private var startTask: DispatchWorkItem?
@@ -449,6 +451,7 @@ private struct QuickTimerMarqueeLabel: View {
     }
 
     var body: some View {
+        let constrainedWidth = maxWidth.map { min(measuredWidth, $0) }
         GeometryReader { geo in
             let available = max(1, geo.size.width)
             let overflow = max(0, measuredWidth - available)
@@ -517,7 +520,7 @@ private struct QuickTimerMarqueeLabel: View {
                 scrollOffset = 0
             }
         }
-        .frame(height: 11)
+        .frame(width: constrainedWidth, height: 11, alignment: .leading)
     }
 }
 
@@ -600,6 +603,11 @@ private struct QuickTimerCapsuleRow: View {
         let capsule = Capsule(style: .continuous)
         let pulsing = item.isFinished && !reduceMotion
         let controlsVisible = showControls || item.isFinished
+        let showExtraBadge = collapsedExtraCount > 0 && !controlsVisible
+        let hasRightSlot = controlsVisible || showExtraBadge
+        let compactMode = uniformExpandedWidth == nil
+        let rightSlotEstimate: CGFloat = controlsVisible ? (item.isFinished ? 30 : 56) : (showExtraBadge ? 34 : 0)
+        let compactMaxTextW = max(44, QuickTimerHUDView.capsuleWidth - 6 - 22 - 8 - (hasRightSlot ? (8 + rightSlotEstimate + 7) : 13))
 
         HStack(spacing: 8) {
             ring
@@ -608,61 +616,76 @@ private struct QuickTimerCapsuleRow: View {
                     .font(.system(size: 13.5, weight: .semibold, design: .rounded))
                     .monospacedDigit()
                     .foregroundStyle(item.isFinished ? alertRed : (item.paused ? ink.opacity(0.6) : ink))
-                QuickTimerMarqueeLabel(
-                    text: subtitle,
-                    color: accent.opacity(item.isFinished ? 1.0 : 0.9),
-                    active: rowHovered || item.isFinished
-                )
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-
-            ZStack(alignment: .trailing) {
-                if collapsedExtraCount > 0 {
-                    Text("+\(collapsedExtraCount)")
-                        .font(.system(size: 9.5, weight: .bold, design: .rounded).monospacedDigit())
-                        .foregroundStyle(ink.opacity(0.90))
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 3)
-                        .background(
-                            Capsule(style: .continuous)
-                                .fill(Color.white.opacity(0.11))
-                                .overlay(
-                                    Capsule(style: .continuous)
-                                        .strokeBorder(Color.white.opacity(0.22), lineWidth: 0.7)
-                                )
-                        )
-                        .opacity(controlsVisible ? 0 : 1)
-                        .scaleEffect(controlsVisible ? 0.78 : 1)
-                        .allowsHitTesting(false)
-                }
-
-                HStack(spacing: 4) {
-                    if !item.isFinished {
-                        HudCircleButton(
-                            systemName: item.paused ? "play.fill" : "pause.fill",
-                            tint: accent,
-                            action: onTogglePause
-                        )
-                        .help(item.paused ? LT("Продолжить") : LT("Пауза"))
-                    }
-                    HudCircleButton(
-                        systemName: item.isFinished ? "checkmark" : "stop.fill",
-                        tint: item.isFinished ? alertRed : Color(red: 1.0, green: 0.48, blue: 0.48),
-                        iconSize: item.isFinished ? 9 : 8,
-                        action: onStop
+                    .fixedSize(horizontal: true, vertical: false)
+                if controlsVisible {
+                    QuickTimerMarqueeLabel(
+                        text: subtitle,
+                        color: accent.opacity(item.isFinished ? 1.0 : 0.9),
+                        active: rowHovered || item.isFinished,
+                        maxWidth: compactMode ? compactMaxTextW : nil
                     )
-                    .help(item.isFinished ? LT("Закрыть") : LT("Остановить"))
+                } else {
+                    Text(subtitle)
+                        .font(.system(size: 8, weight: .bold, design: .rounded))
+                        .tracking(0.75)
+                        .foregroundStyle(accent.opacity(0.9))
+                        .lineLimit(1)
+                        .truncationMode(.tail)
                 }
-                .opacity(controlsVisible ? (item.isFinished || rowHovered ? 1.0 : 0.76) : 0)
-                .scaleEffect(controlsVisible ? 1 : 0.82)
-                .allowsHitTesting(controlsVisible)
             }
-            .animation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.82), value: controlsVisible)
+            .frame(maxWidth: compactMode ? nil : .infinity, alignment: .leading)
+
+            if hasRightSlot {
+                ZStack(alignment: .trailing) {
+                    if showExtraBadge {
+                        Text("+\(collapsedExtraCount)")
+                            .font(.system(size: 9.5, weight: .bold, design: .rounded).monospacedDigit())
+                            .foregroundStyle(ink.opacity(0.90))
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 3)
+                            .background(
+                                Capsule(style: .continuous)
+                                    .fill(Color.white.opacity(0.11))
+                                    .overlay(
+                                        Capsule(style: .continuous)
+                                            .strokeBorder(Color.white.opacity(0.22), lineWidth: 0.7)
+                                    )
+                            )
+                            .allowsHitTesting(false)
+                    }
+
+                    if controlsVisible {
+                        HStack(spacing: 4) {
+                            if !item.isFinished {
+                                HudCircleButton(
+                                    systemName: item.paused ? "play.fill" : "pause.fill",
+                                    tint: accent,
+                                    action: onTogglePause
+                                )
+                                .help(item.paused ? LT("Продолжить") : LT("Пауза"))
+                            }
+                            HudCircleButton(
+                                systemName: item.isFinished ? "checkmark" : "stop.fill",
+                                tint: item.isFinished ? alertRed : Color(red: 1.0, green: 0.48, blue: 0.48),
+                                iconSize: item.isFinished ? 9 : 8,
+                                action: onStop
+                            )
+                            .help(item.isFinished ? LT("Закрыть") : LT("Остановить"))
+                        }
+                        .opacity(item.isFinished || rowHovered ? 1.0 : 0.82)
+                    }
+                }
+                .transition(.opacity)
+            }
         }
-        .padding(.leading, 7)
-        .padding(.trailing, 7)
+        .padding(.leading, 6)
+        .padding(.trailing, hasRightSlot ? 7 : 13)
         .padding(.vertical, 5)
-        .frame(width: uniformExpandedWidth ?? 192, height: 38, alignment: .leading)
+        .frame(
+            width: uniformExpandedWidth,
+            height: 38,
+            alignment: .leading
+        )
         .background {
             ZStack {
                 capsule.fill(
@@ -687,28 +710,28 @@ private struct QuickTimerCapsuleRow: View {
                     endPoint: UnitPoint(x: 0.5, y: 0.48)
                 )
             }
-            .clipShape(capsule)
-            .overlay(
-                capsule.stroke(
-                    item.isFinished
-                        ? LinearGradient(
-                            colors: [alertRed.opacity(alertPulse ? 0.95 : 0.35), Color.white.opacity(alertPulse ? 0.65 : 0.20)],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        )
-                        : LinearGradient(
-                            colors: [Color.white.opacity(rowHovered ? 0.38 : 0.26), accent.opacity(rowHovered ? 0.44 : 0.28), Color.white.opacity(0.06)],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        ),
-                    lineWidth: item.isFinished ? 1.5 : 0.85
-                )
-                .allowsHitTesting(false)
-            )
-            .shadow(color: item.isFinished ? alertRed.opacity(alertPulse ? 0.62 : 0.15) : .black.opacity(0.42),
-                    radius: item.isFinished ? (alertPulse ? 9 : 4) : 5,
-                    y: item.isFinished ? 0 : 2)
         }
+        .clipShape(capsule)
+        .overlay(
+            capsule.stroke(
+                item.isFinished
+                    ? LinearGradient(
+                        colors: [alertRed.opacity(alertPulse ? 0.95 : 0.35), Color.white.opacity(alertPulse ? 0.65 : 0.20)],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    )
+                    : LinearGradient(
+                        colors: [Color.white.opacity(rowHovered ? 0.38 : 0.26), accent.opacity(rowHovered ? 0.44 : 0.28), Color.white.opacity(0.06)],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    ),
+                lineWidth: item.isFinished ? 1.5 : 0.85
+            )
+            .allowsHitTesting(false)
+        )
+        .shadow(color: item.isFinished ? alertRed.opacity(alertPulse ? 0.62 : 0.15) : .black.opacity(0.42),
+                radius: item.isFinished ? (alertPulse ? 9 : 4) : 5,
+                y: item.isFinished ? 0 : 2)
         .scaleEffect(pulsing && alertPulse ? 1.03 : 1.0)
         .contentShape(capsule)
         .onTapGesture {
@@ -740,6 +763,14 @@ private struct QuickTimerCapsuleRow: View {
     }
 }
 
+private struct QuickTimerFrontWidthKey: PreferenceKey {
+    static var defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        let next = nextValue()
+        if next > 0 { value = next }
+    }
+}
+
 struct QuickTimerHUDView: View {
     static let capsuleWidth: CGFloat = 192
     static let capsuleHeight: CGFloat = 38
@@ -749,6 +780,7 @@ struct QuickTimerHUDView: View {
     @ObservedObject var timer: QuickTimerController
     let onLayoutChange: () -> Void
     @State private var collapseWorkItem: DispatchWorkItem?
+    @State private var collapsedFrontWidth: CGFloat?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var isExpanded: Bool {
@@ -792,6 +824,7 @@ struct QuickTimerHUDView: View {
         let expanded = isExpanded
         let extraCount = sorted.count > 1 ? (sorted.count - 1) : 0
         let hoverHeight: CGFloat = expanded ? stackHeight : (Self.capsuleHeight + (extraCount > 0 ? 14 : 0))
+        let hoverWidth: CGFloat = expanded ? Self.capsuleWidth : (collapsedFrontWidth ?? Self.capsuleWidth)
 
         ZStack(alignment: above ? .bottom : .top) {
             Color.clear
@@ -799,12 +832,19 @@ struct QuickTimerHUDView: View {
                 .allowsHitTesting(false)
 
             ZStack(alignment: above ? .bottom : .top) {
+                Color.clear
+                    .frame(width: hoverWidth, height: hoverHeight)
+                    .contentShape(Rectangle())
+
                 ForEach(Array(sorted.enumerated()), id: \.element.id) { idx, item in
                     let yOff: CGFloat = expanded
                         ? (above ? -CGFloat(idx) * Self.expandedStep : CGFloat(idx) * Self.expandedStep)
                         : collapsedOffset(for: idx, above: above)
                     let scale: CGFloat = expanded ? 1.0 : collapsedScale(for: idx)
                     let opacity: Double = expanded ? 1.0 : collapsedOpacity(for: idx)
+                    let rowWidth: CGFloat? = expanded
+                        ? (sorted.count > 1 ? Self.capsuleWidth : nil)
+                        : (idx == 0 ? nil : (collapsedFrontWidth ?? Self.capsuleWidth))
 
                     QuickTimerCapsuleRow(
                         item: item,
@@ -812,9 +852,17 @@ struct QuickTimerHUDView: View {
                         showControls: expanded,
                         collapsedExtraCount: idx == 0 ? extraCount : 0,
                         stackedAbove: above,
-                        uniformExpandedWidth: Self.capsuleWidth,
+                        uniformExpandedWidth: rowWidth,
                         onTogglePause: { timer.togglePause(id: item.id) },
                         onStop: { timer.stop(id: item.id) }
+                    )
+                    .background(
+                        GeometryReader { geo in
+                            Color.clear.preference(
+                                key: QuickTimerFrontWidthKey.self,
+                                value: (idx == 0 && !expanded) ? geo.size.width : 0
+                            )
+                        }
                     )
                     .scaleEffect(scale)
                     .opacity(opacity)
@@ -824,19 +872,26 @@ struct QuickTimerHUDView: View {
                 }
             }
             .frame(width: Self.capsuleWidth, height: hoverHeight, alignment: above ? .bottom : .top)
-            .contentShape(Rectangle())
+            .onPreferenceChange(QuickTimerFrontWidthKey.self) { w in
+                guard w > 10 else { return }
+                let clamped = min(Self.capsuleWidth, ceil(w))
+                timer.collapsedCapsuleWidth = clamped
+                if abs((collapsedFrontWidth ?? 0) - clamped) > 0.5 {
+                    collapsedFrontWidth = clamped
+                }
+            }
             .onHover { inside in
                 collapseWorkItem?.cancel()
                 collapseWorkItem = nil
                 if inside {
                     if !timer.stackExpanded {
-                        withAnimation(reduceMotion ? nil : .spring(response: 0.36, dampingFraction: 0.78)) {
+                        withAnimation(reduceMotion ? nil : .snappy(duration: 0.24, extraBounce: 0)) {
                             timer.stackExpanded = true
                         }
                     }
                 } else {
                     let work = DispatchWorkItem {
-                        withAnimation(reduceMotion ? nil : .spring(response: 0.34, dampingFraction: 0.82)) {
+                        withAnimation(reduceMotion ? nil : .snappy(duration: 0.22, extraBounce: 0)) {
                             timer.stackExpanded = false
                         }
                     }
@@ -845,7 +900,7 @@ struct QuickTimerHUDView: View {
                 }
             }
         }
-        .animation(reduceMotion ? nil : .spring(response: 0.36, dampingFraction: 0.78), value: expanded)
+        .animation(reduceMotion ? nil : .snappy(duration: 0.24, extraBounce: 0), value: expanded)
         .animation(reduceMotion ? nil : .spring(response: 0.32, dampingFraction: 0.80), value: sorted.map(\.id))
         .padding(.horizontal, hudShadowPadX)
         .padding(.top, hudShadowPadTop)
@@ -866,9 +921,25 @@ final class QuickTimerManager {
     var hudWindow: FloatingFigure?
     private var hudHost: NSHostingView<QuickTimerHUDView>?
     private var resignObserver: NSObjectProtocol?
+    private var visibilityObservers: [NSObjectProtocol] = []
 
     func bind(to delegate: CompanionDelegate) {
         boundDelegate = delegate
+        if visibilityObservers.isEmpty {
+            let ws = NSWorkspace.shared.notificationCenter
+            let nc = NotificationCenter.default
+            let restore: @Sendable (Notification) -> Void = { [weak self] _ in
+                Task { @MainActor [weak self] in
+                    guard let self, let d = self.boundDelegate else { return }
+                    self.ensureHUDVisible(for: d)
+                }
+            }
+            visibilityObservers = [
+                ws.addObserver(forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main, using: restore),
+                ws.addObserver(forName: NSWorkspace.screensDidWakeNotification, object: nil, queue: .main, using: restore),
+                nc.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main, using: restore)
+            ]
+        }
         controller.onStateChange = { [weak self, weak delegate] in
             guard let self, let delegate else { return }
             self.syncHUD(for: delegate)
@@ -902,7 +973,8 @@ final class QuickTimerManager {
             ))
         }
         if controller.isVisibleInHUD {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self, weak delegate] in
+            syncHUD(for: delegate)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { [weak self, weak delegate] in
                 guard let self, let delegate, self.controller.isVisibleInHUD else { return }
                 self.syncHUD(for: delegate)
             }
@@ -1008,29 +1080,47 @@ final class QuickTimerManager {
             hudHost = host
         }
         alignHUD(for: delegate, fastMove: false)
-        if let p = delegate.panel, p.isVisible, !delegate.isTucked {
-            hudWindow?.order(.below, relativeTo: p.windowNumber)
-        } else {
-            hudWindow?.orderFrontRegardless()
-        }
+        orderHUDOnScreen(for: delegate)
         DispatchQueue.main.async { [weak self, weak delegate] in
             guard let self, let delegate, self.controller.isVisibleInHUD else { return }
             self.alignHUD(for: delegate, fastMove: false)
+            self.orderHUDOnScreen(for: delegate)
             if delegate.bubble?.isVisible == true { delegate.alignBubble() }
+        }
+    }
+
+    func ensureHUDVisible(for delegate: CompanionDelegate) {
+        guard controller.isVisibleInHUD else { return }
+        if hudWindow == nil {
+            syncHUD(for: delegate)
+            return
+        }
+        alignHUD(for: delegate, fastMove: false)
+        orderHUDOnScreen(for: delegate)
+    }
+
+    private func orderHUDOnScreen(for delegate: CompanionDelegate) {
+        guard let w = hudWindow, controller.isVisibleInHUD else { return }
+        w.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
+        w.level = .petOverlay
+        w.alphaValue = SmartBehaviorRuntime.shared.hiddenForFullscreenVideo ? 0 : 1
+        w.orderFrontRegardless()
+        if let p = delegate.panel, p.isVisible, p.isOnActiveSpace, !delegate.isTucked {
+            w.order(.below, relativeTo: p.windowNumber)
         }
     }
 
     func interactiveRect(for hud: NSWindow) -> CGRect {
         let full = visualHUDRect(for: hud)
-        if controller.stackExpanded || controller.isFinished || controller.items.count <= 1 {
+        if controller.stackExpanded || controller.isFinished {
             return full
         }
-        let h = min(full.height, QuickTimerHUDView.capsuleHeight + 14)
-        if controller.hudAboveAvatar {
-            return CGRect(x: full.minX, y: full.minY, width: full.width, height: h)
-        } else {
-            return CGRect(x: full.minX, y: full.maxY - h, width: full.width, height: h)
-        }
+        let w = min(full.width, max(48, controller.collapsedCapsuleWidth))
+        let x = full.midX - w / 2
+        let extraH: CGFloat = controller.items.count > 1 ? 14 : 0
+        let h = min(full.height, QuickTimerHUDView.capsuleHeight + extraH)
+        let y = controller.hudAboveAvatar ? full.minY : (full.maxY - h)
+        return CGRect(x: x, y: y, width: w, height: h)
     }
 
     func alignHUD(for delegate: CompanionDelegate, fastMove: Bool) {
@@ -1045,9 +1135,11 @@ final class QuickTimerManager {
         }
         let avatar = delegate.panel?.isVisible == true ? delegate.avatarFrame() : nil
         let peek = delegate.edgeDock?.tabFrame
-        let ref = (delegate.isTucked ? peek : avatar) ?? avatar ?? peek ?? CGRect(x: 0, y: 0, width: 96, height: 96)
+        let portraitDocked = delegate.isTucked && LivePortraitStore.shared.expectsPortraitOnScreen
+        let effectiveTucked = delegate.isTucked && !portraitDocked
+        let ref = (effectiveTucked ? peek : avatar) ?? avatar ?? peek ?? CGRect(x: 0, y: 0, width: 96, height: 96)
         guard let screen = delegate.activeScreen(ref) else { return }
-        var frame = pomodoroHUDFrame(avatar: avatar, peek: peek, isTucked: delegate.isTucked, bounds: screen.visibleFrame, size: size)
+        var frame = pomodoroHUDFrame(avatar: avatar, peek: peek, isTucked: effectiveTucked, bounds: screen.visibleFrame, size: size)
         let above = frame.midY >= ref.midY
         if controller.hudAboveAvatar != above {
             controller.hudAboveAvatar = above

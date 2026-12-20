@@ -542,21 +542,46 @@ body,
 
 .qt-deck {
   position: relative;
-  width: 192px;
+  display: inline-flex;
+  justify-content: center;
+  align-items: flex-start;
+  max-width: 192px;
   transition: height 0.34s cubic-bezier(0.22, 1.12, 0.36, 1);
+}
+
+.qt-deck.is-above {
+  align-items: flex-end;
+}
+
+.qt-deck.is-expanded {
+  width: 192px;
 }
 
 .qt-deck-card {
   position: absolute;
   left: 0;
-  width: 192px;
+  width: 100%;
   height: 38px;
   box-sizing: border-box;
-  padding: 5px 7px;
+  padding: 5px 13px 5px 6px;
   transition:
     transform 0.36s cubic-bezier(0.22, 1.12, 0.36, 1),
     opacity 0.28s ease,
     border-color 0.18s ease;
+}
+
+.qt-deck-card.is-front {
+  position: relative;
+  width: auto;
+  max-width: 192px;
+}
+
+.qt-deck.is-expanded .qt-deck-card.is-front {
+  width: 100%;
+}
+
+.qt-deck-card.has-right {
+  padding: 5px 7px 5px 6px;
 }
 
 .qt-deck.is-above .qt-deck-card {
@@ -572,8 +597,12 @@ body,
 }
 
 .qt-deck-text {
-  flex: 1;
+  flex: 0 1 auto;
   min-width: 0;
+}
+
+.qt-deck.is-expanded .qt-deck-text {
+  flex: 1;
 }
 
 .qt-deck-right {
@@ -632,6 +661,7 @@ body,
   display: flex;
   align-items: center;
   justify-content: center;
+  flex-shrink: 0;
 }
 
 .hud-ring-icon {

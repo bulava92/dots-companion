@@ -534,3 +534,25 @@ struct PetLinkTabView: View {
         }
     }
 }
+
+extension PetLinkManager {
+    private static let unreadByRoomStorageKey = "petlink-unread-by-room-v1"
+
+    func saveUnreadCounts() {
+        let nonZero = unreadByRoom.filter { $0.value > 0 }
+        if nonZero.isEmpty {
+            UserDefaults.standard.removeObject(forKey: Self.unreadByRoomStorageKey)
+        } else if let data = try? JSONEncoder().encode(nonZero) {
+            UserDefaults.standard.set(data, forKey: Self.unreadByRoomStorageKey)
+        }
+    }
+
+    func loadUnreadCounts() {
+        guard let data = UserDefaults.standard.data(forKey: Self.unreadByRoomStorageKey),
+              let saved = try? JSONDecoder().decode([String: Int].self, from: data) else { return }
+        let validIds = Set(rooms.map(\.id))
+        let filtered = saved.filter { validIds.contains($0.key) && $0.value > 0 }
+        unreadByRoom = filtered
+        unreadCount = filtered.values.reduce(0, +)
+    }
+}
