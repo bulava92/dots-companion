@@ -1024,12 +1024,20 @@ export const OverlayApp: React.FC = () => {
     let wasSlowTick = false;
     const scheduleNext = (slow: boolean) => {
       if (slow) {
-        idleTimer = window.setTimeout(() => {
-          idleTimer = 0;
-          raf = requestAnimationFrame(tick);
-        }, 350);
+        if (!idleTimer) {
+          idleTimer = window.setTimeout(() => {
+            idleTimer = 0;
+            if (!raf) raf = requestAnimationFrame(tick);
+          }, 350);
+        }
       } else {
-        raf = requestAnimationFrame(tick);
+        if (idleTimer) {
+          window.clearTimeout(idleTimer);
+          idleTimer = 0;
+        }
+        if (!raf) {
+          raf = requestAnimationFrame(tick);
+        }
       }
     };
     const wake = () => {
@@ -1050,6 +1058,7 @@ export const OverlayApp: React.FC = () => {
       { x: 0.10, y: -0.46 },
     ];
     const tick = (nowMs: number) => {
+      raf = 0;
       const dt = lastFrameMs > 0 ? Math.min(0.1, Math.max(0.002, (nowMs - lastFrameMs) / 1000)) : 1 / 60;
       lastFrameMs = nowMs;
       const tSec = nowMs / 1000;
@@ -1151,7 +1160,7 @@ export const OverlayApp: React.FC = () => {
         };
         wasSlowTick = false;
         notifyBot3DPoseDirty();
-        raf = requestAnimationFrame(tick);
+        scheduleNext(false);
       };
 
       const sig = signatureClipRef.current;

@@ -473,11 +473,16 @@ final class LivePortraitStore: ObservableObject {
     }
 
     var cacheDirectory: URL {
-        let base = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
-            ?? FileManager.default.temporaryDirectory
-        let dir = base.appendingPathComponent("DotsCompanion/live-portraits", isDirectory: true)
+        let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support", isDirectory: true)
+        let dir = appSupport.appendingPathComponent("DotsCompanion/live-portraits", isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         return dir
+    }
+
+    private var legacyCacheDirectory: URL? {
+        FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first?
+            .appendingPathComponent("DotsCompanion/live-portraits", isDirectory: true)
     }
 
     nonisolated static var defaultModelDirectory: URL {
@@ -517,6 +522,7 @@ final class LivePortraitStore: ObservableObject {
         self.hdrHighlights = d.object(forKey: Keys.hdrHighlights) == nil ? 0.75 : min(2.0, max(0.0, d.double(forKey: Keys.hdrHighlights)))
         self.hdrFrameGlow = d.object(forKey: Keys.hdrFrameGlow) == nil ? 0.85 : min(2.0, max(0.0, d.double(forKey: Keys.hdrFrameGlow)))
 
+        migrateLegacyCacheIfNeeded()
         loadMetadata()
         refreshModelsStatus()
         if enabled {
@@ -1088,6 +1094,59 @@ final class LivePortraitStore: ObservableObject {
         sharedDevice = d
         sharedQueue = q
         return d
+    }
+
+    private func migrateLegacyCacheIfNeeded() {
+        let fm = FileManager.default
+        guard let legacyDir = legacyCacheDirectory,
+              fm.fileExists(atPath: legacyDir.path),
+              let items = try? fm.contentsOfDirectory(at: legacyDir, includingPropertiesForKeys: nil),
+              !items.isEmpty else {
+            return
+        }
+        let targetDir = cacheDirectory
+        let legacyMetaURL = legacyDir.appendingPathComponent("portraits.json")
+        let targetMetaURL = targetDir.appendingPathComponent("portraits.json")
+
+        for item in items where item.lastPathComponent != "portraits.json" {
+            let dst = targetDir.appendingPathComponent(item.lastPathComponent)
+            guard !fm.fileExists(atPath: dst.path) else { continue }
+            do {
+                try fm.moveItem(at: item, to: dst)
+            } catch {
+                try? fm.copyItem(at: item, to: dst)
+                if fm.fileExists(atPath: dst.path) {
+                    try? fm.removeItem(at: item)
+                }
+            }
+        }
+
+        if fm.fileExists(atPath: legacyMetaURL.path) {
+            if !fm.fileExists(atPath: targetMetaURL.path) {
+                try? fm.moveItem(at: legacyMetaURL, to: targetMetaURL)
+            } else if let legacyData = try? Data(contentsOf: legacyMetaURL),
+                      let legacyEntries = try? JSONDecoder().decode([LivePortraitEntry].self, from: legacyData),
+                      let targetData = try? Data(contentsOf: targetMetaURL),
+                      var targetEntries = try? JSONDecoder().decode([LivePortraitEntry].self, from: targetData) {
+                let existingIds = Set(targetEntries.map(\.id))
+                let extra = legacyEntries.filter { !existingIds.contains($0.id) }
+                if !extra.isEmpty {
+                    targetEntries.append(contentsOf: extra)
+                    if let merged = try? JSONEncoder().encode(targetEntries) {
+                        try? merged.write(to: targetMetaURL, options: .atomic)
+                    }
+                }
+                try? fm.removeItem(at: legacyMetaURL)
+            }
+        }
+
+        if let remaining = try? fm.contentsOfDirectory(atPath: legacyDir.path), remaining.isEmpty {
+            try? fm.removeItem(at: legacyDir)
+            let legacyParent = legacyDir.deletingLastPathComponent()
+            if let parentRemaining = try? fm.contentsOfDirectory(atPath: legacyParent.path), parentRemaining.isEmpty {
+                try? fm.removeItem(at: legacyParent)
+            }
+        }
     }
 
     private func loadMetadata() {
