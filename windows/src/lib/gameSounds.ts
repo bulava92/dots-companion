@@ -1,6 +1,18 @@
 export type GameSoundKind = "move" | "miss" | "hit" | "sunk" | "win" | "lose" | "draw";
 
 let audioCtx: AudioContext | null = null;
+let suspendTimer: number | null = null;
+
+function scheduleSuspend(): void {
+  if (typeof window === "undefined") return;
+  if (suspendTimer !== null) window.clearTimeout(suspendTimer);
+  suspendTimer = window.setTimeout(() => {
+    suspendTimer = null;
+    if (audioCtx && audioCtx.state === "running") {
+      void audioCtx.suspend().catch(() => {});
+    }
+  }, 2500);
+}
 
 function getAudioContext(): AudioContext | null {
   try {
@@ -10,6 +22,10 @@ function getAudioContext(): AudioContext | null {
         (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
       if (!Ctor) return null;
       audioCtx = new Ctor();
+    }
+    if (suspendTimer !== null) {
+      window.clearTimeout(suspendTimer);
+      suspendTimer = null;
     }
     if (audioCtx.state === "suspended") {
       void audioCtx.resume().catch(() => {});
@@ -80,6 +96,7 @@ export function playGameSound(kind: GameSoundKind): void {
         playTone(ctx, 523.25, 523.25, 0.09, 0.15, 0.07, "sine");
         break;
     }
+    scheduleSuspend();
   } catch {
     // Ignore audio errors
   }

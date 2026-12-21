@@ -346,7 +346,7 @@ pub fn lan_start(app: AppHandle, room_tag: String, peer_id: String, display_name
                         });
                     }
                     Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock => {
-                        std::thread::sleep(Duration::from_millis(50));
+                        std::thread::sleep(Duration::from_millis(200));
                     }
                     Err(_) => break,
                 }
@@ -366,7 +366,7 @@ pub fn lan_start(app: AppHandle, room_tag: String, peer_id: String, display_name
             let mut recv_sock = None;
             for attempt in 0..3 {
                 if let Ok(s) = UdpSocket::bind(format!("0.0.0.0:{LAN_UDP_PORT}")) {
-                    let _ = s.set_nonblocking(true);
+                    let _ = s.set_read_timeout(Some(Duration::from_millis(400)));
                     recv_sock = Some(s);
                     break;
                 }
@@ -390,6 +390,7 @@ pub fn lan_start(app: AppHandle, room_tag: String, peer_id: String, display_name
             .unwrap_or_default();
 
             let mut ifaces: Vec<(Ipv4Addr, Ipv4Addr)> = Vec::new();
+            let mut iface_sockets: Vec<(Ipv4Addr, UdpSocket)> = Vec::new();
             let mut last_iface_scan = Instant::now() - Duration::from_secs(30);
             let mut last_beacon = Instant::now() - Duration::from_secs(10);
             let mut last_prune = Instant::now();
@@ -398,18 +399,25 @@ pub fn lan_start(app: AppHandle, room_tag: String, peer_id: String, display_name
             while running_udp.load(Ordering::Relaxed) {
                 if last_iface_scan.elapsed() >= Duration::from_secs(15) {
                     last_iface_scan = Instant::now();
-                    ifaces = win_monitors::local_ipv4_interfaces();
+                    let next_ifaces = win_monitors::local_ipv4_interfaces();
+                    if next_ifaces != ifaces {
+                        ifaces = next_ifaces;
+                        iface_sockets.clear();
+                        for (local_ip, bcast_ip) in &ifaces {
+                            if let Ok(s) = UdpSocket::bind(SocketAddr::new(IpAddr::V4(*local_ip), 0)) {
+                                let _ = s.set_broadcast(true);
+                                iface_sockets.push((*bcast_ip, s));
+                            }
+                        }
+                    }
                 }
 
                 if last_beacon.elapsed() >= Duration::from_secs(3) {
                     last_beacon = Instant::now();
-                    if !ifaces.is_empty() {
-                        for (local_ip, bcast_ip) in &ifaces {
-                            if let Ok(s) = UdpSocket::bind(SocketAddr::new(IpAddr::V4(*local_ip), 0)) {
-                                let _ = s.set_broadcast(true);
-                                let _ = s.send_to(&beacon_bytes, SocketAddr::new(IpAddr::V4(*bcast_ip), LAN_UDP_PORT));
-                                let _ = s.send_to(&beacon_bytes, SocketAddr::new(IpAddr::V4(Ipv4Addr::BROADCAST), LAN_UDP_PORT));
-                            }
+                    if !iface_sockets.is_empty() {
+                        for (bcast_ip, s) in &iface_sockets {
+                            let _ = s.send_to(&beacon_bytes, SocketAddr::new(IpAddr::V4(*bcast_ip), LAN_UDP_PORT));
+                            let _ = s.send_to(&beacon_bytes, SocketAddr::new(IpAddr::V4(Ipv4Addr::BROADCAST), LAN_UDP_PORT));
                         }
                     } else if let Some(ref s) = send_sock {
                         let _ = s.send_to(&beacon_bytes, format!("255.255.255.255:{LAN_UDP_PORT}"));
@@ -418,7 +426,7 @@ pub fn lan_start(app: AppHandle, room_tag: String, peer_id: String, display_name
 
                 let mut changed = false;
                 if let Some(ref s) = recv_sock {
-                    while let Ok((n, src)) = s.recv_from(&mut buf) {
+                    if let Ok((n, src)) = s.recv_from(&mut buf) {
                         if let Ok(b) = serde_json::from_slice::<LanBeacon>(&buf[..n]) {
                             if b.t == "dots-lan" && b.r == tag_udp && b.p != my_peer && b.port > 0 {
                                 if let Ok(mut map) = peers_udp.lock() {
@@ -448,6 +456,8 @@ pub fn lan_start(app: AppHandle, room_tag: String, peer_id: String, display_name
                             }
                         }
                     }
+                } else {
+                    std::thread::sleep(Duration::from_millis(400));
                 }
 
                 if last_prune.elapsed() >= Duration::from_secs(4) {
@@ -464,8 +474,6 @@ pub fn lan_start(app: AppHandle, room_tag: String, peer_id: String, display_name
                 if changed {
                     emit_lan_peers(&app_udp, &peers_udp);
                 }
-
-                std::thread::sleep(Duration::from_millis(50));
             }
         })
     };

@@ -1,8 +1,22 @@
 import type { AppSettings, CardChime } from "../types/companion";
 
 let audioCtx: AudioContext | null = null;
+let suspendTimer: number | null = null;
 let currentSpeechAudio: HTMLAudioElement | null = null;
 let currentAbort: AbortController | null = null;
+
+function scheduleAudioSuspend(delayMs = 2500): void {
+  if (typeof window === "undefined") return;
+  if (suspendTimer !== null) {
+    window.clearTimeout(suspendTimer);
+  }
+  suspendTimer = window.setTimeout(() => {
+    suspendTimer = null;
+    if (audioCtx && audioCtx.state === "running") {
+      void audioCtx.suspend().catch(() => {});
+    }
+  }, delayMs);
+}
 
 function ensureAudioContext(): AudioContext | null {
   if (typeof window === "undefined") return null;
@@ -10,6 +24,10 @@ function ensureAudioContext(): AudioContext | null {
   if (!Ctor) return null;
   if (!audioCtx) {
     audioCtx = new Ctor();
+  }
+  if (suspendTimer !== null) {
+    window.clearTimeout(suspendTimer);
+    suspendTimer = null;
   }
   if (audioCtx.state === "suspended") {
     void audioCtx.resume().catch(() => {});
@@ -106,6 +124,7 @@ export function playChime(chime: CardChime, volume = 0.42): void {
       playTone(196, 146.8, 0.02, 0.2, "sine", 0.3);
       break;
   }
+  scheduleAudioSuspend(2500);
 }
 
 export interface TTSStateListener {

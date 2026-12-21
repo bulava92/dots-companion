@@ -431,6 +431,17 @@ function drawVisorCanvas(
   ctx.restore();
 }
 
+const bot3DWakeListeners = new Set<() => void>();
+
+export function notifyBot3DPoseDirty(): void {
+  bot3DWakeListeners.forEach((fn) => fn());
+}
+
+function effectiveBotDpr(size: number): number {
+  const raw = typeof window !== "undefined" ? window.devicePixelRatio || 1 : 1;
+  return Math.min(raw, size >= 110 ? 1.5 : 2);
+}
+
 export const Bot3DCanvas: React.FC<Bot3DCanvasProps> = ({ size, poseRef, customPetOverride, onFrameRendered }) => {
   const hostRef = useRef<HTMLDivElement | null>(null);
   const rendererRef = useRef<THREE.WebGLRenderer | null>(null);
@@ -451,7 +462,7 @@ export const Bot3DCanvas: React.FC<Bot3DCanvasProps> = ({ size, poseRef, customP
       powerPreference: "default",
       premultipliedAlpha: true,
     });
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    renderer.setPixelRatio(effectiveBotDpr(size));
     renderer.setClearColor(0x000000, 0);
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -559,9 +570,10 @@ export const Bot3DCanvas: React.FC<Bot3DCanvasProps> = ({ size, poseRef, customP
     const visorCtx = visorCanvas.getContext("2d")!;
     const visorTex = new THREE.CanvasTexture(visorCanvas);
     visorTex.colorSpace = THREE.SRGBColorSpace;
-    visorTex.minFilter = THREE.LinearMipmapLinearFilter;
+    visorTex.generateMipmaps = false;
+    visorTex.minFilter = THREE.LinearFilter;
     visorTex.magFilter = THREE.LinearFilter;
-    visorTex.anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
+    visorTex.anisotropy = 1;
 
     const visorEyeMat = new THREE.MeshBasicMaterial({
       map: visorTex,
@@ -963,17 +975,46 @@ export const Bot3DCanvas: React.FC<Bot3DCanvasProps> = ({ size, poseRef, customP
     let lastHdrActive = -1;
     let rafId = 0;
     let idleTimerId = 0;
+    let throttleTimerId = 0;
+    let lastRenderMs = 0;
     let lastRenderedSig = "";
+    let contextLost = false;
 
-    const scheduleIdleCheck = () => {
-      if (idleTimerId) return;
+    const scheduleIdleCheck = (delayMs = 450) => {
+      if (idleTimerId || throttleTimerId) return;
       idleTimerId = window.setTimeout(() => {
         idleTimerId = 0;
-        if (!document.hidden && rafId === 0) {
+        if (!document.hidden && !contextLost && rafId === 0) {
           rafId = requestAnimationFrame(renderFrame);
         }
-      }, 90);
+      }, delayMs);
     };
+
+    const scheduleThrottled = (delayMs: number) => {
+      if (throttleTimerId) return;
+      if (idleTimerId) {
+        window.clearTimeout(idleTimerId);
+        idleTimerId = 0;
+      }
+      throttleTimerId = window.setTimeout(() => {
+        throttleTimerId = 0;
+        if (!document.hidden && !contextLost && rafId === 0) {
+          rafId = requestAnimationFrame(renderFrame);
+        }
+      }, Math.max(12, Math.round(delayMs)));
+    };
+
+    const wakeNow = () => {
+      if (document.hidden || contextLost) return;
+      if (idleTimerId) {
+        window.clearTimeout(idleTimerId);
+        idleTimerId = 0;
+      }
+      if (rafId === 0 && throttleTimerId === 0) {
+        rafId = requestAnimationFrame(renderFrame);
+      }
+    };
+    bot3DWakeListeners.add(wakeNow);
 
     const moodSignature = (m: Bot3DPose["mood"]): string => {
       switch (m.type) {
@@ -994,7 +1035,7 @@ export const Bot3DCanvas: React.FC<Bot3DCanvasProps> = ({ size, poseRef, customP
 
     const renderFrame = (now = performance.now()) => {
       rafId = 0;
-      if (document.hidden) return;
+      if (document.hidden || contextLost) return;
       const pose = poseRef.current;
       const effectiveCustom =
         customOverrideRef.current !== undefined ? customOverrideRef.current : activeCustomPet;
@@ -1005,11 +1046,29 @@ export const Bot3DCanvas: React.FC<Bot3DCanvasProps> = ({ size, poseRef, customP
           : `${pose.prop.type}:${Math.round(pose.prop.t * 100)}:${Math.round(pose.prop.amount * 100)}`;
       const frameSig = `${renderer.domElement.width}|${pose.skin}|${pose.eyeColor}|${pose.visorLabel ?? ""}|${pose.ringAlert ? 1 : 0}|${pose.nightDim ? 1 : 0}|${pose.hdrGlow ? 1 : 0}|${Math.round((pose.hdrIntensity ?? 1) * 20)}|${customSig}|${moodSignature(pose.mood)}|${propSig}|${Math.round(pose.yaw * 20)}|${Math.round(pose.pitch * 20)}|${Math.round(pose.roll * 20)}|${Math.round(pose.dx * 500)}|${Math.round(pose.dy * 500)}|${Math.round(pose.scaleX * 500)}|${Math.round(pose.scaleY * 500)}|${Math.round(pose.earL * 50)}|${Math.round(pose.earR * 50)}|${Math.round(pose.armL * 50)}|${Math.round(pose.armR * 50)}|${Math.round(pose.workingGlow * 20)}`;
 
-      if (animatedParts.length === 0 && frameSig === lastRenderedSig) {
-        scheduleIdleCheck();
+      const poseUnchanged = frameSig === lastRenderedSig;
+      if (animatedParts.length === 0 && poseUnchanged) {
+        scheduleIdleCheck(450);
+        return;
+      }
+      const isIdleCustomAnim = animatedParts.length > 0 && poseUnchanged;
+      const isPureGazeMove =
+        !poseUnchanged &&
+        animatedParts.length === 0 &&
+        pose.mood.type === "neutral" &&
+        pose.mood.blink === 0 &&
+        pose.prop.type === "none" &&
+        pose.dx === 0 &&
+        pose.dy === 0 &&
+        Math.abs(pose.scaleX - 1) < 0.002 &&
+        Math.abs(pose.scaleY - 1) < 0.002;
+      const minGapMs = isIdleCustomAnim ? 50 : isPureGazeMove ? 32 : 0;
+      if (minGapMs > 0 && lastRenderMs > 0 && now - lastRenderMs < minGapMs) {
+        scheduleThrottled(minGapMs - (now - lastRenderMs));
         return;
       }
       lastRenderedSig = frameSig;
+      lastRenderMs = now;
       if (effectiveCustom) {
         applyCustomPet(effectiveCustom);
       } else {
@@ -1283,10 +1342,14 @@ export const Bot3DCanvas: React.FC<Bot3DCanvasProps> = ({ size, poseRef, customP
 
       renderer.render(scene, camera);
       onFrameRenderedRef.current?.(renderer.domElement);
-      if (animatedParts.length > 0 || pose.mood.type !== "neutral" || pose.prop.type !== "none") {
+      if (isIdleCustomAnim) {
+        scheduleThrottled(50);
+      } else if (isPureGazeMove) {
+        scheduleThrottled(32);
+      } else if (animatedParts.length > 0 || pose.mood.type !== "neutral" || pose.prop.type !== "none") {
         rafId = requestAnimationFrame(renderFrame);
       } else {
-        // Check again next frame in case gaze/motion is actively moving; if unchanged, next tick drops to 90ms idle check
+        // Check once more next frame in case motion continues; otherwise drops cleanly to idle sleep
         rafId = requestAnimationFrame(renderFrame);
       }
     };
@@ -1296,7 +1359,6 @@ export const Bot3DCanvas: React.FC<Bot3DCanvasProps> = ({ size, poseRef, customP
     renderer.domElement.style.width = `${initSide}px`;
     renderer.domElement.style.height = `${initSide}px`;
 
-    let contextLost = false;
     let recoverTimerId = 0;
     const onContextLost = (e: Event) => {
       e.preventDefault();
@@ -1308,6 +1370,10 @@ export const Bot3DCanvas: React.FC<Bot3DCanvasProps> = ({ size, poseRef, customP
       if (idleTimerId) {
         window.clearTimeout(idleTimerId);
         idleTimerId = 0;
+      }
+      if (throttleTimerId) {
+        window.clearTimeout(throttleTimerId);
+        throttleTimerId = 0;
       }
       if (!recoverTimerId) {
         recoverTimerId = window.setTimeout(() => {
@@ -1328,8 +1394,8 @@ export const Bot3DCanvas: React.FC<Bot3DCanvasProps> = ({ size, poseRef, customP
     renderer.domElement.addEventListener("webglcontextrestored", onContextRestored, false);
 
     const onVisibilityChange = () => {
-      if (!document.hidden && !contextLost && rafId === 0) {
-        rafId = requestAnimationFrame(renderFrame);
+      if (!document.hidden && !contextLost) {
+        wakeNow();
       }
     };
     document.addEventListener("visibilitychange", onVisibilityChange);
@@ -1340,9 +1406,11 @@ export const Bot3DCanvas: React.FC<Bot3DCanvasProps> = ({ size, poseRef, customP
       renderer.domElement.removeEventListener("webglcontextlost", onContextLost, false);
       renderer.domElement.removeEventListener("webglcontextrestored", onContextRestored, false);
       document.removeEventListener("visibilitychange", onVisibilityChange);
+      bot3DWakeListeners.delete(wakeNow);
       unsubCustom();
       if (rafId) cancelAnimationFrame(rafId);
       if (idleTimerId) window.clearTimeout(idleTimerId);
+      if (throttleTimerId) window.clearTimeout(throttleTimerId);
       if (recoverTimerId) window.clearTimeout(recoverTimerId);
       rendererRef.current = null;
       scene.traverse((obj) => {
@@ -1369,6 +1437,7 @@ export const Bot3DCanvas: React.FC<Bot3DCanvasProps> = ({ size, poseRef, customP
   useEffect(() => {
     const r = rendererRef.current;
     if (!r) return;
+    r.setPixelRatio(effectiveBotDpr(size));
     const side = Math.max(96, Math.round(size * 1.52));
     r.setSize(side, side, false);
     r.domElement.style.width = `${side}px`;
@@ -1380,6 +1449,7 @@ export const Bot3DCanvas: React.FC<Bot3DCanvasProps> = ({ size, poseRef, customP
       cam.fov = (2 * Math.atan(Math.tan(baseHalfRad) * ratio) * 180) / Math.PI;
       cam.updateProjectionMatrix();
     }
+    notifyBot3DPoseDirty();
   }, [size, contextKey]);
 
   const canvasSide = Math.max(96, Math.round(size * 1.52));

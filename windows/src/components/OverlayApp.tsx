@@ -32,6 +32,7 @@ import { addShelfText, addShelfUrl } from "../lib/petShelf";
 import { t } from "../lib/i18n";
 import { useOverlayDropAndPaste, useOverlayPetLinkHost } from "./OverlayDropAndMute";
 import { CleanModeHud } from "./CleanModeHud";
+import { notifyBot3DPoseDirty } from "./Bot3DCanvas";
 import { PetGestureDetector } from "../lib/petDetector";
 import { useCardQueue } from "../lib/cardQueue";
 import { handleNotificationCardClick, pickNextClickReaction, runPetGesture, usePetGestureTracker } from "../lib/gestures";
@@ -253,11 +254,14 @@ export const OverlayApp: React.FC = () => {
     setTimerAlertLabel(null);
   }, []);
 
+  const wakePoseLoopRef = useRef<(() => void) | null>(null);
+
   const playOriginal = useCallback((kind: Effect, ifIdle = false): boolean => {
     if (!ORIGINAL_MOTIONS.has(kind)) return false;
     if (ifIdle && (originalClipRef.current || signatureClipRef.current)) return false;
     const durationMs = getOriginalDuration(kind) * 1000;
     originalClipRef.current = { kind, startMs: performance.now(), durationMs };
+    wakePoseLoopRef.current?.();
     return true;
   }, []);
 
@@ -266,6 +270,7 @@ export const OverlayApp: React.FC = () => {
     const durationMs = getSignatureDuration(motion) * 1000;
     signatureClipRef.current = { motion, startMs: performance.now(), durationMs };
     setActiveSigMotion(motion);
+    wakePoseLoopRef.current?.();
   }, []);
 
   // Quick Timer actions (multi-timer)
@@ -797,6 +802,8 @@ export const OverlayApp: React.FC = () => {
         void reloadSettings();
       }),
       listenCursor((c) => {
+        const prevHover = liveFlagsRef.current.hoveringFace;
+        const prevGaze = gazeTargetRef.current;
         setHoveringFace(c.insideFace);
         if (liveFlagsRef.current.dragging) {
           const now = performance.now();
@@ -807,13 +814,14 @@ export const OverlayApp: React.FC = () => {
           const targetTilt = Math.max(-18, Math.min(18, vx * 0.022));
           dragMotionRef.current.tilt += (targetTilt - dragMotionRef.current.tilt) * 0.45;
         }
+        let nextGaze = { x: 0, y: 0 };
         if (c.active) {
           const dx = c.localX - c.mascotX;
           const dy = c.localY - c.mascotY;
           if (c.everywhere || settingsRef.current.gazeEverywhere) {
             const depth = Math.max(220, settingsRef.current.size * 2.6);
             const denom = Math.hypot(c.dist, depth);
-            gazeTargetRef.current = {
+            nextGaze = {
               x: dx / denom,
               y: dy / denom,
             };
@@ -824,13 +832,20 @@ export const OverlayApp: React.FC = () => {
             const falloff = 1 - u * u * (3 - 2 * u);
             const depth = Math.max(65, settingsRef.current.size * 0.85);
             const denom = Math.hypot(c.dist, depth);
-            gazeTargetRef.current = {
+            nextGaze = {
               x: (dx / denom) * falloff,
               y: (dy / denom) * falloff,
             };
           }
-        } else {
-          gazeTargetRef.current = { x: 0, y: 0 };
+        }
+        gazeTargetRef.current = nextGaze;
+        if (
+          liveFlagsRef.current.dragging ||
+          c.insideFace !== prevHover ||
+          Math.abs(nextGaze.x - prevGaze.x) > 0.003 ||
+          Math.abs(nextGaze.y - prevGaze.y) > 0.003
+        ) {
+          wakePoseLoopRef.current?.();
         }
 
         const nearPet = c.dist <= Math.max(settingsRef.current.size * 0.9, 68);
@@ -955,8 +970,10 @@ export const OverlayApp: React.FC = () => {
           !signatureClipRef.current
         ) {
           blinkRef.current = true;
+          wakePoseLoopRef.current?.();
           unblinkTimer = window.setTimeout(() => {
             blinkRef.current = false;
+            wakePoseLoopRef.current?.();
             scheduleBlink();
           }, 115);
         } else {
@@ -1004,16 +1021,28 @@ export const OverlayApp: React.FC = () => {
     let idleGlancing = false;
     let idleNextSec = 0;
     let eyeCur = { x: 0, y: 0 };
+    let wasSlowTick = false;
     const scheduleNext = (slow: boolean) => {
       if (slow) {
         idleTimer = window.setTimeout(() => {
           idleTimer = 0;
           raf = requestAnimationFrame(tick);
-        }, 100);
+        }, 350);
       } else {
         raf = requestAnimationFrame(tick);
       }
     };
+    const wake = () => {
+      if (idleTimer) {
+        window.clearTimeout(idleTimer);
+        idleTimer = 0;
+      }
+      if (!raf) {
+        raf = requestAnimationFrame(tick);
+      }
+      notifyBot3DPoseDirty();
+    };
+    wakePoseLoopRef.current = wake;
     const idleSpots = [
       { x: -0.62, y: 0.05 }, { x: 0.62, y: 0.05 },
       { x: -0.46, y: -0.40 }, { x: 0.46, y: -0.40 },
@@ -1120,6 +1149,8 @@ export const OverlayApp: React.FC = () => {
           hdrGlow: !!cfg.hdrGlow,
           hdrIntensity: cfg.hdrIntensity ?? 1.0,
         };
+        wasSlowTick = false;
+        notifyBot3DPoseDirty();
         raf = requestAnimationFrame(tick);
       };
 
@@ -1217,12 +1248,17 @@ export const OverlayApp: React.FC = () => {
         !liveFlagsRef.current.dragging &&
         !liveFlagsRef.current.landingBounce &&
         !liveFlagsRef.current.burst;
-      const canSlowTick = !pointerDriving && gazeSettled && springsSettled && !blinkRef.current && !petHearts;
+      const canSlowTick = gazeSettled && springsSettled && !blinkRef.current && !petHearts;
+      if (!canSlowTick || !wasSlowTick) {
+        notifyBot3DPoseDirty();
+      }
+      wasSlowTick = canSlowTick;
       scheduleNext(canSlowTick);
     };
 
     raf = requestAnimationFrame(tick);
     return () => {
+      wakePoseLoopRef.current = null;
       if (raf) cancelAnimationFrame(raf);
       if (idleTimer) window.clearTimeout(idleTimer);
     };

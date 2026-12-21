@@ -2,6 +2,8 @@
 use std::ffi::c_void;
 #[cfg(target_os = "windows")]
 use std::sync::atomic::{AtomicBool, Ordering};
+#[cfg(target_os = "windows")]
+use std::sync::{mpsc, OnceLock};
 
 #[cfg(target_os = "windows")]
 static LAST_MIC_MUTED: AtomicBool = AtomicBool::new(false);
@@ -9,6 +11,8 @@ static LAST_MIC_MUTED: AtomicBool = AtomicBool::new(false);
 static LAST_MEDIA_PLAYING: AtomicBool = AtomicBool::new(false);
 #[cfg(target_os = "windows")]
 static SMTC_IN_FLIGHT: AtomicBool = AtomicBool::new(false);
+#[cfg(target_os = "windows")]
+static SMTC_WORKER: OnceLock<mpsc::SyncSender<mpsc::SyncSender<bool>>> = OnceLock::new();
 
 #[cfg(target_os = "windows")]
 const VPN_KEYWORDS: &[&str] = &[
@@ -116,11 +120,10 @@ pub fn toggle_mic_mute() -> bool {
     false
 }
 
-/// Native WinRT SMTC check with MTA init, 400ms hard timeout, and single-flight protection
-/// so a wedged Windows SMTC broker can never hang the app or leak worker threads.
+/// Native WinRT SMTC check using a single persistent MTA worker thread, 400ms hard timeout,
+/// and single-flight protection so a wedged SMTC broker can never hang the app or spawn threads.
 #[cfg(target_os = "windows")]
 pub fn is_media_playing() -> bool {
-    use std::sync::mpsc;
     use std::time::Duration;
     use windows::Media::Control::{
         GlobalSystemMediaTransportControlsSessionManager,
@@ -135,47 +138,56 @@ pub fn is_media_playing() -> bool {
         return LAST_MEDIA_PLAYING.load(Ordering::Relaxed);
     }
 
-    struct InFlightGuard;
-    impl Drop for InFlightGuard {
-        fn drop(&mut self) {
-            SMTC_IN_FLIGHT.store(false, Ordering::SeqCst);
-        }
-    }
-
-    let (tx, rx) = mpsc::sync_channel::<bool>(1);
-    std::thread::spawn(move || {
-        let _guard = InFlightGuard;
-        let playing = unsafe {
-            let hr = CoInitializeEx(None, COINIT_MULTITHREADED);
-            let should_uninit = hr.is_ok();
-            let res = (|| -> bool {
-                let Ok(op) = GlobalSystemMediaTransportControlsSessionManager::RequestAsync() else {
-                    return false;
-                };
-                let Ok(mgr) = op.join() else {
-                    return false;
-                };
-                let Ok(session) = mgr.GetCurrentSession() else {
-                    return false;
-                };
-                let Ok(info) = session.GetPlaybackInfo() else {
-                    return false;
-                };
-                let Ok(status) = info.PlaybackStatus() else {
-                    return false;
-                };
-                status == GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing
-            })();
-            if should_uninit {
-                CoUninitialize();
-            }
-            res
-        };
-        LAST_MEDIA_PLAYING.store(playing, Ordering::Relaxed);
-        let _ = tx.try_send(playing);
+    let worker_tx = SMTC_WORKER.get_or_init(|| {
+        let (req_tx, req_rx) = mpsc::sync_channel::<mpsc::SyncSender<bool>>(1);
+        let _ = std::thread::Builder::new()
+            .name("dots-smtc-worker".into())
+            .spawn(move || unsafe {
+                let hr = CoInitializeEx(None, COINIT_MULTITHREADED);
+                let should_uninit = hr.is_ok();
+                while let Ok(reply_tx) = req_rx.recv() {
+                    struct InFlightGuard;
+                    impl Drop for InFlightGuard {
+                        fn drop(&mut self) {
+                            SMTC_IN_FLIGHT.store(false, Ordering::SeqCst);
+                        }
+                    }
+                    let _guard = InFlightGuard;
+                    let playing = (|| -> bool {
+                        let Ok(op) = GlobalSystemMediaTransportControlsSessionManager::RequestAsync() else {
+                            return false;
+                        };
+                        let Ok(mgr) = op.join() else {
+                            return false;
+                        };
+                        let Ok(session) = mgr.GetCurrentSession() else {
+                            return false;
+                        };
+                        let Ok(info) = session.GetPlaybackInfo() else {
+                            return false;
+                        };
+                        let Ok(status) = info.PlaybackStatus() else {
+                            return false;
+                        };
+                        status == GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing
+                    })();
+                    LAST_MEDIA_PLAYING.store(playing, Ordering::Relaxed);
+                    let _ = reply_tx.try_send(playing);
+                }
+                if should_uninit {
+                    CoUninitialize();
+                }
+            });
+        req_tx
     });
 
-    match rx.recv_timeout(Duration::from_millis(400)) {
+    let (reply_tx, reply_rx) = mpsc::sync_channel::<bool>(1);
+    if worker_tx.try_send(reply_tx).is_err() {
+        SMTC_IN_FLIGHT.store(false, Ordering::SeqCst);
+        return LAST_MEDIA_PLAYING.load(Ordering::Relaxed);
+    }
+
+    match reply_rx.recv_timeout(Duration::from_millis(400)) {
         Ok(val) => val,
         Err(_) => LAST_MEDIA_PLAYING.load(Ordering::Relaxed),
     }
