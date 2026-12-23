@@ -280,68 +280,70 @@ final class PetLinkLANTransport {
             var buf = [UInt8](repeating: 0, count: 1024)
 
             while !stopFlag.isClaimed {
-                let now = Date()
-                if now.timeIntervalSince(lastIfaceScan) >= 15.0 {
-                    lastIfaceScan = now
-                    directedBcasts = Self.localBroadcastSockaddrs(port: Self.udpDiscoveryPort)
-                }
-                if sendFd >= 0 && now.timeIntervalSince(lastBeacon) >= 3.0 {
-                    lastBeacon = now
-                    beaconData.withUnsafeBytes { raw in
-                        guard let base = raw.baseAddress else { return }
-                        for var dst in directedBcasts {
-                            withUnsafePointer(to: &dst) { ptr in
+                autoreleasepool {
+                    let now = Date()
+                    if now.timeIntervalSince(lastIfaceScan) >= 15.0 {
+                        lastIfaceScan = now
+                        directedBcasts = Self.localBroadcastSockaddrs(port: Self.udpDiscoveryPort)
+                    }
+                    if sendFd >= 0 && now.timeIntervalSince(lastBeacon) >= 3.0 {
+                        lastBeacon = now
+                        beaconData.withUnsafeBytes { raw in
+                            guard let base = raw.baseAddress else { return }
+                            for var dst in directedBcasts {
+                                withUnsafePointer(to: &dst) { ptr in
+                                    ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) { sa in
+                                        _ = sendto(sendFd, base, beaconData.count, 0, sa, socklen_t(MemoryLayout<sockaddr_in>.size))
+                                    }
+                                }
+                            }
+                            withUnsafePointer(to: &bcastAddr) { ptr in
                                 ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) { sa in
                                     _ = sendto(sendFd, base, beaconData.count, 0, sa, socklen_t(MemoryLayout<sockaddr_in>.size))
                                 }
                             }
                         }
-                        withUnsafePointer(to: &bcastAddr) { ptr in
-                            ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) { sa in
-                                _ = sendto(sendFd, base, beaconData.count, 0, sa, socklen_t(MemoryLayout<sockaddr_in>.size))
+                    }
+
+                    if recvFd >= 0 {
+                        while true {
+                            var srcAddr = sockaddr_in()
+                            var srcLen = socklen_t(MemoryLayout<sockaddr_in>.size)
+                            let n = withUnsafeMutablePointer(to: &srcAddr) { ptr in
+                                ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) { sa in
+                                    recvfrom(recvFd, &buf, buf.count, 0, sa, &srcLen)
+                                }
+                            }
+                            if n <= 0 { break }
+                            let data = Data(buf[0..<n])
+                            guard let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                                  (obj["t"] as? String) == "dots-lan",
+                                  (obj["r"] as? String) == roomTag,
+                                  let pid = obj["p"] as? String, !pid.isEmpty, pid != peerId,
+                                  let portNum = obj["port"] as? Int, portNum > 0, portNum <= 65535 else { continue }
+                            var ipBuf = [CChar](repeating: 0, count: Int(INET_ADDRSTRLEN))
+                            var inAddr = srcAddr.sin_addr
+                            guard inet_ntop(AF_INET, &inAddr, &ipBuf, socklen_t(INET_ADDRSTRLEN)) != nil else { continue }
+                            let ipStr = String(cString: ipBuf)
+                            let pName = (obj["n"] as? String)?.isEmpty == false ? (obj["n"] as! String) : "Dots"
+                            let pPlat = (obj["pl"] as? String)?.isEmpty == false ? (obj["pl"] as! String) : "windows"
+                            if let nwPort = NWEndpoint.Port(rawValue: UInt16(portNum)) {
+                                let ep = NWEndpoint.hostPort(host: NWEndpoint.Host(ipStr), port: nwPort)
+                                let lanPeer = PetLinkLANPeer(peerId: pid, name: pName, platform: pPlat, endpoint: ep)
+                                Task { @MainActor [weak self] in
+                                    guard let self, self.activeRoomTag == roomTag else { return }
+                                    self.udpPeers[pid] = (lanPeer, Date())
+                                    self.rebuildMergedPeers()
+                                }
                             }
                         }
                     }
-                }
 
-                if recvFd >= 0 {
-                    while true {
-                        var srcAddr = sockaddr_in()
-                        var srcLen = socklen_t(MemoryLayout<sockaddr_in>.size)
-                        let n = withUnsafeMutablePointer(to: &srcAddr) { ptr in
-                            ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) { sa in
-                                recvfrom(recvFd, &buf, buf.count, 0, sa, &srcLen)
-                            }
+                    if now.timeIntervalSince(lastPrune) >= 4.0 {
+                        lastPrune = now
+                        Task { @MainActor [weak self] in
+                            self?.rebuildMergedPeers()
                         }
-                        if n <= 0 { break }
-                        let data = Data(buf[0..<n])
-                        guard let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                              (obj["t"] as? String) == "dots-lan",
-                              (obj["r"] as? String) == roomTag,
-                              let pid = obj["p"] as? String, !pid.isEmpty, pid != peerId,
-                              let portNum = obj["port"] as? Int, portNum > 0, portNum <= 65535 else { continue }
-                        var ipBuf = [CChar](repeating: 0, count: Int(INET_ADDRSTRLEN))
-                        var inAddr = srcAddr.sin_addr
-                        guard inet_ntop(AF_INET, &inAddr, &ipBuf, socklen_t(INET_ADDRSTRLEN)) != nil else { continue }
-                        let ipStr = String(cString: ipBuf)
-                        let pName = (obj["n"] as? String)?.isEmpty == false ? (obj["n"] as! String) : "Dots"
-                        let pPlat = (obj["pl"] as? String)?.isEmpty == false ? (obj["pl"] as! String) : "windows"
-                        if let nwPort = NWEndpoint.Port(rawValue: UInt16(portNum)) {
-                            let ep = NWEndpoint.hostPort(host: NWEndpoint.Host(ipStr), port: nwPort)
-                            let lanPeer = PetLinkLANPeer(peerId: pid, name: pName, platform: pPlat, endpoint: ep)
-                            Task { @MainActor [weak self] in
-                                guard let self, self.activeRoomTag == roomTag else { return }
-                                self.udpPeers[pid] = (lanPeer, Date())
-                                self.rebuildMergedPeers()
-                            }
-                        }
-                    }
-                }
-
-                if now.timeIntervalSince(lastPrune) >= 4.0 {
-                    lastPrune = now
-                    Task { @MainActor [weak self] in
-                        self?.rebuildMergedPeers()
                     }
                 }
                 if recvFd >= 0 {
