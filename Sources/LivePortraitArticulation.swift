@@ -3,6 +3,60 @@ import CoreML
 import Vision
 import simd
 
+#if arch(arm64)
+typealias LPFloat16 = Float16
+#else
+struct LPFloat16 {
+    var bits: UInt16
+
+    @inline(__always) init(_ value: Float) {
+        let f = value.bitPattern
+        let sign = UInt16((f >> 16) & 0x8000)
+        let exp = Int((f >> 23) & 0xFF) - 127
+        let mant = f & 0x007FFFFF
+        if exp == 128 {
+            bits = sign | 0x7C00 | (mant != 0 ? 0x0200 : 0)
+        } else if exp > 15 {
+            bits = sign | 0x7C00
+        } else if exp >= -14 {
+            let hExp = UInt16(exp + 15) << 10
+            let hMant = UInt16((mant + 0x00001000) >> 13)
+            bits = sign | (hExp &+ hMant)
+        } else if exp >= -24 {
+            let shifted = (mant | 0x00800000) >> UInt32(-14 - exp)
+            bits = sign | UInt16((shifted + 0x00001000) >> 13)
+        } else {
+            bits = sign
+        }
+    }
+
+    @inline(__always) var floatValue: Float {
+        let sign = UInt32(bits & 0x8000) << 16
+        let exp = UInt32((bits >> 10) & 0x1F)
+        let mant = UInt32(bits & 0x03FF)
+        if exp == 0 {
+            if mant == 0 { return Float(bitPattern: sign) }
+            var m = mant
+            var e: Int32 = -14
+            while (m & 0x0400) == 0 { m <<= 1; e -= 1 }
+            m &= 0x03FF
+            return Float(bitPattern: sign | (UInt32(e + 127) << 23) | (m << 13))
+        } else if exp == 31 {
+            return Float(bitPattern: sign | 0x7F800000 | (mant << 13))
+        }
+        return Float(bitPattern: sign | ((exp + 112) << 23) | (mant << 13))
+    }
+}
+
+extension Float {
+    @inline(__always) init(_ h: LPFloat16) { self = h.floatValue }
+}
+
+extension Double {
+    @inline(__always) init(_ h: LPFloat16) { self = Double(h.floatValue) }
+}
+#endif
+
 /// Motion is relative to the source face. A zero motion delta can still show teeth.
 struct LivePortraitArticulation {
     private let jawCorrection: Float
@@ -104,7 +158,7 @@ struct LivePortraitArticulation {
         guard width > 5 else { return Self.emptyEdges }
         let down = SIMD2(-axis.y, axis.x) * (512 / width)
         let origin = SIMD2(lipLine.x, lipLine.y) * 512
-        let pixels = image.dataPointer.assumingMemoryBound(to: Float16.self)
+        let pixels = image.dataPointer.assumingMemoryBound(to: LPFloat16.self)
         let channel = image.strides[1].intValue
         let row = image.strides[2].intValue, column = image.strides[3].intValue
         func profile(_ position: SIMD2<Float>) -> SIMD2<Float> {

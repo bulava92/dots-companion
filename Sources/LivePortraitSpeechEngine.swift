@@ -731,14 +731,14 @@ final class LivePortraitSpeechEngine: @unchecked Sendable {
         ctx.draw(cropped, in: CGRect(x: 0, y: 0, width: 256, height: 256))
 
         guard let inArr = try? MLMultiArray(shape: [1, 3, 256, 256], dataType: .float16) else { return nil }
-        let ptr = inArr.dataPointer.assumingMemoryBound(to: Float16.self)
+        let ptr = inArr.dataPointer.assumingMemoryBound(to: LPFloat16.self)
         let sC = inArr.strides[1].intValue, sH = inArr.strides[2].intValue, sW = inArr.strides[3].intValue
         for y in 0..<256 {
             for x in 0..<256 {
                 let p = (y * 256 + x) * 4, b = y * sH + x * sW
-                ptr[0 * sC + b] = Float16(Float(rgba256[p]) / 255.0)
-                ptr[1 * sC + b] = Float16(Float(rgba256[p + 1]) / 255.0)
-                ptr[2 * sC + b] = Float16(Float(rgba256[p + 2]) / 255.0)
+                ptr[0 * sC + b] = LPFloat16(Float(rgba256[p]) / 255.0)
+                ptr[1 * sC + b] = LPFloat16(Float(rgba256[p + 1]) / 255.0)
+                ptr[2 * sC + b] = LPFloat16(Float(rgba256[p + 2]) / 255.0)
             }
         }
         guard let fOut = try? rt.modelF.prediction(from: MLDictionaryFeatureProvider(dictionary: ["image": inArr])),
@@ -752,7 +752,7 @@ final class LivePortraitSpeechEngine: @unchecked Sendable {
             return rt.device.makeBuffer(bytes: arr.dataPointer, length: (maxIdx + 1) * 2, options: .storageModeShared)!
         }
         func readArr(_ arr: MLMultiArray, _ count: Int) -> [Float] {
-            let p = arr.dataPointer.assumingMemoryBound(to: Float16.self)
+            let p = arr.dataPointer.assumingMemoryBound(to: LPFloat16.self)
             return (0..<count).map { Float(p[$0]) }
         }
 
@@ -842,7 +842,7 @@ final class LivePortraitSpeechEngine: @unchecked Sendable {
                 }
                 guard let out = try? rt.modelHuBERT.prediction(from: MLDictionaryFeatureProvider(dictionary: ["audio_chunk": inArr])),
                       let feat = out.featureValue(for: "feat")?.multiArrayValue else { return false }
-                let fPtr = feat.dataPointer.assumingMemoryBound(to: Float16.self)
+                let fPtr = feat.dataPointer.assumingMemoryBound(to: LPFloat16.self)
                 let s1 = feat.strides[1].intValue, s2 = feat.strides[2].intValue
                 for t in 0..<5 {
                     var row = [Float](repeating: 0, count: 1024)
@@ -865,9 +865,9 @@ final class LivePortraitSpeechEngine: @unchecked Sendable {
               let ceArr = try? MLMultiArray(shape: [1, 80, 1103], dataType: .float16),
               let tcArr = try? MLMultiArray(shape: [1], dataType: .int32) else { return false }
 
-        let xPtr = xArr.dataPointer.assumingMemoryBound(to: Float16.self)
-        let cfPtr = cfArr.dataPointer.assumingMemoryBound(to: Float16.self)
-        let cePtr = ceArr.dataPointer.assumingMemoryBound(to: Float16.self)
+        let xPtr = xArr.dataPointer.assumingMemoryBound(to: LPFloat16.self)
+        let cfPtr = cfArr.dataPointer.assumingMemoryBound(to: LPFloat16.self)
+        let cePtr = ceArr.dataPointer.assumingMemoryBound(to: LPFloat16.self)
         let tcPtr = tcArr.dataPointer.assumingMemoryBound(to: Int32.self)
         let xS1 = xArr.strides[1].intValue, xS2 = xArr.strides[2].intValue
         let ceS1 = ceArr.strides[1].intValue, ceS2 = ceArr.strides[2].intValue
@@ -897,15 +897,15 @@ final class LivePortraitSpeechEngine: @unchecked Sendable {
         while pos < numFrames25 {
             guard isTokenCurrent(token) else { return false }
             guard extendFeatures(to: min(numFrames25, pos + seqLen)) else { return false }
-            for d in 0..<265 { cfPtr[d] = Float16(kpCond[d]) }
+            for d in 0..<265 { cfPtr[d] = LPFloat16(kpCond[d]) }
             for t in 0..<seqLen {
                 let af = frames[min(numFrames25 - 1 - pos, t)]
                 let row = t * ceS1
-                for d in 0..<1024 { cePtr[row + d * ceS2] = Float16(af[d]) }
-                for d in 0..<8    { cePtr[row + (1024 + d) * ceS2] = Float16(emo[d]) }
-                for d in 0..<2    { cePtr[row + (1032 + d) * ceS2] = Float16(cfg.eyeOpen[d]) }
-                for d in 0..<6    { cePtr[row + (1034 + d) * ceS2] = Float16(cfg.eyeBall[d]) }
-                for d in 0..<63   { cePtr[row + (1040 + d) * ceS2] = Float16(cfg.sc[d]) }
+                for d in 0..<1024 { cePtr[row + d * ceS2] = LPFloat16(af[d]) }
+                for d in 0..<8    { cePtr[row + (1024 + d) * ceS2] = LPFloat16(emo[d]) }
+                for d in 0..<2    { cePtr[row + (1032 + d) * ceS2] = LPFloat16(cfg.eyeOpen[d]) }
+                for d in 0..<6    { cePtr[row + (1034 + d) * ceS2] = LPFloat16(cfg.eyeBall[d]) }
+                for d in 0..<63   { cePtr[row + (1040 + d) * ceS2] = LPFloat16(cfg.sc[d]) }
             }
 
             var xCur = [Float](repeating: 0, count: seqLen * 265)
@@ -918,13 +918,13 @@ final class LivePortraitSpeechEngine: @unchecked Sendable {
                 tcPtr[0] = Int32(tCur)
                 for t in 0..<seqLen {
                     let row = t * xS1, base = t * 265
-                    for d in 0..<265 { xPtr[row + d * xS2] = Float16(xCur[base + d]) }
+                    for d in 0..<265 { xPtr[row + d * xS2] = LPFloat16(xCur[base + d]) }
                 }
                 guard let out = try? rt.modelLMDM.prediction(from: MLDictionaryFeatureProvider(dictionary: [
                     "x": xArr, "cond_frame": cfArr, "cond": ceArr, "time_cond": tcArr
                 ])),
                 let xsArr = out.featureValue(for: "x_start")?.multiArrayValue else { return false }
-                let xsPtr = xsArr.dataPointer.assumingMemoryBound(to: Float16.self)
+                let xsPtr = xsArr.dataPointer.assumingMemoryBound(to: LPFloat16.self)
                 let oS1 = xsArr.strides[1].intValue, oS2 = xsArr.strides[2].intValue
 
                 let alpha = rt.alphasCumprod[tCur]
@@ -1168,7 +1168,7 @@ final class LivePortraitSpeechEngine: @unchecked Sendable {
     // MARK: - Math & Audio Helpers
 
     private static func calibrateDetailStrength(orig512: [UInt8], genArr: MLMultiArray, gain: SIMD3<Float>, bias: SIMD3<Float>) -> Float {
-        let p = genArr.dataPointer.assumingMemoryBound(to: Float16.self)
+        let p = genArr.dataPointer.assumingMemoryBound(to: LPFloat16.self)
         let sC = genArr.strides[1].intValue, sH = genArr.strides[2].intValue, sW = genArr.strides[3].intValue
         func origLum(_ x: Int, _ y: Int) -> Float {
             let idx = (y * 512 + x) * 4
@@ -1237,7 +1237,7 @@ final class LivePortraitSpeechEngine: @unchecked Sendable {
     }
 
     private static func f16ImgStats(_ arr: MLMultiArray) -> (SIMD3<Float>, SIMD3<Float>) {
-        let p = arr.dataPointer.assumingMemoryBound(to: Float16.self)
+        let p = arr.dataPointer.assumingMemoryBound(to: LPFloat16.self)
         let sC = arr.strides[1].intValue, sH = arr.strides[2].intValue, sW = arr.strides[3].intValue
         var sr = 0.0, sg = 0.0, sb = 0.0, s2r = 0.0, s2g = 0.0, s2b = 0.0, n = 0.0
         for y in stride(from: 0, to: 512, by: 8) {

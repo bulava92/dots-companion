@@ -331,14 +331,14 @@ final class LivePortraitBaker {
         ctx.draw(img256, in: CGRect(x: 0, y: 0, width: 256, height: 256))
 
         let imgArr = try MLMultiArray(shape: [1, 3, 256, 256], dataType: .float16)
-        let ptr = imgArr.dataPointer.assumingMemoryBound(to: Float16.self)
+        let ptr = imgArr.dataPointer.assumingMemoryBound(to: LPFloat16.self)
         let sC = imgArr.strides[1].intValue, sH = imgArr.strides[2].intValue, sW = imgArr.strides[3].intValue
         for y in 0..<256 {
             for x in 0..<256 {
                 let p = (y * 256 + x) * 4, b = y * sH + x * sW
-                ptr[0 * sC + b] = Float16(Float(rgba[p]) / 255.0)
-                ptr[1 * sC + b] = Float16(Float(rgba[p + 1]) / 255.0)
-                ptr[2 * sC + b] = Float16(Float(rgba[p + 2]) / 255.0)
+                ptr[0 * sC + b] = LPFloat16(Float(rgba[p]) / 255.0)
+                ptr[1 * sC + b] = LPFloat16(Float(rgba[p + 1]) / 255.0)
+                ptr[2 * sC + b] = LPFloat16(Float(rgba[p + 2]) / 255.0)
             }
         }
 
@@ -1228,10 +1228,10 @@ final class LivePortraitBaker {
         let rotBase = Self.rotMat(pitchDeg: basePitch, yawDeg: baseYaw, rollDeg: baseRoll)
         let rotDelta = Self.rotMat(pitchDeg: dPitch, yawDeg: dYaw, rollDeg: dRoll)
         var kpD = Self.transformKeypoints(kp: kpC, exp: expD, rotT: rotDelta * rotBase, scale: scale, t: tVec)
-        let kpPtr = kpPairArray.dataPointer.assumingMemoryBound(to: Float16.self)
+        let kpPtr = kpPairArray.dataPointer.assumingMemoryBound(to: LPFloat16.self)
         for i in 0..<21 {
-            kpPtr[i*3] = Float16(kpS[i].x); kpPtr[i*3+1] = Float16(kpS[i].y); kpPtr[i*3+2] = Float16(kpS[i].z)
-            kpPtr[63+i*3] = Float16(kpD[i].x); kpPtr[63+i*3+1] = Float16(kpD[i].y); kpPtr[63+i*3+2] = Float16(kpD[i].z)
+            kpPtr[i*3] = LPFloat16(kpS[i].x); kpPtr[i*3+1] = LPFloat16(kpS[i].y); kpPtr[i*3+2] = LPFloat16(kpS[i].z)
+            kpPtr[63+i*3] = LPFloat16(kpD[i].x); kpPtr[63+i*3+1] = LPFloat16(kpD[i].y); kpPtr[63+i*3+2] = LPFloat16(kpD[i].z)
         }
         let sOut = try modelS.prediction(from: MLDictionaryFeatureProvider(dictionary: ["kp_pair": kpPairArray]))
         let dArr = sOut.featureValue(for: "delta")!.multiArrayValue!
@@ -1455,10 +1455,10 @@ final class LivePortraitBaker {
         return device.makeBuffer(bytes: arr.dataPointer, length: (maxIdx + 1) * 2, options: .storageModeShared)!
     }
     private func readF16(_ arr: MLMultiArray, _ idx: Int) -> Float {
-        Float(arr.dataPointer.assumingMemoryBound(to: Float16.self)[idx])
+        Float(arr.dataPointer.assumingMemoryBound(to: LPFloat16.self)[idx])
     }
     private func headposeToDegree(_ arr: MLMultiArray) -> Float {
-        let ptr = arr.dataPointer.assumingMemoryBound(to: Float16.self)
+        let ptr = arr.dataPointer.assumingMemoryBound(to: LPFloat16.self)
         var maxV: Float = -1e9; var vals = [Float](repeating: 0, count: 66)
         for i in 0..<66 { let v = Float(ptr[i]); vals[i] = v; if v > maxV { maxV = v } }
         var sumExp: Float = 0
