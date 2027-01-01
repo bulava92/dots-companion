@@ -1,4 +1,5 @@
 import AppKit
+import Metal
 import SceneKit
 
 enum Bot3DCustomPartsV2 {
@@ -734,28 +735,33 @@ enum Bot3DCustomPartsV2 {
             root.addChildNode(bowRoot)
 
         case .collar:
-            let ringR = metrics.sideX * 0.83
-            let band = SCNTorus(ringRadius: ringR, pipeRadius: 0.055)
+            let yLocal = (metrics.outfitY - 0.02) / max(0.2, metrics.shellScale.y)
+            let capDy = max(0, abs(yLocal) - 0.14)
+            let sliceFactor = sqrt(max(0.25, 1.0 - (capDy / 0.82) * (capDy / 0.82)))
+            let bodyX = metrics.sideX * sliceFactor
+            let bodyZ = metrics.frontZ * sliceFactor
+            let ringR = bodyX + 0.012
+            let band = SCNTorus(ringRadius: ringR, pipeRadius: 0.052)
             band.ringSegmentCount = 52
             band.materials = [fabricMat]
             let bn = SCNNode(geometry: band)
-            bn.scale = SCNVector3(1.0, 0.72, (metrics.frontZ / max(0.1, metrics.sideX)) * 0.94)
+            bn.scale = SCNVector3(1.0, 0.72, (bodyZ + 0.012) / max(0.1, ringR))
             bn.eulerAngles = SCNVector3(0.16, 0, 0)
             root.addChildNode(bn)
 
-            // Two crisp front collar lapels
+            // Two crisp front collar lapels seated cleanly outside the shell
             for side in [-1.0, 1.0] {
                 let sf = CGFloat(side)
                 let lapel = SCNBox(width: 0.22, height: 0.14, length: 0.035, chamferRadius: 0.016)
                 lapel.materials = [fabricMat]
                 let ln = SCNNode(geometry: lapel)
-                ln.position = SCNVector3(sf * 0.16, -0.05, frontZ + 0.025)
-                ln.eulerAngles = SCNVector3(0.24, sf * 0.22, sf * 0.34)
+                ln.position = SCNVector3(sf * 0.16, -0.045, bodyZ * 0.975 + 0.032)
+                ln.eulerAngles = SCNVector3(0.22, sf * 0.24, sf * 0.34)
                 root.addChildNode(ln)
             }
 
             if let pinNode = buildPinNode(out.pin, material: pinMat) {
-                pinNode.position = SCNVector3(0, -0.05, frontZ + 0.065)
+                pinNode.position = SCNVector3(0, -0.045, bodyZ + 0.058)
                 pinNode.eulerAngles = SCNVector3(0.18, 0, 0)
                 root.addChildNode(pinNode)
             }
@@ -991,6 +997,62 @@ enum Bot3DCustomPartsV2 {
 }
 
 extension Bot3DScene {
+    private static let visorMetalDevice: MTLDevice? = MTLCreateSystemDefaultDevice()
+
+    private static func uploadVisorTexture(_ cgImage: CGImage) -> Any {
+        guard let device = visorMetalDevice,
+              let cfData = cgImage.dataProvider?.data,
+              let src = CFDataGetBytePtr(cfData) else {
+            return cgImage
+        }
+        let w = cgImage.width
+        let h = cgImage.height
+        let srcBpr = cgImage.bytesPerRow
+        let dstBpr = w * 4
+        var straight = [UInt8](repeating: 0, count: dstBpr * h)
+        // SceneKit samples MTLTexture as straight alpha; unpremultiply CGContext premultipliedLast bytes once on cache miss.
+        for y in 0..<h {
+            let sRow = y * srcBpr
+            let dRow = y * dstBpr
+            for x in 0..<w {
+                let si = sRow + x * 4
+                let di = dRow + x * 4
+                let a = Int(src[si + 3])
+                if a == 255 {
+                    straight[di] = src[si]
+                    straight[di + 1] = src[si + 1]
+                    straight[di + 2] = src[si + 2]
+                    straight[di + 3] = 255
+                } else if a > 0 {
+                    let half = a >> 1
+                    straight[di] = UInt8(min(255, (Int(src[si]) * 255 + half) / a))
+                    straight[di + 1] = UInt8(min(255, (Int(src[si + 1]) * 255 + half) / a))
+                    straight[di + 2] = UInt8(min(255, (Int(src[si + 2]) * 255 + half) / a))
+                    straight[di + 3] = UInt8(a)
+                }
+            }
+        }
+        let desc = MTLTextureDescriptor.texture2DDescriptor(
+            pixelFormat: .rgba8Unorm_srgb,
+            width: w,
+            height: h,
+            mipmapped: false
+        )
+        desc.usage = .shaderRead
+        desc.storageMode = device.hasUnifiedMemory ? .shared : .managed
+        guard let tex = device.makeTexture(descriptor: desc) else { return cgImage }
+        straight.withUnsafeBytes { raw in
+            guard let base = raw.baseAddress else { return }
+            tex.replace(
+                region: MTLRegionMake2D(0, 0, w, h),
+                mipmapLevel: 0,
+                withBytes: base,
+                bytesPerRow: dstBpr
+            )
+        }
+        return tex
+    }
+
     private func cachedVisorTexture(
         qMood: VisorMood,
         eyeColor: BotEyeColor,
@@ -998,18 +1060,19 @@ extension Bot3DScene {
         customVisor: CustomPetVisor?,
         sig: String,
         includeBlush: Bool
-    ) -> CGImage {
+    ) -> Any {
         let cacheKeyStr = visorCacheKey(qMood, eyeColor, label).map { "\($0)|\(sig)|\(includeBlush ? 1 : 0)" }
         if let key = cacheKeyStr, let cached = visorCache[key] {
             return cached
         }
-        let tex = Bot3DTextures.visor(
+        let cg = Bot3DTextures.visor(
             mood: qMood,
             eyeColor: eyeColor,
             label: label,
             customVisor: customVisor,
             includeBlush: includeBlush
         )
+        let tex = Self.uploadVisorTexture(cg)
         if let key = cacheKeyStr {
             visorCache[key] = tex
             visorCacheOrder.append(key)
@@ -1046,7 +1109,7 @@ extension Bot3DScene {
                 sig: baseVisorSig,
                 includeBlush: true
             )
-            let emissionTex: CGImage
+            let emissionTex: Any
             if splitBlush {
                 emissionTex = cachedVisorTexture(
                     qMood: qMood,

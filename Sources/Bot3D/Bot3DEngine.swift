@@ -54,9 +54,9 @@ final class Bot3DScene {
     private static let amberAlertEmission = NSColor(red: 1.0, green: 0.18, blue: 0.15, alpha: 1)
     private static let amberNormalDiffuse = NSColor(red: 1.0, green: 0.74, blue: 0.22, alpha: 1)
     private static let amberNormalEmission = NSColor(red: 1.0, green: 0.64, blue: 0.14, alpha: 1)
-    var visorCache: [String: CGImage] = [:]
+    var visorCache: [String: Any] = [:]
     var visorCacheOrder: [String] = []
-    let maxVisorCacheEntries = 10
+    let maxVisorCacheEntries = 24
     func quantizeMood(_ mood: VisorMood) -> VisorMood {
         switch mood {
         case .neutral(let b, _, _, let s):
@@ -70,7 +70,12 @@ final class Bot3DScene {
         case .happy(let v): return .happy((v * 12).rounded() / 12)
         case .sleepy(let v): return .sleepy((v * 12).rounded() / 12)
         case .heart(let v): return .heart((v * 12).rounded() / 12)
-        case .music(let v): return .music((v * 12).rounded() / 12)
+        case .music(let v):
+            let period = Double.pi / 7.5
+            let wrapped = v.truncatingRemainder(dividingBy: period)
+            let norm = wrapped < 0 ? wrapped + period : wrapped
+            let step = (norm / period * 10.0).rounded().truncatingRemainder(dividingBy: 10.0)
+            return .music(step / 10.0 * period)
         case .scan(let v): return .scan((v * 40).rounded() / 40)
         case .thinking(let v): return .thinking((v * 12).rounded() / 12)
         case .rainbow(let v): return .rainbow((v * 12).rounded() / 12)
@@ -81,6 +86,8 @@ final class Bot3DScene {
         switch mood {
         case .neutral(let b, let lx, let ly, let s):
             return "n:\(b):\(lx):\(ly):\(s):\(color.rawValue)"
+        case .music(let t):
+            return "m:\(Int((t * 1000).rounded())):\(color.rawValue)"
         default: return nil
         }
     }
@@ -590,7 +597,10 @@ final class Bot3DScene {
             let vs = Double(currentMetrics.visorScale)
             let cx = max(-1.0, min(1.0, lx))
             let cy = max(-1.0, min(1.0, ly))
-            eyeNode.position = SCNVector3(cx * 0.118 * vs, eyeBaseY - cy * 0.078 * vs, eyeBaseZ + 0.004)
+            let hasGlasses = appliedAccessories.contains(.glasses)
+            let xAmp = hasGlasses ? 0.052 : 0.118
+            let yAmp = hasGlasses ? 0.045 : 0.078
+            eyeNode.position = SCNVector3(cx * xAmp * vs, eyeBaseY - cy * yAmp * vs, eyeBaseZ + 0.004)
             eyeNode.eulerAngles = SCNVector3(cy * 0.05, cx * 0.08, 0)
         } else {
             eyeNode.position = SCNVector3(0, eyeBaseY, eyeBaseZ)

@@ -869,7 +869,7 @@ enum Bot3DCustomGeometry {
                 addTubeSegment(
                     from: SCNVector3(sf * 0.415, 0.015, -0.02),
                     to: SCNVector3(sf * 0.67, 0.03, -0.34),
-                    radius: 0.014,
+                    radius: 0.020,
                     material: mats.titanium,
                     parent: gRoot
                 )
