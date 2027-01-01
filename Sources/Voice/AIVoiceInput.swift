@@ -28,6 +28,8 @@ final class AIVoiceInputController: ObservableObject {
     private var silenceTimer: Timer?
     private var finishTask: Task<Void, Never>?
     private var lastSpeechAt: TimeInterval = 0
+    private var startedListeningAt: TimeInterval = 0
+    private var heardCloudSpeech: Bool = false
     private var autoSubmitOnSilence: Bool = false
     private var localeOverride: String?
 
@@ -56,7 +58,10 @@ final class AIVoiceInputController: ObservableObject {
         autoSubmitOnSilence = autoSubmit
         localeOverride = locale
         activeProvider = AIConfigStore.shared.config.sttProvider
-        lastSpeechAt = Date().timeIntervalSince1970
+        let now = Date().timeIntervalSince1970
+        lastSpeechAt = now
+        startedListeningAt = now
+        heardCloudSpeech = false
 
         Task { @MainActor in
             let micOK = await Self.requestMicPermission()
@@ -164,6 +169,7 @@ final class AIVoiceInputController: ObservableObject {
             cloudTempURL = nil
         }
         completionHandler = nil
+        heardCloudSpeech = false
         audioLevel = 0
         state = .idle
     }
@@ -312,6 +318,9 @@ final class AIVoiceInputController: ObservableObject {
             engine.prepare()
             try engine.start()
             state = .listening
+            if autoSubmitOnSilence {
+                armSilenceWatchdog()
+            }
         } catch {
             teardownAudioEngine()
             state = .error(error.localizedDescription)
@@ -380,9 +389,13 @@ final class AIVoiceInputController: ObservableObject {
             Task { @MainActor [weak self] in
                 guard let self, self.state == .listening else { return }
                 let now = Date().timeIntervalSince1970
-                let hasWords = !self.transcript.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                if hasWords && (now - self.lastSpeechAt) >= 1.8 {
+                let hasSpeech = self.activeProvider == .appleSpeech
+                    ? !self.transcript.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    : self.heardCloudSpeech
+                if hasSpeech && (now - self.lastSpeechAt) >= 1.8 {
                     self.stopAndFinish()
+                } else if !hasSpeech && (now - self.startedListeningAt) >= 15.0 {
+                    self.cancel()
                 }
             }
         }
@@ -404,6 +417,7 @@ final class AIVoiceInputController: ObservableObject {
         guard state == .listening else { return }
         audioLevel = audioLevel * 0.65 + level * 0.35
         if level > 0.08 {
+            heardCloudSpeech = true
             lastSpeechAt = Date().timeIntervalSince1970
         }
     }

@@ -41,6 +41,7 @@ extension CompanionDelegate {
             voice.stopAndFinish()
             return
         }
+        guard voice.state != .transcribing else { return }
         var began = false
         dictationWatch = voice.$state.dropFirst().receive(on: RunLoop.main).sink { [weak self] state in
             MainActor.assumeIsolated {
@@ -54,7 +55,7 @@ extension CompanionDelegate {
                     self.figure.dictating = true
                     self.updateStatusItemAppearance()
                 case .idle:
-                    if began { self.endDictationIndication() }
+                    self.endDictationIndication()
                 case .error(let message):
                     self.endDictationIndication()
                     self.showDictationCard(message)

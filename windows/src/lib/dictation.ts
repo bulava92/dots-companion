@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { loadAIBrainConfig, transcribeBlobWithCloud } from "./aiBrain";
 import { t } from "./i18n";
@@ -15,6 +15,8 @@ export function useDictation(onError: (message: string) => void) {
   const [level, setLevel] = useState(0);
   const stopRef = useRef<(() => void) | null>(null);
   const busyRef = useRef(false);
+
+  useEffect(() => () => { stopRef.current?.(); }, []);
 
   const toggle = useCallback(async () => {
     if (stopRef.current) {
@@ -46,7 +48,11 @@ export function useDictation(onError: (message: string) => void) {
     try {
       const { config, externalKeys } = await loadAIBrainConfig();
       if (!navigator.mediaDevices?.getUserMedia) throw new Error(t("Микрофон недоступен в этом окне."));
-      stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      } catch (err) {
+        throw new Error(`${t("Нет доступа к микрофону")}: ${err instanceof Error ? err.message : String(err)}`);
+      }
       ctx = new AudioContext();
       const analyser = ctx.createAnalyser();
       analyser.fftSize = 512;
@@ -129,7 +135,7 @@ export function useDictation(onError: (message: string) => void) {
     } catch (err) {
       release();
       finish();
-      onError(`${t("Нет доступа к микрофону")}: ${err instanceof Error ? err.message : String(err)}`);
+      onError(err instanceof Error ? err.message : String(err));
     }
   }, [onError]);
 

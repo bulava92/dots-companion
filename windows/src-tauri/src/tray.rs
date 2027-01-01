@@ -58,6 +58,11 @@ pub fn build_companion_menu(app: &AppHandle, state: &InnerState) -> tauri::Resul
         menu_label_with_hotkey("Голосовой запрос", &state.settings, "aiVoiceInput"),
     )
     .build(app)?;
+    let dictate_item = MenuItemBuilder::with_id(
+        "toggle_dictation",
+        menu_label_with_hotkey("Диктовка голосом", &state.settings, "voiceDictation"),
+    )
+    .build(app)?;
     let clip_ask_item = MenuItemBuilder::with_id(
         "open_ai_clipboard",
         menu_label_with_hotkey("Разобрать буфер", &state.settings, "aiExplainSelection"),
@@ -241,6 +246,7 @@ pub fn build_companion_menu(app: &AppHandle, state: &InnerState) -> tauri::Resul
         .item(&pom_menu)
         .item(&clean_kb_item)
         .separator()
+        .item(&dictate_item)
         .item(&voice_ask_item)
         .item(&clip_ask_item)
         .item(&pin_clip_item)
