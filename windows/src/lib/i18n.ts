@@ -827,6 +827,7 @@ export const RU_TO_EN: Record<string, string> = {
     "This key is not supported for a global shortcut",
   "Спроси Пикси": "Ask Pixie",
   "Голосовой запрос": "Voice Request",
+  "Диктовка голосом": "Voice Dictation",
   "Разобрать буфер": "Explain Clipboard",
   "Переключить микрофон": "Toggle Microphone",
   "Голосом": "Voice",

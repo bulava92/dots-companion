@@ -8,6 +8,7 @@ export type HotkeyActionId =
   | "aiQuickAsk"
   | "aiExplainSelection"
   | "aiVoiceInput"
+  | "voiceDictation"
   | "openControl"
   | "pinClipboard";
 
@@ -21,6 +22,7 @@ export interface HotkeyActionMeta {
 export const HOTKEY_ACTIONS: readonly HotkeyActionMeta[] = [
   { id: "aiQuickAsk", defaultCombo: "ctrl+alt+space", label: "Спроси Пикси" },
   { id: "aiVoiceInput", defaultCombo: "ctrl+alt+v", label: "Голосовой запрос" },
+  { id: "voiceDictation", defaultCombo: "ctrl+alt+d", label: "Диктовка голосом" },
   { id: "aiExplainSelection", defaultCombo: "ctrl+alt+e", label: "Разобрать буфер" },
   { id: "pinClipboard", defaultCombo: null, label: "Закрепить буфер в Кармашек" },
   { id: "toggleMicMute", defaultCombo: "ctrl+alt+m", label: "Переключить микрофон" },

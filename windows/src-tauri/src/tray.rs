@@ -405,6 +405,9 @@ pub fn handle_menu_action(app: &AppHandle, id: &str) {
                 );
             });
         }
+        "toggle_dictation" => {
+            let _ = app.emit("companion://action", serde_json::json!({ "type": "toggleDictation" }));
+        }
         "quick_timer" => {
             set_main_visible(app, &state.inner, true);
             let _ = app.emit("companion://action", serde_json::json!({ "type": "toggleQuickTimer" }));

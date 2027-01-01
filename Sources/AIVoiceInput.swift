@@ -29,6 +29,7 @@ final class AIVoiceInputController: ObservableObject {
     private var finishTask: Task<Void, Never>?
     private var lastSpeechAt: TimeInterval = 0
     private var autoSubmitOnSilence: Bool = false
+    private var localeOverride: String?
 
     private init() {}
 
@@ -42,7 +43,7 @@ final class AIVoiceInputController: ObservableObject {
         SFSpeechRecognizer.authorizationStatus() == .authorized
     }
 
-    func startListening(autoSubmit: Bool = true, onTranscriptFinal: @escaping (String) -> Void) {
+    func startListening(autoSubmit: Bool = true, locale: String? = nil, onTranscriptFinal: @escaping (String) -> Void) {
         if state == .listening {
             stopAndFinish()
             return
@@ -53,6 +54,7 @@ final class AIVoiceInputController: ObservableObject {
         audioLevel = 0
         completionHandler = onTranscriptFinal
         autoSubmitOnSilence = autoSubmit
+        localeOverride = locale
         activeProvider = AIConfigStore.shared.config.sttProvider
         lastSpeechAt = Date().timeIntervalSince1970
 
@@ -201,7 +203,7 @@ final class AIVoiceInputController: ObservableObject {
     // MARK: - Apple Speech (on-device / native)
 
     private func startAppleSpeech() {
-        let localeId = AIConfigStore.shared.config.sttLocale
+        let localeId = localeOverride ?? AIConfigStore.shared.config.sttLocale
         let locale = localeId.isEmpty ? Locale.current : Locale(identifier: localeId)
         guard let recognizer = SFSpeechRecognizer(locale: locale) ?? SFSpeechRecognizer(),
               recognizer.isAvailable else {
@@ -339,7 +341,7 @@ final class AIVoiceInputController: ObservableObject {
         }
 
         appendField("model", model)
-        let localePrefix = String(store.config.sttLocale.prefix(2))
+        let localePrefix = String((localeOverride ?? store.config.sttLocale).prefix(2))
         if !localePrefix.isEmpty {
             appendField("language", localePrefix)
         }

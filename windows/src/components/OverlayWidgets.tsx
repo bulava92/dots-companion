@@ -6,7 +6,7 @@ import {
   PetHeartsOverlay,
   Signature2DOverlay,
 } from "./Bot3DCanvas";
-import { DropRingOverlay, MicMutedBadge } from "./OverlayDropAndMute";
+import { DictationBadge, DropRingOverlay, MicMutedBadge } from "./OverlayDropAndMute";
 import { NotificationCard, type ActiveCard } from "./NotificationCard";
 import { PomodoroHUD, QuickTimerHUD, QuickTimerInputBubble } from "./TimerHUDs";
 import type { QuickTimerItem } from "../lib/timers";
@@ -176,6 +176,7 @@ interface MascotAnchorProps {
   petHearts: boolean;
   activeSigMotion: SignatureMotion | null;
   micMuted?: boolean;
+  dictation?: { state: "idle" | "listening" | "transcribing"; level: number };
   dropTargeted?: boolean;
   dropSendMode?: boolean;
   dropBadgeText?: string;
@@ -204,6 +205,7 @@ export const MascotAnchor: React.FC<MascotAnchorProps> = ({
   petHearts,
   activeSigMotion,
   micMuted = false,
+  dictation,
   dropTargeted = false,
   dropSendMode = false,
   dropBadgeText = "",
@@ -263,6 +265,7 @@ export const MascotAnchor: React.FC<MascotAnchorProps> = ({
     <PetHeartsOverlay size={size} active={petHearts} />
     <Signature2DOverlay motion={activeSigMotion} size={size} />
     <MicMutedBadge size={size} muted={micMuted} />
+    {dictation && <DictationBadge size={size} state={dictation.state} level={dictation.level} />}
   </div>
   );
 };

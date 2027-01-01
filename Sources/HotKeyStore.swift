@@ -142,6 +142,7 @@ extension GlobalHotKeyManager.Action: Identifiable {
         case .aiExplainSelection: return "aiExplainSelection"
         case .aiVoiceInput: return "aiVoiceInput"
         case .pinClipboard: return "pinClipboard"
+        case .dictate: return "dictate"
         }
     }
 
@@ -160,6 +161,7 @@ extension GlobalHotKeyManager.Action: Identifiable {
         case .toggleMicMute: return LT("Вкл / выкл микрофон")
         case .quickTimer: return LT("Быстрый таймер")
         case .pinClipboard: return LT("Закрепить буфер в Кармашек")
+        case .dictate: return L("Голосовой ввод в любое приложение", "Dictate into any app")
         }
     }
 
@@ -173,6 +175,7 @@ extension GlobalHotKeyManager.Action: Identifiable {
         case .toggleMicMute: return "mic.slash"
         case .quickTimer: return "timer"
         case .pinClipboard: return "pin.fill"
+        case .dictate: return "text.cursor"
         }
     }
 
@@ -180,6 +183,7 @@ extension GlobalHotKeyManager.Action: Identifiable {
         [
             .aiQuickAsk,
             .aiVoiceInput,
+            .dictate,
             .aiExplainSelection,
             .openChat,
             .toggleVisibility,

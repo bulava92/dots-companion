@@ -418,6 +418,70 @@ export const MicMutedBadge: React.FC<{ size: number; muted: boolean }> = ({ size
   );
 };
 
+/** Voice dictation badge: mic with a ring following the voice level; waveform (yellow) while transcribing. */
+export const DictationBadge: React.FC<{ size: number; state: "idle" | "listening" | "transcribing"; level: number }> = ({
+  size,
+  state,
+  level,
+}) => {
+  if (state === "idle") return null;
+  const transcribing = state === "transcribing";
+  const tint = transcribing ? "#fab838" : "#29c78f";
+  const badgeSize = size <= 44 ? 16 : size <= 76 ? 19 : 22;
+  const offset = size <= 48 ? -2 : 2;
+  const iconSize = Math.round(badgeSize * 0.56);
+  return (
+    <div
+      style={{
+        position: "absolute",
+        right: offset,
+        bottom: offset,
+        width: badgeSize,
+        height: badgeSize,
+        borderRadius: "50%",
+        background: tint,
+        border: "1.5px solid rgba(255,255,255,0.92)",
+        boxShadow: `0 2px 8px ${tint}b8`,
+        display: "flex",
+        alignItems: "center",
+        justifyContent: "center",
+        pointerEvents: "none",
+        zIndex: 12,
+      }}
+    >
+      <div
+        style={{
+          position: "absolute",
+          inset: -2,
+          borderRadius: "50%",
+          border: `2px solid ${tint}8c`,
+          transform: `scale(${1 + Math.min(1, level) * 0.9})`,
+          transition: "transform 0.12s ease-out",
+        }}
+      />
+      <svg
+        width={iconSize}
+        height={iconSize}
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="#fff"
+        strokeWidth="2.4"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      >
+        {transcribing ? (
+          <path d="M3 12v0M7 8v8M12 4v16M17 8v8M21 12v0" />
+        ) : (
+          <>
+            <rect x="9" y="3" width="6" height="11" rx="3" />
+            <path d="M5 11a7 7 0 0 0 14 0M12 18v3" />
+          </>
+        )}
+      </svg>
+    </div>
+  );
+};
+
 export interface DropAndPasteCallbacks {
   petLinkHostRef: React.RefObject<PetLinkHost | null>;
   hoveringFace: boolean;

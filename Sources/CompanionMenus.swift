@@ -65,7 +65,10 @@ extension CompanionDelegate {
         let symbolName: String
         let tooltip: String
         let displayName = CompanionBranding.name()
-        if dnd {
+        if figure.dictating {
+            symbolName = "mic.fill"
+            tooltip = "\(displayName) · \(L("Диктовка", "Dictating"))"
+        } else if dnd {
             symbolName = "moon.zzz.fill"
             tooltip = "\(displayName) · \(LT("Не беспокоить"))"
         } else if figure.isWorking {
@@ -82,6 +85,7 @@ extension CompanionDelegate {
             img.isTemplate = true
             button.image = img
         }
+        button.contentTintColor = figure.dictating ? .systemGreen : nil
         button.alphaValue = figure.active ? 1.0 : 0.45
         button.toolTip = tooltip
     }
@@ -216,6 +220,15 @@ extension CompanionDelegate {
         )
         pinClipItem.target = self
         sub.addItem(pinClipItem)
+
+        let dictateItem = NSMenuItem(
+            title: hk.withShortcutLabel(L("Голосовой ввод в любое приложение", "Dictate into any app"), for: .dictate),
+            action: #selector(toggleVoiceDictationAction),
+            keyEquivalent: ""
+        )
+        dictateItem.target = self
+        sub.addItem(dictateItem)
+        sub.addItem(dictationLanguageMenuItem())
 
         if CompanionModulePrefs.aiBrainEnabled {
             sub.addItem(.separator())
@@ -460,6 +473,8 @@ extension CompanionDelegate {
                     if CompanionModulePrefs.aiBrainEnabled { self.startAIVoiceInput() }
                 case .pinClipboard:
                     self.pinClipboardToShelfAction()
+                case .dictate:
+                    self.toggleVoiceDictation()
                 }
             }
         }

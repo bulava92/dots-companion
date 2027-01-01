@@ -368,6 +368,7 @@ struct QueuedCard {
     @Published var lowBattery = false
     @Published var onCallIndicator = false
     @Published var micMuted = false
+    @Published var dictating = false
     @Published var musicPlaying = false
     @Published var musicVisible = false
     var musicEntryLook: CGPoint = .zero

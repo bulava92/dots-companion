@@ -679,6 +679,7 @@ pub fn run() {
             set_autostart,
             trigger_action,
             mark_seen_ids,
+            win_monitors::type_text,
             pet_extras::lan_start,
             pet_extras::lan_stop,
             pet_extras::lan_probe_candidates,

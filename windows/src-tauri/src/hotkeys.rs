@@ -47,6 +47,11 @@ pub const HOTKEY_DEFS: &[HotkeyDef] = &[
         action: "open_ai_voice",
     },
     HotkeyDef {
+        key: "voiceDictation",
+        default_combo: Some("ctrl+alt+d"),
+        action: "toggle_dictation",
+    },
+    HotkeyDef {
         key: "openControl",
         default_combo: Some("ctrl+alt+k"),
         action: "open_control",

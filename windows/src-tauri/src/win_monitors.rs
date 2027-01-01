@@ -513,3 +513,59 @@ pub fn is_fullscreen_video_active() -> bool {
 pub fn is_fullscreen_video_active() -> bool {
     false
 }
+
+/// Types `text` into the focused window via SendInput (KEYEVENTF_UNICODE), no clipboard.
+#[cfg(target_os = "windows")]
+fn send_unicode_text(text: &str) -> Result<(), String> {
+    use windows::Win32::UI::Input::KeyboardAndMouse::{
+        SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, KEYEVENTF_UNICODE,
+        KEYBD_EVENT_FLAGS, VIRTUAL_KEY,
+    };
+    let units: Vec<u16> = text.encode_utf16().collect();
+    let mut start = 0;
+    while start < units.len() {
+        let mut end = (start + 16).min(units.len());
+        if end < units.len() && (0xD800..0xDC00).contains(&units[end - 1]) {
+            end -= 1;
+        }
+        let mut inputs: Vec<INPUT> = Vec::with_capacity((end - start) * 2);
+        for &unit in &units[start..end] {
+            for flags in [KEYEVENTF_UNICODE, KEYEVENTF_UNICODE | KEYEVENTF_KEYUP] {
+                inputs.push(INPUT {
+                    r#type: INPUT_KEYBOARD,
+                    Anonymous: INPUT_0 {
+                        ki: KEYBDINPUT {
+                            wVk: VIRTUAL_KEY(0),
+                            wScan: unit,
+                            dwFlags: KEYBD_EVENT_FLAGS(flags.0),
+                            time: 0,
+                            dwExtraInfo: 0,
+                        },
+                    },
+                });
+            }
+        }
+        let sent = unsafe { SendInput(&inputs, std::mem::size_of::<INPUT>() as i32) };
+        if sent as usize != inputs.len() {
+            return Err("SendInput was blocked (target app may run elevated)".to_string());
+        }
+        start = end;
+        std::thread::sleep(std::time::Duration::from_millis(3));
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn type_text(text: String) -> Result<(), String> {
+    #[cfg(target_os = "windows")]
+    {
+        tauri::async_runtime::spawn_blocking(move || send_unicode_text(&text))
+            .await
+            .map_err(|e| e.to_string())?
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = text;
+        Ok(())
+    }
+}

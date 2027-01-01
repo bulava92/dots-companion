@@ -30,6 +30,7 @@ import { saveCustomPet, selectCustomPet, syncCustomPetsToTray, syncDiskPetsFromR
 import { generateRandomCustomPet } from "../lib/customPetRandomizer";
 import { addShelfText, addShelfUrl } from "../lib/petShelf";
 import { t } from "../lib/i18n";
+import { useDictation } from "../lib/dictation";
 import { useOverlayDropAndPaste, useOverlayPetLinkHost } from "./OverlayDropAndMute";
 import { CleanModeHud } from "./CleanModeHud";
 import { notifyBot3DPoseDirty } from "./Bot3DCanvas";
@@ -734,6 +735,14 @@ export const OverlayApp: React.FC = () => {
   const micMutedRef = useRef(false);
   micMutedRef.current = micMuted;
 
+  const onDictationError = useCallback(
+    (text: string) => showCard({ id: crypto.randomUUID(), text, style: "important", filename: null }),
+    [showCard]
+  );
+  const dictation = useDictation(onDictationError);
+  const toggleDictationRef = useRef(dictation.toggle);
+  toggleDictationRef.current = dictation.toggle;
+
   const drop = useOverlayDropAndPaste({
     petLinkHostRef,
     hoveringFace,
@@ -909,6 +918,8 @@ export const OverlayApp: React.FC = () => {
               recordHistory: false,
             });
           }
+        } else if (type === "toggleDictation") {
+          void toggleDictationRef.current();
         } else if (type === "toggleMicMute") {
           const muted = typeof action.muted === "boolean" ? action.muted : !micMutedRef.current;
           setMicMuted(muted);
@@ -1398,6 +1409,7 @@ export const OverlayApp: React.FC = () => {
         petHearts={petHearts}
         activeSigMotion={activeSigMotion}
         micMuted={micMuted}
+        dictation={dictation}
         dropTargeted={drop.dropTargeted}
         dropSendMode={drop.dropSendMode}
         dropBadgeText={drop.dropBadgeText}

@@ -526,10 +526,12 @@ struct BehaviorTabView: View {
         let ask = hotKeys.displayString(for: .aiQuickAsk)
         let voice = hotKeys.displayString(for: .aiVoiceInput)
         let clip = hotKeys.displayString(for: .aiExplainSelection)
+        let dictate = hotKeys.displayString(for: .dictate)
         var parts: [String] = []
         if let ask { parts.append(L("запрос \(ask)", "ask \(ask)")) }
         if let voice { parts.append(L("голос \(voice)", "voice \(voice)")) }
         if let clip { parts.append(L("буфер \(clip)", "clipboard \(clip)")) }
+        if let dictate { parts.append(L("диктовка \(dictate)", "dictation \(dictate)")) }
         let suffix = parts.isEmpty ? "" : ": " + parts.joined(separator: ", ")
         return L("DeepSeek, GPT, Gemini, Claude\(suffix), умный дроп и хуки", "DeepSeek, GPT, Gemini, Claude\(suffix), smart drop & hooks")
     }

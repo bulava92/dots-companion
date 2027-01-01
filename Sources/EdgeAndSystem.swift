@@ -187,6 +187,7 @@ func opensChat(clickCount: Int, dragged: Bool, releasedOnFace: Bool, docked: Boo
         case aiExplainSelection = 6
         case aiVoiceInput = 7
         case pinClipboard = 8
+        case dictate = 9
         var defaultKeyCode: UInt32? {
             switch self {
             case .openChat: return UInt32(kVK_ANSI_A)
@@ -197,6 +198,7 @@ func opensChat(clickCount: Int, dragged: Bool, releasedOnFace: Bool, docked: Boo
             case .aiExplainSelection: return UInt32(kVK_ANSI_E)
             case .aiVoiceInput: return UInt32(kVK_ANSI_V)
             case .pinClipboard: return nil
+            case .dictate: return UInt32(kVK_ANSI_D)
             }
         }
         var defaultModifiers: UInt32 { UInt32(controlKey | optionKey) }

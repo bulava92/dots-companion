@@ -516,7 +516,7 @@ import IOKit.ps
             precondition(MotionClip.supported.count == 14)
             let animMenu = histDelegate.animationsMenuItem()
             precondition(animMenu.title == "Анимации" && (animMenu.submenu?.items.count ?? 0) >= 13)
-            precondition(GlobalHotKeyManager.Action.allCases.count == 8)
+            precondition(GlobalHotKeyManager.Action.allCases.count == 9)
             precondition(ControlCenterTab.allCases.contains(.macUtilities))
             precondition(AIProviderKind.allCases.count == 8 && AITaskRole.allCases.count == 4)
             precondition(AIProviderKind.deepseek.builtInModels.contains("deepseek-flash") && AIProviderKind.agyCLI.isCLI)

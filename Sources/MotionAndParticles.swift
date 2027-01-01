@@ -596,7 +596,12 @@ struct OverlayView: View {
                     .allowsHitTesting(false)
                     .transition(.scale(scale: 0.55).combined(with: .opacity))
                 }
-                if app.micMuted {
+                if app.dictating {
+                    DictationBadge(size: sz <= 48 ? 16 : (sz <= 76 ? 19 : 22))
+                        .offset(x: 2, y: 2)
+                        .allowsHitTesting(false)
+                        .transition(.scale(scale: 0.6).combined(with: .opacity))
+                } else if app.micMuted {
                     let badgeSize: CGFloat = sz <= 48 ? 16 : (sz <= 76 ? 19 : 22)
                     ZStack {
                         Circle()
@@ -614,6 +619,7 @@ struct OverlayView: View {
                 }
             }.frame(width:max(150,sz+24),height:max(138,sz+12),alignment:.bottomTrailing)
             .animation(.spring(response: 0.24, dampingFraction: 0.72), value: app.micMuted)
+            .animation(.spring(response: 0.24, dampingFraction: 0.72), value: app.dictating)
             .animation(.spring(response: 0.24, dampingFraction: 0.68), value: petLink.unreadCount)
         }.padding(.trailing, livePortrait.expectsPortraitOnScreen ? 20 : 83).padding(.bottom, livePortrait.expectsPortraitOnScreen ? 16 : 35)
         .frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.bottomTrailing)
