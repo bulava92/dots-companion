@@ -636,7 +636,7 @@ export function appendV1Accessory(
       addTubeSegment(
         new THREE.Vector3(side * 0.415, 0.015, -0.02),
         new THREE.Vector3(side * 0.67, 0.03, -0.34),
-        0.014,
+        0.020,
         1,
         mats.titanium,
         gRoot

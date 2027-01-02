@@ -564,16 +564,23 @@ export const Bot3DCanvas: React.FC<Bot3DCanvasProps> = ({ size, poseRef, customP
       roughness: 0.25,
     });
 
+    const makeVisorTexture = (canvas: HTMLCanvasElement) => {
+      const tex = new THREE.CanvasTexture(canvas);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      tex.generateMipmaps = false;
+      tex.minFilter = THREE.LinearFilter;
+      tex.magFilter = THREE.LinearFilter;
+      tex.anisotropy = 1;
+      return tex;
+    };
+
     const visorCanvas = document.createElement("canvas");
     visorCanvas.width = 512;
     visorCanvas.height = 384;
     const visorCtx = visorCanvas.getContext("2d")!;
-    const visorTex = new THREE.CanvasTexture(visorCanvas);
-    visorTex.colorSpace = THREE.SRGBColorSpace;
-    visorTex.generateMipmaps = false;
-    visorTex.minFilter = THREE.LinearFilter;
-    visorTex.magFilter = THREE.LinearFilter;
-    visorTex.anisotropy = 1;
+    const visorTex = makeVisorTexture(visorCanvas);
+    const visorCache = new Map<string, THREE.CanvasTexture>();
+    const MAX_VISOR_CACHE = 24;
 
     const visorEyeMat = new THREE.MeshBasicMaterial({
       map: visorTex,
@@ -620,6 +627,7 @@ export const Bot3DCanvas: React.FC<Bot3DCanvasProps> = ({ size, poseRef, customP
     let appliedEarStyle: CustomEarStyle = "classic";
     let appliedEarScale = 1.0;
     let appliedEarInnerColor: string | undefined = undefined;
+    let appliedHasGlasses = false;
     let currentMetrics: BotBodyMetrics = getBodyMetrics("classic");
 
     const rebuildEars = (style: CustomEarStyle, scale: number, innerColor?: string) => {
@@ -889,9 +897,10 @@ export const Bot3DCanvas: React.FC<Bot3DCanvasProps> = ({ size, poseRef, customP
         if (appliedEarStyle !== "classic" || appliedEarScale !== 1.0 || appliedEarInnerColor !== undefined) {
           rebuildEars("classic", 1.0, undefined);
         }
+        appliedHasGlasses = false;
         buildCustomAccessories([], currentMetrics, accessoryGroup, materialSet);
         buildCustomForehead(undefined, currentMetrics, false, foreheadGroup);
-        buildCustomOutfit(undefined, currentMetrics, outfitGroup);
+        buildCustomOutfit(undefined, currentMetrics, false, outfitGroup);
         if (appliedArmStyle !== "classic") {
           appliedArmStyle = "classic";
           buildCustomArms("classic", leftArmMeshGroup, rightArmMeshGroup, materialSet);
@@ -958,9 +967,11 @@ export const Bot3DCanvas: React.FC<Bot3DCanvasProps> = ({ size, poseRef, customP
         rebuildEars(spec.ears.style, spec.ears.scale, spec.ears.innerColor);
       }
 
-      buildCustomAccessories(getEffectiveAccessories(spec), currentMetrics, accessoryGroup, materialSet);
+      const accessories = getEffectiveAccessories(spec);
+      appliedHasGlasses = accessories.includes("glasses");
+      buildCustomAccessories(accessories, currentMetrics, accessoryGroup, materialSet);
       buildCustomForehead(spec.forehead, currentMetrics, isPearl, foreheadGroup);
-      buildCustomOutfit(spec.outfit, currentMetrics, outfitGroup);
+      buildCustomOutfit(spec.outfit, currentMetrics, isPearl, outfitGroup);
 
       const nextArmStyle: CustomArmStyle = spec.arms?.style ?? "classic";
       if (appliedArmStyle !== nextArmStyle) {
@@ -1090,12 +1101,13 @@ export const Bot3DCanvas: React.FC<Bot3DCanvasProps> = ({ size, poseRef, customP
       const eyeBaseY = currentMetrics.visorY;
       const eyeBaseZ = 0.778 + currentMetrics.visorZOffset;
       if (pose.mood.type === "neutral" && !pose.visorLabel) {
-        eyePlane.position.set(
-          pose.mood.lookX * 0.118,
-          eyeBaseY - pose.mood.lookY * 0.078,
-          eyeBaseZ + 0.004
-        );
-        eyePlane.rotation.set(pose.mood.lookY * 0.05, pose.mood.lookX * 0.08, 0);
+        const vs = currentMetrics.visorScale;
+        const cx = Math.max(-1, Math.min(1, pose.mood.lookX));
+        const cy = Math.max(-1, Math.min(1, pose.mood.lookY));
+        const xAmp = appliedHasGlasses ? 0.052 : 0.118;
+        const yAmp = appliedHasGlasses ? 0.045 : 0.078;
+        eyePlane.position.set(cx * xAmp * vs, eyeBaseY - cy * yAmp * vs, eyeBaseZ + 0.004);
+        eyePlane.rotation.set(cy * 0.05, cx * 0.08, 0);
       } else {
         eyePlane.position.set(0, eyeBaseY, eyeBaseZ);
         eyePlane.rotation.set(0, 0, 0);
@@ -1208,12 +1220,26 @@ export const Bot3DCanvas: React.FC<Bot3DCanvasProps> = ({ size, poseRef, customP
       rightArmPivot.position.set(armBaseX + clAR * 0.04, armBaseY + clAR * 0.06, aFwdR * 0.07);
 
       // Update visor texture only when quantized mood/color/label changes
-      const moodKey =
-        pose.mood.type === "neutral"
-          ? `n:${Math.round(pose.mood.blink * 10)}:${Math.round(pose.mood.sly * 4)}`
-          : "amount" in pose.mood
-          ? `${pose.mood.type}:${Math.round(pose.mood.amount * 12)}`
-          : `${pose.mood.type}:${Math.round(pose.mood.t * (pose.mood.type === "scan" ? 40 : 16))}`;
+      let moodKey: string;
+      let quantizedMood: VisorMood;
+      if (pose.mood.type === "neutral") {
+        const blink = Math.round(pose.mood.blink * 10) / 10;
+        const sly = Math.round(pose.mood.sly * 4) / 4;
+        moodKey = `n:${Math.round(blink * 10)}:${Math.round(sly * 4)}`;
+        quantizedMood = { type: "neutral", blink, lookX: 0, lookY: 0, sly };
+      } else if (pose.mood.type === "music") {
+        const period = Math.PI / 7.5;
+        const wrapped = ((pose.mood.t % period) + period) % period;
+        const step = Math.round((wrapped / period) * 10) % 10;
+        moodKey = `music:${step}`;
+        quantizedMood = { type: "music", t: (step / 10) * period };
+      } else if ("amount" in pose.mood) {
+        moodKey = `${pose.mood.type}:${Math.round(pose.mood.amount * 12)}`;
+        quantizedMood = pose.mood;
+      } else {
+        moodKey = `${pose.mood.type}:${Math.round(pose.mood.t * (pose.mood.type === "scan" ? 40 : 16))}`;
+        quantizedMood = pose.mood;
+      }
       const eyeHdrOn = Boolean(effectiveCustom?.visor.hdrGlow) && !pose.nightDim;
       const eyeHdrInt = eyeHdrOn
         ? Math.min(2.0, Math.max(0.5, effectiveCustom?.visor.hdrIntensity ?? 1.2))
@@ -1230,26 +1256,43 @@ export const Bot3DCanvas: React.FC<Bot3DCanvasProps> = ({ size, poseRef, customP
         : "";
       const visorKey = `${moodKey}|${pose.eyeColor}|${pose.visorLabel ?? ""}|${pose.nightDim ? 1 : 0}|${Math.round(visorGlowBoost * 20)}|${customVisorSig}`;
       if (visorKey !== lastVisorKey) {
-        const quantizedMood: VisorMood =
-          pose.mood.type === "neutral"
-            ? {
-                type: "neutral",
-                blink: Math.round(pose.mood.blink * 10) / 10,
-                lookX: 0,
-                lookY: 0,
-                sly: Math.round(pose.mood.sly * 4) / 4,
+        const cacheable =
+          !pose.visorLabel &&
+          (quantizedMood.type === "neutral" || quantizedMood.type === "music");
+        const cached = cacheable ? visorCache.get(visorKey) : undefined;
+        if (cached) {
+          visorCache.delete(visorKey);
+          visorCache.set(visorKey, cached);
+          visorEyeMat.map = cached;
+        } else {
+          const canvas = cacheable
+            ? Object.assign(document.createElement("canvas"), { width: 512, height: 384 })
+            : visorCanvas;
+          drawVisorCanvas(
+            cacheable ? canvas.getContext("2d")! : visorCtx,
+            quantizedMood,
+            pose.eyeColor,
+            pose.visorLabel,
+            pose.nightDim,
+            effectiveCustom?.visor ?? null,
+            visorGlowBoost
+          );
+          if (cacheable) {
+            const tex = makeVisorTexture(canvas);
+            visorCache.set(visorKey, tex);
+            visorEyeMat.map = tex;
+            if (visorCache.size > MAX_VISOR_CACHE) {
+              const oldestKey = visorCache.keys().next().value;
+              if (oldestKey !== undefined) {
+                visorCache.get(oldestKey)?.dispose();
+                visorCache.delete(oldestKey);
               }
-            : pose.mood;
-        drawVisorCanvas(
-          visorCtx,
-          quantizedMood,
-          pose.eyeColor,
-          pose.visorLabel,
-          pose.nightDim,
-          effectiveCustom?.visor ?? null,
-          visorGlowBoost
-        );
-        visorTex.needsUpdate = true;
+            }
+          } else {
+            visorTex.needsUpdate = true;
+            visorEyeMat.map = visorTex;
+          }
+        }
         lastVisorKey = visorKey;
       }
 
@@ -1426,6 +1469,8 @@ export const Bot3DCanvas: React.FC<Bot3DCanvasProps> = ({ size, poseRef, customP
       capsuleShellGeo.dispose();
       pearlShellGeo.dispose();
       envTex.dispose();
+      visorCache.forEach((tex) => tex.dispose());
+      visorCache.clear();
       visorTex.dispose();
       renderer.dispose();
       if (renderer.domElement.parentNode === host) {

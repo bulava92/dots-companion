@@ -263,6 +263,7 @@ function buildOutfitPinMesh(pin: CustomOutfitPin | undefined, mat: THREE.Materia
 export function buildCustomOutfit(
   outfit: CustomPetOutfit | undefined,
   metrics: BotBodyMetrics,
+  isPearl: boolean,
   parent: THREE.Group
 ) {
   disposeGroupChildren(parent);
@@ -397,14 +398,21 @@ export function buildCustomOutfit(
         opacity,
       })
     );
-    const band = new THREE.Mesh(new THREE.TorusGeometry(0.75, 0.042, 16, 64), collarMat);
-    band.scale.set(1.0 * sx, 0.92 * sz, 0.8);
+    const collarY = -0.34 * sy;
+    const yLocal = (collarY - (isPearl ? 0 : 0.02)) / Math.max(0.2, metrics.shellScale[1]);
+    const capDy = Math.max(0, Math.abs(yLocal) - (isPearl ? 0 : 0.14));
+    const sliceFactor = Math.sqrt(Math.max(0.25, 1.0 - (capDy / 0.82) * (capDy / 0.82)));
+    const bodyX = metrics.sideX * sliceFactor;
+    const bodyZ = metrics.frontZ * sliceFactor;
+    const ringR = bodyX + 0.012;
+    const band = new THREE.Mesh(new THREE.TorusGeometry(ringR, 0.048, 16, 64), collarMat);
+    band.scale.set(1.0, (bodyZ + 0.012) / Math.max(0.1, ringR), 0.78);
     band.rotation.set(Math.PI / 2 + 0.16, 0, 0);
-    band.position.set(0, -0.34 * sy, 0.01);
+    band.position.set(0, collarY, 0);
     parent.add(band);
 
     const charmRoot = new THREE.Group();
-    charmRoot.position.set(0, -0.45 * sy, metrics.frontZ * 0.95);
+    charmRoot.position.set(0, -0.45 * sy, bodyZ + 0.032);
     charmRoot.rotation.set(0.22, 0, 0);
     const pinMesh = buildOutfitPinMesh(outfit.pin, accentMat, 1.05);
     if (pinMesh) {
